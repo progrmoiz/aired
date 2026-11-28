@@ -11,6 +11,7 @@ import { responses } from "./responses.ts";
 import { versions } from "./versions.ts";
 import { slides } from "./slides.ts";
 import { openapi } from "./openapi.ts";
+import { oembed } from "./oembed.ts";
 import { api } from "./api.js";
 import { report } from "./report.js";
 import { siteEvent } from "./site-event.js";
@@ -37,6 +38,7 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api", pageTools],
   ["/api", slides],
   ["/api", responses],
+  ["/api", oembed],
   ["/api", versions],
   ["/api", openapi],
   ["/api", api],

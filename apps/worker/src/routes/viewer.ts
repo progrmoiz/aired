@@ -24,6 +24,8 @@ import { gateMaterial } from "../lib/access-list.ts";
 import { viewerPdfHref } from "../lib/pdf-export.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
+import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
+import type { Context } from "hono";
 
 /** A page that has used up its view limit. */
 function viewLimitReached(): Response {
@@ -42,17 +44,39 @@ const PIN_COOKIE_SECONDS = 3600;
 const viewer = new Hono<AppBindings>();
 
 // GET /p/:id — serve the published HTML page
-viewer.get("/p/:id", async (c) => {
-  const id = c.req.param("id");
+viewer.get("/p/:id", (c) => servePage(c, false));
+
+// GET /embed/:id — the same page for an iframe on another site (lib/embed.ts):
+// only a page anyone may open, for as long as it lives, and whose owner
+// hasn't turned embedding off. Anything else gets a card linking to /p/:id,
+// before the gate or a view count.
+viewer.get("/embed/:id", (c) => servePage(c, true));
+
+// GET /oembed — the short form of GET /api/oembed (routes/oembed.ts).
+viewer.get("/oembed", (c) => {
+  const search = new URL(c.req.url).search;
+  return c.redirect(`/api/oembed${search}`, 308);
+});
+
+async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Response> {
+  const id = c.req.param("id") ?? "";
+  const origin = siteOrigin(c.env);
 
   const raw = await c.env.PAGES_KV.get(`page:${id}`);
   if (raw === null) {
-    return notFoundPage(c.env.ASSETS, c.req.url);
+    return embed ? embedCard(origin, id, "gone") : notFoundPage(c.env.ASSETS, c.req.url);
   }
 
   const metadata = parseMetadata(raw);
   if (metadata === null) {
     return c.text("Page metadata is corrupted", 500);
+  }
+
+  // Expired, a PIN, a list of people, a view limit or the owner's switch:
+  // never in someone else's frame. Nothing is read or counted.
+  const refusal = embedRefusal(metadata, Date.now());
+  if (embed && refusal !== null) {
+    return embedCard(origin, id, refusal === "expired" ? "gone" : "refused");
   }
 
   // An expired page KV still hands out for a moment is gone, like a missing one.
@@ -138,7 +162,7 @@ viewer.get("/p/:id", async (c) => {
   if (visitor !== null && metadata.ownerId !== null) logVisit(c, id, metadata.ownerId, visitor);
 
   const headers = new Headers();
-  applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted });
+  applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted, embed });
   // A private page is for this browser only: no shared cache keeps a copy.
   if (restricted) headers.set("Cache-Control", "private, no-store");
 
@@ -171,8 +195,9 @@ viewer.get("/p/:id", async (c) => {
   }
 
   // The owner's "let viewers download a PDF" (lib/pdf-export.ts). A PIN
-  // page's link carries a grant, so the response is never cached.
-  const pdfHref = await viewerPdfHref(
+  // page's link carries a grant, so the response is never cached. Not in
+  // an embed: the frame is for looking at the page.
+  const pdfHref = embed ? null : await viewerPdfHref(
     siteOrigin(c.env),
     { id, pin: metadata.pin, allowPdf: metadata.allowPdf === true, reads: metadata.reads },
     c.env.SESSION_SECRET,
@@ -215,12 +240,16 @@ viewer.get("/p/:id", async (c) => {
       // Changes with every update, so previews fetch the new screenshot.
       imageVersion: versionFromEtag(obj.etag),
       pdfHref,
+      embed,
     }),
-    SANDBOX_SHIM + (dataLayer?.script ?? "") + liveReload + slideBeacon,
+    // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
+    // approves the domain) how to embed it, when it can be: first in <head>.
+    (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
+      SANDBOX_SHIM + (dataLayer?.script ?? "") + liveReload + slideBeacon,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });
-});
+}
 
 // POST /p/:id/verify-pin — verify PIN, set cookie, redirect
 viewer.post("/p/:id/verify-pin", async (c) => {

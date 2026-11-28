@@ -24,6 +24,12 @@ export type PageMetadata = {
    * Absent or false: only the owner can. Copied from the D1 row.
    */
   allowPdf?: boolean;
+  /**
+   * Other sites may show the page in a frame at /embed/<id> (the worker's
+   * lib/embed.ts), when it's public. Absent (records from before the
+   * setting) or true: on. Copied from the D1 row.
+   */
+  allowEmbed?: boolean;
 };
 
 export function serializeMetadata(meta: PageMetadata): string {
@@ -62,6 +68,7 @@ export function parseMetadata(raw: string): PageMetadata | null {
       project: typeof obj["project"] === "string" ? obj["project"] : null,
       access: obj["access"] === "people" ? "people" : null,
       allowPdf: obj["allowPdf"] === true,
+      allowEmbed: obj["allowEmbed"] !== false,
     };
   } catch {
     return null;

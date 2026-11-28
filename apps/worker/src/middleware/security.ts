@@ -33,6 +33,13 @@ export const PAGE_CSP =
   `default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; form-action 'none'; frame-ancestors 'none'; sandbox ${PAGE_SANDBOX}`;
 
 /**
+ * The same, for /embed/:id (lib/embed.ts): any site may frame it. The
+ * sandbox stays, so the page can't reach the site framing it, or aired.sh
+ * with the visitor's session, any more than at /p/:id.
+ */
+export const EMBED_CSP = PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors *");
+
+/**
  * Hono middleware: add security headers to all responses.
  * Used on viewer routes.
  */
@@ -52,14 +59,17 @@ export async function securityHeadersMiddleware(
  * Anonymous pages are never indexable: search engines are told not to index
  * them or follow their links. That removes the payoff for backlink spam, which
  * only works if the page ranks and passes link equity from aired.sh.
+ *
+ * `embed` (GET /embed/:id): framing allowed, and never indexed, since
+ * the page itself at /p/:id is the one to find.
  */
-export function applyPageHeaders(headers: Headers, opts: { indexable: boolean }): void {
+export function applyPageHeaders(headers: Headers, opts: { indexable: boolean; embed?: boolean }): void {
   headers.set("Content-Type", "text/html; charset=utf-8");
-  headers.set("Content-Security-Policy", PAGE_CSP);
+  headers.set("Content-Security-Policy", opts.embed === true ? EMBED_CSP : PAGE_CSP);
   headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("X-Frame-Options", "DENY");
+  if (opts.embed !== true) headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "no-referrer");
-  if (!opts.indexable) {
+  if (!opts.indexable || opts.embed === true) {
     headers.set("X-Robots-Tag", "noindex, nofollow");
   }
 }

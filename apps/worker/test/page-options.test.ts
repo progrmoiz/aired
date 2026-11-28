@@ -151,7 +151,7 @@ test("a change writes only the columns it names", () => {
 
 test("details never include the PIN or token, only whether a PIN is on", () => {
   const row = { ...rowFromMetadata(meta("p1", { pin: "pbkdf2$secret", reads: 10, project: "q4" }), null, NOW) };
-  const d = pageDetails(row, 4, "https://aired.sh");
+  const d = pageDetails(row, 4, "https://aired.sh", NOW);
   assert.deepEqual(d, {
     id: "p1",
     url: "https://aired.sh/p/p1",
@@ -167,6 +167,9 @@ test("details never include the PIN or token, only whether a PIN is on", () => {
     expiresAt: new Date(NOW + 24 * HOUR).toISOString(),
     project: "q4",
     allowPdf: false,
+    allowEmbed: true,
+    embedUrl: null,
+    embedBlocked: "it needs a PIN",
   });
   assert.ok(!JSON.stringify(d).includes("pbkdf2"));
   assert.ok(!JSON.stringify(d).includes("h_p1"));

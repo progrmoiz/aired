@@ -12,7 +12,12 @@
  * the badge gets a "PDF" button, always visible; a Pro page, which has no
  * badge, gets a small "Download PDF" button of its own in the same corner.
  * Neither is printed.
+ *
+ * At /embed/:id (lib/embed.ts) the page gets neither: a quieter
+ * "Made with aired" link on Free and anonymous pages, nothing on Pro.
  */
+
+import { embedCanonicalTag, renderEmbedBadge } from "./embed.ts";
 
 export interface AiredBarOptions {
   /** siteOrigin(env): where the badge, report link and OG image point. */
@@ -26,12 +31,21 @@ export interface AiredBarOptions {
   imageVersion?: string;
   /** The viewer's PDF download link (lib/pdf-export.ts viewerPdfHref), or null for none. */
   pdfHref?: string | null;
+  /**
+   * Drawn at /embed/:id: a canonical link to the page instead of the OG
+   * tags, and the small "Made with aired" link instead of the badge (none
+   * when badge is false). Never a PDF button.
+   */
+  embed?: boolean;
 }
 
 export const badgeHref = (origin: string): string => `${origin}/?ref=badge`;
 export const OG_DESCRIPTION = "Shared with aired. Turn HTML into a link anyone can open.";
 
 export function injectAiredBar(html: string, opts: AiredBarOptions): string {
+  if (opts.embed === true) {
+    return injectHeadAndBody(html, embedCanonicalTag(opts.origin, opts.id), opts.badge === false ? "" : renderEmbedBadge(opts.origin));
+  }
   const ogTags = renderOgTags(opts);
   let out = html.replace(/<\/head>/i, `${ogTags}\n</head>`);
   if (out === html) out = ogTags + "\n" + html;
@@ -39,6 +53,14 @@ export function injectAiredBar(html: string, opts: AiredBarOptions): string {
   if (bar === "") return out;
   const barOut = out.replace(/<\/body>/i, `${bar}\n</body>`);
   return barOut === out ? out + bar : barOut;
+}
+
+function injectHeadAndBody(html: string, head: string, body: string): string {
+  let out = html.replace(/<\/head>/i, `${head}\n</head>`);
+  if (out === html) out = head + "\n" + html;
+  if (body === "") return out;
+  const bodyOut = out.replace(/<\/body>/i, `${body}\n</body>`);
+  return bodyOut === out ? out + body : bodyOut;
 }
 
 export function renderOgTags({ origin, id, title, imageVersion }: AiredBarOptions): string {

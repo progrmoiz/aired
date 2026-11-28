@@ -69,7 +69,7 @@ const SECURITY: Record<Exclude<Auth, "none">, Record<string, string[]>> = {
 
 const ERROR_TEXT: Record<number, string> = {
   400: "Invalid input: invalid_json, invalid_input (with field), invalid_html, invalid_idempotency_key.",
-  401: "No credential where one is needed (token_required), or an invalid or revoked API key (unauthorized).",
+  401: "No credential where one is needed (token_required), an invalid or revoked API key (unauthorized), or, for oEmbed, a page that can't be embedded (not_embeddable).",
   402: "plan_limit: needs Pro. Carries limit and upgrade_url, for a person to open.",
   403: "invalid_token, not_owner, owner_required, or forbidden (a signed-in browser without X-Aired-Request: 1).",
   404: "not_found: no such page, or it expired or was deleted.",
@@ -80,6 +80,7 @@ const ERROR_TEXT: Record<number, string> = {
   422: "spam_rejected, idempotency_key_reused (the same Idempotency-Key with a different body), or not_a_deck (per-slide numbers for a page that isn't a deck).",
   429: "rate_limited, check_budget or pdf_budget. See Retry-After when present.",
   502: "bad_gateway, check_failed or pdf_failed: something upstream failed. Retry.",
+  501: "format_not_supported: oEmbed answers JSON only.",
   503: "unavailable, storage_unavailable, check_busy, pdf_busy and the like: retry shortly.",
 };
 
@@ -113,6 +114,7 @@ const PUBLISH_ANSWER = obj(
     slides: int("A deck's slide count."),
     presenter_url: str("A deck's speaker view, for its owner."),
     claim_url: str("Anonymous publishes only: open it signed in to keep the page in an account."),
+    embed_url: str("Where other sites can frame it (/embed/<id>). Absent when the page has a PIN or a view limit."),
     upgrade: obj({ reason: str(), url: str() }),
   },
   ["id", "url", "expiresAt"],
@@ -133,6 +135,10 @@ const DETAILS = obj(
     expiresAt: nullable(str()),
     project: nullable(str()),
     kind: str(),
+    allowPdf: bool("Viewers get a Download PDF button."),
+    allowEmbed: bool("The owner's switch: other sites may frame it while it's public. On by default."),
+    embedUrl: nullable(str("/embed/<id> when it can be embedded now, else null.")),
+    embedBlocked: nullable(str("Why it can't be embedded now, or null.")),
     allowed: obj({ emails: arr(str()), domains: arr(str()) }),
   },
   ["id", "url"],
@@ -161,6 +167,39 @@ const OPERATIONS: Record<string, Op> = {
     ok: { description: "Public metadata.", schema: obj({ id: str(), title: nullable(str()), size: int(), readCount: int(), expiresAt: nullable(str()), pinProtected: bool() }) },
     errors: [404],
   },
+  "GET /api/oembed": {
+    summary: "oEmbed for a page link",
+    description: "No auth. The oEmbed answer (oembed.com, type rich) for an aired page link: an iframe of /embed/<id>, its size and preview image. Pages with a PIN, a list of people or a view limit, or with embedding off, answer 401 not_embeddable. Also at /oembed. Never counts a view.",
+    tags: ["Pages"],
+    auth: ["none"],
+    query: [
+      { name: "url", schema: { type: "string" }, description: "The page's link, /p/<id> on this site (or /embed/<id>). Required." },
+      { name: "format", schema: { type: "string", enum: ["json"] }, description: "json, the default. Anything else is a 501." },
+      { name: "maxwidth", schema: { type: "integer", minimum: 1 }, description: "The widest frame the consumer can show, in pixels." },
+      { name: "maxheight", schema: { type: "integer", minimum: 1 }, description: "The tallest frame the consumer can show, in pixels." },
+    ],
+    ok: {
+      description: "The oEmbed answer.",
+      schema: obj(
+        {
+          version: { const: "1.0" },
+          type: { const: "rich" },
+          provider_name: str(),
+          provider_url: str(),
+          title: str(),
+          html: str("An <iframe> of /embed/<id>."),
+          width: int(),
+          height: int(),
+          thumbnail_url: str(),
+          thumbnail_width: int(),
+          thumbnail_height: int(),
+          cache_age: int("Seconds."),
+        },
+        ["version", "type", "html", "width", "height"],
+      ),
+    },
+    errors: [400, 401, 404, 501],
+  },
   "PUT /api/pages/:id": {
     summary: "Replace a page's content",
     description: "By update_token (in the body, or Authorization: Bearer at_…), or as its signed-in owner. The content it replaces is kept as a version.",
@@ -179,7 +218,7 @@ const OPERATIONS: Record<string, Op> = {
   },
   "PATCH /api/pages/:id": {
     summary: "Change a page's settings",
-    description: "Title, PIN, expiry, view limit, PDF downloads and who can open it, without the HTML. Send only what changes; unknown fields are refused.",
+    description: "Title, PIN, expiry, view limit, PDF downloads, embedding and who can open it, without the HTML. Send only what changes; unknown fields are refused.",
     tags: ["Pages"],
     auth: ["updateToken", "apiKey", "cliSession", "session"],
     body: obj({
@@ -189,6 +228,7 @@ const OPERATIONS: Record<string, Op> = {
       permanent: bool(),
       reads: nullable(int()),
       allow_pdf: bool(),
+      allow_embed: bool("Let other sites show it in a frame while it's public (on by default)."),
       access: obj({ mode: { type: "string", enum: ["public", "pin", "people"] }, emails: arr(str()), domains: arr(str()) }),
       update_token: str(),
     }),

@@ -5,11 +5,12 @@
  * and the details an owner sees. The write itself is setPageOptions in
  * lib/page-write.ts.
  *
- * Its only import is lib/access-list.ts, itself import-free, so tests load
- * it directly.
+ * Its only imports are lib/access-list.ts and lib/embed.ts, both
+ * import-free, so tests load it directly.
  */
 
 import { parseAccess, type AccessInput } from "./access-list.ts";
+import { embedRefusal, embedUrl, REFUSAL_TEXT } from "./embed.ts";
 
 /** Longest title, in characters. */
 export const TITLE_MAX = 200;
@@ -24,7 +25,7 @@ export const READS_MAX = 1_000_000;
 /** The TTL `permanent: false` gives a page (DEFAULT_TTL in @aired/core). */
 const DEFAULT_TTL_SECONDS = 604800;
 
-const ALLOWED = ["title", "pin", "ttl", "permanent", "reads", "access", "allow_pdf", "update_token"] as const;
+const ALLOWED = ["title", "pin", "ttl", "permanent", "reads", "access", "allow_pdf", "allow_embed", "update_token"] as const;
 
 /**
  * A validated change. A key that's absent leaves that setting alone; null
@@ -39,6 +40,8 @@ export type OptionsChange = {
   access?: AccessInput;
   /** Viewers may download the page as a PDF (lib/pdf-export.ts). */
   allowPdf?: boolean;
+  /** Other sites may show it in a frame while it's public (lib/embed.ts). */
+  allowEmbed?: boolean;
 };
 
 export type ParsedOptions = { ok: true; change: OptionsChange } | { ok: false; error: string };
@@ -53,7 +56,7 @@ export function parseOptions(body: unknown): ParsedOptions {
   const b = body as Record<string, unknown>;
   const unknown = Object.keys(b).filter((k) => !(ALLOWED as readonly string[]).includes(k));
   if (unknown.length > 0) {
-    return fail(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. You can change title, pin, ttl, permanent, reads, access and allow_pdf.`);
+    return fail(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. You can change title, pin, ttl, permanent, reads, access, allow_pdf and allow_embed.`);
   }
 
   const change: OptionsChange = {};
@@ -114,7 +117,12 @@ export function parseOptions(body: unknown): ParsedOptions {
     change.allowPdf = b.allow_pdf;
   }
 
-  if (Object.keys(change).length === 0) return fail("Nothing to change: send at least one of title, pin, ttl, permanent, reads, access or allow_pdf");
+  if ("allow_embed" in b) {
+    if (typeof b.allow_embed !== "boolean") return fail("allow_embed must be true or false");
+    change.allowEmbed = b.allow_embed;
+  }
+
+  if (Object.keys(change).length === 0) return fail("Nothing to change: send at least one of title, pin, ttl, permanent, reads, access, allow_pdf or allow_embed");
   return { ok: true, change };
 }
 
@@ -130,6 +138,7 @@ export type PageSettings = {
   /** 'people': only the listed people may open it. */
   access: "people" | null;
   allowPdf: boolean;
+  allowEmbed: boolean;
 };
 
 /**
@@ -157,6 +166,7 @@ export function settingsChange(
   }
   if (change.reads !== undefined) next.reads = change.reads;
   if (change.allowPdf !== undefined) next.allowPdf = change.allowPdf;
+  if (change.allowEmbed !== undefined) next.allowEmbed = change.allowEmbed;
   if (change.expiry !== undefined) {
     if ("permanent" in change.expiry) {
       next.permanent = true;
@@ -178,6 +188,7 @@ export function changedSettings(change: OptionsChange): string[] {
   if (change.reads !== undefined) out.push("reads");
   if (change.access !== undefined) out.push("access");
   if (change.allowPdf !== undefined) out.push("allow_pdf");
+  if (change.allowEmbed !== undefined) out.push("allow_embed");
   return out;
 }
 
@@ -223,6 +234,12 @@ export type PageDetails = {
   project: string | null;
   /** Viewers may download a PDF (the owner always can). */
   allowPdf: boolean;
+  /** The owner's switch: other sites may frame it while it's public. */
+  allowEmbed: boolean;
+  /** Where to frame it from (/embed/<id>), or null when it can't be embedded now. */
+  embedUrl: string | null;
+  /** Why it can't be embedded now ("it needs a PIN"), or null when it can. */
+  embedBlocked: string | null;
 };
 
 /** A page's access mode from its row. */
@@ -232,10 +249,15 @@ export function accessMode(row: { pin: string | null; access?: "people" | null }
 }
 
 export function pageDetails(
-  row: { id: string; title: string | null; size: number; pin: string | null; reads: number | null; permanent: boolean; createdAt: number; expiresAt: number | null; project: string | null; access?: "people" | null; allowPdf?: boolean; updatedAt?: number },
+  row: { id: string; title: string | null; size: number; pin: string | null; reads: number | null; permanent: boolean; createdAt: number; expiresAt: number | null; project: string | null; access?: "people" | null; allowPdf?: boolean; allowEmbed?: boolean; updatedAt?: number },
   readCount: number,
   origin: string,
+  nowMs = Date.now(),
 ): PageDetails {
+  const refusal = embedRefusal(
+    { pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), allowEmbed: row.allowEmbed !== false },
+    nowMs,
+  );
   return {
     id: row.id,
     url: `${origin}/p/${row.id}`,
@@ -251,6 +273,9 @@ export function pageDetails(
     expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(),
     project: row.project,
     allowPdf: row.allowPdf === true,
+    allowEmbed: row.allowEmbed !== false,
+    embedUrl: refusal === null ? embedUrl(origin, row.id) : null,
+    embedBlocked: refusal === null ? null : REFUSAL_TEXT[refusal],
   };
 }
 
