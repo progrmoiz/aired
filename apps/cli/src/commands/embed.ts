@@ -15,8 +15,8 @@ interface EmbedOpts {
 export type EmbedCodes = { id: string; embed_url: string; iframe: string; markdown: string; width: number; height: number }
 
 /**
- * The ways to put a page on another site: the frame's URL (Notion's /embed,
- * Confluence, anything that takes a link), the <iframe> for HTML, and for
+ * The ways to put a page on another site: the frame's URL (for tools that
+ * frame a link, like Confluence's iFrame macro), the <iframe> for HTML, and for
  * places that strip iframes (GitHub READMEs) the preview image linked to
  * the page.
  */
@@ -39,22 +39,23 @@ export function makeEmbedCommand(globalOpts: () => GlobalOpts): Command {
     .argument('<id>', 'Page ID')
     .option('--iframe', 'Print only the <iframe> snippet')
     .option('--markdown', "Print only the Markdown image link (for GitHub READMEs, which don't allow iframes)")
-    .option('--url', 'Print only the embed URL (for Notion /embed, Confluence and the like)')
+    .option('--url', 'Print only the embed URL (for tools that frame a link, like Confluence)')
     .action(async (id: string, cmdOpts: EmbedOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
       try {
         const o = await withSpinner('Fetching...', () => getOembed(baseUrl, id), opts)
         const codes = embedCodes(baseUrl, id, o)
+        // One snippet asked for: just it, piped or not (aired embed id --markdown >> README.md).
+        if (cmdOpts.iframe) return void process.stdout.write(codes.iframe + '\n')
+        if (cmdOpts.markdown) return void process.stdout.write(codes.markdown + '\n')
+        if (cmdOpts.url) return void process.stdout.write(codes.embed_url + '\n')
         if (shouldOutputJson(opts)) {
           process.stdout.write(JSON.stringify(codes, null, 2) + '\n')
           return
         }
-        if (cmdOpts.iframe) return void process.stdout.write(codes.iframe + '\n')
-        if (cmdOpts.markdown) return void process.stdout.write(codes.markdown + '\n')
-        if (cmdOpts.url) return void process.stdout.write(codes.embed_url + '\n')
         process.stdout.write('\n')
-        process.stdout.write(pc.bold('Embed URL') + pc.dim('  (Notion /embed, Confluence, anything that takes a link)') + '\n' + codes.embed_url + '\n\n')
+        process.stdout.write(pc.bold('Embed URL') + pc.dim('  (tools that frame a link, like Confluence)') + '\n' + codes.embed_url + '\n\n')
         process.stdout.write(pc.bold('HTML') + pc.dim('  (a site, a blog, docs)') + '\n' + codes.iframe + '\n\n')
         process.stdout.write(pc.bold('Markdown') + pc.dim("  (GitHub READMEs, which don't allow iframes: the preview image, linked)") + '\n' + codes.markdown + '\n')
       } catch (err) {

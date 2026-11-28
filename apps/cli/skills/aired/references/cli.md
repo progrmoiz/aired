@@ -79,7 +79,7 @@ aired embed abc123 --markdown  # just the README snippet: GitHub strips iframes
 aired embed abc123 --url       # just https://aired.sh/embed/abc123
 ```
 
-The frame is `https://aired.sh/embed/<id>`: a deck keeps its slide controls, a doc or page scrolls. Only pages anyone can open embed: a PIN, `--only`, a view limit or `--no-allow-embed` makes it fail (exit 1), and an existing embed shows a "can't be shown here" card linking to the page. Free and anonymous embeds show a small "Made with aired" link; Pro embeds show nothing. Embeds count views like the page, with the site they're on as the referrer. Pasting the `/p/` link works in tools that read oEmbed from any site (WordPress); Notion, Ghost and Medium need the embed link or the iframe.
+The frame is `https://aired.sh/embed/<id>`: a deck keeps its slide controls, a doc or page scrolls. Only pages anyone can open embed: a PIN, `--only`, a view limit or `--no-allow-embed` makes it fail (exit 1), and an existing embed shows a "can't be shown here" card linking to the page. Free and anonymous embeds show a small "Made with aired" link; Pro embeds show nothing. Embeds count views like the page, with the site they're on as the referrer. Pasting the `/p/` link works in tools that read oEmbed from any site (WordPress); Notion, Ghost and Medium don't expand pasted aired links yet.
 
 ## aired check
 

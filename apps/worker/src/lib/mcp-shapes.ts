@@ -34,7 +34,7 @@ export const pageShape = {
   project: nullableString,
   allow_pdf: z.boolean().optional().describe("Whether viewers get a Download PDF button (you always can, with export_pdf)"),
   allow_embed: z.boolean().optional().describe("The owner's switch for embedding (on by default): other sites may show the page in an iframe while it's public"),
-  embed_url: nullableString.optional().describe("Put this in an <iframe> to show the page on another site (Notion's /embed, a blog, docs). null when it can't be embedded now: a PIN, named people, a view limit, or allow_embed off"),
+  embed_url: nullableString.optional().describe("Put this in an <iframe> to show the page on another site (a blog, docs, a wiki). null when it can't be embedded now: a PIN, named people, a view limit, or allow_embed off"),
 };
 
 /** What a publish made, when it isn't a plain HTML page: a Markdown doc, or a deck. */

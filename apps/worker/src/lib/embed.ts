@@ -248,9 +248,17 @@ export function renderEmbedBadge(origin: string): string {
 <a id="__aired-embed" href="${escapeAttr(`${origin}/?ref=embed`)}" target="_blank" rel="noopener" aria-label="Made with aired"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Made with <b>aired</b></span></a>`;
 }
 
-/** The embed's own <head> line: search engines index the page, not its frame. */
-export function embedCanonicalTag(origin: string, id: string): string {
-  return `<link rel="canonical" href="${escapeAttr(pageUrl(origin, id))}" />`;
+/**
+ * The embed's own <head> lines: a canonical link, so search engines index
+ * the page and not its frame, and a deck's layout for a short frame. The
+ * deck's phone layout (lib/deck.ts) lifts its controls 72px for a phone's
+ * home bar, which in a 190px-tall frame puts them mid-slide: in a frame
+ * they sit at the bottom, and the "Made with aired" link moves to the top
+ * corner so the two don't meet.
+ */
+export function embedHeadTags(origin: string, id: string): string {
+  return `<link rel="canonical" href="${escapeAttr(pageUrl(origin, id))}" />
+<style>@media (max-width:640px){html.aired-deck .aired-deck-ui{bottom:8px}html.aired-deck .aired-toast{bottom:56px}html.aired-deck #__aired-embed{top:8px;bottom:auto}}</style>`;
 }
 
 /** CSP for the embed's cards: no scripts, nothing loaded, any site may frame it. */

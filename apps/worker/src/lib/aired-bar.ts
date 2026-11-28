@@ -17,7 +17,7 @@
  * "Made with aired" link on Free and anonymous pages, nothing on Pro.
  */
 
-import { embedCanonicalTag, renderEmbedBadge } from "./embed.ts";
+import { embedHeadTags, renderEmbedBadge } from "./embed.ts";
 
 export interface AiredBarOptions {
   /** siteOrigin(env): where the badge, report link and OG image point. */
@@ -44,7 +44,7 @@ export const OG_DESCRIPTION = "Shared with aired. Turn HTML into a link anyone c
 
 export function injectAiredBar(html: string, opts: AiredBarOptions): string {
   if (opts.embed === true) {
-    return injectHeadAndBody(html, embedCanonicalTag(opts.origin, opts.id), opts.badge === false ? "" : renderEmbedBadge(opts.origin));
+    return injectHeadAndBody(html, embedHeadTags(opts.origin, opts.id), opts.badge === false ? "" : renderEmbedBadge(opts.origin));
   }
   const ogTags = renderOgTags(opts);
   let out = html.replace(/<\/head>/i, `${ogTags}\n</head>`);

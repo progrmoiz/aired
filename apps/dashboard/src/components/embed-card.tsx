@@ -1,5 +1,5 @@
 // The Embed part of #page/<page id>: copy the code to show the page on
-// another site (the frame's link for Notion's /embed and the like, an
+// another site (the frame's link, for tools that frame a link, an
 // <iframe> for HTML, a linked preview image for READMEs), and the owner's
 // "Allow embedding" switch, on by default. Only a page anyone can open,
 // with no view limit, can be embedded; the card says why when it can't.
@@ -60,12 +60,12 @@ export function EmbedCard({ pageId, isPro }: { pageId: string; isPro: boolean })
       <div className="px-5 py-4">
         <p className="text-sm font-medium">Embed</p>
         <p className="text-xs text-subtle">
-          Show this page on another site: Notion, a blog, your docs. Views from embeds count like any other, with the site they came from.
+          Show this page on another site: a blog, your docs, a wiki. Views from embeds count like any other, with the site they came from.
           {!isPro && <> Free embeds show a small “Made with aired” link. <a href="#billing" className="text-foreground underline-offset-4 hover:underline">Pro removes it</a>.</>}
         </p>
         {embedUrl !== null && (
           <div className="mt-3 grid gap-2">
-            <Snippet label="Link" hint="Notion /embed, Confluence" text={embedUrl} />
+            <Snippet label="Link" hint="Tools that frame a link, like Confluence" text={embedUrl} />
             <Snippet label="HTML" hint="Sites, blogs, docs" text={iframe ?? ''} />
             <Snippet label="Markdown" hint="GitHub READMEs: the preview image, linked" text={markdown} />
           </div>

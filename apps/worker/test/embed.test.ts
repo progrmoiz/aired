@@ -262,7 +262,7 @@ test("an embed shows a small Made with aired link on Free and nothing on Pro; ne
   }
   const pro = await (await t.fetch("/embed/pro")).text();
   assert.match(pro, /Secret numbers/);
-  assert.doesNotMatch(pro, /__aired-embed|__aired-bar|Made with/);
+  assert.doesNotMatch(pro, /id="__aired-embed"|id="__aired-bar"|Made with/);
   // The page itself still has its badge.
   assert.match(await (await t.fetch("/p/pub")).text(), /id="__aired-bar"/);
 });
@@ -426,4 +426,11 @@ test("the docs and skill references cover embeds", async () => {
   for (const want of ["aired embed", "--no-allow-embed", "--markdown"]) assert.ok(cli.includes(want), `cli.md misses ${want}`);
   const mcp = read("../../cli/skills/aired/references/mcp.md");
   for (const want of ["embed_url", "allow_embed"]) assert.ok(mcp.includes(want), `mcp.md misses ${want}`);
+});
+
+test("in a short frame a deck's controls sit at the bottom and the badge moves to the top", async () => {
+  const t = await setup();
+  const html = await (await t.fetch("/embed/deck")).text();
+  assert.match(html, /@media \(max-width:640px\)\{html\.aired-deck \.aired-deck-ui\{bottom:8px\}/);
+  assert.match(html, /html\.aired-deck #__aired-embed\{top:8px;bottom:auto\}/);
 });
