@@ -53,10 +53,26 @@ export interface PageDetails {
   project: string | null
   /** Viewers get a Download PDF button. Absent from servers before PDF export. */
   allowPdf?: boolean
+  /** The owner's switch: other sites may frame it while it's public. Absent from servers before embeds. */
+  allowEmbed?: boolean
+  /** /embed/<id> when it can be embedded now, else null. Absent from servers before embeds. */
+  embedUrl?: string | null
+  /** Why it can't be embedded now ("it needs a PIN"), or null. */
+  embedBlocked?: string | null
   /** When its content or settings last changed. Absent from older servers. */
   updatedAt?: string
   /** PATCH only: the settings that changed. */
   changed?: string[]
+}
+
+/** GET /api/oembed: the oEmbed answer for a public page. */
+export interface OEmbed {
+  type: 'rich'
+  title: string
+  html: string
+  width: number
+  height: number
+  thumbnail_url?: string
 }
 
 export interface FeedbackResult {

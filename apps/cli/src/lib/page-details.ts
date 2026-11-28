@@ -33,6 +33,7 @@ export function printPageDetails(page: PageDetails): void {
     ['Expires: ', formatExpiry(page.expiresAt)],
   ]
   if (page.allowPdf !== undefined) lines.push(['PDF:     ', page.allowPdf ? 'viewers can download it' : 'only you (aired pdf)'])
+  if (page.embedUrl !== undefined) lines.push(['Embed:   ', page.embedUrl ?? pc.dim(`not now: ${page.embedBlocked ?? 'it isn\'t public'}`)])
   if (page.project !== null) lines.push(['Project: ', page.project])
   for (const [label, value] of lines) process.stdout.write(pc.dim(label!) + value + '\n')
 }

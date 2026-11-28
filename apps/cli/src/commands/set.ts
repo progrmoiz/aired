@@ -25,6 +25,8 @@ interface SetOpts {
   public?: boolean
   /** --allow-pdf (true) or --no-allow-pdf (false); undefined when neither is given. */
   allowPdf?: boolean
+  /** --allow-embed (true) or --no-allow-embed (false); undefined when neither is given. */
+  allowEmbed?: boolean
 }
 
 
@@ -65,8 +67,9 @@ export function changeFromFlags(o: SetOpts): { change: Record<string, unknown> }
   }
   if (o.public) change['access'] = { mode: 'public' }
   if (o.allowPdf !== undefined) change['allow_pdf'] = o.allowPdf
+  if (o.allowEmbed !== undefined) change['allow_embed'] = o.allowEmbed
   if (Object.keys(change).length === 0) {
-    return { error: 'Nothing to change. Pass --title, --pin, --clear-pin, --only, --public, --ttl, --permanent, --reads, --clear-reads or --allow-pdf.' }
+    return { error: 'Nothing to change. Pass --title, --pin, --clear-pin, --only, --public, --ttl, --permanent, --reads, --clear-reads, --allow-pdf or --no-allow-embed.' }
   }
   return { change }
 }
@@ -87,6 +90,8 @@ export function makeSetCommand(globalOpts: () => GlobalOpts): Command {
     .option('--clear-reads', 'Remove the view limit')
     .option('--allow-pdf', 'Give viewers a Download PDF button (not on pages with a view limit)')
     .option('--no-allow-pdf', 'Take the Download PDF button away (you can still use aired pdf)')
+    .option('--allow-embed', 'Let other sites show it in an iframe while it is public (the default; see aired embed)')
+    .option('--no-allow-embed', 'Stop other sites showing it in an iframe (aired.sh/embed/<id> and pasted-link embeds)')
     .action(async (id: string, cmdOpts: SetOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)

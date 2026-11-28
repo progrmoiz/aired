@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { USER_AGENT } from '../lib/constants.js'
 import { AUTH_HEADER, CSRF_HEADER } from '@aired/core'
 import type { User } from '@aired/core'
-import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, OwnPage, PageSource } from './types.js'
+import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, OwnPage, PageSource, OEmbed } from './types.js'
 import type { PageContent } from './markdown.js'
 
 /**
@@ -298,6 +298,15 @@ export async function getPage(
   })
 
   return handleResponse<PageInfo>(resp, 'Get page')
+}
+
+/** GET /api/oembed: how to embed a public page (an iframe of /embed/<id>). 401 not_embeddable when it can't be. */
+export async function getOembed(baseUrl: string, id: string): Promise<OEmbed> {
+  const url = `${baseUrl}/p/${encodeURIComponent(id)}`
+  const resp = await fetch(`${baseUrl}/api/oembed?url=${encodeURIComponent(url)}&format=json`, {
+    headers: { 'User-Agent': USER_AGENT },
+  })
+  return handleResponse<OEmbed>(resp, 'Embed')
 }
 
 export async function pageExists(
