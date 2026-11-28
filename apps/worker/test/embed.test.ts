@@ -387,3 +387,32 @@ test("the owner turns embedding off and on with PATCH; details and the embed fol
   // Someone else can't change it.
   assert.equal((await t.fetch("/api/pages/pub", { method: "PATCH", user: 9, body: JSON.stringify({ allow_embed: false }), headers: { "Content-Type": "application/json" } })).status, 403);
 });
+
+// --- Publish answers and the MCP shapes ----------------------------------------
+
+test("a publish answers embed_url for a public page, and none behind a PIN or view limit", async () => {
+  const { setupApi } = await import("./helpers/api-app.ts");
+  const s = setupApi();
+  const pub = (await (await s.post("/api/publish", { html: "<h1>Hi</h1>" })).json()) as Record<string, any>;
+  assert.equal(pub.embed_url, `https://aired.sh/embed/${pub.id}`);
+  const pinned = (await (await s.post("/api/publish", { html: "<h1>Hi</h1>", pin: "4821" })).json()) as Record<string, any>;
+  assert.equal(pinned.embed_url, undefined);
+  const limited = (await (await s.post("/api/publish", { html: "<h1>Hi</h1>", reads: 5 })).json()) as Record<string, any>;
+  assert.equal(limited.embed_url, undefined);
+});
+
+test("MCP: get_page and publish carry embed_url; set_options takes allow_embed", async () => {
+  const { pageOut, publishOut, patchBody, changesPageSettings, pageText } = await import("../src/lib/mcp-shapes.ts");
+  const p = pageOut({ id: "abc", url: `${SITE}/p/abc`, allowEmbed: true, embedUrl: `${SITE}/embed/abc` }, SITE);
+  assert.equal(p.allow_embed, true);
+  assert.equal(p.embed_url, `${SITE}/embed/abc`);
+  assert.match(pageText(p, "Page:"), /Embed: <iframe src="https:\/\/aired\.test\/embed\/abc">/);
+  const off = pageOut({ id: "abc", allowEmbed: false, embedUrl: null }, SITE);
+  assert.equal(off.embed_url, null);
+  assert.match(pageText(off, "Page:"), /Embed: not now \(allow_embed is off\)/);
+  assert.equal("embed_url" in pageOut({ id: "abc" }, SITE), false, "older answers without the field");
+  assert.equal(publishOut({ id: "abc", url: "u", embed_url: `${SITE}/embed/abc` }, { updated: false, owner: null }).embed_url, `${SITE}/embed/abc`);
+  assert.equal("embed_url" in publishOut({ id: "abc", url: "u" }, { updated: false, owner: null }), false);
+  assert.deepEqual(patchBody({ allow_embed: false }), { allow_embed: false });
+  assert.equal(changesPageSettings({ allow_embed: false }), true);
+});

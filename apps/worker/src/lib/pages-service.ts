@@ -27,6 +27,7 @@ import { siteOrigin } from "./origin.ts";
 import { refreshShot } from "./og-render.js";
 import { apiError } from "./errors.ts";
 import { buildContent, contentFields, type PageContent } from "./page-content.ts";
+import { embedUrlFor, type EmbedPage } from "./embed.ts";
 import { versionAuthor, type VersionAuthor } from "./page-versions.ts";
 
 /**
@@ -259,6 +260,7 @@ export async function createFromPublish(c: C, data: PublishBody, prepared: Prepa
     expiresAt,
     version: 1,
     ...contentFields(origin, id, content.sidecar),
+    ...embedField(origin, id, metadata),
     // Anonymous creates get a link to attach the page to an account later.
     ...(user === null ? { claim_url: claimUrl(siteOrigin(c.env), id, token) } : {}),
     ...upgradeHint(c, ent),
@@ -299,6 +301,13 @@ export async function replaceContent(
     expiresAt,
     ...(version !== null ? { version } : {}),
     ...contentFields(origin, id, content.sidecar),
+    ...embedField(origin, id, updated),
     ...upgradeHint(c, prepared.ent),
   });
+}
+
+/** embed_url on a publish or update answer, when the page can be embedded (lib/embed.ts). */
+function embedField(origin: string, id: string, page: EmbedPage): { embed_url?: string } {
+  const url = embedUrlFor(origin, id, page, Date.now());
+  return url === null ? {} : { embed_url: url };
 }

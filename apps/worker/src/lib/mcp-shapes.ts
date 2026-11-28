@@ -33,6 +33,8 @@ export const pageShape = {
   expires_at: nullableString.describe("ISO time, or null when permanent"),
   project: nullableString,
   allow_pdf: z.boolean().optional().describe("Whether viewers get a Download PDF button (you always can, with export_pdf)"),
+  allow_embed: z.boolean().optional().describe("The owner's switch for embedding (on by default): other sites may show the page in an iframe while it's public"),
+  embed_url: nullableString.optional().describe("Put this in an <iframe> to show the page on another site (Notion's /embed, a blog, docs). null when it can't be embedded now: a PIN, named people, a view limit, or allow_embed off"),
 };
 
 /** What a publish made, when it isn't a plain HTML page: a Markdown doc, or a deck. */
@@ -93,6 +95,7 @@ export const outputShapes = {
     owner: nullableString.describe("Your account login when the page is yours; null for anonymous pages and token updates"),
     claim_url: nullableString.describe("A person can open this to keep an anonymous page in their account"),
     upgrade_url: nullableString.describe("A person can open this to upgrade; agents can't pay"),
+    embed_url: nullableString.optional().describe("Put this in an <iframe> to show the page on another site; absent when it has a PIN or a view limit"),
     ...versionField,
     ...contentShape,
   },
@@ -277,6 +280,8 @@ export function pageOut(body: unknown, origin: string): PageOut {
     expires_at: str(p.expiresAt),
     project: str(p.project),
     ...(typeof p.allowPdf === "boolean" ? { allow_pdf: p.allowPdf } : {}),
+    ...(typeof p.allowEmbed === "boolean" ? { allow_embed: p.allowEmbed } : {}),
+    ...("embedUrl" in p ? { embed_url: str(p.embedUrl) } : {}),
   };
 }
 
@@ -407,6 +412,7 @@ export function publishOut(body: unknown, opts: { updated: boolean; owner: strin
     owner: opts.owner,
     claim_url: str(b.claim_url),
     upgrade_url: str(obj(b.upgrade).url),
+    ...(str(b.embed_url) !== null ? { embed_url: str(b.embed_url) } : {}),
   };
 }
 
@@ -449,6 +455,7 @@ export function pageText(p: PageOut & { allowed?: { emails: string[]; domains: s
     p.expires_at !== null ? `Expires: ${p.expires_at}` : "Expires: never (permanent)",
     `Size: ${p.size} bytes`,
     ...(p.allow_pdf !== undefined ? [`Viewers can download a PDF: ${p.allow_pdf ? "yes" : "no"}`] : []),
+    ...(p.embed_url !== undefined ? [p.embed_url !== null ? `Embed: <iframe src="${p.embed_url}">` : `Embed: not now (${p.allow_embed === false ? "allow_embed is off" : "it has a PIN, named people or a view limit"})`] : []),
     ...(p.project !== null ? [`Project: ${p.project}`] : []),
   ].join("\n");
 }
@@ -474,6 +481,7 @@ export const setOptionsInput = {
         'Sending a list replaces the old one. "public": anyone with the link (removes the PIN and the list). "pin": the PIN in `pin`. Your own pages only, signed in. Free lists 3 people; whole domains need Pro',
     ),
   allow_pdf: z.boolean().optional().describe("true puts a Download PDF button on the page for viewers (not on pages with a view limit); false (the default) leaves PDFs to you, with export_pdf"),
+  allow_embed: z.boolean().optional().describe("false stops other sites showing the page in an iframe (/embed/<id>, oEmbed); true (the default) allows it while the page is public"),
   public_results: z.boolean().optional().describe("Data layer: true lets every viewer read all entries with aired.collect.all(), as for a poll. Needs sign-in"),
   accept_responses: z.boolean().optional().describe("Data layer: false stops new entries (close a form or poll), true opens it again. Needs sign-in"),
 };
@@ -594,7 +602,7 @@ export function collectPatchBody(args: { public_results?: boolean; accept_respon
 
 /** Whether set_options changes any page setting (not just the data-layer ones). */
 export function changesPageSettings(args: Record<string, unknown>): boolean {
-  return ["title", "pin", "ttl_seconds", "permanent", "view_limit", "access", "allow_pdf"].some((k) => args[k] !== undefined);
+  return ["title", "pin", "ttl_seconds", "permanent", "view_limit", "access", "allow_pdf", "allow_embed"].some((k) => args[k] !== undefined);
 }
 
 /** set_options arguments as a PATCH /api/pages/:id body. */
@@ -606,6 +614,7 @@ export function patchBody(args: {
   view_limit?: number | null;
   access?: { mode: "public" | "pin" | "people"; emails?: string[]; domains?: string[] };
   allow_pdf?: boolean;
+  allow_embed?: boolean;
   update_token?: string;
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {};
@@ -616,6 +625,7 @@ export function patchBody(args: {
   if (args.view_limit !== undefined) body.reads = args.view_limit;
   if (args.access !== undefined) body.access = args.access;
   if (args.allow_pdf !== undefined) body.allow_pdf = args.allow_pdf;
+  if (args.allow_embed !== undefined) body.allow_embed = args.allow_embed;
   if (args.update_token !== undefined) body.update_token = args.update_token;
   return body;
 }
