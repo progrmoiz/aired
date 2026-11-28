@@ -38,7 +38,7 @@
     <div class="gcards docs-start">
       <a class="gcard" href="/#publish"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 17v-6M9 14l3-3 3 3"/></svg></span><b>I have the file</b><span>Paste the code or drop the .html file on the homepage. You get a link right away, no account needed.</span><em>Publish on the homepage →</em></a>
       <a class="gcard" href="/connect"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span><b>I use a chat app</b><span>Claude, ChatGPT, Gemini or Copilot. Connect aired once, then just ask: "publish this and give me a link".</span><em>Connect your AI app →</em></a>
-      <a class="gcard" href="#install"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg></span><b>I use Claude Code, Cursor or a terminal</b><span>Teach your coding agent to publish, or run one command yourself. Free, no account needed.</span><em>Set up your agent ↓</em></a>
+      <a class="gcard" href="#agent-setup"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg></span><b>I use Claude Code, Cursor or a terminal</b><span>Teach your coding agent to publish, or run one command yourself. Free, no account needed.</span><em>Set up your agent ↓</em></a>
     </div>
   </section>
 
@@ -48,6 +48,7 @@
       <a href="#what">What aired does</a>
       <a href="#words">Words on this page</a>
       <a href="#install">Pick a way to install</a>
+      <a href="#agent-setup">Set up with your agent</a>
       <p>Install</p>
       <a href="#skill">Skills</a>
       <a href="#cli">CLI</a>
@@ -95,7 +96,30 @@
 
       <section id="install">
         <h2>Pick a way to install</h2>
-        <p>All four are free and work without an account. Most people with a coding agent want the skills.</p>
+        <h3 id="agent-setup">Quickest: let your coding agent do it</h3>
+        <p>Paste this into Claude Code, Cursor, Codex, VS Code or another coding agent. It installs the skills, signs you in (you click Approve once) and publishes a test page. The same text is at <a href="/setup.txt">aired.sh/setup.txt</a>, so you can send the link to someone.</p>
+<pre class="setup-prompt"><code>Set up aired (https://aired.sh) so you can publish web pages for me as links anyone can open. Do these steps in order and tell me in plain words what you're doing.
+
+1. Check that Node.js 20 or newer is installed: run `node --version`. If it's missing or older, stop and ask me to install it from https://nodejs.org.
+
+2. Install the aired skills, so you know how to publish pages later:
+   npx -y skills add progrmoiz/aired -g -a &lt;agent&gt;
+   For &lt;agent&gt; use the one that is you: claude-code, cursor, codex, github-copilot (VS Code), windsurf or gemini-cli.
+
+3. Sign me in, so the pages go to my aired account:
+   npx -y aired@latest login --device
+   (@latest makes sure you get the current version, even if an older one is installed.) It opens a page in my browser and prints a link and a short code, then waits up to 15 minutes for me to approve. If your terminal only shows output when a command finishes, run it in the background and read its output. Show me the link and the code, and ask me to check the code matches and click Approve. If I don't have an aired account yet, that page lets me make one with my email.
+
+4. Check it worked: run `npx -y aired@latest whoami`. It should say who I'm signed in as.
+
+5. Publish a test page: write a small hello.html that says "Hello from aired" with today's date, then run:
+   npx -y aired@latest hello.html --ttl 24h
+   It prints the page's link. The test page deletes itself after a day.
+
+6. Give me the link, and tell me that from now on I can ask you to "publish this as a link" for any page you make. My pages are listed at https://aired.sh/dashboard.
+
+If a step fails, show me the error and try once more. More help: https://aired.sh/docs</code></pre>
+        <p>Or pick one yourself. All four are free and work without an account. Most people with a coding agent want the skills.</p>
         <div class="gcards docs-paths">
       <a class="gcard" href="#skill"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.3L12 16.8l-6.2 4.4 2.4-7.3L2 9.4h7.6z"/></svg></span><b>Skills</b><span>For Claude Code, Cursor, Windsurf and Codex. Your agent learns to publish decks, dashboards, reports and forms.</span><em class="mono">npx skills add progrmoiz/aired -g</em></a>
       <a class="gcard" href="#cli"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-5-6-5M12 19h8"/></svg></span><b>CLI</b><span>Publish a file or a whole folder from your terminal.</span><em class="mono">npx aired page.html</em></a>
