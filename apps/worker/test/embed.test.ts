@@ -416,3 +416,14 @@ test("MCP: get_page and publish carry embed_url; set_options takes allow_embed",
   assert.deepEqual(patchBody({ allow_embed: false }), { allow_embed: false });
   assert.equal(changesPageSettings({ allow_embed: false }), true);
 });
+
+test("the docs and skill references cover embeds", async () => {
+  const { readFileSync } = await import("node:fs");
+  const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
+  const docs = read("../../web/docs.html");
+  for (const want of ['id="embed"', "/embed/:id", "/api/oembed", "allow_embed", "aired embed", "not_embeddable", "Made with aired"]) assert.ok(docs.includes(want), `docs.html misses ${want}`);
+  const cli = read("../../cli/skills/aired/references/cli.md");
+  for (const want of ["aired embed", "--no-allow-embed", "--markdown"]) assert.ok(cli.includes(want), `cli.md misses ${want}`);
+  const mcp = read("../../cli/skills/aired/references/mcp.md");
+  for (const want of ["embed_url", "allow_embed"]) assert.ok(mcp.includes(want), `mcp.md misses ${want}`);
+});

@@ -62,6 +62,7 @@
       <a href="#errors">Errors</a>
       <a href="#pin">PIN protection</a>
       <a href="#sharing">Sharing with people</a>
+      <a href="#embed">Embed a page</a>
       <a href="#limits">Limits</a>
       <a href="#agents">Agent surfaces</a>
       <a href="#self-host">Self-hosting</a>
@@ -300,7 +301,7 @@ url = "https://aired.sh/mcp"</code></pre>
   "update_token": "string, optional, with id to update",
   "id":           "string, optional"
 }</code></pre>
-        <p>Returns <code>{ id, url, updated, update_token, expires_at, owner, claim_url, upgrade_url }</code> as structured content. Set a view limit or change any of these later with <code>set_options</code>.</p>
+        <p>Returns <code>{ id, url, updated, update_token, expires_at, owner, claim_url, upgrade_url }</code> as structured content, plus <code>embed_url</code> when the page can be <a href="#embed">embedded</a>. Set a view limit or change any of these later with <code>set_options</code>.</p>
       </section>
 
       <!-- ─── History ─── -->
@@ -428,12 +429,12 @@ aired.data.subscribe((d) =&gt; { if (d) mrr.textContent = "$" + d.mrr.toLocaleSt
         <div class="table-wrap"><table>
           <thead><tr><th>Method</th><th>Path</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><code>POST</code></td><td><code>/api/publish</code></td><td>Create a page from <code>html</code> or <code>markdown</code>. Returns <code>{ id, url, update_token, expiresAt }</code>, plus <code>kind</code>, <code>slides</code> and <code>presenter_url</code> for a doc or deck. Also updates if <code>id</code> + <code>update_token</code> are in the body.</td></tr>
+            <tr><td><code>POST</code></td><td><code>/api/publish</code></td><td>Create a page from <code>html</code> or <code>markdown</code>. Returns <code>{ id, url, update_token, expiresAt }</code>, plus <code>kind</code>, <code>slides</code> and <code>presenter_url</code> for a doc or deck, and <code>embed_url</code> when the page can be <a href="#embed">embedded</a>. Also updates if <code>id</code> + <code>update_token</code> are in the body.</td></tr>
             <tr><td><code>PUT</code></td><td><code>/api/pages/:id</code></td><td>Update by <code>update_token</code> in the JSON body. The content it replaces is kept in the page's <a href="#history">history</a>; an optional <code>message</code> (up to 200 characters) labels the new version, and the answer has its <code>version</code>.</td></tr>
             <tr><td><code>DELETE</code></td><td><code>/api/pages/:id</code></td><td>Delete by <code>Authorization: Bearer &lt;token&gt;</code> header.</td></tr>
             <tr><td><code>GET</code></td><td><code>/api/pages/:id</code></td><td>Public metadata: <code>{ id, title, size, readCount, expiresAt, pinProtected }</code>. No auth. A PIN-protected page answers <code>title: null</code> and <code>readCount: 0</code> (its owner sees both in <code>/details</code>).</td></tr>
-            <tr><td><code>GET</code></td><td><code>/api/pages/:id/details</code></td><td>The owner's view: <code>{ id, url, title, size, readCount, reads, hasPin, access, permanent, createdAt, expiresAt, project }</code>, plus <code>allowed: { emails, domains }</code> for an <a href="#sharing">only-these-people</a> page when you're the signed-in owner. Never the PIN. Signed in as the owner, or the page's token in <code>X-Update-Token</code> (or <code>Authorization: Bearer</code>).</td></tr>
-            <tr><td><code>PATCH</code></td><td><code>/api/pages/:id</code></td><td>Change settings without the HTML: <code>title</code>, <code>pin</code>, <code>ttl</code> or <code>permanent</code>, <code>reads</code>, <code>allow_pdf</code>. Same credentials as PUT. Returns the details plus <code>changed</code>.</td></tr>
+            <tr><td><code>GET</code></td><td><code>/api/pages/:id/details</code></td><td>The owner's view: <code>{ id, url, title, size, readCount, reads, hasPin, access, permanent, createdAt, expiresAt, project, allowPdf, allowEmbed, embedUrl, embedBlocked }</code> (<code>embedUrl</code> is null when the page <a href="#embed">can't be embedded</a> now, and <code>embedBlocked</code> says why), plus <code>allowed: { emails, domains }</code> for an <a href="#sharing">only-these-people</a> page when you're the signed-in owner. Never the PIN. Signed in as the owner, or the page's token in <code>X-Update-Token</code> (or <code>Authorization: Bearer</code>).</td></tr>
+            <tr><td><code>PATCH</code></td><td><code>/api/pages/:id</code></td><td>Change settings without the HTML: <code>title</code>, <code>pin</code>, <code>ttl</code> or <code>permanent</code>, <code>reads</code>, <code>allow_pdf</code>, <code>allow_embed</code>. Same credentials as PUT. Returns the details plus <code>changed</code>.</td></tr>
             <tr><td><code>POST</code></td><td><code>/api/pages/:id/check</code></td><td>Body <code>{ update_token?, viewport?: "desktop" | "mobile", inline_screenshot? }</code>. Render the page in a browser and return the report <code>check_page</code> gives (<code>ok</code>, <code>issues</code>, <code>console</code>, <code>failed_requests</code>, <code>blank</code>, <code>page</code>, <code>screenshot_url</code>). Same credentials as PATCH. <code>429</code> with <code>code: "check_budget"</code> when today's browser time is spent.</td></tr>
             <tr><td><code>POST</code></td><td><code>/api/pages/:id/pdf</code></td><td>Body <code>{ update_token?, notes?, paper?: "a4" | "letter" }</code>. Make the page's PDF and return what <code>export_pdf</code> gives (<code>download_url</code>, <code>expires_at</code>, <code>filename</code>, <code>bytes</code>, <code>pages</code>, <code>kind</code>, <code>paper</code>, <code>notes</code>, <code>footer</code>, <code>cached</code>). Same credentials as PATCH; <code>notes</code> needs the signed-in owner. <code>429</code> <code>pdf_budget</code> when today's PDF time is spent. See <a href="#mcp-pdf">PDF export</a>.</td></tr>
             <tr><td><code>GET</code></td><td><code>/api/pages/:id/versions</code></td><td>The page's <a href="#history">history</a>: <code>{ id, url, current, versions: [...], kept: { plan, versions, days, always_keep, summary } }</code>, newest first. Same credentials as <code>/details</code>. 300 an hour.</td></tr>
@@ -454,6 +455,8 @@ aired.data.subscribe((d) =&gt; { if (d) mrr.textContent = "$" + d.mrr.toLocaleSt
             <tr><td><code>POST</code></td><td><code>/api/report</code></td><td>Body <code>{ id, category?, reason, contact? }</code>. <code>id</code> is a page ID or URL; <code>category</code> is one of <code>spam</code>, <code>phishing</code>, <code>malware</code>, <code>illegal</code>, <code>other</code>. Flags a page for abuse review. Or use the <a href="/abuse">report form</a>.</td></tr>
             <tr><td><code>GET</code></td><td><code>/og/:id</code></td><td>Open Graph image for the page: a 1200×630 screenshot taken after each publish or update, or a generated title card for pages with a PIN or a view limit, pages over 1 MB, and until the screenshot is ready. A PIN-protected page's card shows neither its title nor its views.</td></tr>
             <tr><td><code>GET</code></td><td><code>/p/:id</code></td><td>Public viewer for a published page. On a deck, <code>#/N</code> opens slide N.</td></tr>
+            <tr><td><code>GET</code></td><td><code>/embed/:id</code></td><td>The page for an iframe on another site (<a href="#embed">Embed a page</a>). A page with a PIN, named people, a view limit or embedding off answers a "can't be shown here" card (<code>403</code>); a missing or expired one a "not available" card (<code>404</code>).</td></tr>
+            <tr><td><code>GET</code></td><td><code>/api/oembed</code></td><td><code>?url=https://aired.sh/p/:id&amp;format=json</code>, optional <code>maxwidth</code> and <code>maxheight</code>. No auth. The oEmbed answer, type <code>rich</code>: <code>{ version, type, provider_name, provider_url, title, html, width, height, thumbnail_url, thumbnail_width, thumbnail_height, cache_age }</code>, where <code>html</code> is the iframe. A link that isn't an aired page is <code>404</code>; a page that can't be embedded <code>401</code> <code>not_embeddable</code>; any format but JSON <code>501</code>. Never counts a view. <code>/oembed</code> redirects here.</td></tr>
             <tr><td><code>GET</code></td><td><code>/p/:id/pdf</code></td><td>Download the PDF in a browser: the owner, or a viewer when <code>allow_pdf</code> is on. <code>?paper=a4|letter</code>, <code>?notes=1</code> (owner only), <code>?t=…</code> a download link from <code>export_pdf</code>.</td></tr>
             <tr><td><code>GET</code></td><td><code>/p/:id/presenter</code></td><td>A deck's speaker view with its notes. Only for the signed-in owner; everyone else gets the same <code>403</code>, deck or not.</td></tr>
             <tr><td><code>POST</code></td><td><code>/p/:id/verify-pin</code></td><td>Submit a PIN to view a protected page.</td></tr>
@@ -593,6 +596,25 @@ aired.data.subscribe((d) =&gt; { if (d) mrr.textContent = "$" + d.mrr.toLocaleSt
 curl -X POST https://aired.sh/p/a1b2c3d4e5/access/verify \
   -H "Content-Type: application/json" -d '{"email":"alice@client.com","code":"042117"}'</code></pre>
         <p>The page never says who's on the list: <code>/send</code> answers the same for every email, and a wrong code, an expired code and an unlisted email get the same <code>invalid_code</code> error. Codes are rate-limited per email, address and page. Like a PIN page, a private page's public metadata and link preview hide its title and views. Free lists 3 people per page; Pro 500 people and 25 domains.</p>
+      </section>
+
+      <!-- ─── Embed a page ─── -->
+      <section id="embed">
+        <h2>Embed a page</h2>
+        <p>Any page anyone can open can sit in a frame on another site: a blog, your docs, a Notion page, a wiki. The frame is <code>https://aired.sh/embed/&lt;id&gt;</code>: a deck shows its slide controls and goes full screen, a doc or page scrolls inside the frame. Get the code from the page's Embed card in the <a href="/dashboard">dashboard</a>, <code>aired embed &lt;id&gt;</code>, or <code>embed_url</code> in the answers of <code>publish_html</code> and <code>get_page</code>.</p>
+<pre><code>&lt;iframe src="https://aired.sh/embed/a1b2c3d4e5" title="Q4 plan" width="800" height="600"
+  style="width:100%;max-width:800px;height:600px;border:0;border-radius:8px"
+  loading="lazy" allow="fullscreen; clipboard-write" allowfullscreen
+  referrerpolicy="strict-origin-when-cross-origin"&gt;&lt;/iframe&gt;</code></pre>
+        <ul>
+          <li><strong>Where to paste what.</strong> HTML sites and Markdown docs that allow HTML (MDX, Obsidian) take the iframe. Tools that frame a link, like Confluence's iFrame macro, take the embed link. GitHub READMEs strip iframes, so use the Markdown snippet: the page's preview image, linked to the page: <code>[![Q4 plan](https://aired.sh/og/a1b2c3d4e5)](https://aired.sh/p/a1b2c3d4e5)</code>.</li>
+          <li><strong>Pasting a page link.</strong> Pages anyone can open advertise <a href="https://oembed.com" target="_blank" rel="noopener">oEmbed</a> at <code>GET /api/oembed?url=https://aired.sh/p/&lt;id&gt;</code> (also <code>/oembed</code>), so tools that read oEmbed from any site turn a pasted <code>/p/</code> link into the frame. WordPress does. Notion, Coda, Ghost and Medium only expand links from sites on their provider lists (Iframely's, for Notion and Coda), and aired isn't on them yet: paste the embed link into an embed block, or the iframe into an HTML card, instead.</li>
+          <li><strong>Branding.</strong> Free and anonymous embeds show a small "Made with aired" link in the corner. Pro embeds show nothing.</li>
+          <li><strong>Views.</strong> An embed counts a view the same way as the page, and the site it's on shows up in your referrers (just its host, as for every view).</li>
+          <li><strong>What can't be embedded.</strong> A page with a PIN, one shared with named people, one with a view limit, an expired one, or one whose owner turned embedding off. The frame shows a small "This page can't be shown here" card linking to the page on aired, which asks for the PIN or the email as usual. <code>/api/oembed</code> answers <code>401</code> <code>not_embeddable</code> for those, and nothing about the page.</li>
+          <li><strong>Turning it off.</strong> Embedding is on by default. Turn it off with "Allow embedding" on the page's Embed card, <code>aired set &lt;id&gt; --no-allow-embed</code>, <code>set_options</code> with <code>allow_embed: false</code>, or <code>PATCH /api/pages/:id</code> with <code>{"allow_embed": false}</code>.</li>
+          <li><strong>Safety.</strong> Only <code>/embed/</code> may be framed (<code>frame-ancestors *</code>); <code>/p/:id</code> still refuses (<code>frame-ancestors 'none'</code>, <code>X-Frame-Options: DENY</code>). The page runs in the same sandbox in both, so it can't reach the site around it, or your aired account. Embeds are <code>noindex</code> and point search engines to <code>/p/:id</code>.</li>
+        </ul>
       </section>
 
       <!-- ─── Limits ─── -->

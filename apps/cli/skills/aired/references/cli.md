@@ -17,6 +17,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired set <id>` | Change who can open it, its expiry, view limit or title without uploading again |
 | `aired check <id>` | Open the page in a real browser and report errors (exits 1 if broken) |
 | `aired pdf <id>` | Download the page as a PDF (a deck: one slide per page) |
+| `aired embed <id>` | Print the code to show the page on another site: the embed link, an `<iframe>`, and a linked preview image for READMEs |
 | `aired info <id>` | Title, size, views and expiry; `--slides` (your own deck, Pro, signed in) adds per slide how many reached it, the typical time and where people stopped (`--days 7\|30\|90`) |
 | `aired delete <id>` | Delete a page |
 | `aired feedback` | Report a bug, friction or idea in aired itself |
@@ -67,7 +68,18 @@ aired set abc123 --only alice@client.com,@client.com   # only these people (each
 aired set abc123 --public                    # anyone with the link again
 ```
 
-Also `--clear-title` and `--clear-reads`, and `--allow-pdf` / `--no-allow-pdf` to give viewers a Download PDF button or take it away (off by default; not on pages with a view limit). PINs are 4–64 characters, TTLs a minute to a year (use `--permanent` beyond that), titles up to 200 characters. It uses the stored update token, else your sign-in or `AIRED_API_KEY` (your own pages only). `--only` needs sign-in and a page in your account.
+Also `--clear-title` and `--clear-reads`, `--allow-pdf` / `--no-allow-pdf` to give viewers a Download PDF button or take it away (off by default; not on pages with a view limit), and `--no-allow-embed` / `--allow-embed` to stop or allow other sites framing the page (on by default; see `aired embed`). PINs are 4–64 characters, TTLs a minute to a year (use `--permanent` beyond that), titles up to 200 characters. It uses the stored update token, else your sign-in or `AIRED_API_KEY` (your own pages only). `--only` needs sign-in and a page in your account.
+
+## aired embed
+
+```bash
+aired embed abc123             # the embed link, the <iframe> and a Markdown image link
+aired embed abc123 --iframe    # just the <iframe>, to paste into a site or docs
+aired embed abc123 --markdown  # just the README snippet: GitHub strips iframes
+aired embed abc123 --url       # just https://aired.sh/embed/abc123
+```
+
+The frame is `https://aired.sh/embed/<id>`: a deck keeps its slide controls, a doc or page scrolls. Only pages anyone can open embed: a PIN, `--only`, a view limit or `--no-allow-embed` makes it fail (exit 1), and an existing embed shows a "can't be shown here" card linking to the page. Free and anonymous embeds show a small "Made with aired" link; Pro embeds show nothing. Embeds count views like the page, with the site they're on as the referrer. Pasting the `/p/` link works in tools that read oEmbed from any site (WordPress); Notion, Ghost and Medium need the embed link or the iframe.
 
 ## aired check
 
