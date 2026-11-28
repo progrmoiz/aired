@@ -8,7 +8,7 @@ import { validateSession } from '../core/client.js'
 
 export function makeWhoamiCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('whoami')
-    .description('Show the currently signed-in user')
+    .description('Show which aired account this computer is signed in to')
     .action(async () => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
@@ -18,7 +18,7 @@ export function makeWhoamiCommand(globalOpts: () => GlobalOpts): Command {
         if (shouldOutputJson(opts)) {
           process.stdout.write(JSON.stringify({ signedIn: false }, null, 2) + '\n')
         } else {
-          process.stdout.write('Not signed in. Run `aired login`\n')
+          process.stdout.write('Not signed in. Run `aired login` to sign in (pages still publish without it).\n')
         }
         process.exit(0)
       }
@@ -40,7 +40,7 @@ export function makeWhoamiCommand(globalOpts: () => GlobalOpts): Command {
         if (shouldOutputJson(opts)) {
           process.stdout.write(JSON.stringify({ signedIn: false, expired: true }, null, 2) + '\n')
         } else {
-          process.stdout.write('Session expired. Run `aired login`\n')
+          process.stdout.write('Your sign-in has ended. Run `aired login` to sign in again.\n')
         }
         process.exit(0)
       }
@@ -59,7 +59,7 @@ export function makeWhoamiCommand(globalOpts: () => GlobalOpts): Command {
         return
       }
 
-      process.stdout.write(`@${serverUser.login}\n`)
+      process.stdout.write(`Signed in as @${serverUser.login}\n`)
 
       if (offline) {
         process.stdout.write(pc.dim('(offline — showing cached session)') + '\n')

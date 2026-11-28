@@ -23,7 +23,7 @@
     <section>
       <p class="eyebrow">Sign in from a terminal</p>
       <h1>Approve a sign-in from your terminal</h1>
-      <p class="lede">You ran <code class="mono">aired login --device</code> and your terminal showed a short code. Type that code here to connect it to your aired account.</p>
+      <p class="lede" id="lede">You or your coding agent ran <code class="mono">aired login</code>, and the terminal showed a short code. Type that code here to connect the terminal to your aired account.</p>
       <p id="status" class="sr-only" role="status" aria-live="polite"></p>
       <div class="panel box-pad device-box" style="margin-top:28px">
         <section id="state-loading" aria-hidden="true">
@@ -32,7 +32,7 @@
         </section>
         <section id="state-signed-out" class="hidden">
           <p class="box-title">Sign in first</p>
-          <p class="box-sub">After you sign in, you come straight back here to approve the code.</p>
+          <p class="box-sub">New to aired? Signing in makes your account; it takes an email code. Then you come straight back here to approve.</p>
           <div class="btns"><a id="sign-in" class="btn solid" href="/auth/login?return=/device">Sign in</a></div>
         </section>
         <section id="state-approve" class="hidden">
@@ -48,7 +48,7 @@
         </section>
         <section id="state-done" class="hidden">
           <p class="box-title" style="color:var(--ok)" tabindex="-1" id="done-heading">You're connected</p>
-          <p class="box-sub">Go back to your terminal: it now publishes to your account. You can close this tab.</p>
+          <p class="box-sub">Go back to your terminal or coding agent: what it publishes now goes to your account, where you can find it on your <a href="/dashboard" style="color:var(--text-1);text-decoration:underline;text-decoration-color:var(--border-2);text-underline-offset:3px">dashboard</a>. You can close this tab.</p>
         </section>
       </div>
     </section>
@@ -92,6 +92,7 @@
       var input = $('user-code');
       if (fromUrl) {
         input.value = fromUrl;
+        $('lede').textContent = 'Check this code matches the one in your terminal or coding agent, then click Approve. That connects the terminal to your aired account.';
         $('sign-in').href = '/auth/login?return=' + encodeURIComponent('/device?code=' + fromUrl);
       }
 
@@ -105,9 +106,10 @@
         .then(function (res) { return res.status === 200 ? res.json() : null; })
         .then(function (user) {
           if (!user || !user.login) { show('state-signed-out'); return; }
-          $('who').textContent = 'Your terminal will be signed in as @' + user.login + '.';
+          $('who').textContent = 'Your terminal will be signed in as ' + (user.email ? user.email + ' (@' + user.login + ')' : '@' + user.login) + '.';
           show('state-approve');
-          input.focus();
+          // Prefilled from the link: the button is the next thing to press.
+          (fromUrl ? $('approve') : input).focus();
         })
         .catch(function () { show('state-signed-out'); });
 

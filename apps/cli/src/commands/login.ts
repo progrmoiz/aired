@@ -14,7 +14,7 @@ function generateState(): string {
   return randomUUID()
 }
 
-function openBrowser(url: string): void {
+function openBrowser(url: string, quiet = false): void {
   const platform = process.platform
   let cmd: string
 
@@ -27,10 +27,17 @@ function openBrowser(url: string): void {
   }
 
   exec(cmd, (err) => {
-    if (err) {
-      process.stderr.write(`Could not open browser. Please open this URL manually:\n${url}\n`)
+    if (err && !quiet) {
+      process.stderr.write(`Could not open a browser. Open this link yourself:\n${url}\n`)
     }
   })
+}
+
+/** What a first-time user needs after signing in: who, and where the pages go. */
+function signedIn(baseUrl: string, user: { login: string; email?: string | null }): void {
+  const who = user.email ? `${user.email} (@${user.login})` : `@${user.login}`
+  process.stdout.write(`Signed in as ${who}.\n`)
+  process.stderr.write(`Pages you publish from this computer now go to your account. See them at ${baseUrl}/dashboard\n`)
 }
 
 function timingSafeEqual(a: string, b: string): boolean {
@@ -80,14 +87,14 @@ async function browserFlow(baseUrl: string): Promise<void> {
   })
 
   const callbackUrl = `${baseUrl}/auth/cli?port=${port}&state=${encodeURIComponent(state)}`
-  process.stderr.write(`\nTo sign in, open this URL in your browser:\n\n  ${callbackUrl}\n\nAttempting to open it in your default browser...\n\n`)
+  process.stderr.write(`\nOpening your browser to sign in to aired. If it doesn't open, open this link:\n\n  ${callbackUrl}\n\nWaiting for you to sign in (up to 5 minutes)…\n`)
   openBrowser(callbackUrl)
 
   const TIMEOUT_MS = 5 * 60 * 1000 // 5 minutes
 
   const timeoutHandle = setTimeout(() => {
     server.close()
-    process.stderr.write('Login timed out. Try again.\n')
+    process.stderr.write('Sign-in timed out after 5 minutes. Run `aired login` again.\n')
     process.exit(1)
   }, TIMEOUT_MS)
 
@@ -145,32 +152,38 @@ async function browserFlow(baseUrl: string): Promise<void> {
       cliExchangeCode(baseUrl, code, state)
         .then((result) => {
           saveSession(result.jwt, result.user)
-          process.stdout.write(`Logged in as @${result.user.login}\n`)
+          signedIn(baseUrl, result.user)
           resolve()
         })
         .catch((err: Error) => {
-          process.stderr.write(`Login failed: ${err.message}\n`)
+          process.stderr.write(`Sign-in failed: ${err.message}\n`)
           reject(err)
         })
     })
   })
 }
 
-async function deviceFlow(baseUrl: string): Promise<void> {
+async function deviceFlow(baseUrl: string, browser: boolean): Promise<void> {
   let deviceInfo: Awaited<ReturnType<typeof requestDeviceCode>>
   try {
     deviceInfo = await requestDeviceCode(baseUrl)
   } catch (err) {
-    process.stderr.write(`Failed to start device login: ${(err as Error).message}\n`)
+    process.stderr.write(`Could not start signing in: ${(err as Error).message}\n`)
     process.exit(1)
   }
 
   const { user_code, verification_uri, verification_uri_complete, interval, device_code } = deviceInfo
-  if (verification_uri_complete) {
-    process.stderr.write(`Open ${verification_uri_complete}\nand check the code matches: ${user_code}\n`)
-  } else {
-    process.stderr.write(`Open ${verification_uri} and enter code: ${user_code}\n`)
-  }
+  // stderr, so --json and pipes stay clean. A coding agent running this shows
+  // these lines to the person, who approves in their own browser.
+  const link = verification_uri_complete ?? verification_uri
+  process.stderr.write(
+    `\nTo sign in to aired, open this link in your browser:\n\n  ${link}\n\n` +
+      (verification_uri_complete ? `Check the page shows this code: ${user_code}\n` : `Enter this code: ${user_code}\n`) +
+      `Then click Approve. No aired account yet? That page makes one.\n\nWaiting for you to approve (up to 15 minutes)…\n`,
+  )
+  // On this computer the page opens by itself; over SSH it can't, and the
+  // link above is enough.
+  if (browser) openBrowser(link, true)
 
   const pollInterval = Math.max(interval, 2)
   const TIMEOUT_MS = 15 * 60 * 1000 // 15 minutes
@@ -186,7 +199,7 @@ async function deviceFlow(baseUrl: string): Promise<void> {
     if (result.status === 200) {
       const data = result.data as AuthTokenResult
       saveSession(data.jwt, data.user)
-      process.stdout.write(`Logged in as @${data.user.login}\n`)
+      signedIn(baseUrl, data.user)
       return
     }
 
@@ -206,33 +219,34 @@ async function deviceFlow(baseUrl: string): Promise<void> {
     const errorCode = errorData?.error ?? ''
 
     if (errorCode === 'max_attempts') {
-      process.stderr.write('Too many attempts. Please try again.\n')
+      process.stderr.write('Too many tries. Run `aired login --device` again.\n')
       process.exit(1)
     }
 
     if (errorCode === 'device_code_expired') {
-      process.stderr.write('Device code expired. Please run `aired login --device` again.\n')
+      process.stderr.write('The code expired before it was approved. Run `aired login --device` again.\n')
       process.exit(1)
     }
 
-    process.stderr.write(`Login failed: ${errorCode || `HTTP ${result.status}`}\n`)
+    process.stderr.write(`Sign-in failed: ${errorCode || `HTTP ${result.status}`}\n`)
     process.exit(1)
   }
 
-  process.stderr.write('Device login timed out. Please try again.\n')
+  process.stderr.write('Sign-in timed out after 15 minutes. Run `aired login --device` again.\n')
   process.exit(1)
 }
 
 export function makeLoginCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('login')
     .description('Sign in to your aired account')
-    .option('--device', 'Use device code flow instead of browser')
+    .option('--device', 'Sign in with a link and a code: works over SSH and from coding agents')
+    .option('--no-browser', "With --device, don't open the link in a browser")
     .action(async (cmdOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
 
       if (cmdOpts.device === true) {
-        await deviceFlow(baseUrl)
+        await deviceFlow(baseUrl, cmdOpts.browser !== false)
       } else {
         await browserFlow(baseUrl)
       }
