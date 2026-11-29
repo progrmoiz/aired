@@ -420,11 +420,25 @@ function parseJson(text: string, what: string): unknown {
   }
 }
 
+/**
+ * Whether an answer is CSV. A JSON content type, or a body that parses as
+ * a JSON object or list, is JSON even when served as text/plain (GitHub's
+ * raw files are); a CSV type or a .csv/.tsv URL is CSV; otherwise JSON-looking
+ * text is JSON and the rest CSV.
+ */
 function looksCsv(contentType: string | null, url: string, text: string): boolean {
-  if (contentType && /csv|text\/plain|tab-separated/i.test(contentType)) return true;
   if (contentType && /json/i.test(contentType)) return false;
-  if (/\.(csv|tsv)(\?|$)/i.test(url)) return true;
   const t = text.trimStart();
+  if (t.startsWith("{") || t.startsWith("[")) {
+    try {
+      JSON.parse(text);
+      return false;
+    } catch {
+      // not JSON after all: a CSV whose first cell starts with a bracket
+    }
+  }
+  if (contentType && /csv|tab-separated/i.test(contentType)) return true;
+  if (/\.(csv|tsv)(\?|$)/i.test(url)) return true;
   return !(t.startsWith("{") || t.startsWith("["));
 }
 

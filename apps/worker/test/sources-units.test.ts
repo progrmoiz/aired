@@ -550,3 +550,14 @@ test("review fixes: quoted SQL functions, the workers.dev self host, dotted repo
   for (const name of ["page", "limit", "format", "sort", "region"]) assert.equal(secretParam(name), false, name);
   assert.equal(parseKind("url", { url: "https://s3.example.com/f.csv?X-Amz-Signature=abc" }, {}, { requireSecrets: true }).ok, false);
 });
+
+test("url kind: JSON served as text/plain (GitHub raw files) is read as JSON, CSV as text/plain still as CSV", async () => {
+  const m = mockFetch([
+    [/cars\.json/, () => new Response('[\n  {"Name":"a","Origin":"USA"},\n  {"Name":"b","Origin":"Japan"}\n]', { headers: { "Content-Type": "text/plain; charset=utf-8" } })],
+    [/plain\.txt/, () => new Response("a,b\n1,2\n", { headers: { "Content-Type": "text/plain" } })],
+  ]);
+  const j = await fetchSource("url", { url: "https://raw.example.com/cars.json", format: "auto" }, {}, ctx(m.fetcher));
+  assert.deepEqual(j.data, [{ Name: "a", Origin: "USA" }, { Name: "b", Origin: "Japan" }]);
+  const c = await fetchSource("url", { url: "https://raw.example.com/plain.txt", format: "auto" }, {}, ctx(m.fetcher));
+  assert.deepEqual(c.data, [{ a: 1, b: 2 }]);
+});
