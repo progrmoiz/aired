@@ -12,17 +12,12 @@ import { getSession } from '../core/session.js'
 import { isDirectory, bundleDirectory } from '../core/bundler.js'
 import { detectProject } from '../core/project.js'
 import { inlineLocalImages, isMarkdownPath, type PageContent } from '../core/markdown.js'
+import { buildProject, outputWarnings, resolveFolder } from '../lib/build-flow.js'
+import type { ProjectBuild } from '../core/build.js'
+import { ignoredPath, ignoredProjectPath } from '../core/watch-paths.js'
 
 /** How long a file has to stay unchanged before it's sent: editors write in bursts. */
 const SETTLE_MS = 400
-
-/** Paths a folder watch ignores: version control, dependencies, editor swap files. */
-export function ignoredPath(rel: string): boolean {
-  const parts = rel.split(/[\\/]/)
-  if (parts.some((p) => p === '.git' || p === 'node_modules' || p === '.DS_Store')) return true
-  const name = parts[parts.length - 1] ?? ''
-  return name.endsWith('~') || name.endsWith('.swp') || name.endsWith('.swx') || name.startsWith('.#') || name === '4913'
-}
 
 function stamp(): string {
   return new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -36,11 +31,31 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
     .option('-t, --title <title>', 'Title')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
     .option('--markdown', 'Treat the file as Markdown (automatic for .md files)')
-    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; markdown?: boolean }) => {
+    .option('--no-build', "For a project folder: don't build; watch its last build output instead (run your own build --watch)")
+    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; markdown?: boolean; build?: boolean }) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
-      const path = resolve(target)
+      let path = resolve(target)
       const dir = await isDirectory(path)
+      // A project folder (package.json with a build script) is built, and
+      // rebuilt on every save to its source. --no-build watches its output.
+      let project: ProjectBuild | null = null
+      let outDir = path
+      if (dir) {
+        try {
+          const folder = await resolveFolder(path, cmdOpts.build === false ? false : true, opts)
+          if (folder.built) {
+            project = folder.build
+            outDir = folder.dir
+          } else {
+            path = folder.dir
+            outDir = folder.dir
+          }
+        } catch (err) {
+          outputError({ code: 'VALIDATION', message: (err as Error).message }, opts)
+          process.exit(ExitCode.VALIDATION_ERROR)
+        }
+      }
       const markdown = !dir && (cmdOpts.markdown === true || isMarkdownPath(path))
       const jwt = getSession()?.jwt
       const quiet = shouldOutputJson(opts)
@@ -51,9 +66,15 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
         if (quiet) process.stdout.write(JSON.stringify(e) + '\n')
       }
 
+      let firstBuild = project !== null
       const read = async (): Promise<PageContent> => {
+        if (project !== null) {
+          // The first read uses the build resolveFolder just ran.
+          if (firstBuild) firstBuild = false
+          else await buildProject(project, false)
+        }
         if (dir) {
-          const html = await bundleDirectory(path)
+          const html = await bundleDirectory(outDir)
           return cmdOpts.deck === true ? { html, deck: true } : { html }
         }
         let text = await readFile(path, 'utf-8')
@@ -90,8 +111,15 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
         process.exit(ExitCode.API_ERROR)
       }
       const pageId = id
+      if (project !== null) for (const w of await outputWarnings(outDir)) say(pc.yellow(`Warning: ${w}`))
 
-      say(pc.dim(`Watching ${dir ? `${basename(path)}/` : basename(path)}. Every save updates the page (each one is kept as a version). Ctrl-C to stop.`))
+      say(
+        pc.dim(
+          project !== null
+            ? `Watching ${basename(path)}/. Every save runs \`${project.command.join(' ')}\` and updates the page (each one is kept as a version). Ctrl-C to stop.`
+            : `Watching ${dir ? `${basename(path)}/` : basename(path)}. Every save updates the page (each one is kept as a version). Ctrl-C to stop.`,
+        ),
+      )
 
       let timer: NodeJS.Timeout | null = null
       let sending = false
@@ -111,7 +139,7 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
           say(pc.dim(stamp()) + ' ' + pc.green('Updated') + (result.version !== undefined ? pc.dim(` v${result.version}`) : ''))
           event({ event: 'updated', id: pageId, url: result.url, version: result.version ?? null })
         } catch (err) {
-          // A half-written file or a blip: say so and keep watching.
+          // A half-written file, a failed build or a blip: say so and keep watching.
           say(pc.dim(stamp()) + ' ' + pc.red(`Not updated: ${(err as Error).message}`))
           event({ event: 'error', id: pageId, message: (err as Error).message })
         } finally {
@@ -137,7 +165,7 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
         // the file itself.
         watcher = dir
           ? watchPath(path, { recursive: true }, (_type, name) => {
-              if (typeof name === 'string' && ignoredPath(name)) return
+              if (typeof name === 'string' && (project !== null ? ignoredProjectPath(name, project.outDirs) : ignoredPath(name))) return
               schedule()
             })
           : watchPath(dirname(path), (_type, name) => {
