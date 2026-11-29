@@ -5,10 +5,12 @@ import { pruneVersions } from "./lib/page-versions.ts";
 import { collect } from "./routes/collect.ts";
 import { pageDb } from "./routes/page-db.ts";
 import { prunePageDb } from "./lib/db-store.ts";
+import { pageComments } from "./routes/comments.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { presenter } from "./routes/presenter.ts";
 import { pruneAccessData } from "./lib/access-store.ts";
+import { pruneComments } from "./lib/comments-store.ts";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -197,6 +199,9 @@ mountMixed(app);
 app.route("/", pageDb);
 // The data layer's calls from published pages (POST /c/:id/*)
 app.route("/", collect);
+// The comment panel's calls (POST /c/:id/comments/*), after the data layer,
+// whose /c/* middleware (body cap, CORS, no-store) they share (routes/comments.ts).
+app.route("/", pageComments);
 
 // Mount viewer routes
 app.route("/", viewer);
@@ -312,7 +317,9 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const access = await pruneAccessData(env.DB, now);
   // aired.db rows, rules and datasets of pages that are gone or changed hands.
   const pageDbRows = await prunePageDb(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, pageDbRows });
+  // Comments on pages that are gone or changed owner.
+  const comments = await pruneComments(env.DB, now);
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, pageDbRows });
 }
 
 /**

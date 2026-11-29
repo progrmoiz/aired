@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { USER_AGENT } from '../lib/constants.js'
 import { AUTH_HEADER, CSRF_HEADER } from '@aired/core'
 import type { User } from '@aired/core'
-import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, OwnPage, PageSource, OEmbed } from './types.js'
+import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, OwnPage, PageSource, OEmbed, CommentList, CommentThread } from './types.js'
 import type { PageContent } from './markdown.js'
 
 /**
@@ -794,4 +794,39 @@ export async function clearPageDb(baseUrl: string, id: string, collection: strin
     body: JSON.stringify(collection === null ? { all: true } : { collection }),
   })
   return handleResponse(resp, 'Clear')
+
+/**
+ * The comments on one of your pages (GET /api/pages/:id/comments): open,
+ * resolved or all threads with their replies. Signed in by `jwt`, else by
+ * AIRED_API_KEY; the update token isn't enough.
+ */
+export async function listComments(baseUrl: string, id: string, status: 'open' | 'resolved' | 'all', jwt?: string): Promise<CommentList> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/comments?status=${status}`, { headers: callerHeaders(jwt) })
+  return handleResponse<CommentList>(resp, 'Comments')
+}
+
+/** Resolve a thread (POST /api/comments/:thread/resolve), or reopen it. */
+export async function resolveComment(baseUrl: string, thread: string, resolved: boolean, jwt?: string): Promise<CommentThread> {
+  const resp = await fetch(`${baseUrl}/api/comments/${encodeURIComponent(thread)}/${resolved ? 'resolve' : 'reopen'}`, {
+    method: 'POST',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  return handleResponse<CommentThread>(resp, resolved ? 'Resolve' : 'Reopen')
+}
+
+/** Reply to a thread as the page's owner (POST /api/comments/:thread/replies). */
+export async function replyComment(baseUrl: string, thread: string, body: string, jwt?: string): Promise<CommentThread> {
+  const resp = await fetch(`${baseUrl}/api/comments/${encodeURIComponent(thread)}/replies`, {
+    method: 'POST',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body }),
+  })
+  return handleResponse<CommentThread>(resp, 'Reply')
+}
+
+/** Delete a thread and its replies for good (DELETE /api/comments/:thread). */
+export async function deleteComment(baseUrl: string, thread: string, jwt?: string): Promise<{ id: string; page_id: string; deleted: boolean }> {
+  const resp = await fetch(`${baseUrl}/api/comments/${encodeURIComponent(thread)}`, { method: 'DELETE', headers: callerHeaders(jwt) })
+  return handleResponse<{ id: string; page_id: string; deleted: boolean }>(resp, 'Delete')
 }

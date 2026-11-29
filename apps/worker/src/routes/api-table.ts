@@ -11,6 +11,7 @@ import { responses } from "./responses.ts";
 import { pageDbOwner } from "./page-db-owner.ts";
 import { versions } from "./versions.ts";
 import { slides } from "./slides.ts";
+import { comments } from "./comments.ts";
 import { openapi } from "./openapi.ts";
 import { oembed } from "./oembed.ts";
 import { api } from "./api.js";
@@ -38,6 +39,7 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api/me", me],
   ["/api", pageTools],
   ["/api", slides],
+  ["/api", comments],
   ["/api", responses],
   ["/api", pageDbOwner],
   ["/api", oembed],

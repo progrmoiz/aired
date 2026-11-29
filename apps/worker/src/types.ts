@@ -97,6 +97,8 @@ export type Env = {
    * aired.room. Optional so tests run without it; without it, pages poll.
    */
   PAGE_ROOM?: DurableObjectNamespace;
+  /** Comment panel calls from open pages (routes/comments.ts /c/:id/comments/*), per network. */
+  COMMENT_BURST?: RateLimit;
   /** Workers Rate Limiting binding: page checks per caller per minute (routes/page-tools.ts). */
   CHECK_BURST?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   /**

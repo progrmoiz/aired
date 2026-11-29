@@ -44,6 +44,9 @@ export const TIERS = {
   // The owner's data-layer calls (routes/responses.ts): reading responses,
   // CSV, settings and update_data. Per caller.
   responses:     { bucketPrefix: 'rl:resp',   limit: 300, windowSeconds: 3600 },
+  // The owner's comment calls (routes/comments.ts): the list, posting,
+  // replying, resolving. Per caller.
+  comments:      { bucketPrefix: 'rl:cmt',    limit: 300, windowSeconds: 3600 },
   // Page checks (POST /api/pages/:id/check) each run a browser. The shared
   // daily browser budget (lib/page-check.ts) is the real cap; CHECK_BURST
   // adds a per-minute guard per caller, signed in or not.

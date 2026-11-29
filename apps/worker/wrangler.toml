@@ -223,6 +223,14 @@ class_name = "PageRoom"
 [[migrations]]
 tag = "v1-page-room"
 new_sqlite_classes = ["PageRoom"]
+# Comment panel calls from open pages (routes/comments.ts /c/:id/comments/*):
+# opening the panel lists the comments, and each post or reply is one call.
+# 60 a minute per network is plenty for a room reading together; the durable
+# write limits are in lib/comments.ts COMMENT_WRITE_LIMITS.
+[[ratelimits]]
+name = "COMMENT_BURST"
+namespace_id = "1023"
+simple = { limit = 60, period = 60 }
 
 # Email for "only these people" codes (lib/email-sender.ts): Cloudflare Email
 # Service. Off until the sending domain is onboarded (Compute > Email Service >

@@ -29,6 +29,8 @@ import { pushToRoom } from "../lib/room-push.ts";
 import { consentCookieName, verifyConsentCookie } from "../lib/viewer-identity.ts";
 import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
+import { commentPanelFor } from "../lib/comment-panel.ts";
+import { commentCounts } from "../lib/comments-store.ts";
 import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import type { Context } from "hono";
 
@@ -260,6 +262,18 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Different for the owner than for everyone else: no shared cache keeps it.
   if (slideBeacon !== "") headers.set("Cache-Control", "private, no-store");
 
+  // Comments (lib/comment-panel.ts): the owner turned them on. A token tied
+  // to the gate, naming the owner when it's them looking; never anyone else.
+  const commentPanel = await commentPanelFor({
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, allowComments: metadata.allowComments === true, embed,
+    viewerId: viewerUser ? viewerUser.id : null, verifiedEmail: visitor, gate: gateMaterial(metadata.pin, metadata.access, entries),
+    open: async () => (await commentCounts(c.env.DB, id, metadata.ownerId!)).open, raised: badge || pdfHref !== null, nowMs: now,
+  }).catch((err) => {
+    console.error("comment panel failed", { id, err });
+    return "";
+  });
+  if (commentPanel !== "") headers.set("Cache-Control", "private, no-store");
+
   // The shim must run before page scripts, so it goes in after the bar's
   // own <head> injection.
   const wrappedHtml = injectEarlyScript(
@@ -277,7 +291,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon,
+      SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + commentPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

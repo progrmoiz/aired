@@ -30,6 +30,11 @@ export type PageMetadata = {
    * setting) or true: on. Copied from the D1 row.
    */
   allowEmbed?: boolean;
+  /**
+   * Viewers may leave comments from the page's comment panel (the worker's
+   * lib/comments.ts). Absent or false: off. Copied from the D1 row.
+   */
+  allowComments?: boolean;
 };
 
 export function serializeMetadata(meta: PageMetadata): string {
@@ -69,6 +74,7 @@ export function parseMetadata(raw: string): PageMetadata | null {
       access: obj["access"] === "people" ? "people" : null,
       allowPdf: obj["allowPdf"] === true,
       allowEmbed: obj["allowEmbed"] !== false,
+      allowComments: obj["allowComments"] === true,
     };
   } catch {
     return null;

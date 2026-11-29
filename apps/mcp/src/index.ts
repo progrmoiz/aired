@@ -46,6 +46,19 @@ import {
   restoreVersionInput,
   versionsOut,
   versionsText,
+  COMMENT_THREAD_ID,
+  DELETE_COMMENT_DESCRIPTION,
+  deleteCommentInput,
+  LIST_COMMENTS_DESCRIPTION,
+  REPLY_COMMENT_DESCRIPTION,
+  RESOLVE_COMMENT_DESCRIPTION,
+  commentThreadOut,
+  commentThreadText,
+  listCommentsInput,
+  listCommentsOut,
+  listCommentsText,
+  replyCommentInput,
+  resolveCommentInput,
 } from "../../worker/src/lib/mcp-shapes.ts";
 import { registerPrompts, registerResources } from "../../worker/src/lib/mcp-extras.ts";
 import {
@@ -423,7 +436,7 @@ server.registerTool(
   {
     title: "Change page settings",
     description:
-      "Change who can open a page (anyone, a PIN, or only named people who confirm their email with a code), its expiry (a TTL, or permanent), view limit or title after publishing, without sending its HTML again. Send only what should change. For pages your account owns, or any page whose update_token you pass; sharing with named people needs sign-in.",
+      "Change who can open a page (anyone, a PIN, or only named people who confirm their email with a code), its expiry (a TTL, or permanent), view limit, title, or whether viewers can comment after publishing, without sending its HTML again. Send only what should change. For pages your account owns, or any page whose update_token you pass; sharing with named people needs sign-in.",
     inputSchema: setOptionsInput,
     outputSchema: outputShapes.set_options,
     annotations: { title: "Change page settings", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -587,6 +600,91 @@ server.registerTool(
     try {
       const out = responsesOut(await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/responses${q.size ? `?${q}` : ""}`), { csv: format === "csv" });
       return { content: [{ type: "text" as const, text: responsesText(out) }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "list_comments",
+  {
+    title: "Read a page's comments",
+    description: LIST_COMMENTS_DESCRIPTION,
+    inputSchema: listCommentsInput,
+    outputSchema: outputShapes.list_comments,
+    annotations: { title: "Read a page's comments", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  async ({ id, status }) => {
+    if (!PAGE_ID.test(id)) return toolError("That isn't a page id.");
+    if (!signedIn()) return toolError("Sign in first: run `aired login`, or set AIRED_API_KEY.");
+    try {
+      const out = listCommentsOut(await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/comments?status=${status ?? "open"}`), apiBase());
+      return { content: [{ type: "text" as const, text: listCommentsText(out) }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "reply_comment",
+  {
+    title: "Reply to a comment",
+    description: REPLY_COMMENT_DESCRIPTION,
+    inputSchema: replyCommentInput,
+    outputSchema: outputShapes.reply_comment,
+    annotations: { title: "Reply to a comment", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  async ({ thread, body }) => {
+    if (!COMMENT_THREAD_ID.test(thread)) return toolError("That isn't a comment thread id: they look like cm_ and 12 letters or digits, from list_comments.");
+    if (!signedIn()) return toolError("Sign in first: run `aired login`, or set AIRED_API_KEY.");
+    try {
+      const out = { thread: commentThreadOut(await api<unknown>("POST", `/api/comments/${thread}/replies`, { body })) };
+      return { content: [{ type: "text" as const, text: commentThreadText(out.thread, "Replied.") }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "resolve_comment",
+  {
+    title: "Resolve a comment",
+    description: RESOLVE_COMMENT_DESCRIPTION,
+    inputSchema: resolveCommentInput,
+    outputSchema: outputShapes.resolve_comment,
+    annotations: { title: "Resolve a comment", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  async ({ thread, resolved }) => {
+    if (!COMMENT_THREAD_ID.test(thread)) return toolError("That isn't a comment thread id: they look like cm_ and 12 letters or digits, from list_comments.");
+    if (!signedIn()) return toolError("Sign in first: run `aired login`, or set AIRED_API_KEY.");
+    try {
+      const out = { thread: commentThreadOut(await api<unknown>("POST", `/api/comments/${thread}/${resolved === false ? "reopen" : "resolve"}`, {})) };
+      return { content: [{ type: "text" as const, text: commentThreadText(out.thread, out.thread.status === "resolved" ? "Resolved." : "Reopened.") }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "delete_comment",
+  {
+    title: "Delete a comment",
+    description: DELETE_COMMENT_DESCRIPTION,
+    inputSchema: deleteCommentInput,
+    outputSchema: outputShapes.delete_comment,
+    annotations: { title: "Delete a comment", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  async ({ thread }) => {
+    if (!COMMENT_THREAD_ID.test(thread)) return toolError("That isn't a comment thread id: they look like cm_ and 12 letters or digits, from list_comments.");
+    if (!signedIn()) return toolError("Sign in first: run `aired login`, or set AIRED_API_KEY.");
+    try {
+      await api<unknown>("DELETE", `/api/comments/${thread}`);
+      const out = { id: thread, deleted: true };
+      return { content: [{ type: "text" as const, text: `Deleted comment ${thread} and its replies.` }], structuredContent: out };
     } catch (err) {
       return toolError(`Error: ${errorMessage(err)}`);
     }

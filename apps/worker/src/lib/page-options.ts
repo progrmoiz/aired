@@ -25,7 +25,7 @@ export const READS_MAX = 1_000_000;
 /** The TTL `permanent: false` gives a page (DEFAULT_TTL in @aired/core). */
 const DEFAULT_TTL_SECONDS = 604800;
 
-const ALLOWED = ["title", "pin", "ttl", "permanent", "reads", "access", "allow_pdf", "allow_embed", "update_token"] as const;
+const ALLOWED = ["title", "pin", "ttl", "permanent", "reads", "access", "allow_pdf", "allow_embed", "allow_comments", "update_token"] as const;
 
 /**
  * A validated change. A key that's absent leaves that setting alone; null
@@ -42,6 +42,8 @@ export type OptionsChange = {
   allowPdf?: boolean;
   /** Other sites may show it in a frame while it's public (lib/embed.ts). */
   allowEmbed?: boolean;
+  /** Viewers may leave comments (lib/comments.ts). Only pages in an account; the route checks. */
+  allowComments?: boolean;
 };
 
 export type ParsedOptions = { ok: true; change: OptionsChange } | { ok: false; error: string };
@@ -56,7 +58,7 @@ export function parseOptions(body: unknown): ParsedOptions {
   const b = body as Record<string, unknown>;
   const unknown = Object.keys(b).filter((k) => !(ALLOWED as readonly string[]).includes(k));
   if (unknown.length > 0) {
-    return fail(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. You can change title, pin, ttl, permanent, reads, access, allow_pdf and allow_embed.`);
+    return fail(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. You can change title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed and allow_comments.`);
   }
 
   const change: OptionsChange = {};
@@ -122,7 +124,12 @@ export function parseOptions(body: unknown): ParsedOptions {
     change.allowEmbed = b.allow_embed;
   }
 
-  if (Object.keys(change).length === 0) return fail("Nothing to change: send at least one of title, pin, ttl, permanent, reads, access, allow_pdf or allow_embed");
+  if ("allow_comments" in b) {
+    if (typeof b.allow_comments !== "boolean") return fail("allow_comments must be true or false");
+    change.allowComments = b.allow_comments;
+  }
+
+  if (Object.keys(change).length === 0) return fail("Nothing to change: send at least one of title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed or allow_comments");
   return { ok: true, change };
 }
 
@@ -139,6 +146,7 @@ export type PageSettings = {
   access: "people" | null;
   allowPdf: boolean;
   allowEmbed: boolean;
+  allowComments: boolean;
 };
 
 /**
@@ -167,6 +175,7 @@ export function settingsChange(
   if (change.reads !== undefined) next.reads = change.reads;
   if (change.allowPdf !== undefined) next.allowPdf = change.allowPdf;
   if (change.allowEmbed !== undefined) next.allowEmbed = change.allowEmbed;
+  if (change.allowComments !== undefined) next.allowComments = change.allowComments;
   if (change.expiry !== undefined) {
     if ("permanent" in change.expiry) {
       next.permanent = true;
@@ -189,6 +198,7 @@ export function changedSettings(change: OptionsChange): string[] {
   if (change.access !== undefined) out.push("access");
   if (change.allowPdf !== undefined) out.push("allow_pdf");
   if (change.allowEmbed !== undefined) out.push("allow_embed");
+  if (change.allowComments !== undefined) out.push("allow_comments");
   return out;
 }
 
@@ -240,6 +250,8 @@ export type PageDetails = {
   embedUrl: string | null;
   /** Why it can't be embedded now ("it needs a PIN"), or null when it can. */
   embedBlocked: string | null;
+  /** Viewers may leave comments from the page's comment panel (off by default). */
+  allowComments: boolean;
 };
 
 /** A page's access mode from its row. */
@@ -249,7 +261,7 @@ export function accessMode(row: { pin: string | null; access?: "people" | null }
 }
 
 export function pageDetails(
-  row: { id: string; title: string | null; size: number; pin: string | null; reads: number | null; permanent: boolean; createdAt: number; expiresAt: number | null; project: string | null; access?: "people" | null; allowPdf?: boolean; allowEmbed?: boolean; updatedAt?: number },
+  row: { id: string; title: string | null; size: number; pin: string | null; reads: number | null; permanent: boolean; createdAt: number; expiresAt: number | null; project: string | null; access?: "people" | null; allowPdf?: boolean; allowEmbed?: boolean; allowComments?: boolean; updatedAt?: number },
   readCount: number,
   origin: string,
   nowMs = Date.now(),
@@ -276,6 +288,7 @@ export function pageDetails(
     allowEmbed: row.allowEmbed !== false,
     embedUrl: refusal === null ? embedUrl(origin, row.id) : null,
     embedBlocked: refusal === null ? null : REFUSAL_TEXT[refusal],
+    allowComments: row.allowComments === true,
   };
 }
 

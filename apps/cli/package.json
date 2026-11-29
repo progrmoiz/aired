@@ -1,6 +1,6 @@
 {
   "name": "aired",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "Publish HTML artifacts to shareable URLs instantly",
   "type": "module",
   "bin": {
@@ -15,7 +15,8 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node build.mjs && node --import tsx --test test/*.test.cts"
   },
   "engines": {
     "node": ">=20"
