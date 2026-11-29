@@ -43,7 +43,8 @@ import {
   type SourceRow,
 } from "../lib/source-store.ts";
 import { fetchRows, runError, runSource, type RunResult } from "../lib/source-runner.ts";
-import { removePageDataset } from "../lib/page-data-write.ts";
+import { PageDataError, removePageDataset, writePageData } from "../lib/page-data-write.ts";
+import { LIVE_DATA_PUSH_LIMIT } from "../lib/collect-limits.ts";
 
 /**
  * Data sources, the owner's side (lib/source-*.ts):
@@ -56,6 +57,8 @@ import { removePageDataset } from "../lib/page-data-write.ts";
  * - DELETE /api/pages/:id/sources/:sid            remove it and its dataset
  * - POST   /api/pages/:id/sources/:sid/refresh    refresh it now
  * - GET    /api/pages/:id/sources/:sid/runs       its run history, newest first
+ * - PUT    /api/pages/:id/datasets/:name          { rows }: push one named dataset (what a
+ *                                                 scheduled agent makes), leaving the others
  * - GET    /api/pages/:id/data-settings           the Data panel and table downloads
  * - PATCH  /api/pages/:id/data-settings           { data_panel, allow_table_download }
  *
@@ -281,6 +284,8 @@ sources.get("/pages/:id/sources", rateLimit(TIERS.responses), async (c) => {
     sources: await Promise.all(list.map((s) => sourceView(c, s, now))),
     settings: settingsView(settings),
     limits: limitsView(sourceLimits(ent.plan), ent.plan),
+    // Both plans, so a Free owner sees what Pro adds.
+    plans: { free: limitsView(sourceLimits("free"), "free"), pro: limitsView(sourceLimits("pro"), "pro") },
     kinds: SOURCE_KINDS,
   });
 });
@@ -407,7 +412,7 @@ sources.post("/pages/:id/sources/refresh", requireCsrfHeader, rateLimit(TIERS.re
   if (page instanceof Response) return page;
   const user = c.get("user")!;
   const list = await listSources(c.env.DB, page.row.id);
-  if (list.length === 0) return c.json({ id: page.row.id, results: [] });
+  if (list.length === 0) return c.json({ id: page.row.id, results: [], sources: [] });
   const limited = await manualSlot(c, user.id);
   if (limited !== null) return limited;
   const results = await Promise.all(list.map(async (s) => ({ id: s.id, name: s.name, run: resultView(await runSource(c.env, s.id, "manual").catch((): RunResult => ({ status: "error", error: "The run failed.", code: "failed", durationMs: 0 }))) })));
@@ -507,6 +512,33 @@ sources.get("/pages/:id/sources/:sid/runs", rateLimit(TIERS.responses), async (c
   const limit = Number.isInteger(raw) && raw >= 1 ? Math.min(raw, 50) : 20;
   const runs = await listRuns(c.env.DB, s.id, limit);
   return c.json({ id: s.id, name: s.name, runs: runs.map(runView) });
+});
+
+// One named dataset, pushed by its owner or their agent (aired data --dataset).
+// Unlike PUT /data, it replaces only this name, so the datasets sources write stay.
+sources.put("/pages/:id/datasets/:name", requireCsrfHeader, rateLimit(TIERS.responses), async (c) => {
+  const page = await ownPage(c, "dataset_put");
+  if (page instanceof Response) return page;
+  const name = c.req.param("name") ?? "";
+  if (!SOURCE_NAME.test(name)) return apiError(c, 400, "invalid_input", "A dataset name is a-z, 0-9 and _, starting with a letter, up to 40", { field: "name" });
+  const body = await readObject(c);
+  if (body instanceof Response) return body;
+  if (!Array.isArray(body.rows) || !body.rows.every((r) => typeof r === "object" && r !== null && !Array.isArray(r))) {
+    return apiError(c, 400, "invalid_input", "rows is a list of objects, one per row", { field: "rows" });
+  }
+  const taken = (await listSources(c.env.DB, page.row.id)).some((s) => s.name === name);
+  if (taken) return apiError(c, 409, "name_taken", `A data source writes ${name}; its next refresh would replace these rows. Use another name.`, { field: "name" });
+  if (!(await takeDurableSlot(c.env.DB, `data:push:${page.row.id}`, LIVE_DATA_PUSH_LIMIT, Date.now()))) {
+    c.header("Retry-After", "60");
+    return apiError(c, 429, "rate_limited", `A page's data can change ${LIVE_DATA_PUSH_LIMIT.limit} times an hour.`);
+  }
+  try {
+    const out = await writePageData(c.env, page.row.id, { dataset: name, rows: body.rows as unknown[] });
+    return c.json({ id: page.row.id, url: `${siteOrigin(c.env)}/p/${page.row.id}`, dataset: name, rows: (body.rows as unknown[]).length, version: out.version, size: out.size, updated_at: new Date().toISOString() });
+  } catch (err) {
+    if (err instanceof PageDataError) return apiError(c, err.code === "too_large" ? 413 : 409, err.code === "too_large" ? "payload_too_large" : err.code, err.message, { field: "rows" });
+    throw err;
+  }
 });
 
 sources.get("/pages/:id/data-settings", rateLimit(TIERS.responses), async (c) => {

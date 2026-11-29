@@ -50,6 +50,7 @@ import {
 import { registerPrompts, registerResources } from "../../worker/src/lib/mcp-extras.ts";
 import { carded, cardTitle, cardToolMeta, registerCard, withCard } from "../../worker/src/lib/mcp-card.ts";
 import { CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../../worker/src/lib/mcp-templates.ts";
+import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
 import { SKILL_FILES } from "../../worker/src/lib/skill-files.ts";
 
@@ -174,6 +175,18 @@ async function apiGet(path: string): Promise<{ status: number; body: unknown }> 
     headers: { "User-Agent": `aired-mcp/${typeof __AIRED_VERSION__ === "string" ? __AIRED_VERSION__ : "dev"}`, ...authHeaders() },
   });
   return { status: resp.status, body: await resp.json().catch(() => null) };
+}
+
+/** One aired API call: status and parsed JSON, never throwing on a non-2xx answer (data sources). */
+async function apiCall(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
+  try {
+    const headers: Record<string, string> = { "User-Agent": `aired-mcp/${typeof __AIRED_VERSION__ === "string" ? __AIRED_VERSION__ : "dev"}`, ...authHeaders() };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const resp = await fetch(`${apiBase()}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    return { status: resp.status, body: await resp.json().catch(() => null) };
+  } catch (err) {
+    return { status: 0, body: { error: { message: `Couldn't reach aired: ${err instanceof Error ? err.message : String(err)}` } } };
+  }
 }
 
 /** Signed in here: the CLI's sign-in or an API key. */
@@ -594,6 +607,7 @@ server.registerTool(
   },
 );
 
+registerSourceTools(server, { call: apiCall, signedIn, signInText: "Sign in first: run `aired login`, or set AIRED_API_KEY." });
 registerPrompts(server);
 registerCard(server, apiBase());
 // Signed in or not is read on each call, so `aired login` mid-session counts.

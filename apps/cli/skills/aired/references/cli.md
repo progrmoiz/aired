@@ -7,7 +7,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | Command | What it does |
 |---|---|
 | `aired [file]` | Publish an HTML or Markdown file, a folder with `index.html`, or stdin (the default command) |
-| `aired new [template]` | Write a starter to fill in: `deck`, `deck-html`, `report`, `one-pager` (no name lists them) |
+| `aired new [template]` | Write a starter to fill in: `deck`, `deck-html`, `report`, `one-pager`, `dashboard-live` (no name lists them) |
 | `aired update <id> <file>` | Replace a page's content at the same link (`-m "note"` labels the version). Open tabs reload by themselves |
 | `aired list` | Your pages: id, title, link, last update, views (`--project`, `--limit`, `--json`; signed out: pages you have tokens for) |
 | `aired pull <id>` | Download a page's current source to edit: `<id>.md` for Markdown pages, else `<id>.html` (`-o file`, `-o -` prints it) |
@@ -19,6 +19,9 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired pdf <id>` | Download the page as a PDF (a deck: one slide per page) |
 | `aired embed <id>` | Print the code to show the page on another site: the embed link, an `<iframe>`, and a linked preview image for READMEs |
 | `aired info <id>` | Title, size, views and expiry; `--slides` (your own deck, Pro, signed in) adds per slide how many reached it, the typical time and where people stopped (`--days 7\|30\|90`) |
+| `aired source add <id>` | Attach a live data source (`--kind url`, `google_sheet`, `airtable`, `notion`, `github`, `postgres_http`); `aired source list`, `refresh`, `runs`, `rm` (see below) |
+| `aired data <id> <file>` | Push live data to your page, as `update_data` does (`--dataset name` replaces one dataset) |
+| `aired schedule <id>` | Print a cron line, GitHub Actions workflow and Claude routine that run an agent and push its result |
 | `aired delete <id>` | Delete a page |
 | `aired feedback` | Report a bug, friction or idea in aired itself |
 | `aired tokens` | List stored update tokens (`aired tokens prune` removes ones for pages that are gone) |
@@ -103,6 +106,24 @@ aired pdf abc123 --paper a4         # a4 or letter
 A deck prints one slide per page at 1280×720 (landscape). A doc or page prints on A4 or Letter with margins and page numbers: Letter by default in the US, Canada and a few other Letter countries, A4 elsewhere. `--notes` is for your own decks, signed in; an update token isn't enough. Free PDFs carry a small "Made with aired · aired.sh" line; Pro PDFs have none. It uses the stored update token, else your sign-in or `AIRED_API_KEY`.
 
 Each PDF is kept for its page version, so running it again uses no browser time until the page changes. New PDFs share 20 minutes of browser time a day across everyone (a fresh PDF takes about 10 seconds); each caller's share is 3 minutes a day on Free (about 18 PDFs) and 10 minutes on Pro (about 60), plus 60 downloads an hour and 4 new PDFs a minute. When it's spent you get HTTP 429 `pdf_budget` (exit 3) until 00:00 UTC; PDFs made before still download.
+
+## aired source
+
+Signed in only. aired fetches the source on its server, on a schedule, and pushes the rows to the page as dataset `--name`. Secrets are stored encrypted and never printed back: pass them with `--token-env VAR` or `--secret-env name=VAR` so they stay out of shell history.
+
+```bash
+aired source add abc123 --name sales --kind airtable --base appXXXXXXXXXXXXXX --table Deals --token-env AIRTABLE_TOKEN --schedule daily --at 07:00
+aired source add abc123 --name stars --kind github --repo owner/name
+aired source add abc123 --name kpis --url https://example.com/kpis.json --header "Authorization: Bearer $KEY" --test   # preview only
+aired source list abc123
+aired source refresh abc123 sales        # or no name: every source
+aired source runs abc123 sales
+aired source rm abc123 sales --keep-data
+```
+
+`--schedule` is `manual`, `daily` or `weekly` (`--at` UTC, `--day`), and on Pro `5m`, `15m`, `hourly`. `--stale-after 1h` refreshes when someone opens the page with older data. `--transform '{"filter":[…],"group":{…},"sort":[…],"limit":10}'` shapes the rows (or `--transform-file`).
+
+`aired schedule abc123 --task "Group this week's tickets by topic" --dataset tickets --every weekly` prints three ready-to-paste ways to run an agent on a schedule that then calls `aired data abc123 aired-data.json --dataset tickets`.
 
 ## aired feedback
 

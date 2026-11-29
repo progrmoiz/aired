@@ -10,8 +10,9 @@ const read = (f: string) => (f === SKILLS ? skillsText() : readFileSync(new URL(
 const toolsIn = (code: string) => [...code.matchAll(/registerTool\(\s*"(\w+)"/g)].map((m) => m[1]!);
 
 test("the docs name every MCP tool both servers register", () => {
-  // get_template is registered from a file both servers share.
-  const shared = toolsIn(read("apps/worker/src/lib/mcp-templates.ts"));
+  // get_template and the data source tools are registered from files both servers share.
+  const shared = [...toolsIn(read("apps/worker/src/lib/mcp-templates.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-sources.ts"))];
+  assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ["add_source", "list_sources", "refresh_source", "remove_source", "get_source_runs"]);
   const hosted = [...toolsIn(read("apps/worker/src/routes/mcp.ts")), ...shared];
   const stdio = [...toolsIn(read("apps/mcp/src/index.ts")), ...shared];
   assert.ok(hosted.length >= 8 && stdio.length >= 4);
@@ -106,4 +107,37 @@ test("the docs cover Markdown, decks, speaker notes, templates and the slides gu
   assert.match(guide, /<link rel="canonical" href="https:\/\/aired\.sh\/share-slides" \/>/);
   assert.ok(read("apps/web/sitemap.xml").includes("<loc>https://aired.sh/share-slides</loc>"));
   assert.ok(read("apps/web/index.html").includes('<a href="/share-slides">Share slides</a>'));
+});
+
+test("the docs cover live data sources: kinds, tools, commands, endpoints, the page API and the limits", async () => {
+  const { SOURCE_LIMITS } = await import("../src/lib/source-limits.ts");
+  for (const f of ["apps/web/docs.html", "apps/web/llms-full.txt"]) {
+    const s = read(f);
+    for (const want of ["live-data-sources", "google_sheet", "airtable", "notion", "github", "postgres_http", "aired source add", "aired schedule", "aired data", "data-source=", "data-aired-updated", "allow_table_download", "data_panel", "stale_after"]) {
+      assert.ok(s.includes(want), `${f} misses ${want}`);
+    }
+  }
+  for (const f of ["apps/web/docs.html", "apps/web/llms.txt"]) {
+    const s = read(f);
+    for (const want of ["/api/pages/:id/sources", "/api/pages/:id/sources/test", "/api/pages/:id/sources/:sid/runs", "/api/pages/:id/datasets/:name", "/api/pages/:id/data-settings"]) assert.ok(s.includes(want), `${f} misses ${want}`);
+  }
+  // The limits table says what the config enforces.
+  const docs = read("apps/web/docs.html");
+  const { free, pro } = SOURCE_LIMITS;
+  const n = (x: number) => x.toLocaleString("en-US");
+  for (const row of [
+    `<td>Sources per page</td><td>${free.sourcesPerPage}</td><td>${pro.sourcesPerPage}</td>`,
+    `<td>Sources per account</td><td>${free.sourcesPerAccount}</td><td>${pro.sourcesPerAccount}</td>`,
+    `<td>Refreshes per source a day</td><td>${free.refreshesPerDay}</td><td>${pro.refreshesPerDay}</td>`,
+    `<td>Rows kept per source</td><td>${n(free.maxRows)}</td><td>${n(pro.maxRows)}</td>`,
+    `<td>Answer size read</td><td>${free.maxResponseBytes / 1024 / 1024} MB</td><td>${pro.maxResponseBytes / 1024 / 1024} MB</td>`,
+    `<td>Time per refresh</td><td>${free.timeoutMs / 1000} seconds</td><td>${pro.timeoutMs / 1000} seconds</td>`,
+  ]) assert.ok(docs.includes(row), row);
+  const skill = read("apps/cli/skills/aired-dashboard/SKILL.md");
+  for (const row of [
+    `| Sources | ${free.sourcesPerPage} a page, ${free.sourcesPerAccount} an account | ${pro.sourcesPerPage} a page, ${pro.sourcesPerAccount} an account |`,
+    `| Refreshes per source | ${free.refreshesPerDay} a day | ${pro.refreshesPerDay} a day |`,
+    `| Rows kept per source | ${free.maxRows} | ${n(pro.maxRows)} |`,
+  ]) assert.ok(skill.includes(row), row);
+  for (const want of ["add_source", "aired.data.subscribe(\"sales\"", "data-source=", "data-aired-updated", "aired schedule"]) assert.ok(skill.includes(want), want);
 });

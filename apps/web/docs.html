@@ -57,6 +57,7 @@
       <a href="#history">History</a>
       <a href="#keep-working">Keep working on a page</a>
       <a href="#data">Saving data</a>
+      <a href="#live-data-sources">Live data sources</a>
       <p>Reference</p>
       <a href="#endpoints">Endpoints</a>
       <a href="#auth">Auth</a>
@@ -181,7 +182,7 @@ cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/</code></pre>
           <tbody>
             <tr><td><code>aired ./dir/</code></td><td>Bundle a directory into one HTML</td></tr>
             <tr><td><code>aired notes.md</code></td><td>Publish Markdown as a clean, readable page (or a deck, with <code>type: deck</code> front matter)</td></tr>
-            <tr><td><code>aired new [template]</code></td><td>Write a starter to fill in: <code>deck</code>, <code>deck-html</code>, <code>report</code> or <code>one-pager</code>. No name lists them</td></tr>
+            <tr><td><code>aired new [template]</code></td><td>Write a starter to fill in: <code>deck</code>, <code>deck-html</code>, <code>report</code>, <code>one-pager</code> or <code>dashboard-live</code>. No name lists them</td></tr>
             <tr><td><code>aired update &lt;id&gt; &lt;file&gt;</code></td><td>Update an existing page. <code>-m "note"</code> labels the version it makes. Anyone with the page open sees the new version within seconds (see <a href="#keep-working">Keep working on a page</a>)</td></tr>
             <tr><td><code>aired list</code></td><td>Your pages, newest first: id, title, link, last update and views. <code>--project &lt;name&gt;</code> filters, <code>--limit &lt;n&gt;</code> shows more (up to 1000), <code>--json</code> for scripts. Signed out, it lists the pages you have update tokens for on this machine</td></tr>
             <tr><td><code>aired pull &lt;id&gt;</code></td><td>Download a page's current source to edit and update it: the Markdown if it was published from Markdown (<code>&lt;id&gt;.md</code>), else the HTML (<code>&lt;id&gt;.html</code>). <code>-o &lt;file&gt;</code> picks the file, <code>-o -</code> prints it, <code>--force</code> overwrites. Your own pages, or pages you hold the update token for</td></tr>
@@ -273,7 +274,7 @@ url = "https://aired.sh/mcp"</code></pre>
           <tbody>
             <tr><td><code>publish_html</code></td><td>Anyone</td><td>Publish <code>html</code> or <code>markdown</code> (with <code>deck: true</code> for slides) and get <code>{ id, url, update_token, expires_at, claim_url }</code>, plus <code>kind</code>, <code>slides</code> and <code>presenter_url</code> for a doc or deck. Pass <code>id</code> and <code>update_token</code> to replace a page's content; the content it replaces is kept (see <code>list_versions</code>), and <code>message</code> labels the new version.</td></tr>
             <tr><td><code>get_page</code></td><td>The owner, or anyone with the page's <code>update_token</code></td><td>Title, URL, size, views, view limit, expiry, project, whether a PIN is on (never the PIN), and <code>kind</code>. <code>include_source</code> adds the Markdown or HTML as published and a deck's speaker notes. <code>version</code> is the live version and <code>versions</code> how many the history holds; <code>updated_at</code> when it last changed. <code>allow_pdf</code> says whether viewers can download a PDF. For your own deck, signed in: <code>slide_stats</code> (Pro) with how many people reached each slide, the median seconds on it and where they stopped in the last 30 days, or <code>slide_stats_upgrade_url</code> on Free.</td></tr>
-            <tr><td><code>get_template</code></td><td>Anyone</td><td>Starters with rules for filling them in: <code>deck</code>, <code>deck-html</code>, <code>report</code>, <code>one-pager</code>. No name lists them.</td></tr>
+            <tr><td><code>get_template</code></td><td>Anyone</td><td>Starters with rules for filling them in: <code>deck</code>, <code>deck-html</code>, <code>report</code>, <code>one-pager</code>, <code>dashboard-live</code>. No name lists them.</td></tr>
             <tr><td><code>set_options</code></td><td>The owner, or anyone with the page's <code>update_token</code></td><td>Change the PIN (<code>null</code> removes it), <code>ttl_seconds</code> or <code>permanent</code>, <code>view_limit</code>, <code>title</code> and <code>allow_pdf</code> (viewers get a Download PDF button) without sending the HTML again. Send only what should change. Signed in, also <code>public_results</code> and <code>accept_responses</code> for pages that <a href="#data">save data</a>.</td></tr>
             <tr><td><code>list_versions</code></td><td>The owner, or anyone with the page's <code>update_token</code></td><td>The page's <a href="#history">history</a>, newest first, live version first: <code>{ current, versions: [{ version, current, size, title, kind, actor, client, message, restored_from, created_at, replaced_at, kept_until }], kept }</code>. <code>actor</code> is <code>owner</code>, <code>token</code>, <code>agent</code> or <code>unknown</code>.</td></tr>
             <tr><td><code>restore_version</code></td><td>The owner, or anyone with the page's <code>update_token</code>; signed in for a page that has collected responses</td><td>Put <code>version</code> back. Its content goes live as a new version (<code>{ version, restored_from }</code>), and the one it replaced is kept, so it can be undone. <code>message</code> labels it.</td></tr>
@@ -285,10 +286,15 @@ url = "https://aired.sh/mcp"</code></pre>
             <tr><td><code>delete_page</code></td><td>Signed in</td><td>Delete your page for good.</td></tr>
             <tr><td><code>get_responses</code></td><td>Signed in, the page's owner</td><td>What viewers saved with <a href="#data"><code>aired.collect</code></a>, newest first: <code>{ responses: [{ id, viewer, key, data, created_at }], cursor, total, this_month, limits, public_results, accepting }</code>. <code>format: "csv"</code> adds the same entries as CSV. The update token isn't enough.</td></tr>
             <tr><td><code>update_data</code></td><td>Signed in, the page's owner</td><td>Push any JSON to a page without republishing: <code>{ id, data }</code>. The page reads it with <code>aired.data</code>, and open tabs refresh within about 15 seconds. Returns <code>{ version, size }</code>.</td></tr>
+            <tr><td><code>add_source</code></td><td>Signed in, the page's owner</td><td>Attach a <a href="#live-data-sources">live data source</a> (<code>url</code>, <code>google_sheet</code>, <code>airtable</code>, <code>notion</code>, <code>github</code>, <code>postgres_http</code>) with <code>{ id, name, kind, config, secrets?, transform?, schedule?, stale_after? }</code>. aired fetches it on a schedule and pushes the rows to the page as dataset <code>name</code>. Secrets are stored encrypted and never returned. Runs once now: <code>{ source, run }</code>.</td></tr>
+            <tr><td><code>list_sources</code></td><td>Signed in, the page's owner</td><td>The page's sources: <code>{ sources: [{ id, name, kind, summary, status, rows, columns, schedule, last_ok_at, last_error, next_run_at, secrets }], settings, limits }</code>. <code>secrets</code> names which are set, never their values.</td></tr>
+            <tr><td><code>refresh_source</code></td><td>Signed in, the page's owner</td><td>Fetch one source (by id or name) or all of them now and push the rows to open pages: <code>{ results: [{ id, name, run }] }</code>.</td></tr>
+            <tr><td><code>remove_source</code></td><td>Signed in, the page's owner</td><td>Delete a source and its secrets. Its dataset leaves the page too, unless <code>keep_data</code>.</td></tr>
+            <tr><td><code>get_source_runs</code></td><td>Signed in, the page's owner</td><td>A source's recent runs: <code>{ runs: [{ started_at, trigger, status, rows, duration_ms, error }] }</code>, errors with secrets taken out.</td></tr>
             <tr><td><code>get_account</code></td><td>Signed in</td><td>Plan, limits, renewal and an upgrade link for a person to open.</td></tr>
           </tbody>
         </table></div>
-        <p>The local server (<code>npx aired --mcp</code>) has <code>publish_html</code> (which also takes a <code>file_path</code> or a folder), <code>get_page</code>, <code>set_options</code>, <code>list_versions</code>, <code>restore_version</code>, <code>check_page</code>, <code>export_pdf</code>, <code>send_feedback</code>, <code>get_responses</code> and <code>update_data</code>. It signs in with <code>aired login</code> or <code>AIRED_API_KEY</code>.</p>
+        <p>The local server (<code>npx aired --mcp</code>) has <code>publish_html</code> (which also takes a <code>file_path</code> or a folder), <code>get_page</code>, <code>set_options</code>, <code>list_versions</code>, <code>restore_version</code>, <code>check_page</code>, <code>export_pdf</code>, <code>send_feedback</code>, <code>get_responses</code>, <code>update_data</code>, <code>add_source</code>, <code>list_sources</code>, <code>refresh_source</code>, <code>remove_source</code> and <code>get_source_runs</code>. It signs in with <code>aired login</code> or <code>AIRED_API_KEY</code>.</p>
 
         <h3 id="mcp-check">Checking a page</h3>
         <p>Publish, then call <code>check_page</code>; fix what it reports, update the same page and check once more. Checks run in Cloudflare Browser Rendering and share a small daily budget: 10 minutes of browser time a day across all callers, of which each caller gets 2 minutes signed in or 1 minute per IP without an account (a check takes about 10–15 seconds), plus 20 an hour and 3 a minute. When a share is spent the call answers <code>429</code> (<code>check_budget</code>) with <code>Retry-After</code> until 00:00 UTC; <code>503</code> <code>check_busy</code> means try again after <code>Retry-After</code>. Each check gets its own screenshot URL; it works for 24 hours, for whoever has the link, and stops working when the page is updated or deleted. Relative files such as <code>app.js</code> show up as failed requests: a page is one file. A check renders the stored page without its PIN (only the owner can ask for one) and never counts a view.</p>
@@ -432,6 +438,87 @@ aired.data.subscribe((d) =&gt; { if (d) mrr.textContent = "$" + d.mrr.toLocaleSt
         <p>On every plan: one entry is a JSON object of at most 8 KB, nested at most 5 deep; one viewer (a browser) can save 30 times in 10 minutes, one network 60 times an hour on one page and 300 across pages, one page 1,000 times an hour; live data can change 120 times an hour. Only pages with an owner save data: on an anonymous page the calls reject with <code>sign_in_required</code>, because nobody could read what was saved. aired doesn't collect passwords, card numbers or other secrets: an entry with a field like <code>password</code>, <code>cvv</code> or <code>card_number</code>, or a value that looks like a card number, is refused (<code>blocked</code>). Deleting a page deletes its entries; deleting your account deletes all of them.</p>
       </section>
 
+
+      <section id="live-data-sources">
+        <h2>Live data sources</h2>
+        <p>Instead of pasting numbers into a page, attach a <b>source</b>: aired fetches it on its server with your access (your token stays with aired, encrypted), on a schedule, keeps the result and pushes it to every open copy of the page. Viewers need no account and never see your token. Each page that has sources gets a small <b>Data</b> button that shows where every number comes from.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Kind</th><th><code>config</code></th><th><code>secrets</code></th></tr></thead>
+          <tbody>
+            <tr><td><code>url</code></td><td><code>{ url, format: "auto" | "json" | "csv" }</code>: any https JSON or CSV URL</td><td><code>"header:Authorization"</code>, <code>"query:api_key"</code>…</td></tr>
+            <tr><td><code>google_sheet</code></td><td><code>{ url }</code>: the sheet's link (shared so anyone with it can view) or its "Publish to web" CSV link</td><td>None</td></tr>
+            <tr><td><code>airtable</code></td><td><code>{ base: "app…", table, view? }</code></td><td><code>token</code>: a personal access token with <code>data.records:read</code></td></tr>
+            <tr><td><code>notion</code></td><td><code>{ database_id, filter? }</code>: the id or the database's URL, a Notion filter object</td><td><code>token</code>: an internal integration token shared with the database</td></tr>
+            <tr><td><code>github</code></td><td><code>{ repo: "owner/name", resource: "stats" | "issues" | "releases", state? }</code></td><td><code>token</code> (optional, for private repos and higher limits)</td></tr>
+            <tr><td><code>postgres_http</code></td><td><code>{ provider: "neon", sql }</code>: one read-only <code>SELECT</code>, run in a read-only transaction; or <code>{ provider: "supabase", url, table, select?, query? }</code>: a REST read, row level security applies</td><td><code>connection_string</code> (Neon, use a read-only role) or <code>key</code> (Supabase anon or read-only key)</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3 id="sources-add">Add one</h3>
+<pre><code>aired source add abc123 --name sales --kind airtable --base appXXXXXXXXXXXXXX --table Deals --view "Won" \
+  --token-env AIRTABLE_TOKEN --schedule daily --at 07:00 --stale-after 1h --description "Closed deals this quarter"
+
+aired source add abc123 --name stars --kind github --repo cloudflare/workers-sdk     # public, no token
+aired source add abc123 --name kpis --url https://example.com/kpis.json --header "Authorization: Bearer $KEY" --test
+aired source list abc123
+aired source refresh abc123 sales
+aired source runs abc123 sales
+aired source rm abc123 sales</code></pre>
+        <p>Over MCP: <code>add_source</code>, <code>list_sources</code>, <code>refresh_source</code>, <code>remove_source</code>, <code>get_source_runs</code>. Over HTTP: <code>POST /api/pages/:id/sources</code> (see <a href="#endpoints">Endpoints</a>). In the dashboard: the page's <b>Sources</b> view, where you can test a source and preview its rows before saving. <code>--test</code> (or <code>POST /api/pages/:id/sources/test</code>) fetches without saving.</p>
+
+        <h3 id="sources-page">Read it on the page</h3>
+        <p><code>aired new dashboard-live</code> (or <code>get_template</code> with <code>dashboard-live</code>) writes a starter that does all of this.</p>
+<pre><code>&lt;b data-source="sales" data-field="amount" id="total"&gt;…&lt;/b&gt;
+&lt;small data-aired-updated="sales"&gt;&lt;/small&gt;     &lt;!-- aired fills in "Updated 12 min ago" and keeps it current --&gt;
+&lt;script&gt;
+aired.data.subscribe("sales", (rows) =&gt; {
+  if (!rows) return;                                         // not fetched yet
+  total.textContent = "$" + rows.reduce((s, r) =&gt; s + r.amount, 0).toLocaleString();
+});
+&lt;/script&gt;</code></pre>
+        <ul>
+          <li><code>aired.data.get(name)</code> resolves to the dataset's rows (a list of objects), <code>aired.data.subscribe(name, fn)</code> calls <code>fn(rows)</code> now and on every refresh. Open tabs pick up a refresh within about 15 seconds.</li>
+          <li><code>data-source="name"</code> (and optionally <code>data-field="column"</code>) on a figure: clicking it opens the Data panel at that dataset with the column highlighted.</li>
+          <li><code>data-aired-updated="name"</code> on any element shows how fresh that dataset is; leave the value empty for the newest one.</li>
+          <li><code>aired.sources.list()</code> resolves to what the Data panel shows: each dataset's name, description, kind, a summary like "Airtable · Deals · Won", <code>updated_at</code>, <code>next_refresh_at</code>, <code>rows</code> and <code>columns</code>.</li>
+        </ul>
+
+        <h3 id="sources-panel">The Data panel and downloads</h3>
+        <p>The Data button (bottom left) lists each dataset with its description, where it comes from (never a token or the full URL), "Updated 12 min ago", the next refresh, the row count, a preview of the first rows and <b>Download CSV</b> / <b>XLSX</b>. The page's owner also sees why the last refresh failed; viewers only see that it did, and the last good rows stay. Datasets pushed with <code>update_data</code> (a key holding a list of rows) show too.</p>
+        <p>Turn on <b>Let viewers download tables</b> (<code>allow_table_download</code>) and every <code>&lt;table&gt;</code> on the page gets a small CSV/XLSX control on hover, and the panel lists them. Choose who sees the Data button with <code>data_panel</code>: <code>everyone</code> (the default), <code>owner</code> (only you, signed in) or <code>hidden</code>. Both are on the dashboard's Sources view and <code>PATCH /api/pages/:id/data-settings</code>. Files come from aired, not the page, so they work in the page's sandbox. Downloads are off for viewers on pages with a view limit, as PDFs are. On a PIN or "only these people" page the panel works for whoever got in, until the PIN or list changes.</p>
+
+        <h3 id="sources-transform">Shape the rows</h3>
+        <p>A <code>transform</code> is plain data, never code. Steps run in this order: <code>root</code> (where the rows are in a JSON answer, like <code>data.items</code>), <code>filter</code> (<code>eq</code>, <code>ne</code>, <code>gt</code>, <code>gte</code>, <code>lt</code>, <code>lte</code>, <code>contains</code>, <code>in</code>, <code>exists</code>, <code>missing</code>), <code>group</code> (<code>by</code> and <code>count</code>, <code>sum</code>, <code>avg</code>, <code>min</code>, <code>max</code>), <code>fields</code> (dotted paths reach inside), <code>rename</code>, <code>sort</code>, <code>limit</code>.</p>
+<pre><code>{ "filter": [{ "field": "Status", "op": "eq", "value": "Won" }],
+  "group": { "by": ["Region"], "aggregates": [{ "op": "sum", "field": "Amount", "as": "total" }, { "op": "count", "as": "deals" }] },
+  "sort": [{ "field": "total", "dir": "desc" }], "limit": 10 }</code></pre>
+
+        <h3 id="sources-schedule">Schedules and freshness</h3>
+        <p><code>schedule</code>: <code>manual</code>, <code>daily</code> or <code>weekly</code> (with <code>at</code>, a UTC time, and <code>day</code>), and on Pro <code>5m</code>, <code>15m</code> and <code>hourly</code>. <code>stale_after</code> (seconds): when someone opens the page and the data is older than that, aired refreshes it in the background and the open page updates. A failed refresh keeps the last good rows and tries again after 5 minutes, then 10, 20 and so on up to a day; after 10 failures in a row the schedule pauses until a refresh works. Refreshing by hand or saving new settings starts it again.</p>
+
+        <h3 id="sources-agent">Data an AI has to make</h3>
+        <p>For numbers no app has yet (a weekly summary of support tickets, a market scan), run an agent on a schedule and push what it makes. <code>aired schedule</code> prints a ready-to-paste cron line, GitHub Actions workflow and Claude routine:</p>
+<pre><code>aired schedule abc123 --task "Group this week's support tickets by topic" --dataset tickets --every weekly --day mon --at 08:00
+aired data abc123 tickets.json --dataset tickets      # what those snippets run after the agent</code></pre>
+        <p><code>aired data &lt;id&gt; &lt;file&gt;</code> is <code>update_data</code> from the command line. With <code>--dataset</code> it replaces only that dataset (<code>PUT /api/pages/:id/datasets/:name</code>); without it, the whole value, including the datasets sources wrote, until their next refresh.</p>
+
+        <h3 id="sources-limits">Limits and safety</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th></th><th>Free</th><th>Pro</th></tr></thead>
+          <tbody>
+            <tr><td>Sources per page</td><td>2</td><td>10</td></tr>
+            <tr><td>Sources per account</td><td>5</td><td>100</td></tr>
+            <tr><td>Schedules</td><td>Manual, daily, weekly</td><td>Also every 5 or 15 minutes, hourly</td></tr>
+            <tr><td>Refreshes per source a day</td><td>24</td><td>400</td></tr>
+            <tr><td>Rows kept per source</td><td>500</td><td>10,000</td></tr>
+            <tr><td>Answer size read</td><td>2 MB</td><td>10 MB</td></tr>
+            <tr><td>Time per refresh</td><td>10 seconds</td><td>20 seconds</td></tr>
+            <tr><td>Shortest "refresh when opened"</td><td>1 hour</td><td>5 minutes</td></tr>
+          </tbody>
+        </table></div>
+        <p>The rows also count toward the page's live data size (64 KB on Free, 1 MB on Pro): keep what the page shows with a transform's <code>fields</code> and <code>limit</code>. aired fetches only https URLs on the default port, never private, loopback, link-local or cloud metadata addresses (checked again after every redirect and after looking the name up), and never aired itself. Secrets are encrypted at rest, never returned by the API or shown on the page, and taken out of errors and logs. Postgres sources take one read-only statement. Up to 120 refreshes and tests an hour per account by hand. Removing a page or your account deletes its sources and their secrets.</p>
+      </section>
+
       <!-- ─── API ─── -->
       <section id="api">
         <h2>HTTP API</h2>
@@ -472,6 +559,13 @@ aired.data.subscribe((d) =&gt; { if (d) mrr.textContent = "$" + d.mrr.toLocaleSt
             <tr><td><code>PATCH</code></td><td><code>/api/pages/:id/responses</code></td><td>Body <code>{ public_results?, closed? }</code>: let every viewer read all entries (a poll), or stop new ones.</td></tr>
             <tr><td><code>DELETE</code></td><td><code>/api/pages/:id/responses</code></td><td>Body <code>{ ids: [...] }</code> (up to 500) or <code>{ all: true }</code>. Returns <code>{ deleted }</code>.</td></tr>
             <tr><td><code>PUT</code></td><td><code>/api/pages/:id/data</code></td><td>Body <code>{ data }</code>, any JSON: the page's live data (<code>update_data</code>). <code>GET</code> returns <code>{ version, data, updated_at }</code>.</td></tr>
+            <tr><td><code>GET</code></td><td><code>/api/pages/:id/sources</code></td><td>The page's <a href="#live-data-sources">data sources</a>, its data settings and your plan's limits. <code>POST</code> adds one (<code>201 { source, run }</code>). Signed in as the owner only.</td></tr>
+            <tr><td><code>POST</code></td><td><code>/api/pages/:id/sources/test</code></td><td>Body like a new source: fetch and transform it without saving, and get <code>{ columns, row_count, rows, duration_ms }</code> (the first 20 rows). <code>422 source_failed</code> says why it didn't work.</td></tr>
+            <tr><td><code>POST</code></td><td><code>/api/pages/:id/sources/refresh</code></td><td>Refresh every source now. <code>/api/pages/:id/sources/:sid/refresh</code> refreshes one: <code>{ source, run }</code>.</td></tr>
+            <tr><td><code>GET</code> <code>PATCH</code> <code>DELETE</code></td><td><code>/api/pages/:id/sources/:sid</code></td><td>One source; change it (a secret sent replaces it, <code>null</code> removes it, one left out stays; <code>paused</code>; <code>run: true</code>); remove it and its dataset (<code>?keep_data=1</code> keeps the rows).</td></tr>
+            <tr><td><code>GET</code></td><td><code>/api/pages/:id/sources/:sid/runs</code></td><td>Its run history, newest first, <code>?limit=</code> up to 50.</td></tr>
+            <tr><td><code>PUT</code></td><td><code>/api/pages/:id/datasets/:name</code></td><td>Body <code>{ rows }</code>: push one named dataset (what a scheduled agent made, <code>aired data --dataset</code>), leaving the page's other datasets as they are.</td></tr>
+            <tr><td><code>GET</code> <code>PATCH</code></td><td><code>/api/pages/:id/data-settings</code></td><td><code>{ data_panel: "everyone" | "owner" | "hidden", allow_table_download }</code>: who sees the page's Data button, and whether viewers get CSV/XLSX on every table.</td></tr>
             <tr><td><code>GET</code></td><td><code>/api/stats</code></td><td>Aggregate counts: publishes, views and views per country. No page titles.</td></tr>
             <tr><td><code>GET</code></td><td><code>/api/me/analytics</code></td><td>Pro, signed in or with an API key. <code>?range=7|30|90</code> (default 30) and <code>&amp;offset=N</code> to step back whole windows, within the last 90 days. Views per day, the total for the window before, the busiest day and its top referrer, and countries, referrer sites and pages across your pages, busiest first (up to 50 each). <code>/api/me/analytics/pages/:id</code> is the same for one of your pages. Free accounts get <code>402</code> with <code>code: "plan_limit"</code> and an <code>upgrade_url</code>.</td></tr>
             <tr><td><code>GET</code></td><td><code>/api/pages/:id/slides</code></td><td>Pro, your own deck, signed in or with an API key. <code>?days=7|30|90</code> (default 30) and <code>&amp;offset=N</code>. <code>{ id, title, days, from, to, slide_count, viewers, finished, biggest_drop, slides: [{ slide, title, reached, median_seconds, drop_off }] }</code>: <code>reached</code> counts openings that showed the slide for at least a second, <code>drop_off</code> how many fewer reached the next slide (<code>null</code> on the last). A page that isn't a deck is <code>422</code> <code>not_a_deck</code>; Free is <code>402</code> <code>plan_limit</code>; someone else's page <code>404</code>.</td></tr>

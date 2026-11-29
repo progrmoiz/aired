@@ -253,6 +253,88 @@ const ONE_PAGER_HTML = `<!DOCTYPE html>
 </html>
 `;
 
+const DASHBOARD_LIVE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sales this quarter</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f7f7f8; --card: #fff; --text: #111113; --muted: #6b6b73; --line: #e4e4e7; --bar: #5b4bd0; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0a0a0b; --card: #111113; --text: #ededef; --muted: #a1a1a6; --line: #26262a; --bar: #8b7cf6; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { max-width: 960px; margin: 0 auto; padding: 32px 20px 80px; }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 20px; }
+    h1 { font-size: 24px; margin: 0; }
+    .fresh { color: var(--muted); font-size: 13px; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    .tile span { color: var(--muted); font-size: 13px; }
+    .tile b { display: block; font-size: 28px; font-variant-numeric: tabular-nums; margin-top: 4px; }
+    section { margin-top: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    h2 { font-size: 15px; margin: 0 0 12px; }
+    .bar { display: grid; grid-template-columns: 110px 1fr 90px; gap: 10px; align-items: center; margin: 6px 0; font-size: 14px; }
+    .bar i { display: block; height: 10px; border-radius: 5px; background: var(--bar); }
+    .bar em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+    td.n, th.n { text-align: right; }
+    .empty { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Sales this quarter</h1>
+      <span class="fresh" data-aired-updated="sales">Waiting for data</span>
+    </header>
+
+    <div class="tiles">
+      <div class="tile"><span>Revenue</span><b id="revenue" data-source="sales" data-field="amount">…</b></div>
+      <div class="tile"><span>Deals won</span><b id="deals" data-source="sales" data-field="deals">…</b></div>
+      <div class="tile"><span>Top region</span><b id="top" data-source="sales" data-field="region">…</b></div>
+    </div>
+
+    <section>
+      <h2>Revenue by region</h2>
+      <div id="bars"><p class="empty">No data yet.</p></div>
+    </section>
+
+    <section>
+      <h2>By region</h2>
+      <table>
+        <caption hidden>Sales by region</caption>
+        <thead><tr><th>Region</th><th class="n">Deals</th><th class="n">Revenue</th></tr></thead>
+        <tbody id="rows"><tr><td colspan="3" class="empty">No data yet.</td></tr></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    // Rows from the "sales" data source: [{ region, deals, amount }, …].
+    // Attach it with: aired source add <id> --name sales … (see the rules).
+    const money = (n) => "$" + Math.round(n).toLocaleString();
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    aired.data.subscribe("sales", (rows) => {
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+      const deals = rows.reduce((s, r) => s + (Number(r.deals) || 0), 0);
+      const sorted = [...rows].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+      const max = Number(sorted[0].amount) || 1;
+      document.getElementById("revenue").textContent = money(total);
+      document.getElementById("deals").textContent = deals.toLocaleString();
+      document.getElementById("top").textContent = sorted[0].region ?? "–";
+      document.getElementById("bars").innerHTML = sorted.map((r) =>
+        '<div class="bar"><span>' + esc(r.region) + '</span><i style="width:' + Math.max(2, (Number(r.amount) || 0) / max * 100) + '%"></i><em>' + money(Number(r.amount) || 0) + "</em></div>").join("");
+      document.getElementById("rows").innerHTML = sorted.map((r) =>
+        "<tr><td>" + esc(r.region) + '</td><td class="n">' + (Number(r.deals) || 0).toLocaleString() + '</td><td class="n">' + money(Number(r.amount) || 0) + "</td></tr>").join("");
+    });
+  </script>
+</body>
+</html>
+`;
+
 const COMMON = [
   "Replace every example name, number, date and email with real content. Never invent figures: leave a clear placeholder like [number] if you don't have one.",
   "Leave out secrets, tokens, keys and personal data that shouldn't leave the conversation.",
@@ -326,6 +408,23 @@ export const TEMPLATES: Template[] = [
       ...COMMON,
     ],
     content: ONE_PAGER_HTML,
+  },
+  {
+    name: "dashboard-live",
+    title: "Live dashboard (HTML)",
+    description: "A dashboard whose numbers come from a live data source (a sheet, Airtable, Notion, GitHub, a database or a JSON/CSV URL) and refresh on their own.",
+    format: "html",
+    deck: false,
+    filename: "dashboard-live.html",
+    rules: [
+      'It reads the dataset "sales" with aired.data.subscribe("sales", rows => …): a list of rows like { region, deals, amount }. Rename the dataset and fields to match the real data, everywhere (subscribe, data-source, data-field, data-aired-updated).',
+      "Publish signed in (aired login or AIRED_API_KEY), then attach the source instead of typing numbers in: add_source (MCP) or aired source add <id> --name sales --kind … (CLI). Use a transform (group by region, sum amount, count deals) so the rows arrive in the shape the page draws.",
+      'Keep data-source="…" data-field="…" on every figure that comes from a source, so viewers can click it and see where it comes from, and keep data-aired-updated="…" so the page says how fresh the data is.',
+      "Never put tokens or keys in the page; they go in the source's secrets. Escape text from the data before putting it in HTML, as the starter does.",
+      "Self-contained HTML with inline CSS; it follows the reader's light or dark setting. Readable on a phone.",
+      ...COMMON,
+    ],
+    content: DASHBOARD_LIVE_HTML,
   },
 ];
 

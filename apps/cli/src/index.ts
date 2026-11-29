@@ -22,6 +22,8 @@ import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
 import { makeListCommand } from './commands/list.js'
 import { makePullCommand } from './commands/pull.js'
 import { makeWatchCommand } from './commands/watch.js'
+import { makeSourceCommand } from './commands/source.js'
+import { makeDataCommand, makeScheduleCommand } from './commands/schedule.js'
 
 // Handle --mcp flag before Commander parses
 if (process.argv.includes('--mcp')) {
@@ -92,6 +94,9 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeNewCommand(getGlobalOpts))
   program.addCommand(makeVersionsCommand(getGlobalOpts))
   program.addCommand(makeRestoreCommand(getGlobalOpts))
+  program.addCommand(makeSourceCommand(getGlobalOpts))
+  program.addCommand(makeDataCommand(getGlobalOpts))
+  program.addCommand(makeScheduleCommand(getGlobalOpts))
 
   if (process.argv.length <= 2) {
     process.stderr.write(banner(getGlobalOpts()) + '\n')

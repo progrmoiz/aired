@@ -15,7 +15,7 @@
 | Tool | Needs | Does |
 |---|---|---|
 | `publish_html` | nothing | Publish `html` or `markdown`, with `deck`, `title`, `pin`, `ttl_seconds`, `permanent`; `id` + `update_token` to update (owner: `id` alone); `message` labels the version; `file_path` and `project` on the local server |
-| `get_template` | nothing | Starters: `deck`, `deck-html`, `report`, `one-pager` (no name lists them) |
+| `get_template` | nothing | Starters: `deck`, `deck-html`, `report`, `one-pager`, `dashboard-live` (no name lists them) |
 | `get_page` | owner, or the `update_token` | Title, URL, size, views, view limit, expiry, project, PIN on or off, doc or deck, live `version`, `updated_at`; `include_source` adds the Markdown or HTML as published and a deck's notes, so you can edit it and update the page from anywhere. On your own deck, signed in: `slide_stats` (Pro: per slide `reached`, `median_seconds`, `drop_off`, last 30 days) or `slide_stats_upgrade_url` (Free) |
 | `set_options` | owner, or the `update_token` | Change `pin` (null removes), `ttl_seconds` or `permanent`, `view_limit` (null removes), `title`, `allow_pdf` (viewers can download a PDF), `allow_embed` (false stops other sites framing it); signed in: `access`, `public_results`, `accept_responses` |
 | `list_versions` | owner, or the `update_token` | Every version kept, newest first, with who made it, when, size and note |
@@ -25,6 +25,11 @@
 | `send_feedback` | nothing | Report a bug, friction or idea in aired itself |
 | `get_responses` | owner, signed in | What viewers saved with `aired.collect`; `limit` (up to 200), `cursor`, `format: "csv"` |
 | `update_data` | owner, signed in | Push JSON a page reads with `aired.data`, without republishing |
+| `add_source` | owner, signed in | Attach a live data source (url, google_sheet, airtable, notion, github, postgres_http): aired fetches it on a schedule and pushes the rows as dataset `name`. Secrets stored encrypted, never returned |
+| `list_sources` | owner, signed in | A page's sources: status, rows, columns, last update, last error, schedule |
+| `refresh_source` | owner, signed in | Fetch one source (id or name) or all of them now |
+| `remove_source` | owner, signed in | Delete a source and its secrets (its rows leave the page unless `keep_data`) |
+| `get_source_runs` | owner, signed in | A source's recent runs and errors |
 | `list_pages`, `update_page`, `delete_page`, `get_account` | signed in, remote server only | Your pages and account |
 
 Every tool returns `structuredContent` that matches its `outputSchema`, next to the text. Read `url`, `id`, `update_token` and `expires_at` from there.

@@ -432,6 +432,15 @@ const OPERATIONS: Record<string, Op> = {
     ok: { description: "Runs, newest first.", schema: obj({ runs: arr(obj({ id: int(), trigger: str("cron, manual, open or create."), started_at: str(), duration_ms: int(), status: str(), rows: nullable(int()), bytes: nullable(int()), error: nullable(str()), note: nullable(str()) })) }) },
     errors: [401, 404, 429],
   },
+  "PUT /api/pages/:id/datasets/:name": {
+    summary: "Push one named dataset to a page",
+    description: "Replaces only this dataset (aired.data.get(name)), so the datasets data sources write stay. For rows an agent makes on a schedule (aired data --dataset). A name a source writes is refused.",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ rows: arr(looseObject("A row.")) }, ["rows"]),
+    ok: { description: "Pushed.", schema: obj({ dataset: str(), rows: int(), version: int(), size: int(), updated_at: str() }) },
+    errors: [400, 401, 404, 409, 413, 429],
+  },
   "GET /api/pages/:id/data-settings": {
     summary: "A page's Data panel and table download settings",
     tags: ["Sources"],
@@ -715,6 +724,7 @@ const PARAM_TEXT: Record<string, string> = {
   id: ID.description,
   n: "The version number, from the page's history.",
   sid: "The source id (src_…), from GET /api/pages/:id/sources.",
+  name: "The dataset's name: a-z, 0-9 and _.",
 };
 
 function operation(key: string, op: Op): Schema {

@@ -13,7 +13,7 @@ import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
  */
 export function makeNewCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('new')
-    .description('Start from a template: deck, deck-html, report or one-pager')
+    .description('Start from a template: deck, deck-html, report, one-pager or dashboard-live')
     .argument('[template]', 'Template name (omit to list them)')
     .argument('[file]', 'Where to write it (default: the template\'s own file name)')
     .option('--stdout', 'Print the template instead of writing a file')

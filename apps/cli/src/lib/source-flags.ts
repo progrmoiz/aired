@@ -1,0 +1,180 @@
+import { readFileSync } from 'node:fs'
+
+/**
+ * aired source's flags as the API's body (routes/sources.ts), and its list
+ * as table rows. No imports beyond node:fs, so tests load it directly.
+ */
+
+export type SourceView = {
+  id: string
+  name: string
+  summary: string
+  status: string
+  rows: number | null
+  schedule_text: string
+  last_ok_at: string | null
+  last_error: string | null
+  next_run_at: string | null
+  secrets: string[]
+  columns: string[]
+}
+
+export const KINDS = ['url', 'google_sheet', 'airtable', 'notion', 'github', 'postgres_http'] as const
+
+export interface SourceFlags {
+  name?: string
+  kind?: string
+  description?: string
+  url?: string
+  format?: string
+  header?: string[]
+  param?: string[]
+  base?: string
+  table?: string
+  view?: string
+  database?: string
+  filter?: string
+  repo?: string
+  resource?: string
+  state?: string
+  provider?: string
+  sql?: string
+  select?: string
+  token?: string
+  tokenEnv?: string
+  secret?: string[]
+  secretEnv?: string[]
+  transform?: string
+  transformFile?: string
+  schedule?: string
+  at?: string
+  day?: string
+  staleAfter?: string
+  run?: boolean
+  test?: boolean
+}
+
+export const collect = (v: string, prev: string[] = []) => [...prev, v]
+
+/** A --stale-after value (30m, 1h, 1d, or seconds) in seconds; 0 or "off" for never; null if it isn't one. */
+export function parseStaleAfter(v: string): number | null {
+  if (v === 'off' || v === '0') return 0
+  const m = /^(\d+)(s|m|h|d)?$/i.exec(v.trim())
+  if (!m) return null
+  const n = Number(m[1])
+  const unit = (m[2] ?? 's').toLowerCase()
+  return n * (unit === 'd' ? 86400 : unit === 'h' ? 3600 : unit === 'm' ? 60 : 1)
+}
+
+function pair(v: string, sep: string, what: string): [string, string] {
+  const i = v.indexOf(sep)
+  if (i <= 0) throw new Error(`${what} '${v}' should look like name${sep}value`)
+  return [v.slice(0, i).trim(), v.slice(i + sep.length).trim()]
+}
+
+function json(v: string, what: string): unknown {
+  try {
+    return JSON.parse(v)
+  } catch {
+    throw new Error(`${what} isn't valid JSON`)
+  }
+}
+
+/** The API body for add (or test) from the flags: the kind's config and secrets kept apart. */
+export function sourceBody(f: SourceFlags, env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
+  const kind = f.kind ?? 'url'
+  if (!(KINDS as readonly string[]).includes(kind)) throw new Error(`--kind is one of ${KINDS.join(', ')}`)
+  const config: Record<string, unknown> = {}
+  const secrets: Record<string, string> = {}
+  const token = f.tokenEnv !== undefined ? env[f.tokenEnv] : f.token
+  if (f.tokenEnv !== undefined && !token) throw new Error(`$${f.tokenEnv} is empty`)
+  for (const h of f.header ?? []) {
+    const [k, v] = pair(h, ':', '--header')
+    secrets[`header:${k}`] = v
+  }
+  for (const p of f.param ?? []) {
+    const [k, v] = pair(p, '=', '--param')
+    secrets[`query:${k}`] = v
+  }
+  for (const s of f.secret ?? []) {
+    const [k, v] = pair(s, '=', '--secret')
+    secrets[k] = v
+  }
+  for (const s of f.secretEnv ?? []) {
+    const [k, name] = pair(s, '=', '--secret-env')
+    const v = env[name]
+    if (!v) throw new Error(`$${name} is empty`)
+    secrets[k] = v
+  }
+  switch (kind) {
+    case 'url':
+      config.url = f.url
+      if (f.format) config.format = f.format
+      break
+    case 'google_sheet':
+      config.url = f.url
+      break
+    case 'airtable':
+      Object.assign(config, { base: f.base, table: f.table, ...(f.view ? { view: f.view } : {}) })
+      if (token) secrets.token = token
+      break
+    case 'notion':
+      config.database_id = f.database
+      if (f.filter) config.filter = json(f.filter, '--filter')
+      if (token) secrets.token = token
+      break
+    case 'github':
+      Object.assign(config, { repo: f.repo, resource: f.resource ?? 'stats', ...(f.state ? { state: f.state } : {}) })
+      if (token) secrets.token = token
+      break
+    case 'postgres_http':
+      config.provider = f.provider
+      if (f.provider === 'supabase') {
+        Object.assign(config, { url: f.url, table: f.table, ...(f.select ? { select: f.select } : {}), ...(f.filter ? { query: f.filter } : {}) })
+        if (token) secrets.key = token
+      } else {
+        config.sql = f.sql
+        if (token) secrets.connection_string = token
+      }
+      break
+  }
+  const body: Record<string, unknown> = { kind, config }
+  if (f.name !== undefined) body.name = f.name
+  if (f.description !== undefined) body.description = f.description
+  if (Object.keys(secrets).length > 0) body.secrets = secrets
+  if (f.transformFile !== undefined) body.transform = json(readFileSync(f.transformFile, 'utf8'), '--transform-file')
+  else if (f.transform !== undefined) body.transform = json(f.transform, '--transform')
+  if (f.schedule !== undefined) body.schedule = f.schedule
+  if (f.at !== undefined) body.at = f.at
+  if (f.day !== undefined) body.day = f.day
+  if (f.staleAfter !== undefined) {
+    const s = parseStaleAfter(f.staleAfter)
+    if (s === null) throw new Error(`--stale-after '${f.staleAfter}' should be like 30m, 1h or 1d (or off)`)
+    body.stale_after = s === 0 ? null : s
+  }
+  if (f.run === false) body.run = false
+  return body
+}
+
+function ago(iso: string | null): string {
+  if (iso === null) return 'never'
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000)
+  if (s < 90) return 'just now'
+  if (s < 3600) return `${Math.round(s / 60)} min ago`
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`
+  return `${Math.round(s / 86400)} d ago`
+}
+
+/** One table row per source. */
+export function sourceRows(list: SourceView[]): Record<string, string>[] {
+  return list.map((s) => ({
+    name: s.name,
+    id: s.id,
+    from: s.summary,
+    status: s.status === 'error' ? `error: ${(s.last_error ?? '').slice(0, 60)}` : s.status,
+    rows: s.rows === null ? '' : String(s.rows),
+    updated: ago(s.last_ok_at),
+    schedule: s.schedule_text,
+  }))
+}
+

@@ -1,0 +1,253 @@
+import { z } from "zod";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+
+/**
+ * Data sources on both aired MCP servers (the hosted one, routes/mcp.ts,
+ * and the stdio one, apps/mcp): add_source, list_sources, refresh_source,
+ * remove_source and get_source_runs. Each calls the HTTP API
+ * (routes/sources.ts) through `call`, so ownership, plan limits and rate
+ * limits are the API's. Secrets go in and are never echoed: the API
+ * answers name which secrets are set, never their values, and run errors
+ * have them taken out. Like mcp-templates.ts, the only runtime import is zod.
+ */
+
+export type SourceCall = (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) => Promise<{ status: number; body: unknown }>;
+
+export type SourceToolDeps = {
+  call: SourceCall;
+  signedIn: () => boolean;
+  /** What to say when the caller isn't signed in. */
+  signInText: string;
+};
+
+type ToolResult = { content: Array<{ type: "text"; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
+
+const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const SOURCE_ID = /^src_[A-Za-z0-9_-]{12}$/;
+const NAME = /^[a-z][a-z0-9_]{0,39}$/;
+
+const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** An API error as a tool error; a plan limit says a person must open the upgrade link. */
+function apiFail(status: number, body: unknown): ToolResult {
+  const e = isObj(body) && isObj(body.error) ? body.error : isObj(body) ? body : {};
+  const message = typeof e.message === "string" ? e.message : typeof e.error === "string" ? e.error : `The aired API answered ${status}.`;
+  const field = typeof e.field === "string" ? ` (${e.field})` : "";
+  if (e.code === "plan_limit" && typeof e.upgrade_url === "string") {
+    return fail(`${message}\nA person needs to open this link to upgrade: ${e.upgrade_url}\nAgents can't pay. Pass the link to the user.`);
+  }
+  return fail(`${message}${field}`);
+}
+
+// --- Shapes ---------------------------------------------------------------------------
+
+const sourceShape = z
+  .object({
+    id: z.string(),
+    name: z.string().describe("The dataset the page reads: aired.data.get(name)"),
+    description: z.string(),
+    kind: z.string(),
+    summary: z.string().describe("A non-secret line, like 'Airtable · Sales · Grid view'"),
+    config: z.record(z.unknown()).describe("The kind's settings (never secrets)"),
+    secrets: z.array(z.string()).describe("Which secrets are set, by name. Never their values"),
+    schedule: z.string(),
+    schedule_text: z.string(),
+    stale_after: z.number().nullable(),
+    status: z.string().describe("ok, error, never, running or paused"),
+    last_ok_at: z.string().nullable(),
+    last_error: z.string().nullable(),
+    rows: z.number().nullable(),
+    columns: z.array(z.string()),
+    next_run_at: z.string().nullable(),
+    fail_count: z.number(),
+  })
+  .passthrough();
+
+const runShape = z
+  .object({ status: z.string().describe("ok, error or skipped"), rows: z.number().optional(), error: z.string().optional(), reason: z.string().optional(), duration_ms: z.number().optional() })
+  .passthrough();
+
+export const sourceOutputShapes = {
+  add_source: { source: sourceShape.nullable(), run: runShape.nullable() },
+  list_sources: {
+    id: z.string(),
+    sources: z.array(sourceShape),
+    settings: z.object({ data_panel: z.string(), allow_table_download: z.boolean() }).passthrough(),
+    limits: z.record(z.unknown()),
+  },
+  refresh_source: { results: z.array(z.object({ id: z.string(), name: z.string(), run: runShape }).passthrough()) },
+  remove_source: { id: z.string(), name: z.string(), removed: z.boolean(), data_removed: z.boolean() },
+  get_source_runs: {
+    id: z.string(),
+    name: z.string(),
+    runs: z.array(z.object({ id: z.number(), trigger: z.string(), started_at: z.string(), duration_ms: z.number(), status: z.string(), rows: z.number().nullable(), error: z.string().nullable() }).passthrough()),
+  },
+};
+
+const pageId = z.string().describe("Page id, from publish_html or list_pages. Your own page");
+const sourceRef = z.string().describe("The source: its id (src_…) or its name");
+
+export const ADD_SOURCE_DESCRIPTION =
+  "Attach a live data source to one of your pages, instead of hard-coding numbers: aired fetches it on the server with your access, on a schedule, " +
+  "and pushes the rows to every open page (viewers need no account). The page reads it with aired.data.get(name) or aired.data.subscribe(name, fn), " +
+  "and gets a Data button showing each dataset's source, freshness, rows and CSV/XLSX downloads. " +
+  "Kinds and config: url { url, format: auto|json|csv } with secrets 'header:<Name>' and 'query:<name>'; google_sheet { url } (shared or published); " +
+  "airtable { base: 'app…', table, view } with secrets.token; notion { database_id, filter } with secrets.token; github { repo: 'owner/name', resource: stats|issues|releases, state } with optional secrets.token; " +
+  "postgres_http { provider: 'neon', sql } with secrets.connection_string (read-only SELECT only), or { provider: 'supabase', url, table, select, query } with secrets.key. " +
+  "Secrets are stored encrypted and never returned. transform (optional, declarative, no code): { root, filter: [{field, op, value}], group: {by, aggregates: [{op: sum|count|avg|min|max, field, as}]}, fields, rename, sort, limit }. " +
+  "schedule: manual, daily, weekly (with at 'HH:MM' UTC and day), and on Pro 5m, 15m, hourly. stale_after: seconds; opening the page refreshes data older than that. Runs once now.";
+
+/** The tools, on whichever server. */
+export function registerSourceTools(server: McpServer, deps: SourceToolDeps): void {
+  const base = (id: string) => `/api/pages/${encodeURIComponent(id)}/sources`;
+  const guard = (id: string): ToolResult | null => {
+    if (!deps.signedIn()) return fail(deps.signInText);
+    if (!PAGE_ID.test(id)) return fail("That isn't a page id.");
+    return null;
+  };
+  /** A source id from an id or a name. */
+  const resolve = async (id: string, ref: string): Promise<string | ToolResult> => {
+    if (SOURCE_ID.test(ref)) return ref;
+    if (!NAME.test(ref)) return fail("Name the source by its id (src_…) or its name.");
+    const res = await deps.call("GET", base(id));
+    if (res.status !== 200) return apiFail(res.status, res.body);
+    const list = isObj(res.body) && Array.isArray(res.body.sources) ? (res.body.sources as Array<{ id: string; name: string }>) : [];
+    const found = list.find((s) => s.name === ref);
+    return found ? found.id : fail(`This page has no source named ${ref}.`);
+  };
+  const line = (s: Record<string, unknown>) =>
+    `${s.name} · ${s.summary} · ${s.status}${s.rows !== null && s.rows !== undefined ? ` · ${s.rows} rows` : ""} · ${s.schedule_text}${s.last_error ? ` · last error: ${s.last_error}` : ""}`;
+
+  server.registerTool(
+    "add_source",
+    {
+      title: "Add a live data source to a page",
+      description: ADD_SOURCE_DESCRIPTION,
+      inputSchema: {
+        id: pageId,
+        name: z.string().describe("The dataset's name, what the page reads: a-z, 0-9, _ (like sales or open_issues)"),
+        kind: z.enum(["url", "google_sheet", "airtable", "notion", "github", "postgres_http"]),
+        description: z.string().optional().describe("What the numbers are, shown in the page's Data panel"),
+        config: z.record(z.unknown()).describe("The kind's settings (see the description). Nothing secret here"),
+        secrets: z.record(z.string()).optional().describe("Tokens and keys, stored encrypted, never returned or shown"),
+        transform: z.record(z.unknown()).optional().describe("Optional declarative transform"),
+        schedule: z.enum(["manual", "5m", "15m", "hourly", "daily", "weekly"]).optional().describe("Default manual. 5m, 15m and hourly need Pro"),
+        at: z.string().optional().describe("For daily and weekly: the UTC time, HH:MM (default 06:00)"),
+        day: z.string().optional().describe("For weekly: mon … sun (default mon)"),
+        stale_after: z.number().int().optional().describe("Seconds. When the page is opened with data older than this, it refreshes. Free: at least 3600"),
+        run: z.boolean().optional().describe("Fetch it now (default true)"),
+      },
+      outputSchema: sourceOutputShapes.add_source,
+      annotations: { title: "Add a live data source to a page", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ id, ...input }) => {
+      const g = guard(id);
+      if (g) return g;
+      const res = await deps.call("POST", base(id), input);
+      if (res.status !== 201) return apiFail(res.status, res.body);
+      const body = res.body as { source: Record<string, unknown> | null; run: Record<string, unknown> | null };
+      const run = body.run;
+      const ran = run === null ? "Not fetched yet (run: false)." : run.status === "ok" ? `Fetched ${run.rows} rows.` : run.status === "error" ? `The first fetch failed: ${run.error}` : `Not fetched: ${run.reason}.`;
+      const text = [
+        `Added ${body.source ? line(body.source) : input.name}.`,
+        ran,
+        `The page reads it with aired.data.get("${input.name}") or aired.data.subscribe("${input.name}", rows => …). Mark figures with data-source="${input.name}" data-field="<column>".`,
+      ].join("\n");
+      return { content: [{ type: "text" as const, text }], structuredContent: { source: body.source, run: body.run } };
+    },
+  );
+
+  server.registerTool(
+    "list_sources",
+    {
+      title: "List a page's data sources",
+      description: "A page's live data sources: kind, a non-secret summary, schedule, status, last update, rows, columns and the last error. Also the page's Data panel settings and your plan's limits. Secrets are named, never shown.",
+      inputSchema: { id: pageId },
+      outputSchema: sourceOutputShapes.list_sources,
+      annotations: { title: "List a page's data sources", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id }) => {
+      const g = guard(id);
+      if (g) return g;
+      const res = await deps.call("GET", base(id));
+      if (res.status !== 200) return apiFail(res.status, res.body);
+      const body = res.body as { id: string; sources: Array<Record<string, unknown>>; settings: Record<string, unknown>; limits: Record<string, unknown> };
+      const text = body.sources.length === 0 ? "No data sources on this page yet. Add one with add_source." : body.sources.map(line).join("\n");
+      return { content: [{ type: "text" as const, text }], structuredContent: { id: body.id, sources: body.sources, settings: body.settings, limits: body.limits } };
+    },
+  );
+
+  server.registerTool(
+    "refresh_source",
+    {
+      title: "Refresh a page's data now",
+      description: "Fetch a data source now (or every source on the page, without source) and push the rows to open pages. Counts toward the plan's refreshes per day.",
+      inputSchema: { id: pageId, source: sourceRef.optional().describe("The source's id or name. Leave out to refresh them all") },
+      outputSchema: sourceOutputShapes.refresh_source,
+      annotations: { title: "Refresh a page's data now", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ id, source }) => {
+      const g = guard(id);
+      if (g) return g;
+      let results: Array<{ id: string; name: string; run: Record<string, unknown> }>;
+      if (source === undefined) {
+        const res = await deps.call("POST", `${base(id)}/refresh`);
+        if (res.status !== 200) return apiFail(res.status, res.body);
+        results = (res.body as { results: typeof results }).results;
+      } else {
+        const sid = await resolve(id, source);
+        if (typeof sid !== "string") return sid;
+        const res = await deps.call("POST", `${base(id)}/${sid}/refresh`);
+        if (res.status !== 200) return apiFail(res.status, res.body);
+        const b = res.body as { source: { id: string; name: string }; run: Record<string, unknown> };
+        results = [{ id: b.source.id, name: b.source.name, run: b.run }];
+      }
+      const text = results.length === 0 ? "This page has no data sources." : results.map((r) => `${r.name}: ${r.run.status === "ok" ? `${r.run.rows} rows` : r.run.status === "error" ? `failed: ${r.run.error}` : `skipped (${r.run.reason})`}`).join("\n");
+      return { content: [{ type: "text" as const, text }], structuredContent: { results } };
+    },
+  );
+
+  server.registerTool(
+    "remove_source",
+    {
+      title: "Remove a data source from a page",
+      description: "Delete a data source and its stored secrets. Its dataset leaves the page too, unless keep_data is true.",
+      inputSchema: { id: pageId, source: sourceRef, keep_data: z.boolean().optional().describe("Keep the last rows on the page") },
+      outputSchema: sourceOutputShapes.remove_source,
+      annotations: { title: "Remove a data source from a page", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, source, keep_data }) => {
+      const g = guard(id);
+      if (g) return g;
+      const sid = await resolve(id, source);
+      if (typeof sid !== "string") return sid;
+      const res = await deps.call("DELETE", `${base(id)}/${sid}${keep_data ? "?keep_data=1" : ""}`);
+      if (res.status !== 200) return apiFail(res.status, res.body);
+      const b = res.body as { id: string; name: string; removed: boolean; data_removed: boolean };
+      return { content: [{ type: "text" as const, text: `Removed ${b.name}${b.data_removed ? " and its data" : " (its last rows stay on the page)"}.` }], structuredContent: b };
+    },
+  );
+
+  server.registerTool(
+    "get_source_runs",
+    {
+      title: "Get a data source's run history",
+      description: "A data source's recent runs, newest first: when, why (cron, manual, open, create), status, rows, duration and the error (secrets taken out).",
+      inputSchema: { id: pageId, source: sourceRef, limit: z.number().int().min(1).max(50).optional().describe("How many (default 20)") },
+      outputSchema: sourceOutputShapes.get_source_runs,
+      annotations: { title: "Get a data source's run history", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, source, limit }) => {
+      const g = guard(id);
+      if (g) return g;
+      const sid = await resolve(id, source);
+      if (typeof sid !== "string") return sid;
+      const res = await deps.call("GET", `${base(id)}/${sid}/runs${limit ? `?limit=${limit}` : ""}`);
+      if (res.status !== 200) return apiFail(res.status, res.body);
+      const b = res.body as { id: string; name: string; runs: Array<Record<string, unknown>> };
+      const text = b.runs.length === 0 ? "No runs yet." : b.runs.map((r) => `${r.started_at} ${r.trigger} ${r.status}${r.rows !== null ? ` ${r.rows} rows` : ""} ${r.duration_ms} ms${r.error ? ` · ${r.error}` : ""}`).join("\n");
+      return { content: [{ type: "text" as const, text }], structuredContent: b };
+    },
+  );
+}

@@ -63,6 +63,7 @@ import {
 import { registerPrompts, registerResources } from "../lib/mcp-extras.ts";
 import { carded, cardTitle, cardToolMeta, registerCard } from "../lib/mcp-card.ts";
 import { CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../lib/mcp-templates.ts";
+import { registerSourceTools } from "../lib/mcp-sources.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
 import { SKILL_FILES } from "../lib/skill-files.ts";
 
@@ -513,6 +514,7 @@ export function createAiredMcpServer(
   );
 
   registerTemplateTool(server);
+  registerSourceTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   registerPrompts(server);
   registerCard(server, origin);
   registerResources(server, {

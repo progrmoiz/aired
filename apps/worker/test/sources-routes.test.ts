@@ -635,3 +635,20 @@ test("one slow source doesn't hold up the others in a cron run", async () => {
   assert.equal(tally.ok, 3);
   assert.equal(finished.at(-1), "slow", "the fast ones didn't wait for it");
 });
+
+test("push one named dataset: the others stay; a name a source writes is refused", async () => {
+  const t = await setup();
+  apiAnswer = () => Response.json(SALES);
+  await t.owner("POST", "/api/pages/board/sources", 7, salesSource());
+  const res = await t.fetch("/api/pages/board/datasets/summary", { method: "PUT", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [{ topic: "billing", tickets: 4 }] }) });
+  assert.equal(res.status, 200);
+  assert.equal((await json(res)).rows, 1);
+  const live = (await getLiveData(t.db, "board")).data as Record<string, unknown>;
+  assert.deepEqual(live.sales, SALES);
+  assert.deepEqual(live.summary, [{ topic: "billing", tickets: 4 }]);
+  const clash = await t.fetch("/api/pages/board/datasets/sales", { method: "PUT", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [] }) });
+  assert.equal(clash.status, 409);
+  const bad = await t.fetch("/api/pages/board/datasets/summary", { method: "PUT", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [1, 2] }) });
+  assert.equal(bad.status, 400);
+  assert.equal((await t.fetch("/api/pages/board/datasets/summary", { method: "PUT", user: 8, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [] }) })).status, 404);
+});

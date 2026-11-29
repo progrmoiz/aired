@@ -722,3 +722,34 @@ export async function getSlideStats(baseUrl: string, id: string, days: number, j
   const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/slides?days=${days}`, { headers: callerHeaders(jwt) })
   return handleResponse<SlideStats>(resp, 'Slide numbers')
 }
+
+/**
+ * Data sources and live data (routes/sources.ts, PUT /api/pages/:id/data):
+ * one call, signed in (the session or an API key). Throws like the others,
+ * with the API's message; a 402 carries the upgrade link in `upgradeUrl`.
+ */
+export async function sourcesCall<T>(
+  baseUrl: string,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT',
+  path: string,
+  body: unknown,
+  jwt: string | undefined,
+  action: string,
+): Promise<T> {
+  const headers = callerHeaders(jwt)
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const resp = await fetch(`${baseUrl}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+  if (resp.status === 402) {
+    let message = `${action} needs Pro`
+    let upgradeUrl: string | null = null
+    try {
+      const j = (await resp.json()) as { error?: { message?: string; upgrade_url?: string } }
+      message = j.error?.message ?? message
+      upgradeUrl = j.error?.upgrade_url ?? null
+    } catch {
+      // keep the default
+    }
+    throw Object.assign(new Error(upgradeUrl ? `${message} Upgrade: ${upgradeUrl}` : message), { status: 402, apiCode: 'plan_limit', upgradeUrl })
+  }
+  return handleResponse<T>(resp, action)
+}
