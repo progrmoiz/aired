@@ -141,3 +141,12 @@ test("the docs cover live data sources: kinds, tools, commands, endpoints, the p
   ]) assert.ok(skill.includes(row), row);
   for (const want of ["add_source", "aired.data.subscribe(\"sales\"", "data-source=", "data-aired-updated", "aired schedule"]) assert.ok(skill.includes(want), want);
 });
+
+test("the docs say hiding the Data button doesn't hide the data, warn about service_role keys, and name SOURCES_KEY", () => {
+  const docs = read("apps/web/docs.html");
+  assert.match(docs, /Hiding the button doesn't hide the data/);
+  assert.match(docs, /service_role/);
+  assert.match(docs, /SOURCES_KEY/);
+  assert.match(read("README.md"), /wrangler secret put SOURCES_KEY/);
+  assert.match(read("apps/dashboard/src/components/sources/data-settings-card.tsx"), /the page still gets the rows/);
+});

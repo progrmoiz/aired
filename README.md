@@ -315,6 +315,7 @@ wrangler secret put SESSION_SECRET        # 32+ random characters
 wrangler secret put SESSION_VALID_SINCE   # ISO date; sessions, API keys and MCP connections created before it stop working
 wrangler secret put GITHUB_CLIENT_ID      # a GitHub OAuth app, callback <your origin>/auth/callback
 wrangler secret put GITHUB_CLIENT_SECRET
+wrangler secret put SOURCES_KEY           # 32+ random characters; encrypts data sources' tokens (required to save a source with secrets)
 
 # Deploy: checks, D1 migrations, a deploy tagged with the commit, then /health
 # (scripts/deploy.sh; set DEPLOY_ORIGIN to your origin for the health check)

@@ -42,7 +42,9 @@ Over MCP, `add_source` with:
 | `postgres_http` | `{ provider: "neon", sql }` or `{ provider: "supabase", url, table, select, query }` | `connection_string` or `key` |
 
 - Ask the user for tokens; never invent them, never put them in the page or in `config`. They're stored encrypted and never shown again (`list_sources` names which are set).
-- Use a read-only token or role. Postgres takes one `SELECT`.
+- Use a read-only token or role. Postgres takes one `SELECT`. Never a Supabase `service_role` key (refused: it reads everything).
+- Saved secrets only go where they were saved for: changing a source's URL, base, database or repo needs the secrets sent again.
+- Everything a source fetches reaches the page: hiding the Data button doesn't hide the rows from `aired.data.get()`. Leave out columns viewers shouldn't see with the transform's `fields`.
 - Shape the rows with a declarative `transform` (`root`, `filter`, `group` with `sum`/`count`/`avg`/`min`/`max`, `fields`, `rename`, `sort`, `limit`), so the page gets only what it shows.
 - `schedule`: `manual`, `daily`, `weekly` (Free and Pro), `5m`, `15m`, `hourly` (Pro). `stale_after` (seconds) refreshes when someone opens the page with older data.
 - Check with `list_sources` (status, rows, `last_error`) and `refresh_source`; `get_source_runs` shows the history. `remove_source` deletes it.

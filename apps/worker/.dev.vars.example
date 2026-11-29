@@ -48,3 +48,8 @@ STRIPE_AUTOMATIC_TAX=
 # EMAIL_MODE=log
 # EMAIL_FROM=aired <access@aired.sh>
 # RESEND_API_KEY=re_...
+
+# Data sources (lib/source-secrets.ts): the key their tokens are encrypted
+# with, 16+ characters. Required to save a source that has secrets; there's
+# no fallback. Production: wrangler secret put SOURCES_KEY
+# SOURCES_KEY=change-me-to-32-random-characters

@@ -714,7 +714,7 @@ const SOURCE_SCHEMAS: Record<string, Schema> = {
   }),
   SourceRun: obj({ status: { type: "string", enum: ["ok", "error", "skipped"] }, rows: int(), bytes: int(), duration_ms: int(), columns: arr(str()), error: str(), code: str(), reason: str(), note: str() }),
   DataSettings: obj({
-    data_panel: { type: "string", enum: ["everyone", "owner", "hidden"], description: "Who sees the page's Data button." },
+    data_panel: { type: "string", enum: ["everyone", "owner", "hidden"], description: "Who sees the page's Data button. Hiding it doesn't hide the data: the page still gets the rows (aired.data.get())." },
     allow_table_download: bool("A CSV/XLSX control on every table, for viewers."),
   }),
 };

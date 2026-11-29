@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 const PANELS: { key: DataPanel; label: string; detail: string }[] = [
   { key: 'everyone', label: 'Everyone', detail: 'Anyone who opens the page' },
   { key: 'owner', label: 'Only me', detail: 'When you’re signed in' },
-  { key: 'hidden', label: 'Hidden', detail: 'The rows still load' },
+  { key: 'hidden', label: 'Hidden', detail: 'No button, but the page still gets the rows: anyone who opens it can read them' },
 ]
 
 export function DataSettingsCard({ pageId, settings, onChange }: { pageId: string; settings: DataSettings; onChange: (s: DataSettings) => void }) {

@@ -327,7 +327,8 @@ Attach a source to a page instead of hard-coding numbers. aired fetches it on it
 - Schedule: manual, daily, weekly (UTC `at`, `day`); Pro adds 5m, 15m, hourly. `stale_after` seconds: opening the page refreshes older data. Failures back off (5 min doubling to a day) and pause after 10 in a row; the last good rows stay.
 - CLI: `aired source add <id> --name sales --kind airtable --base app… --table Deals --token-env AIRTABLE_TOKEN --schedule daily`, `aired source list|refresh|runs|rm <id>`, `--test` to preview. `aired data <id> file.json [--dataset name]` pushes data; `aired schedule <id> --task "…"` prints a cron line, GitHub Actions workflow and Claude routine that run an agent and push the result.
 - The page: `aired.data.subscribe("sales", rows => …)`, `data-source="sales" data-field="amount"` on figures, `data-aired-updated="sales"` for "Updated X ago". A Data button (bottom left) lists each dataset's source, freshness, next refresh, rows, a preview and CSV/XLSX downloads. `data_panel`: everyone (default), owner, hidden. `allow_table_download` adds CSV/XLSX to every table.
-- Safety: https only, default port, no private/loopback/link-local/metadata addresses (rechecked after each redirect and DNS lookup), never aired itself; size, row and time caps per plan; secrets taken out of errors and logs.
+- Safety: https only, default port, no private/loopback/link-local/metadata addresses (rechecked after each redirect and DNS lookup), never aired itself; size, row and time caps per plan; secrets taken out of errors and logs, sent only to the address they were saved for (a new host needs them again; cross-site redirects carry none). Use read-only roles; Supabase service_role keys are refused.
+- Hiding the Data button (`data_panel: hidden`) doesn't hide the data: the page still gets the rows, and `aired.data.get()` returns them to anyone who opens it.
 
 ## Behavior details
 
