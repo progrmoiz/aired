@@ -10,6 +10,9 @@ import type { PushMessage } from "./page-room.ts";
 
 export type RoomEnv = { PAGE_ROOM?: DurableObjectNamespace };
 
+/** The subprotocol a tab asks for, the token riding beside it; the 101 answers with it. */
+export const WS_PROTOCOL = "aired.v1";
+
 function stub(env: RoomEnv, pageId: string): DurableObjectStub | null {
   if (!env.PAGE_ROOM) return null;
   return env.PAGE_ROOM.get(env.PAGE_ROOM.idFromName(pageId));
@@ -40,6 +43,10 @@ export async function connectRoom(env: RoomEnv, pageId: string, viewer: RoomView
   const res = await room.fetch("https://room/connect", { headers });
   // The room's 101 has immutable headers; the app's middleware (CORS, the
   // request id) adds its own, so hand back a copy that takes them.
-  if (res.status === 101 && res.webSocket) return new Response(null, { status: 101, webSocket: res.webSocket, headers: new Headers(res.headers) });
+  if (res.status === 101 && res.webSocket) {
+    const out = new Headers(res.headers);
+    out.set("Sec-WebSocket-Protocol", WS_PROTOCOL);
+    return new Response(null, { status: 101, webSocket: res.webSocket, headers: out });
+  }
   return res;
 }

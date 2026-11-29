@@ -407,7 +407,7 @@ test("view-limited pages: once the D1 view count reaches the limit, db calls and
   assert.equal(JSON.parse(s.kv.get("page:limited")!).readCount, 0);
   const res = await s.call("limited", "add", a.db!.token, { c: "tasks", data: { n: 2 } });
   assert.equal(res.status, 410);
-  const ws = await s.fetch(`/c/limited/ws?t=${encodeURIComponent(a.db!.token!)}`, { headers: { Upgrade: "websocket" } });
+  const ws = await s.fetch(`/c/limited/ws`, { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `aired.v1, ${a.db!.token}` } });
   assert.equal(ws.status, 410);
 });
 
@@ -493,9 +493,12 @@ test("the socket: checked before the room sees it, never by cookie, and capped p
   void plain;
   const p = await s.open("plain");
   assert.match(p.channel!.token, /^w1\./, "a page without the data layer gets a watch token");
-  assert.equal((await s.fetch("/c/track/ws?t=nope", { headers: { Upgrade: "websocket" } })).status, 403);
-  assert.equal((await s.fetch(`/c/other/ws?t=${encodeURIComponent(a.db!.token!)}`, { headers: { Upgrade: "websocket" } })).status, 403);
-  assert.equal((await s.fetch(`/c/track/ws?t=${encodeURIComponent(a.db!.token!)}`)).status, 400, "only an upgrade");
+  const wsReq = (id: string, token: string, extra: Record<string, string> = {}) => s.fetch(`/c/${id}/ws`, { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `aired.v1, ${token}`, ...extra } });
+  assert.equal((await wsReq("track", "nope")).status, 403);
+  assert.equal((await wsReq("other", a.db!.token!)).status, 403, "a token for another page");
+  assert.equal((await s.fetch(`/c/track/ws?t=${encodeURIComponent(a.db!.token!)}`, { headers: { Upgrade: "websocket" } })).status, 400, "never from the URL");
+  assert.equal((await s.fetch(`/c/track/ws`, { headers: { "Sec-WebSocket-Protocol": `aired.v1, ${a.db!.token}` } })).status, 400, "only an upgrade");
+  assert.ok(!a.html.includes("?t="), "the page never puts the token in a URL");
   // The room refuses past the cap, before taking the socket.
   const room = new PageRoom(fakeRoomState() as never, {});
   for (let i = 0; i < 2; i++) tab(room, null);
@@ -601,7 +604,10 @@ test("the owner's view: summary, export, clear, and cleanup when the page goes",
   assert.ok(csv.includes("'=HYPERLINK(1)"), "formula-safe");
   const exported = await json(await s.owner("GET", "/api/pages/track/db/export", 7));
   assert.equal(exported.rows.length, 2);
+  const t = tab(s.rooms.room("track"), a.db!.me!.id, ["tasks"]);
   const patched = await json(await s.owner("PATCH", "/api/pages/track/db/rules", 7, { rules: { notes: { read: "self", write: "self" }, tasks: null } }));
+  assert.deepEqual(t.messages().pop(), { t: "resync" }, "a rule change asks open tabs to refetch, without closing them");
+  assert.equal(t.closed, null);
   assert.deepEqual(Object.keys(patched.rules), ["notes"]);
   const cleared = await json(await s.owner("DELETE", "/api/pages/track/db", 7, { collection: "tasks" }));
   assert.equal(cleared.deleted, 2);

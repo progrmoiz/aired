@@ -144,8 +144,8 @@ async function saveRules(c: Context<AppBindings>, page: LoadedPage, raw: unknown
   const parsed = parseRules(raw, ent.db.rules);
   if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: "rules" });
   const info = await setRules(c.env.DB, page.row.id, page.row.ownerId!, parsed.rules, Date.now());
-  // Tabs that watch a collection whose rule changed refetch: tell them something changed.
-  await pushToRoom(c.env, page.row.id, { t: "gate" });
+  // Tabs refetch what they watch: a rule may now show them more or less.
+  await pushToRoom(c.env, page.row.id, { t: "resync" });
   return c.json({ id: page.row.id, on: Object.keys(info.rules).length > 0, rules: rulesOut(info.rules) });
 }
 
@@ -332,7 +332,7 @@ pageDbOwner.delete("/pages/:id/db", requireCsrfHeader, rateLimit(TIERS.responses
   else return apiError(c, 400, "invalid_input", 'Send { "collection": "tasks" } or { "all": true }', { field: "collection" });
   const deleted = await clearRows(c.env.DB, page.row.id, collection, Date.now());
   // Open tabs refetch what they watch.
-  await pushToRoom(c.env, page.row.id, { t: "gate" });
+  await pushToRoom(c.env, page.row.id, { t: "resync" });
   return c.json({ id: page.row.id, collection, deleted });
 });
 

@@ -26,6 +26,7 @@
  *   { t: "db", c, op: "put"|"del", id, row?, v }  a row changed in a collection it watches
  *   { t: "data", v } / { t: "dataset", name, v }   live data changed; the tab fetches it
  *   { t: "reload", etag }                the page was republished
+ *   { t: "resync" }                      rules changed or rows were cleared: refetch what it watches
  *   { t: "peers", peers: [...] }         who is here (aired.room.onPeers)
  *   { t: "emit", e, d, from }            another tab's aired.room.emit
  * Messages from a tab:
@@ -59,6 +60,7 @@ export type PushMessage =
   | { t: "data"; v: number }
   | { t: "dataset"; name: string; v: number }
   | { t: "reload"; etag: string }
+  | { t: "resync" }
   | { t: "gate" };
 
 type RoomState = Pick<DurableObjectState, "acceptWebSocket" | "getWebSockets"> & {

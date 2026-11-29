@@ -18,7 +18,9 @@
  *
  * The token is the db token when the page has the data runtime (so the
  * room knows the viewer), else the page's watch token (reload and data
- * signals only). It goes in the URL's query, which aired never logs.
+ * signals only). It travels as the second WebSocket subprotocol
+ * (Sec-WebSocket-Protocol: aired.v1, <token>), never in the URL, so no
+ * request log holds it; the room answers with aired.v1.
  *
  * Its API, for aired's own scripts:
  *   ch.on(type, fn)   messages by type, and "state" with "open" | "closed" | "off"
@@ -40,7 +42,7 @@ function state(s){fire("state",s)}
 function stop(){off=true;clearTimeout(rt);state("off")}
 function later(){clearTimeout(rt);if(off)return;var g=Math.min(3e4,1e3*Math.pow(2,Math.min(fails,5)));rt=setTimeout(go,g)}
 function go(){if(off||ws||typeof WS!=="function"||d.visibilityState==="hidden")return;var s,was=false;
-try{s=new WS(W.url+"?t="+encodeURIComponent(W.token))}catch(e){fails++;if(fails>=5)stop();else later();return}
+try{s=new WS(W.url,["aired.v1",W.token])}catch(e){fails++;if(fails>=5)stop();else later();return}
 ws=s;
 s.onopen=function(){was=true;up=true;fails=0;clearInterval(pt);pt=setInterval(function(){try{s.send("ping")}catch(e){}},25e3);state("open")};
 s.onmessage=function(ev){if(typeof ev.data!=="string"||ev.data==="pong")return;var m;try{m=JSON.parse(ev.data)}catch(e){return}if(m&&typeof m.t==="string")fire(m.t,m)};

@@ -185,6 +185,7 @@ CH.on("data",function(m){if(subs.length&&m.v!==ver)pull().catch(function(){})});
 CH.on("dataset",function(m){var s=named[m.name];if(s&&s.subs.length&&m.v!==s.v)pullNamed(m.name).catch(function(){})});
 CH.on("peers",function(m){peers=(m.peers||[]).map(function(p){return{peer:p.peer,id:p.id,kind:p.kind,name:p.name||null,state:p.state===undefined?null:p.state,me:p.peer===myPeer}});
 for(var i=0;i<peerSubs.length;i++){try{peerSubs[i](peers.slice())}catch(e){later(e)}}});
+CH.on("resync",function(){for(var i=0;i<watchers.length;i++)refresh(watchers[i])});
 CH.on("emit",function(m){var l=events[m.e];if(!l)return;l=l.slice();for(var i=0;i<l.length;i++){try{l[i](m.d,m.from)}catch(e){later(e)}}});
 CH.on("state",function(s){if(s!=="open")return;resub();if(hasState)CH.send({t:"presence",state:myState});else if(joined)CH.send({t:"join"});
 for(var i=0;i<watchers.length;i++)refresh(watchers[i]);if(subs.length)pull().catch(function(){});for(var n in named)if(named[n].subs.length)pullNamed(n).catch(function(){})})}

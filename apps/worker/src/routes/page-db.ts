@@ -17,7 +17,7 @@ import { loadPage } from "../lib/page-write.ts";
 import { visitorNetwork } from "../lib/pin-guess.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
 import { pageViewCounts, viewCountOf } from "../lib/view-counts.ts";
-import { pushToRoom, connectRoom } from "../lib/room-push.ts";
+import { pushToRoom, connectRoom, WS_PROTOCOL } from "../lib/room-push.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { verifyPinCookie } from "../lib/pin-hash.js";
 import { log } from "../lib/log.ts";
@@ -28,7 +28,7 @@ import { log } from "../lib/log.ts";
  *
  *   POST /c/:id/db/{list,get,add,set,update,delete,version}   { token, c, id?, data?, q? }
  *   POST /c/:id/dataset                                         { token, name, since }
- *   GET  /c/:id/ws?t=<db or watch token>                        WebSocket to the page's room
+ *   GET  /c/:id/ws   Sec-WebSocket-Protocol: aired.v1, <db or watch token>   WebSocket to the page's room
  *   GET  /p/:id/as-me, POST /p/:id/as-me                        "save as you" consent
  *
  * Every db call carries the db token (lib/viewer-identity.ts); it alone
@@ -360,7 +360,10 @@ pageDb.get("/c/:id/ws", async (c) => {
   if ((c.req.header("Upgrade") ?? "").toLowerCase() !== "websocket") return problem(c, 400, "invalid", "This is a WebSocket endpoint.");
   if (!(await underBurstLimit(c.env.LIVE_BURST, await network(c)))) return problem(c, 429, "rate_limited", "Too many requests. Wait a minute and try again.");
   if (!usableSecret(c.env.SESSION_SECRET)) return problem(c, 503, "unavailable", "Live updates aren't set up on this server.");
-  const token = c.req.query("t") ?? "";
+  // The token comes as the second subprotocol (lib/live-channel.ts), never in the URL.
+  const protocols = (c.req.header("Sec-WebSocket-Protocol") ?? "").split(",").map((p) => p.trim());
+  if (!protocols.includes(WS_PROTOCOL)) return problem(c, 400, "invalid", `Ask for the ${WS_PROTOCOL} subprotocol.`);
+  const token = protocols.find((p) => p.startsWith("d1.") || p.startsWith("w1.")) ?? "";
   const nowSec = Math.floor(Date.now() / 1000);
   let gate: string;
   let viewer: Viewer | null = null;
