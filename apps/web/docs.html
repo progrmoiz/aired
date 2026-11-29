@@ -119,7 +119,13 @@
 
 6. Give me the link, and tell me that from now on I can ask you to "publish this as a link" for any page you make. My pages are listed at https://aired.sh/dashboard.
 
+7. Ask me if I also want aired in my other AI apps (Claude Desktop, Cursor, VS Code, Windsurf, Codex, Gemini CLI). If I do, run `npx -y aired@latest setup --dry-run`, show me what it would change, and once I agree run `npx -y aired@latest setup --yes`. It only adds aired: every other server stays, and each file it changes is saved as a .bak first.
+
 If a step fails, show me the error and try once more. More help: https://aired.sh/docs</code></pre>
+        <h3 id="aired-setup">One command: <code>aired setup</code></h3>
+        <p>Finds the AI tools on this computer (Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex CLI and Gemini CLI) and adds aired to each one. Coding tools get the local server (<code>npx -y aired@latest --mcp</code>), which shares your <code>aired login</code>; Claude Desktop gets the <a href="#mcp">signed-in connector</a> page to open, as on <a href="/connect">aired.sh/connect</a>. For Claude Code it also installs the skills into <code>~/.claude/skills</code>. It asks before changing anything, offers <code>aired login</code> at the end if you aren't signed in, and only ever adds: every other server in a config stays, aired is added once (running it again changes nothing), and each file it changes is copied to <code>&lt;file&gt;.bak</code> first.</p>
+        <div class="snip"><code>npx aired setup --dry-run</code><button type="button" class="btn sm copy-snippet" data-copy="npx aired setup --dry-run">Copy</button></div>
+        <p><code>--dry-run</code> prints the exact changes and writes nothing. <code>--yes</code> makes them without asking, <code>--tool cursor,vscode</code> picks tools, <code>--transport local</code> or <code>hosted</code> uses one server everywhere, <code>--no-skills</code> skips the skills and <code>--json</code> prints the plan or the result for scripts. Without <code>--yes</code> and with no terminal to ask in, it only prints the plan.</p>
         <p>Or pick one yourself. All four are free and work without an account. Most people with a coding agent want the skills.</p>
         <div class="gcards docs-paths">
       <a class="gcard" href="#skill"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.3L12 16.8l-6.2 4.4 2.4-7.3L2 9.4h7.6z"/></svg></span><b>Skills</b><span>For Claude Code, Cursor, Windsurf and Codex. Your agent learns to publish decks, dashboards, reports and forms.</span><em class="mono">npx skills add progrmoiz/aired -g</em></a>
@@ -172,6 +178,7 @@ cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/</code></pre>
             <tr><td><code>--reads &lt;n&gt;</code></td><td>Stop opening after N views</td></tr>
             <tr><td><code>--deck</code></td><td>Show as slides: Markdown split on <code>---</code>, or HTML <code>&lt;section&gt;</code> slides (see <a href="#docs-decks">Docs and decks</a>)</td></tr>
             <tr><td><code>--markdown</code></td><td>Treat the input as Markdown (automatic for <code>.md</code> files)</td></tr>
+            <tr><td><code>--build</code> / <code>--no-build</code></td><td>For a project folder (a <code>package.json</code> with a build script): build it and publish the output without asking, or don't build and publish the last build (see <a href="#cli-build">Publish a built app</a>)</td></tr>
             <tr><td><code>--json</code></td><td>Print <code>{ url, update_token, expiresAt }</code></td></tr>
           </tbody>
         </table></div>
@@ -180,12 +187,14 @@ cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/</code></pre>
           <thead><tr><th>Command</th><th>Description</th></tr></thead>
           <tbody>
             <tr><td><code>aired ./dir/</code></td><td>Bundle a directory into one HTML</td></tr>
+            <tr><td><code>aired ./my-app/</code></td><td>A Vite, Create React App, Next.js static export, Astro or SvelteKit static project: offers to run its build and publishes <code>dist/</code>, <code>build/</code> or <code>out/</code> (see <a href="#cli-build">Publish a built app</a>)</td></tr>
+            <tr><td><code>aired setup</code></td><td>Add aired to Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex and Gemini CLI, and the skills to Claude Code (see <a href="#aired-setup">aired setup</a>). <code>--dry-run</code> shows the changes first</td></tr>
             <tr><td><code>aired notes.md</code></td><td>Publish Markdown as a clean, readable page (or a deck, with <code>type: deck</code> front matter)</td></tr>
             <tr><td><code>aired new [template]</code></td><td>Write a starter to fill in: <code>deck</code>, <code>deck-html</code>, <code>report</code> or <code>one-pager</code>. No name lists them</td></tr>
             <tr><td><code>aired update &lt;id&gt; &lt;file&gt;</code></td><td>Update an existing page. <code>-m "note"</code> labels the version it makes. Anyone with the page open sees the new version within seconds (see <a href="#keep-working">Keep working on a page</a>)</td></tr>
             <tr><td><code>aired list</code></td><td>Your pages, newest first: id, title, link, last update and views. <code>--project &lt;name&gt;</code> filters, <code>--limit &lt;n&gt;</code> shows more (up to 1000), <code>--json</code> for scripts. Signed out, it lists the pages you have update tokens for on this machine</td></tr>
             <tr><td><code>aired pull &lt;id&gt;</code></td><td>Download a page's current source to edit and update it: the Markdown if it was published from Markdown (<code>&lt;id&gt;.md</code>), else the HTML (<code>&lt;id&gt;.html</code>). <code>-o &lt;file&gt;</code> picks the file, <code>-o -</code> prints it, <code>--force</code> overwrites. Your own pages, or pages you hold the update token for</td></tr>
-            <tr><td><code>aired watch &lt;path&gt;</code></td><td>Publish a file or folder, then update the page every time you save it. <code>--id &lt;id&gt;</code> updates an existing page instead. Each save is kept as a version</td></tr>
+            <tr><td><code>aired watch &lt;path&gt;</code></td><td>Publish a file or folder, then update the page every time you save it. A project folder is built again on each save (<code>--no-build</code> watches its output instead). <code>--id &lt;id&gt;</code> updates an existing page instead. Each save is kept as a version</td></tr>
             <tr><td><code>aired versions &lt;id&gt;</code></td><td>List the page's <a href="#history">history</a>: every version kept, newest first, with who made it, when, size and note</td></tr>
             <tr><td><code>aired restore &lt;id&gt; &lt;version&gt;</code></td><td>Put an earlier version back. It goes live as a new version, so <code>aired restore</code> undoes it the same way</td></tr>
             <tr><td><code>aired delete &lt;id&gt;</code></td><td>Delete a page</td></tr>
@@ -199,6 +208,10 @@ cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/</code></pre>
             <tr><td><code>aired doctor</code></td><td>Diagnostics (Node.js, API reachability, token store)</td></tr>
           </tbody>
         </table></div>
+        <h3 id="cli-build">Publish a built app</h3>
+        <p>Point the CLI at a project folder, one with a <code>package.json</code> that has a <code>build</code> script, and it offers to run the build with the package manager its lockfile names (npm, pnpm, yarn or bun), then publishes the output folder as one page. <code>--build</code> builds without asking; with no terminal to ask in, it publishes the last build, or says to add <code>--build</code> when there isn't one. Dependencies have to be installed first; in a terminal it offers to install them.</p>
+        <div class="snip"><code>npx aired ./my-app --build</code><button type="button" class="btn sm copy-snippet" data-copy="npx aired ./my-app --build">Copy</button></div>
+        <p>Paths the build writes from the site root (<code>/assets/index-3f2a.js</code>, an image the app sets from code, a <code>/icons.svg#name</code> sprite) are put inside the page. A server build is refused with what to change: a Next.js app without <code>output: 'export'</code>, Astro with <code>output: 'server'</code>, SvelteKit without <code>adapter-static</code>, <code>nuxt build</code>. Only <code>index.html</code> is published, and code the app loads later with <code>import()</code> can't come along; the CLI warns about both. For those apps, build one file with <a href="/share-vite-app">vite-plugin-singlefile</a>. A router needs hash routing, since the page lives at <code>/p/&lt;id&gt;</code>.</p>
         <h3 id="docs-decks">Docs and decks</h3>
         <p><strong>Markdown docs.</strong> A <code>.md</code> file (or <code>markdown</code> in the API and MCP) renders as a reading page in aired's type, light or dark to match the reader, with highlighted code, tables, task lists and linkable headings. Front matter <code>title:</code> sets the title, else the first <code># heading</code>. Raw HTML inside Markdown shows as text and never runs; publish an <code>.html</code> file for custom HTML. The CLI puts local images (up to 1 MB each) into the page. aired keeps the Markdown, so <code>get_page</code> and the page resource can give it back.</p>
         <p><strong>Slide decks.</strong> Markdown with front matter <code>type: deck</code> (or <code>--deck</code>) is split into slides on lines that are only <code>---</code>; a slide that starts with <code>#</code> is a title slide. HTML with <code>&lt;meta name="aired" content="deck"&gt;</code> uses each top-level <code>&lt;section&gt;</code> as a 1280×720 slide. aired adds the controls: arrow keys, Space, swipe on phones, <kbd>F</kbd> or Present to present, and <code>/p/&lt;id&gt;#/3</code> opens slide 3. Printing gives one slide per page, and <code>aired pdf</code> or <code>export_pdf</code> makes the PDF for you (see <a href="#mcp-pdf">PDF export</a>).</p>
@@ -210,7 +223,7 @@ cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/</code></pre>
       <!-- ─── MCP ─── -->
       <section id="mcp">
         <h2>MCP server</h2>
-        <p>Streamable HTTP at <code>https://aired.sh/mcp</code>. Your AI publishes with <code>publish_html</code>, then reads and changes the page with <code>get_page</code> and <code>set_options</code>, all through the MCP transport. The <a href="#mcp-tools">tools table</a> lists everything.</p>
+        <p>Streamable HTTP at <code>https://aired.sh/mcp</code>. Your AI publishes with <code>publish_html</code>, then reads and changes the page with <code>get_page</code> and <code>set_options</code>, all through the MCP transport. The <a href="#mcp-tools">tools table</a> lists everything. To add it to every AI tool on your computer at once, run <code>npx aired setup</code> (see <a href="#aired-setup">aired setup</a>).</p>
 
         <h3>Claude Code</h3>
         <div class="snip"><code>claude mcp add aired --transport http https://aired.sh/mcp</code><button type="button" class="btn sm copy-snippet" data-copy="claude mcp add aired --transport http https://aired.sh/mcp">Copy</button></div>

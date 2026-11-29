@@ -13,6 +13,7 @@ aired turns one HTML or Markdown file into a link at `https://aired.sh/p/<id>`. 
 npx aired page.html                  # a file → prints the link
 npx aired notes.md                   # Markdown → a clean reading page
 npx aired ./site/                    # a folder with index.html; CSS, JS and images are put inside the page
+npx aired ./my-app --build           # a Vite/React/Astro/SvelteKit project: build it, publish dist/
 echo "<h1>Hi</h1>" | npx aired --json  # stdin; JSON is automatic when piped
 npx aired report.html --pin 4821 --ttl 24h
 ```
@@ -69,7 +70,7 @@ Anything else (a prototype, a chart, a game, a page from a build): this skill is
 
 ## Rules that trip agents up
 
-- **A page is one file.** Relative files (`app.js`, `data.json`, `img/logo.png`) fail to load. Inline them, use full `https://` URLs, or publish the folder so the CLI inlines them. Code-split Vite or React builds need a single-file build: see `references/bundling.md`.
+- **A page is one file.** Relative files (`app.js`, `data.json`, `img/logo.png`) fail to load. Inline them, use full `https://` URLs, or publish the folder so the CLI inlines them. App projects: `npx aired ./my-app --build`; code-split builds need a single-file build: see `references/bundling.md`.
 - **Pages run in a sandbox.** `localStorage`, `sessionStorage` and cookies work but are lost on reload; a `<form action>` never submits (handle the submit in JavaScript); the page can't be shown in an iframe on another site. To keep what visitors enter, use `aired.collect` (load `aired-forms`).
 - **A PIN is not encryption.** The page is stored as plain text. Never publish secrets, keys or personal data that shouldn't leave the conversation.
 - **One way in at a time:** anyone with the link, a PIN, or only named people. Setting a PIN on a named-people page switches it to the PIN.
@@ -107,3 +108,5 @@ These five skills ship in the npm package (one folder each under `skills/`) and 
 ```bash
 npx skills add progrmoiz/aired -g -a claude-code
 ```
+
+`npx aired setup` also copies them into `~/.claude/skills` and adds the MCP server to each AI tool on the computer (ask the user first: it edits their app configs).
