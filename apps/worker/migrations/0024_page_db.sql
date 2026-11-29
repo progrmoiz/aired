@@ -36,7 +36,18 @@ CREATE INDEX page_db_owner ON page_db (owner_id);
 --   author_name, author_email: only for viewers who are known to the
 --     page (an "only these people" email, or an aired account the viewer
 --     chose to show). Never sent to other viewers; the owner sees them.
---   data: the document as JSON, checked by lib/db-validate.ts.
+--   author_user_id: the aired account behind an aired-kind author, so
+--     deleting that account can blank their name and email here. NULL for
+--     every other kind. Never sent to anyone.
+--   editor, editor_kind, editor_name, editor_email, editor_user_id: whoever
+--     wrote the row last (the author until someone else changes it), shown
+--     the same way as the author.
+--   net: the author's network, hashed (as rate limits hash it), for the
+--     per-network row quota. Never sent to anyone.
+--   private: 1 when the row was written under a "private": true rule. It
+--     stays 1 whatever the rules say later, so turning private off can't
+--     show the owner rows written while it was on.
+--   data: the document as JSON, checked by lib/collect-validate.ts.
 CREATE TABLE page_db_rows (
   page_id TEXT NOT NULL,
   collection TEXT NOT NULL,
@@ -46,6 +57,14 @@ CREATE TABLE page_db_rows (
   author_kind TEXT NOT NULL,
   author_name TEXT,
   author_email TEXT,
+  author_user_id INTEGER,
+  editor TEXT NOT NULL,
+  editor_kind TEXT NOT NULL,
+  editor_name TEXT,
+  editor_email TEXT,
+  editor_user_id INTEGER,
+  net TEXT,
+  private INTEGER NOT NULL DEFAULT 0,
   data TEXT NOT NULL,
   size INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
@@ -57,8 +76,13 @@ CREATE TABLE page_db_rows (
 CREATE INDEX page_db_rows_author ON page_db_rows (page_id, collection, author);
 -- Lists in creation order.
 CREATE INDEX page_db_rows_created ON page_db_rows (page_id, collection, created_at, doc_id);
--- Account deletion.
+-- Account deletion: the owner's pages, and rows an aired viewer wrote elsewhere.
 CREATE INDEX page_db_rows_owner ON page_db_rows (owner_id);
+CREATE INDEX page_db_rows_author_user ON page_db_rows (author_user_id) WHERE author_user_id IS NOT NULL;
+CREATE INDEX page_db_rows_editor_user ON page_db_rows (editor_user_id) WHERE editor_user_id IS NOT NULL;
+-- Row quotas per viewer and per network on one page.
+CREATE INDEX page_db_rows_page_author ON page_db_rows (page_id, author);
+CREATE INDEX page_db_rows_page_net ON page_db_rows (page_id, net) WHERE net IS NOT NULL;
 
 -- Named datasets (lib/page-data-write.ts writePageData), for
 -- aired.data.get(name) and aired.data.subscribe(name, fn). Written by

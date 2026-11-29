@@ -108,3 +108,25 @@ test("me.ts deletes the D1 rows before responding, refusing on failure, and asks
   assert.match(billing, /const candidate = dbUid \?\? metadataUid;/);
   assert.match(billing, /userRowExists\(c\.env\.DB, candidate\)/);
 });
+
+test("account deletion blanks the name and email on rows the person wrote on other owners' pages, and only theirs", async () => {
+  const { raw, d1: db } = d1();
+  seed(raw, 1, "cus_1");
+  seed(raw, 2, "cus_2");
+  const row = (doc: string, kind: string, name: string | null, email: string | null, userId: number | null) =>
+    raw.prepare(`INSERT INTO page_db_rows (page_id, collection, doc_id, owner_id, author, author_kind, author_name, author_email, author_user_id,
+      editor, editor_kind, editor_name, editor_email, editor_user_id, data, size, created_at, updated_at)
+      VALUES ('page2', 'tasks', ?, 2, 'sub', ?, ?, ?, ?, 'sub', ?, ?, ?, ?, '{}', 2, 1, 1)`).run(doc, kind, name, email, userId, kind, name, email, userId);
+  row("as-aired", "aired", "U One", "u1@example.com", 1);
+  row("as-email", "email", null, "U1@Example.com", null);
+  row("someone-else", "email", null, "client@example.com", null);
+  row("other-aired", "aired", "Two", "u2@example.com", 2);
+  await deleteAccountRows(db, 1);
+  const get = (doc: string) => ({ ...(raw.prepare("SELECT author_name, author_email, author_user_id, editor_name, editor_email FROM page_db_rows WHERE doc_id = ?").get(doc) as Record<string, unknown>) });
+  assert.deepEqual(get("as-aired"), { author_name: null, author_email: null, author_user_id: null, editor_name: null, editor_email: null });
+  assert.equal(get("as-email").author_email, null, "matched by their email, case aside");
+  assert.equal(get("as-email").editor_email, null);
+  assert.equal(get("someone-else").author_email, "client@example.com");
+  assert.equal(get("other-aired").author_email, "u2@example.com");
+  assert.equal((raw.prepare("SELECT count(*) AS n FROM page_db_rows").get() as { n: number }).n, 4, "the rows stay: they're on someone else's page");
+});
