@@ -17,6 +17,7 @@ import { makeFeedbackCommand } from './commands/feedback.js'
 import { makeCheckCommand } from './commands/check.js'
 import { makePdfCommand } from './commands/pdf.js'
 import { makeEmbedCommand } from './commands/embed.js'
+import { makeCommentsCommand } from './commands/comments.js'
 import { makeNewCommand } from './commands/new.js'
 import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
 import { makeListCommand } from './commands/list.js'
@@ -88,6 +89,7 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeCheckCommand(getGlobalOpts))
   program.addCommand(makePdfCommand(getGlobalOpts))
   program.addCommand(makeEmbedCommand(getGlobalOpts))
+  program.addCommand(makeCommentsCommand(getGlobalOpts))
   program.addCommand(makeFeedbackCommand(getGlobalOpts))
   program.addCommand(makeNewCommand(getGlobalOpts))
   program.addCommand(makeVersionsCommand(getGlobalOpts))

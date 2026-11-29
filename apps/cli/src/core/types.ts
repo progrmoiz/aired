@@ -59,6 +59,10 @@ export interface PageDetails {
   embedUrl?: string | null
   /** Why it can't be embedded now ("it needs a PIN"), or null. */
   embedBlocked?: string | null
+  /** Viewers can leave comments from the page's comment panel. Absent from servers before comments. */
+  allowComments?: boolean
+  /** Comment threads, for the signed-in owner (details only). */
+  comments?: { open: number; resolved: number }
   /** When its content or settings last changed. Absent from older servers. */
   updatedAt?: string
   /** PATCH only: the settings that changed. */
@@ -157,4 +161,44 @@ export interface PageSource {
   notes?: string[]
   /** The live version this is. Absent from older servers. */
   version?: number
+}
+
+/** A comment's author, as the page's owner sees them. */
+export interface CommentAuthor {
+  name: string
+  /** A viewer's email; null for the owner. */
+  email: string | null
+  user_id: number | null
+  is_owner: boolean
+}
+
+export interface CommentReply {
+  id: string
+  thread_id: string
+  author: CommentAuthor
+  body: string
+  created_at: string
+}
+
+/** One thread from GET /api/pages/:id/comments. */
+export interface CommentThread {
+  id: string
+  page_id: string
+  status: 'open' | 'resolved'
+  anchor: { slide: number | null; quote: string | null } | null
+  author: CommentAuthor
+  body: string
+  created_at: string
+  resolved_at: string | null
+  resolved_by: number | null
+  reply_count: number
+  replies: CommentReply[]
+}
+
+export interface CommentList {
+  id: string
+  allow_comments: boolean
+  status: 'open' | 'resolved' | 'all'
+  counts: { open: number; resolved: number }
+  threads: CommentThread[]
 }
