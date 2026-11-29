@@ -1,7 +1,7 @@
 // #page/<page id>: one page's panel. Its facts (size, expiry, views), then
 // everything you can change after publishing: name, how long it lasts, view
-// limit, who can open it, the PDF button, embedding, new content from a
-// file, and a QR code. #share/<id> opens the same panel at "Who can open it";
+// limit, who can open it, the PDF button, embedding, comments, new content
+// from a file, and a QR code. #share/<id> opens the same panel at "Who can open it";
 // #page/<id>/qr and #page/<id>/replace open it at those parts.
 import { useEffect, useState } from 'react'
 import {
@@ -14,6 +14,7 @@ import { CopyRow } from '@/components/common'
 import { AccessCard } from '@/components/access-card'
 import { PdfCard } from '@/components/pdf-card'
 import { EmbedCard } from '@/components/embed-card'
+import { CommentsCard } from '@/components/comments-card'
 import { QrCard } from '@/components/qr-card'
 import { ReplaceCard } from '@/components/replace-card'
 import { SettingsCard } from '@/components/settings-card'
@@ -84,6 +85,9 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
           </section>
           <section id="section-embed" aria-label="Embed" className="min-w-0 scroll-mt-24">
             <EmbedCard key={rev} pageId={page.id} isPro={isPro} />
+          </section>
+          <section id="section-comments" aria-label="Comments" className="min-w-0 scroll-mt-24">
+            <CommentsCard pageId={page.id} />
           </section>
         </div>
 
