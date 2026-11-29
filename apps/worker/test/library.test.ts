@@ -341,12 +341,14 @@ test("shared with you: your verified email or its domain, and nothing else", asy
   const item = forAna.body.pages[0];
   assert.equal(item.title, "For Ana");
   assert.equal(item.url, `https://aired.sh/p/${toAna}`);
-  assert.deepEqual(item.owner, { name: "Kim Lee", email: "kim@studio.com", login: "kim" });
+  assert.deepEqual(item.owner, { name: "Kim Lee", email: null, login: "kim" }, "the email only when there's no name");
   assert.equal(item.sharedAt, new Date(1000).toISOString());
   // Never the list: no other person's address anywhere in the answer.
   assert.doesNotMatch(JSON.stringify(forAna.body), /someone@else|agency\.io|ana@client/);
 
   assert.deepEqual((await s.get("/api/me/shared", bob)).body.pages.map((p: any) => p.id), [toAgency]);
+  await s.env.PAGES_KV.put("user:7", JSON.stringify({ login: "kim", name: null, email: "kim@studio.com" }));
+  assert.deepEqual((await s.get("/api/me/shared", ana)).body.pages[0].owner, { name: null, email: "kim@studio.com", login: "kim" });
   assert.deepEqual((await s.get("/api/me/shared", eve)).body.pages, []);
   // The owner's own pages aren't "shared with you", and the public page is nobody's.
   assert.deepEqual((await s.get("/api/me/shared", kim)).body.pages, []);

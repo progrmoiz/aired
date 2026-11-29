@@ -459,7 +459,7 @@ const OPERATIONS: Record<string, Op> = {
           url: str(),
           title: nullable(str()),
           kind: str("page, doc or deck."),
-          owner: obj({ name: nullable(str()), email: nullable(str()), login: nullable(str()) }),
+          owner: obj({ name: nullable(str()), email: nullable(str("Only when the owner has no name.")), login: nullable(str()) }),
           sharedAt: str("When you were added to its list."),
           updatedAt: str(),
           tile: nullable(obj({ v: str(), lqip: str() })),

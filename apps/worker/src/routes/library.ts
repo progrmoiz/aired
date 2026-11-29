@@ -204,7 +204,8 @@ library.get("/me/shared", signedIn, async (c) => {
         url: `${origin}/p/${r.pageId}`,
         title: r.title,
         kind: kinds.get(r.pageId) ?? "page",
-        owner: { name: who?.name ?? null, email: who?.email ?? null, login: who?.login ?? null },
+        // Their name; their email only when they have no name, so it isn't shown more widely than needed.
+        owner: { name: who?.name ?? null, email: who?.name ? null : (who?.email ?? null), login: who?.login ?? null },
         sharedAt: new Date(r.sharedAt).toISOString(),
         updatedAt: new Date(r.updatedAt).toISOString(),
         tile: tileInfo(shots.get(r.pageId)),
