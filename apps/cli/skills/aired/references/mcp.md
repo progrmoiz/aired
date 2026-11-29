@@ -27,6 +27,7 @@
 | `list_comments` | owner, signed in | The comments people left on the page: each thread's `id`, `slide` or `quote`, author name and email, body and replies; `status` `open` (default), `resolved` or `all` |
 | `reply_comment` | owner, signed in | Reply to a thread by its `thread` id; viewers of the page see it, marked as the owner's |
 | `resolve_comment` | owner, signed in | Mark a thread resolved once it's dealt with; `resolved: false` reopens it |
+| `delete_comment` | owner, signed in | Delete a thread and its replies for good (spam, abuse); ask the user first |
 | `update_data` | owner, signed in | Push JSON a page reads with `aired.data`, without republishing |
 | `list_pages`, `update_page`, `delete_page`, `get_account` | signed in, remote server only | Your pages and account |
 
