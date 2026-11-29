@@ -7,7 +7,7 @@ import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { verifyDbToken, consentCookieName, consentCookieValue, consentNonce, verifyConsentCookie, verifyConsentNonce, cleanName, type Viewer } from "../lib/viewer-identity.ts";
 import { canWrite, readScope, ruleFor, pushAudience, DOC_ID, validCollection, type Resolved, type Actor } from "../lib/db-rules.ts";
-import { checkQuery, dbVersion, deleteRow, getDb, getRow, listRows, newDocId, writeRow, type DbRow, type Where } from "../lib/db-store.ts";
+import { checkQuery, collectionStamp, deleteRow, getDb, getRow, listRows, newDocId, writeRow, type DbRow, type Where } from "../lib/db-store.ts";
 import { validateDocument } from "../lib/collect-validate.ts";
 import { ANONYMOUS_CONNECTIONS, DB_LIST_MAX, DB_NETWORK_WRITES, DB_ROW_MAX_DEPTH, DB_WHERE_MAX, SIGN_IN_CONSENT_SECONDS } from "../lib/db-limits.ts";
 import { datasetVersion, readPageDataset, DATASET_NAME } from "../lib/page-data-write.ts";
@@ -155,12 +155,17 @@ async function collectionRule(c: Context<AppBindings>, who: DbCaller): Promise<{
   return { resolved, collection };
 }
 
-/** A row as a page sees it: the author's per-page id and kind, and a name only for an aired viewer who chose to show it. */
+/**
+ * A row as a page sees it: who wrote it first (author) and last (editor),
+ * each as a per-page id and kind, with a name only for an aired viewer who
+ * chose to show it. Never an email.
+ */
 export function viewerRow(r: DbRow) {
   return {
     id: r.id,
     data: r.data,
     author: { id: r.author, kind: r.authorKind, ...(r.authorKind === "aired" && r.authorName ? { name: r.authorName } : {}) },
+    editor: { id: r.editor.sub, kind: r.editor.kind, ...(r.editor.kind === "aired" && r.editor.name ? { name: r.editor.name } : {}) },
     created_at: new Date(r.createdAt).toISOString(),
     updated_at: new Date(r.updatedAt).toISOString(),
   };
@@ -216,9 +221,21 @@ pageDb.post("/c/:id/db/:op", async (c) => {
   const who = await dbCaller(c);
   if (who instanceof Response) return who;
 
+  // What a polling tab compares: a stamp per collection it watches and may
+  // read (its own rows only where it reads only its own). Collections it
+  // can't read, or that no rule names, get nothing.
   if (op === "version") {
+    const asked = Array.isArray(who.body.c) ? who.body.c.filter(validCollection).slice(0, 20) : [];
     try {
-      return c.json({ version: await dbVersion(c.env.DB, who.id) });
+      const info = await getDb(c.env.DB, who.id);
+      const rules = info !== null && info.ownerId === who.ownerId ? info.rules : {};
+      const stamps: Record<string, string> = {};
+      for (const col of new Set(asked)) {
+        const r = ruleFor(rules, col);
+        const scope = r === null ? "none" : readScope(r, actorOf(who.viewer));
+        if (scope === "all" || scope === "own") stamps[col] = await collectionStamp(c.env.DB, who.id, col, scope === "own" ? who.viewer.id : null);
+      }
+      return c.json({ stamps });
     } catch {
       return unavailable(c);
     }
@@ -260,7 +277,10 @@ pageDb.post("/c/:id/db/:op", async (c) => {
   const limited = await writeAllowed(c, who);
   if (limited) return limited;
   const now = Date.now();
-  const author = { sub: who.viewer.id, kind: who.viewer.kind, name: who.viewer.kind === "aired" ? who.viewer.name : null, email: who.viewer.email };
+  const author = {
+    sub: who.viewer.id, kind: who.viewer.kind, name: who.viewer.kind === "aired" ? who.viewer.name : null, email: who.viewer.email,
+    userId: who.viewer.kind === "aired" ? who.viewer.userId ?? null : null, net: await network(c),
+  };
 
   if (op === "delete") {
     const id = docId(who.body.id);
@@ -299,7 +319,8 @@ pageDb.post("/c/:id/db/:op", async (c) => {
       mode: op === "add" ? "create" : op === "set" ? "replace" : "merge",
       prepare: (existing) => validate(op === "update" ? { ...(existing as Record<string, unknown> ?? {}), ...(data as Record<string, unknown>) } : data),
       check: (existingAuthor) => canWrite(resolved, actor, rowId, existingAuthor),
-      limits: { rows: ent.db.rows, storedBytes: ent.db.storedBytes },
+      limits: { rows: ent.db.rows, storedBytes: ent.db.storedBytes, perAuthor: ent.db.rowsPerViewer, perNetwork: ent.db.rowsPerNetwork },
+      private: resolved.rule.private,
       now,
     });
   } catch (err) {

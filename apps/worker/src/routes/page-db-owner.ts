@@ -18,6 +18,7 @@ import {
   deleteRow,
   encodeRowCursor,
   getDb,
+  getRow,
   listRows,
   newDocId,
   setRules,
@@ -79,13 +80,17 @@ async function readObject(c: Context<AppBindings>): Promise<Record<string, unkno
   return apiError(c, 400, "invalid_input", "Request body must be a JSON object");
 }
 
-/** A row as the owner sees it: who wrote it, with their email when known; no contents on a private rule. */
-export function ownerRow(r: DbRow, hidden: boolean) {
+/** A row as the owner sees it: who wrote it first and last, with their email when known; no contents if it's private. */
+export function ownerRow(r: DbRow, hiddenByRule: boolean) {
+  // A row written under a private rule stays private, whatever the rules say now.
+  const hidden = hiddenByRule || r.private;
   return {
     collection: r.collection,
     id: r.id,
     data: hidden ? null : r.data,
+    private: hidden,
     author: { id: r.author, kind: r.authorKind, name: r.authorName, email: r.authorEmail },
+    editor: { id: r.editor.sub, kind: r.editor.kind, name: r.editor.name, email: r.editor.email },
     created_at: new Date(r.createdAt).toISOString(),
     updated_at: new Date(r.updatedAt).toISOString(),
   };
@@ -224,10 +229,14 @@ pageDbOwner.post("/pages/:id/db/rows", requireCsrfHeader, rateLimit(TIERS.respon
   const ent = await getEntitlements(c.env, page.row.ownerId!);
   const data = body.data;
   if (merge && (typeof data !== "object" || data === null || Array.isArray(data))) return apiError(c, 400, "invalid_input", "merge takes an object of fields", { field: "data" });
-  // A private rule keeps contents from the owner: a merge would hand them back.
-  // (A replace answers only what the owner sent.)
-  const hidden = readScope(resolved, { kind: "owner" }) === "counts";
-  if (merge && hidden) return apiError(c, 403, "forbidden", "This collection is private: you can replace or delete its rows, not merge into them.", { field: "merge" });
+  // A private rule, or a row written under one, keeps contents from the
+  // owner: a merge would hand them back. (A replace answers only what the owner sent.)
+  if (merge) {
+    const existing = await getRow(c.env.DB, page.row.id, target.collection, id, resolved.mine && typeof body.author === "string" ? body.author : "owner");
+    if (readScope(resolved, { kind: "owner" }) === "counts" || existing?.private === true) {
+      return apiError(c, 403, "forbidden", "That row is private: you can replace or delete it, not merge into it.", { field: "merge" });
+    }
+  }
   // Under me/, the owner writes into one viewer's rows (author), or their own.
   const author = resolved.mine && typeof body.author === "string" ? { ...OWNER_AUTHOR, sub: body.author } : OWNER_AUTHOR;
   const res = await writeRow(c.env.DB, {
@@ -239,6 +248,7 @@ pageDbOwner.post("/pages/:id/db/rows", requireCsrfHeader, rateLimit(TIERS.respon
     },
     check: () => canWrite(resolved, { kind: "owner" }, id, null),
     limits: { rows: ent.db.rows, storedBytes: ent.db.storedBytes },
+    private: resolved.rule.private,
     now: Date.now(),
   });
   if (!res.ok) {
@@ -312,13 +322,13 @@ pageDbOwner.get("/pages/:id/db/export", rateLimit(TIERS.responses), async (c) =>
   for (const r of rows) {
     if (r.data && typeof r.data === "object" && !Array.isArray(r.data)) for (const k of Object.keys(r.data as object)) if (!seen.has(k)) { seen.add(k); fields.push(k); }
   }
-  const fixed = ["id", "author", "author_kind", "author_name", "author_email", "created_at", "updated_at"];
+  const fixed = ["id", "author", "author_kind", "author_name", "author_email", "editor", "editor_kind", "editor_name", "editor_email", "created_at", "updated_at"];
   const head = [...fixed, ...fields.map((f) => (fixed.includes(f) ? `data.${f}` : f))];
   const cell = (v: unknown) => csvCell(v === null || v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v));
   const lines = [head.map(cell).join(",")];
   for (const r of rows) {
     const d = (r.data && typeof r.data === "object" && !Array.isArray(r.data) ? r.data : {}) as Record<string, unknown>;
-    lines.push([r.id, r.author.id, r.author.kind, r.author.name, r.author.email, r.created_at, r.updated_at, ...fields.map((f) => d[f])].map(cell).join(","));
+    lines.push([r.id, r.author.id, r.author.kind, r.author.name, r.author.email, r.editor.id, r.editor.kind, r.editor.name, r.editor.email, r.created_at, r.updated_at, ...fields.map((f) => d[f])].map(cell).join(","));
   }
   return new Response(lines.join("\r\n") + "\r\n", {
     headers: { ...headers, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${name}.csv"` },

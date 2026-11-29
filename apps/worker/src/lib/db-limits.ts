@@ -12,6 +12,10 @@ export type DbLimits = {
   rowBytes: number;
   /** Bytes of document JSON a page can hold at once. */
   storedBytes: number;
+  /** Rows one viewer can have written on one page (all collections), so one visitor can't fill it. */
+  rowsPerViewer: number;
+  /** Rows one network can have written on one page: clearing cookies makes a new anonymous viewer, not a new network. */
+  rowsPerNetwork: number;
   /** Paths a page's rules can name. */
   rules: number;
   /** Writes one viewer can make on one page in a minute. */
@@ -31,6 +35,8 @@ export const DB_LIMITS: { free: DbLimits; pro: DbLimits } = {
     rows: 1_000,
     rowBytes: 8 * 1024,
     storedBytes: 2 * 1024 * 1024,
+    rowsPerViewer: 100,
+    rowsPerNetwork: 300,
     rules: 20,
     viewerWritesPerMinute: 30,
     pageWritesPerMinute: 300,
@@ -42,6 +48,8 @@ export const DB_LIMITS: { free: DbLimits; pro: DbLimits } = {
     rows: 50_000,
     rowBytes: 32 * 1024,
     storedBytes: 50 * 1024 * 1024,
+    rowsPerViewer: 1_000,
+    rowsPerNetwork: 3_000,
     rules: 50,
     viewerWritesPerMinute: 60,
     pageWritesPerMinute: 1_200,
@@ -60,6 +68,9 @@ export const ANONYMOUS_CONNECTIONS = 50;
  *     (a new anonymous viewer) doesn't get round the viewer limit.
  */
 export const DB_NETWORK_WRITES = { limit: 120, windowSeconds: 60 } as const;
+
+/** Dataset writes one page takes an hour (writePageData), so a data source in a loop can't hammer open tabs. */
+export const DATASET_WRITES = { limit: 240, windowSeconds: 3600 } as const;
 
 /** Rows one list() or query returns at most. */
 export const DB_LIST_MAX = 500;

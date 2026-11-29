@@ -37,6 +37,8 @@ type Row = {
   id: string
   data: unknown
   author: { id: string; kind: string; name: string | null; email: string | null }
+  editor?: { id: string; kind: string; name: string | null; email: string | null }
+  private?: boolean
   created_at: string
   updated_at: string
 }
@@ -200,6 +202,11 @@ function cell(v: unknown): string {
   return JSON.stringify(v)
 }
 
+function byWords(r: Row): string {
+  const first = authorWords(r.author)
+  return r.editor && r.editor.id !== r.author.id ? `${first}, edited by ${authorWords(r.editor)}` : first
+}
+
 function authorWords(a: Row['author']): string {
   if (a.kind === 'owner') return 'You'
   if (a.email) return a.email
@@ -280,9 +287,9 @@ function Collection({ base, collection, onClear, onChanged }: { base: string; co
               return (
                 <TableRow key={`${r.author.id}/${r.id}`} className="group">
                   <TableCell className="pl-5 text-[13px] whitespace-nowrap text-muted-foreground" title={new Date(r.updated_at).toLocaleString()}>{relativeAge(r.updated_at)}</TableCell>
-                  <TableCell className="max-w-44 truncate text-[13px]" title={`${r.author.kind} · id ${r.author.id}`}>{authorWords(r.author)}</TableCell>
+                  <TableCell className="max-w-44 truncate text-[13px]" title={`${r.author.kind} · id ${r.author.id}`}>{byWords(r)}</TableCell>
                   <TableCell className="max-w-40 truncate font-mono text-[12px] text-muted-foreground">{r.id}</TableCell>
-                  {report.private ? (
+                  {report.private || r.private ? (
                     <TableCell colSpan={Math.max(1, shown.length)} className="text-[13px] text-subtle">Private</TableCell>
                   ) : shown.map((c) => {
                     const v = d[c]

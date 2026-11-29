@@ -454,6 +454,8 @@ aired.data.subscribe((d) =&gt; { if (d) mrr.textContent = "$" + d.mrr.toLocaleSt
           </tbody>
         </table></div>
         <p>Paths: <code>tasks</code> is a collection. <code>votes/{viewer}</code> gives each viewer one row whose id is their own <code>aired.viewer.id</code>, so a vote can change but not be cast twice (<code>write</code> must be <code>self</code>, <code>owner</code> or <code>none</code>). <code>me/checklist</code>, or <code>me/*</code> for every <code>me/</code> collection, holds each viewer's own private rows: only they read them (<code>read</code> is always <code>self</code>), and you do from your account unless the rule says <code>"private": true</code>, which shows you counts only. Rules are checked on aired's server, against the row as stored; nothing in the page can get round them.</p>
+        <p><strong>What private means.</strong> A row written under a <code>private</code> rule is hidden from you in the dashboard, exports and the MCP tools, and it stays hidden if you later turn <code>private</code> off (only rows written after that show). It is not hidden from the page's own code: the page reads its viewer's rows to show them, and whoever controls the page's HTML controls that code. Use it to keep yourself out of what people write, not as protection from the page.</p>
+        <p><strong>Good to know.</strong> An anonymous viewer is a browser: a <code>votes/{viewer}</code> poll gets one vote per browser, and a new browser or cleared cookies is a new voter (per-network write limits and row quotas keep that small). On a page shared with <a href="#sharing">named people</a> it's one vote per person. When the page picks row ids itself (<code>set("slot-3", …)</code>), a write to an id someone else owns answers <code>not_yours</code>, which tells the writer the id is taken even if they can't read it; use <code>add()</code> for ids nobody can guess.</p>
 
         <h3 id="page-data-api">In the page</h3>
 <pre><code>const tasks = aired.db.collection("tasks");
@@ -464,7 +466,8 @@ await tasks.delete("milk");
 await tasks.get("milk");                                 // → row or null
 await tasks.where("done", "==", false).orderBy("created_at", "desc").limit(20).list();
 const stop = tasks.onSnapshot((rows) =&gt; render(rows));   // now, and on every change by anyone
-// row: { id, data, author: { id, kind, name? }, mine, created_at, updated_at }</code></pre>
+// row: { id, data, author: { id, kind, name? }, editor: { id, kind, name? }, mine, created_at, updated_at }
+// author wrote it first; editor wrote it last (the author until someone else changed it)</code></pre>
         <p><code>where</code> takes <code>==</code> <code>!=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code> on a field (<code>"done"</code>, <code>"owner.name"</code>, <code>created_at</code>, <code>updated_at</code>), up to 3 at once; a list returns at most 500 rows. Calls reject with an <code>Error</code> whose <code>.code</code> says why: <code>closed</code> (no database), <code>forbidden</code>, <code>not_yours</code>, <code>wrong_id</code>, <code>not_found</code>, <code>limit</code>, <code>too_large</code>, <code>rate_limited</code>, <code>blocked</code>, <code>expired</code> (reload the page).</p>
 
         <h3 id="page-data-viewer">Who is viewing</h3>
@@ -534,12 +537,13 @@ mine.onSnapshot((rows) =&gt; {
             <tr><td>Rows a page holds</td><td>1,000 (2 MB)</td><td>50,000 (50 MB)</td></tr>
             <tr><td>One row</td><td>8 KB of JSON</td><td>32 KB of JSON</td></tr>
             <tr><td>Paths in the rules</td><td>20</td><td>50</td></tr>
+            <tr><td>Rows one viewer / one network can have on a page</td><td>100 / 300</td><td>1,000 / 3,000</td></tr>
             <tr><td>Writes per minute: one viewer / the whole page</td><td>30 / 300</td><td>60 / 1,200</td></tr>
             <tr><td>Open tabs that get pushes</td><td>100</td><td>1,000</td></tr>
             <tr><td>Datasets</td><td>5, 256 KB each</td><td>50, 1 MB each</td></tr>
           </tbody>
         </table></div>
-        <p>On every plan one network can write 120 times a minute on one page, and tabs past the push limit poll instead. Viewers can't save passwords, card numbers or other secrets (<code>blocked</code>), as with <code>aired.collect</code>. <a href="#data"><code>aired.collect</code></a> keeps working as before. Deleting a page deletes its database; deleting your account deletes all of them.</p>
+        <p>On every plan one network can write 120 times a minute on one page, datasets can change 240 times an hour per page, one viewer can have 10 tabs and one network 50 in a page's live room, and tabs past the push limit poll instead. Viewers can't save passwords, card numbers or other secrets (<code>blocked</code>), as with <code>aired.collect</code>. <a href="#data"><code>aired.collect</code></a> keeps working as before. Deleting a page deletes its database; deleting your account deletes all of them.</p>
       </section>
 
       <!-- ─── API ─── -->

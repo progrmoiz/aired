@@ -298,9 +298,9 @@ Limits: Free 300 new entries per page a month, 1,000 held (2 MB), kept 90 days, 
 
 ### Page data: aired.db, aired.viewer, aired.room and datasets
 
-A page can be a small multi-user app. It reads and writes collections with `aired.db.collection(path)`: `add(data)`, `set(id, data)`, `update(id, fields)`, `delete(id)`, `get(id)`, `list()`, `where(field, op, value)`, `orderBy(field, "asc"|"desc")`, `limit(n)`, `onSnapshot(fn)`. A row is `{ id, data, author: { id, kind, name? }, mine, created_at, updated_at }`. Changes are pushed to open tabs over a WebSocket within a second; tabs without one poll.
+A page can be a small multi-user app. It reads and writes collections with `aired.db.collection(path)`: `add(data)`, `set(id, data)`, `update(id, fields)`, `delete(id)`, `get(id)`, `list()`, `where(field, op, value)`, `orderBy(field, "asc"|"desc")`, `limit(n)`, `onSnapshot(fn)`. A row is `{ id, data, author: { id, kind, name? }, editor: { id, kind, name? }, mine, created_at, updated_at }` (author wrote it first, editor last). Changes are pushed to open tabs over a WebSocket within a second; tabs without one poll.
 
-Rules, set by the signed-in owner: `db_rules` on publish, `set_db_rules`, `aired data <id> rules --set '<json>'`, or PUT /api/pages/:id/db/rules with `{ "rules": { "<path>": { "read": W, "write": W, "private"?: true } } }`, W one of `owner` (only the owner's account, never the page), `viewer` (anyone who can open the page), `self` (read: own rows only; write: anyone adds, only the author changes) or `none`. Paths: `tasks`; `votes/{viewer}` (one row per viewer, id = aired.viewer.id); `me/checklist` or `me/*` (each viewer's own rows; read is always self; `private: true` hides contents from the owner). No rules: no database. Checked on the server only.
+Rules, set by the signed-in owner: `db_rules` on publish, `set_db_rules`, `aired data <id> rules --set '<json>'`, or PUT /api/pages/:id/db/rules with `{ "rules": { "<path>": { "read": W, "write": W, "private"?: true } } }`, W one of `owner` (only the owner's account, never the page), `viewer` (anyone who can open the page), `self` (read: own rows only; write: anyone adds, only the author changes) or `none`. Paths: `tasks`; `votes/{viewer}` (one row per viewer, id = aired.viewer.id; anonymous viewers are browsers, so one vote per browser); `me/checklist` or `me/*` (each viewer's own rows; read is always self; `private: true` hides contents from the owner's dashboard, exports and MCP, and stays on rows written under it if private is turned off; it does not hide them from the page's own code). No rules: no database. Checked on the server only. A write to a page-chosen id someone else owns answers not_yours, which reveals the id exists.
 
 `aired.viewer` is `{ id, kind, email?, name? }`: kind `anonymous` (per browser), `email` (a page shared with named people: the confirmed email) or `aired` (signed in and chose "save as you" after `aired.viewer.requireSignIn()`). Ids are per page. Other viewers never see emails.
 
@@ -310,7 +310,7 @@ Datasets written server side: `aired.data.get(name)`, `aired.data.subscribe(name
 
 Owner endpoints (signed in only): GET /api/pages/:id/db, GET/PUT/PATCH /api/pages/:id/db/rules, GET/POST/DELETE /api/pages/:id/db/rows, GET /api/pages/:id/db/export?format=json|csv, DELETE /api/pages/:id/db, GET /api/pages/:id/datasets, GET/DELETE /api/pages/:id/datasets/:name. CLI: `aired data <id> [rules|list|export|clear]`.
 
-Limits: Free 1,000 rows (2 MB), 8 KB a row, 20 paths, 30 writes a minute per viewer and 300 per page, 100 open tabs pushed, 5 datasets of 256 KB. Pro 50,000 rows (50 MB), 32 KB a row, 50 paths, 60 and 1,200 writes a minute, 1,000 tabs, 50 datasets of 1 MB.
+Limits: Free 1,000 rows (2 MB), 100 per viewer and 300 per network, 8 KB a row, 20 paths, 30 writes a minute per viewer and 300 per page, 100 open tabs pushed, 5 datasets of 256 KB. Pro 50,000 rows (50 MB), 1,000 per viewer and 3,000 per network, 32 KB a row, 50 paths, 60 and 1,200 writes a minute, 1,000 tabs, 50 datasets of 1 MB.
 
 ### GET /api/stats
 

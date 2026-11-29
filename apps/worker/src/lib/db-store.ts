@@ -20,7 +20,18 @@ import { isMine, rulesFromJson, type Rules } from "./db-rules.ts";
 
 export type DbInfo = { ownerId: number; rules: Rules; rows: number; bytes: number; version: number; updatedAt: number };
 
-export type Author = { sub: string; kind: "anonymous" | "email" | "aired" | "owner"; name: string | null; email: string | null };
+export type Author = {
+  sub: string;
+  kind: "anonymous" | "email" | "aired" | "owner";
+  name: string | null;
+  email: string | null;
+  /** The aired account of an aired-kind writer (never sent anywhere), for account deletion. */
+  userId?: number | null;
+  /** The writer's network, hashed, for the per-network row quota (never sent anywhere). */
+  net?: string | null;
+};
+
+export type Editor = { sub: string; kind: Author["kind"]; name: string | null; email: string | null };
 
 export type DbRow = {
   collection: string;
@@ -29,6 +40,10 @@ export type DbRow = {
   authorKind: Author["kind"];
   authorName: string | null;
   authorEmail: string | null;
+  /** Whoever wrote it last: the author until someone else changes it. */
+  editor: Editor;
+  /** Written under a private rule: its contents stay with its author, whatever the rules say now. */
+  private: boolean;
   data: unknown;
   size: number;
   createdAt: number;
@@ -37,10 +52,13 @@ export type DbRow = {
 
 type Raw = {
   collection: string; doc_id: string; author: string; author_kind: string; author_name: string | null; author_email: string | null;
+  editor: string; editor_kind: string; editor_name: string | null; editor_email: string | null; private: number;
   data: string; size: number; created_at: number; updated_at: number;
 };
 
-const COLUMNS = "collection, doc_id, author, author_kind, author_name, author_email, data, size, created_at, updated_at";
+const COLUMNS = "collection, doc_id, author, author_kind, author_name, author_email, editor, editor_kind, editor_name, editor_email, private, data, size, created_at, updated_at";
+const KINDS = ["anonymous", "email", "aired", "owner"];
+const kindOf = (k: string): Author["kind"] => (KINDS.includes(k) ? k : "anonymous") as Author["kind"];
 
 /** The owner's own writes carry this author. */
 export const OWNER_AUTHOR: Author = { sub: "owner", kind: "owner", name: null, email: null };
@@ -68,9 +86,11 @@ const toRow = (r: Raw): DbRow => ({
   collection: r.collection,
   id: publicId(r.collection, r.doc_id),
   author: r.author,
-  authorKind: (["anonymous", "email", "aired", "owner"].includes(r.author_kind) ? r.author_kind : "anonymous") as Author["kind"],
+  authorKind: kindOf(r.author_kind),
   authorName: r.author_name,
   authorEmail: r.author_email,
+  editor: { sub: r.editor, kind: kindOf(r.editor_kind), name: r.editor_name, email: r.editor_email },
+  private: r.private === 1,
   data: parse(r.data),
   size: r.size,
   createdAt: r.created_at,
@@ -93,6 +113,18 @@ export async function getDb(db: D1Database, pageId: string): Promise<DbInfo | nu
     .first<{ owner_id: number; rules: string; rows: number; bytes: number; version: number; updated_at: number }>();
   if (r === null) return null;
   return { ownerId: r.owner_id, rules: rulesFromJson(r.rules), rows: r.rows, bytes: r.bytes, version: r.version, updatedAt: r.updated_at };
+}
+
+/**
+ * What a polling tab compares to see whether a collection it may read
+ * changed: its row count and latest change, only over the rows it may see
+ * (`author` for its own). Nothing about collections it can't read.
+ */
+export async function collectionStamp(db: D1Database, pageId: string, collection: string, author: string | null): Promise<string> {
+  const r = author === null
+    ? await db.prepare("SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS u FROM page_db_rows WHERE page_id = ? AND collection = ?").bind(pageId, collection).first<{ n: number; u: number }>()
+    : await db.prepare("SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS u FROM page_db_rows WHERE page_id = ? AND collection = ? AND author = ?").bind(pageId, collection, author).first<{ n: number; u: number }>();
+  return `${Number(r?.n ?? 0)}.${Number(r?.u ?? 0)}`;
 }
 
 /** Just the version, for a polling tab: one small read. */
@@ -121,7 +153,13 @@ export async function setRules(db: D1Database, pageId: string, ownerId: number, 
   return info;
 }
 
-export type RowLimits = { rows: number; storedBytes: number };
+export type RowLimits = {
+  rows: number;
+  storedBytes: number;
+  /** Rows one author, and one network, may have written on the page; absent for the owner. */
+  perAuthor?: number;
+  perNetwork?: number;
+};
 
 export type Prepared = { ok: true; json: string; size: number } | { ok: false; code: string; error: string };
 
@@ -148,8 +186,25 @@ export type WriteInput = {
   /** The rules' say, given the row's author as stored now (null for a new row). */
   check: (existingAuthor: string | null) => { ok: true } | { ok: false; code: string; error: string };
   limits: RowLimits;
+  /** The collection's rule says private: the row stays private from then on. */
+  private?: boolean;
   now: number;
 };
+
+const QUOTA_HIT: WriteResult = { ok: false, code: "limit", error: "You've saved as many rows on this page as one visitor can. Delete some first." };
+
+/** Whether the writer still has room under the per-author and per-network quotas. */
+async function underQuota(db: D1Database, pageId: string, author: Author, limits: RowLimits): Promise<boolean> {
+  if (limits.perAuthor !== undefined) {
+    const r = await db.prepare("SELECT COUNT(*) AS n FROM page_db_rows WHERE page_id = ? AND author = ?").bind(pageId, author.sub).first<{ n: number }>();
+    if (Number(r?.n ?? 0) >= limits.perAuthor) return false;
+  }
+  if (limits.perNetwork !== undefined && author.net) {
+    const r = await db.prepare("SELECT COUNT(*) AS n FROM page_db_rows WHERE page_id = ? AND net = ?").bind(pageId, author.net).first<{ n: number }>();
+    if (Number(r?.n ?? 0) >= limits.perNetwork) return false;
+  }
+  return true;
+}
 
 export async function writeRow(db: D1Database, input: WriteInput): Promise<WriteResult> {
   const { pageId, ownerId, collection, id, author, mode, limits, now } = input;
@@ -165,6 +220,7 @@ export async function writeRow(db: D1Database, input: WriteInput): Promise<Write
       if (!allowed.ok) return allowed;
       const doc = input.prepare(null);
       if (!doc.ok) return doc;
+      if (!(await underQuota(db, pageId, author, limits))) return QUOTA_HIT;
       const reserved = await db
         .prepare(
           `UPDATE page_db SET rows = rows + 1, bytes = bytes + ?, version = version + 1, updated_at = ?
@@ -177,10 +233,14 @@ export async function writeRow(db: D1Database, input: WriteInput): Promise<Write
       try {
         inserted = await db
           .prepare(
-            `INSERT INTO page_db_rows (page_id, collection, doc_id, owner_id, author, author_kind, author_name, author_email, data, size, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (page_id, collection, doc_id) DO NOTHING RETURNING ${COLUMNS}`,
+            `INSERT INTO page_db_rows (page_id, collection, doc_id, owner_id, author, author_kind, author_name, author_email, author_user_id,
+               editor, editor_kind, editor_name, editor_email, editor_user_id, net, private, data, size, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (page_id, collection, doc_id) DO NOTHING RETURNING ${COLUMNS}`,
           )
-          .bind(pageId, collection, key, ownerId, author.sub, author.kind, author.name, author.email, doc.json, doc.size, now, now)
+          .bind(
+            pageId, collection, key, ownerId, author.sub, author.kind, author.name, author.email, author.userId ?? null,
+            author.sub, author.kind, author.name, author.email, author.userId ?? null, author.net ?? null, input.private ? 1 : 0, doc.json, doc.size, now, now,
+          )
           .first<Raw>();
       } catch (err) {
         await release(db, pageId, 1, doc.size);
@@ -205,10 +265,15 @@ export async function writeRow(db: D1Database, input: WriteInput): Promise<Write
     if (reserved === null) return LIMIT_HIT;
     const updated = await db
       .prepare(
-        `UPDATE page_db_rows SET data = ?, size = ?, updated_at = ?
+        `UPDATE page_db_rows SET data = ?, size = ?, updated_at = ?,
+           editor = ?, editor_kind = ?, editor_name = ?, editor_email = ?, editor_user_id = ?, private = MAX(private, ?)
          WHERE page_id = ? AND collection = ? AND doc_id = ? AND updated_at = ? AND size = ? AND author = ? RETURNING ${COLUMNS}`,
       )
-      .bind(doc.json, doc.size, Math.max(now, existing.updated_at + 1), pageId, collection, key, existing.updated_at, existing.size, existing.author)
+      .bind(
+        doc.json, doc.size, Math.max(now, existing.updated_at + 1),
+        author.sub, author.kind, author.name, author.email, author.userId ?? null, input.private ? 1 : 0,
+        pageId, collection, key, existing.updated_at, existing.size, existing.author,
+      )
       .first<Raw>();
     if (updated !== null) return { ok: true, row: toRow(updated), created: false, version: reserved.version };
     await db.prepare("UPDATE page_db SET bytes = MAX(bytes - ?, 0) WHERE page_id = ?").bind(delta, pageId).run();

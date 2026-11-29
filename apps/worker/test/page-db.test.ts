@@ -694,12 +694,16 @@ test("the docs give the limits the config has", async () => {
     `<td>${n(free.rows)} (${free.storedBytes / 1024 / 1024} MB)</td><td>${n(pro.rows)} (${pro.storedBytes / 1024 / 1024} MB)</td>`,
     `<td>${free.rowBytes / 1024} KB of JSON</td><td>${pro.rowBytes / 1024} KB of JSON</td>`,
     `<td>${free.rules}</td><td>${pro.rules}</td>`,
+    `<td>${n(free.rowsPerViewer)} / ${n(free.rowsPerNetwork)}</td><td>${n(pro.rowsPerViewer)} / ${n(pro.rowsPerNetwork)}</td>`,
     `<td>${free.viewerWritesPerMinute} / ${n(free.pageWritesPerMinute)}</td><td>${pro.viewerWritesPerMinute} / ${n(pro.pageWritesPerMinute)}</td>`,
     `<td>${n(free.connections)}</td><td>${n(pro.connections)}</td>`,
     `<td>${free.datasets}, ${free.datasetBytes / 1024} KB each</td><td>${pro.datasets}, ${pro.datasetBytes / 1024 / 1024} MB each</td>`,
   ]) assert.ok(section.includes(want), want);
   const { DB_NETWORK_WRITES, ROOM_MESSAGES_PER_WINDOW, ROOM_MESSAGE_WINDOW_MS } = await import("../src/lib/db-limits.ts");
   assert.ok(section.includes(`write ${DB_NETWORK_WRITES.limit} times a minute`));
+  const { DATASET_WRITES, ROOM_SOCKETS_PER_VIEWER, ROOM_SOCKETS_PER_NETWORK } = await import("../src/lib/db-limits.ts");
+  assert.ok(section.includes(`datasets can change ${DATASET_WRITES.limit} times an hour`));
+  assert.ok(section.includes(`one viewer can have ${ROOM_SOCKETS_PER_VIEWER} tabs and one network ${ROOM_SOCKETS_PER_NETWORK}`));
   assert.ok(section.includes(`send ${ROOM_MESSAGES_PER_WINDOW} messages in ${ROOM_MESSAGE_WINDOW_MS / 1000} seconds`));
 });
 
@@ -796,4 +800,99 @@ test("the room: watch-only tabs get pushes but no room; one viewer and one netwo
   room.webSocketClose(b as never, 1000, "", true);
   b.closed = 1000;
   assert.equal(a.messages().pop()!.t, "peer_left");
+});
+
+test("private sticks to the rows written under it; turning private off shows the owner only new rows", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { "me/*": { read: "self", write: "self", private: true } });
+  const a = await s.open("track");
+  await s.call("track", "set", a.db!.token, { c: "me/diary", id: "old", data: { text: "written while private" } });
+  await s.setRulesAs("track", { "me/*": { read: "self", write: "self" } });
+  await s.call("track", "set", a.db!.token, { c: "me/diary", id: "new", data: { text: "written after" } });
+  // The author's own update keeps the old row private.
+  await s.call("track", "update", a.db!.token, { c: "me/diary", id: "old", data: { more: 1 } });
+  const view = await json(await s.owner("GET", "/api/pages/track/db/rows?collection=me/diary", 7));
+  const byId = Object.fromEntries(view.rows.map((r: any) => [r.id, r]));
+  assert.equal(byId.old.data, null);
+  assert.equal(byId.old.private, true);
+  assert.equal(byId.new.data.text, "written after");
+  const exported = await (await s.owner("GET", "/api/pages/track/db/export?collection=me/diary", 7)).text();
+  assert.ok(!exported.includes("written while private"));
+  const merge = await s.owner("POST", "/api/pages/track/db/rows", 7, { collection: "me/diary", id: "old", author: a.db!.me!.id, data: {}, merge: true });
+  assert.equal(merge.status, 403);
+  // The page itself still reads its own row: private is about the owner's views, not the page's code.
+  assert.equal((await json(await s.call("track", "get", a.db!.token, { c: "me/diary", id: "old" }))).row.data.text, "written while private");
+});
+
+test("an overwrite records who wrote last; the first author stays the author", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { notes: { read: "viewer", write: "viewer" } });
+  const a = await s.open("track");
+  const b = await s.open("track");
+  const row = (await json(await s.call("track", "add", a.db!.token, { c: "notes", data: { text: "Alice's" } }))).row;
+  assert.equal(row.editor.id, a.db!.me!.id);
+  const after = (await json(await s.call("track", "set", b.db!.token, { c: "notes", id: row.id, data: { text: "Bob's now" } }))).row;
+  assert.equal(after.author.id, a.db!.me!.id);
+  assert.equal(after.editor.id, b.db!.me!.id);
+  const owner = await json(await s.owner("GET", "/api/pages/track/db/rows?collection=notes", 7));
+  assert.equal(owner.rows[0].editor.id, b.db!.me!.id);
+  const csv = await (await s.owner("GET", "/api/pages/track/db/export?collection=notes&format=csv", 7)).text();
+  assert.ok(csv.split("\r\n")[0]!.includes("editor"));
+});
+
+test("row quotas: one viewer and one network can only fill their share of a page", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { notes: { read: "viewer", write: "viewer" }, other: { read: "viewer", write: "viewer" } });
+  const saved = { ...DB_LIMITS.free };
+  try {
+    DB_LIMITS.free.rowsPerViewer = 2;
+    DB_LIMITS.free.rowsPerNetwork = 3;
+    const a = await s.open("track");
+    const ip = "203.0.113.9";
+    assert.equal((await s.call("track", "add", a.db!.token, { c: "notes", data: { n: 1 } }, ip)).status, 200);
+    assert.equal((await s.call("track", "add", a.db!.token, { c: "other", data: { n: 2 } }, ip)).status, 200);
+    const over = await s.call("track", "add", a.db!.token, { c: "notes", data: { n: 3 } }, ip);
+    assert.equal((await json(over)).code, "limit", "across collections");
+    // Editing an existing row isn't a new row.
+    const row = (await json(await s.call("track", "list", a.db!.token, { c: "notes" }))).rows[0];
+    assert.equal((await s.call("track", "set", a.db!.token, { c: "notes", id: row.id, data: { n: 9 } }, ip)).status, 200);
+    // A fresh browser on the same network: one more, then the network is full.
+    const b = await s.open("track");
+    assert.equal((await s.call("track", "add", b.db!.token, { c: "notes", data: { n: 4 } }, ip)).status, 200);
+    assert.equal((await json(await s.call("track", "add", b.db!.token, { c: "notes", data: { n: 5 } }, ip))).code, "limit");
+    assert.equal((await s.call("track", "add", b.db!.token, { c: "notes", data: { n: 5 } }, "198.18.0.1")).status, 200, "another network is fine");
+  } finally {
+    Object.assign(DB_LIMITS.free, saved);
+  }
+});
+
+test("version: a stamp only for collections the viewer may read, over only what they may see", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { open: { read: "viewer", write: "viewer" }, inbox: { read: "owner", write: "viewer" }, mine: { read: "self", write: "self" } });
+  const a = await s.open("track");
+  const b = await s.open("track");
+  const stamps = async (token: string) => (await json(await s.call("track", "version", token, { c: ["open", "inbox", "mine", "nope"] }))).stamps;
+  const before = await stamps(b.db!.token!);
+  assert.deepEqual(Object.keys(before).sort(), ["mine", "open"], "nothing for inbox (owner only) or an unnamed collection");
+  await s.call("track", "add", a.db!.token, { c: "inbox", data: { n: 1 } });
+  await s.call("track", "add", a.db!.token, { c: "mine", data: { n: 1 } });
+  assert.deepEqual(await stamps(b.db!.token!), before, "B can't tell that A wrote to inbox or to A's own rows");
+  await s.call("track", "add", a.db!.token, { c: "open", data: { n: 1 } });
+  assert.notEqual((await stamps(b.db!.token!)).open, before.open);
+});
+
+test("writePageData is rate limited per page", async () => {
+  const s = await setup();
+  const { DATASET_WRITES } = await import("../src/lib/db-limits.ts");
+  const saved = DATASET_WRITES.limit;
+  (DATASET_WRITES as { limit: number }).limit = 2;
+  try {
+    assert.ok((await writePageData(s.env as never, "track", { dataset: "a", json: 1 })).ok);
+    assert.ok((await writePageData(s.env as never, "track", { dataset: "b", json: 1 })).ok);
+    const third = await writePageData(s.env as never, "track", { dataset: "a", json: 2 });
+    assert.equal(!third.ok && third.code, "rate_limited");
+    assert.ok((await writePageData(s.env as never, "other", { dataset: "a", json: 1 })).ok, "another page has its own");
+  } finally {
+    (DATASET_WRITES as { limit: number }).limit = saved;
+  }
 });

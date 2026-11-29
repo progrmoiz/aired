@@ -54,7 +54,7 @@ export async function dataLayerFor(opts: {
   const known = opts.known ?? null;
   let viewer: Viewer;
   if (known?.kind === "email") viewer = { id: await emailViewerId(opts.secret, opts.id, known.email), kind: "email", email: known.email, name: null };
-  else if (known?.kind === "aired") viewer = { id: await airedViewerId(opts.secret, opts.id, known.userId), kind: "aired", email: known.email, name: cleanName(known.name) };
+  else if (known?.kind === "aired") viewer = { id: await airedViewerId(opts.secret, opts.id, known.userId), kind: "aired", email: known.email, name: cleanName(known.name), userId: known.userId };
   else viewer = { id: anon, kind: "anonymous", email: null, name: null };
   const dbToken = await mintDbToken(opts.secret, opts.id, viewer, nowSec + (viewer.kind === "anonymous" ? DB_TOKEN_SECONDS : DB_NAMED_TOKEN_SECONDS), gate);
   return {

@@ -19,6 +19,7 @@
  *                                        id it used to be did. null on pages without an owner.
  *   aired.viewer.requireSignIn()         → Promise<viewer>; shows "Sign in to save as you"
  *   aired.db.collection(path)            add, set, update, delete, get, list, where, orderBy,
+ *                                        (a row: { id, data, author, editor, mine, created_at, updated_at })
  *                                        limit, onSnapshot (routes/page-db.ts, lib/db-rules.ts)
  *   aired.room.presence(state) / onPeers(fn) / emit(event, data) / on(event, fn)
  *
@@ -135,7 +136,7 @@ return new Promise(function(){})}});
 Object.defineProperty(viewer,"toString",{value:function(){return me.id}});
 Object.defineProperty(viewer,"toJSON",{value:function(){return me.id}});
 Object.freeze(viewer)}
-function row(r){return{id:r.id,data:r.data,author:r.author,mine:!!(me&&r.author&&r.author.id===me.id),created_at:r.created_at,updated_at:r.updated_at}}
+function row(r){return{id:r.id,data:r.data,author:r.author,editor:r.editor||r.author,mine:!!(me&&r.author&&r.author.id===me.id),created_at:r.created_at,updated_at:r.updated_at}}
 var watchers=[],dbVer=-1,pollT=0;
 function watchedSet(){var s={},out=[];for(var i=0;i<watchers.length;i++)if(!s[watchers[i].q.p]){s[watchers[i].q.p]=1;out.push(watchers[i].q.p)}return out}
 function resub(){if(CH)CH.send({t:"sub",c:watchedSet()})}
@@ -150,7 +151,7 @@ if(!simple(w.q)||!w.rows){soon(w);continue}
 var at=-1;for(var j=0;j<w.rows.length;j++)if(w.rows[j].id===id){at=j;break}
 if(op==="del"){if(at<0)continue;w.rows.splice(at,1)}else if(at>=0)w.rows[at]=row(r);else w.rows.push(row(r));emitW(w)}}
 function poll(){if(!watchers.length||live()||d.visibilityState==="hidden")return;
-dcall("version",{}).then(function(j){if(j.version!==dbVer){var first=dbVer<0;dbVer=j.version;if(!first)for(var i=0;i<watchers.length;i++)refresh(watchers[i])}},function(){})}
+dcall("version",{c:watchedSet()}).then(function(j){var v=JSON.stringify(j.stamps||{});if(v!==dbVer){var first=dbVer===-1;dbVer=v;if(!first)for(var i=0;i<watchers.length;i++)refresh(watchers[i])}},function(){})}
 function startPoll(){if(pollT)return;pollT=setInterval(poll,${DB_POLL_SECONDS * 1000});poll()}
 function Q(p,w,o,l){this.p=p;this.w=w||[];this.o=o||null;this.l=l||0}
 function q(x){return{where:x.w,orderBy:x.o,limit:x.l||null}}

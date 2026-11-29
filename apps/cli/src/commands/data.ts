@@ -60,11 +60,13 @@ function bad(message: string, opts: GlobalOpts): never {
 
 const bytes = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`)
 
+const who = (a: PageDbRow['author']) => (a.kind === 'owner' ? 'owner' : a.email ?? a.name ?? `${a.kind} ${a.id.slice(0, 8)}`)
+
 /** One table row per database row: who wrote it and its fields, cut to fit. */
 export function dbRowCells(rows: PageDbRow[]): Record<string, string>[] {
   return rows.map((r) => ({
     id: terminalSafe(r.id),
-    by: terminalSafe(r.author.kind === 'owner' ? 'owner' : r.author.email ?? r.author.name ?? `${r.author.kind} ${r.author.id.slice(0, 8)}`),
+    by: terminalSafe(who(r.author) + (r.editor && r.editor.id !== r.author.id ? `, edited by ${who(r.editor)}` : '')),
     updated: new Date(r.updated_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
     data: r.data === null ? '(private)' : terminalSafe(JSON.stringify(r.data)).slice(0, 80),
   }))

@@ -27,7 +27,19 @@
  */
 
 export type ViewerKind = "anonymous" | "email" | "aired";
-export type Viewer = { id: string; kind: ViewerKind; email: string | null; name: string | null };
+export type Viewer = {
+  id: string;
+  kind: ViewerKind;
+  email: string | null;
+  name: string | null;
+  /**
+   * The aired account behind an aired-kind viewer, so rows they write can
+   * be blanked when that account is deleted. Never given to the page: the
+   * token carries it encrypted (sealUserId), so page code can't read it or
+   * match the viewer across pages.
+   */
+  userId?: number | null;
+};
 
 const enc = new TextEncoder();
 const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -83,10 +95,39 @@ export function cleanName(name: string | null | undefined): string | null {
   return s === "" ? null : s;
 }
 
+async function sealKey(secret: string): Promise<CryptoKey> {
+  const raw = await crypto.subtle.digest("SHA-256", enc.encode(`aired-db:seal:${secret}`));
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+
+/** An account id, encrypted with a fresh IV: unreadable, and different in every token. */
+export async function sealUserId(secret: string, userId: number): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await sealKey(secret), enc.encode(String(userId))));
+  const out = new Uint8Array(iv.length + ct.length);
+  out.set(iv);
+  out.set(ct, iv.length);
+  return b64url(out);
+}
+
+/** The account id sealUserId sealed, or null if it isn't one. */
+export async function openUserId(secret: string, sealed: string): Promise<number | null> {
+  const bytes = fromB64url(sealed);
+  if (bytes === null || bytes.length < 13) return null;
+  try {
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12) }, await sealKey(secret), bytes.subarray(12));
+    const n = Number(new TextDecoder().decode(pt));
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A token for this viewer on this page and gate, good until expSec. */
 export async function mintDbToken(secret: string, pageId: string, viewer: Viewer, expSec: number, gate: string): Promise<string> {
-  const ident = viewer.email !== null || viewer.name !== null
-    ? b64url(enc.encode(JSON.stringify({ ...(viewer.email !== null ? { e: viewer.email } : {}), ...(viewer.name !== null ? { n: viewer.name } : {}) })))
+  const sealed = viewer.kind === "aired" && typeof viewer.userId === "number" ? await sealUserId(secret, viewer.userId) : null;
+  const ident = viewer.email !== null || viewer.name !== null || sealed !== null
+    ? b64url(enc.encode(JSON.stringify({ ...(viewer.email !== null ? { e: viewer.email } : {}), ...(viewer.name !== null ? { n: viewer.name } : {}), ...(sealed !== null ? { x: sealed } : {}) })))
     : "-";
   const body = `d1.${pageId}.${KIND_CODE[viewer.kind]}.${viewer.id}.${expSec}.${gate}.${ident}`;
   return `${body}.${b64url(await mac(secret, "token", body))}`;
@@ -104,7 +145,7 @@ export async function verifyDbToken(secret: string, pageId: string, token: unkno
   const [, tokenPage, kindCode, sub, exp, gate, ident, sig] = parts as [string, string, string, string, string, string, string, string];
   const kind = CODE_KIND[kindCode];
   if (!PAGE_ID.test(tokenPage) || kind === undefined || !SUB.test(sub) || !/^\d{1,12}$/.test(exp) || !GATE.test(gate)) return { ok: false, reason: "malformed" };
-  if (ident !== "-" && !/^[A-Za-z0-9_-]{1,800}$/.test(ident)) return { ok: false, reason: "malformed" };
+  if (ident !== "-" && !/^[A-Za-z0-9_-]{1,900}$/.test(ident)) return { ok: false, reason: "malformed" };
   const given = fromB64url(sig);
   if (given === null) return { ok: false, reason: "malformed" };
   const want = await mac(secret, "token", parts.slice(0, 7).join("."));
@@ -113,16 +154,18 @@ export async function verifyDbToken(secret: string, pageId: string, token: unkno
   if (Number(exp) <= nowSec) return { ok: false, reason: "expired" };
   let email: string | null = null;
   let name: string | null = null;
+  let userId: number | null = null;
   if (ident !== "-") {
     try {
-      const j = JSON.parse(new TextDecoder().decode(fromB64url(ident) ?? new Uint8Array())) as { e?: unknown; n?: unknown };
+      const j = JSON.parse(new TextDecoder().decode(fromB64url(ident) ?? new Uint8Array())) as { e?: unknown; n?: unknown; x?: unknown };
       email = typeof j.e === "string" ? j.e : null;
       name = typeof j.n === "string" ? j.n : null;
+      if (kind === "aired" && typeof j.x === "string") userId = await openUserId(secret, j.x);
     } catch {
       return { ok: false, reason: "malformed" };
     }
   }
-  return { ok: true, viewer: { id: sub, kind, email, name }, gate, exp: Number(exp) };
+  return { ok: true, viewer: { id: sub, kind, email, name, userId }, gate, exp: Number(exp) };
 }
 
 /**

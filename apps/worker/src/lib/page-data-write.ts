@@ -28,6 +28,9 @@
  *   same name again replaces it and bumps its version.
  * - Size and count limits are the page owner's plan's (lib/db-limits.ts):
  *   "too_large" for one dataset, "limit" for too many datasets.
+ * - A page takes DATASET_WRITES writes an hour (all its datasets together,
+ *   durable in D1 rate_limits): "rate_limited" past it, so a data source in
+ *   a loop can't hammer every open tab. Refused calls don't count.
  * - It never throws for a bad input or a full page; it throws only when D1
  *   itself fails, so the caller's retry logic sees real outages.
  * - The push is best effort: a Durable Object error is logged, not thrown,
@@ -39,6 +42,8 @@ import { getEntitlements } from "./entitlements.ts";
 import { getPageRow, isLive } from "./pages-store.ts";
 import { pushToRoom } from "./room-push.ts";
 import { validateLiveData } from "./collect-validate.ts";
+import { takeDurableSlot } from "./durable-limit.ts";
+import { DATASET_WRITES } from "./db-limits.ts";
 
 /** A dataset's name: what the page passes to aired.data.get(name). */
 export const DATASET_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -56,7 +61,7 @@ export type PageDataWrite = {
 
 export type PageDataWriteResult =
   | { ok: true; dataset: string; version: number; size: number; updatedAt: number }
-  | { ok: false; code: "invalid" | "too_large" | "limit" | "not_found"; error: string };
+  | { ok: false; code: "invalid" | "too_large" | "limit" | "not_found" | "rate_limited"; error: string };
 
 /** What writePageData needs from the Worker's env. */
 export type PageDataEnv = Pick<Env, "DB" | "PAGES_KV" | "BILLING_ENABLED"> & { PAGE_ROOM?: DurableObjectNamespace };
@@ -102,6 +107,9 @@ export async function writePageData(
     return valid.code === "too_large"
       ? { ok: false, code: "too_large", error: `One dataset can be at most ${Math.round(limits.datasetBytes / 1024)} KB of JSON on this page's plan.` }
       : { ok: false, code: "invalid", error: valid.error };
+  }
+  if (!(await takeDurableSlot(env.DB, `dataset:p:${pageId}`, DATASET_WRITES, now))) {
+    return { ok: false, code: "rate_limited", error: `A page's datasets can change ${DATASET_WRITES.limit} times an hour. Try again later.` };
   }
   const rows = hasRows ? (input.rows as unknown[]).length : null;
   const row = await env.DB

@@ -741,6 +741,8 @@ export interface PageDbRow {
   id: string
   data: unknown
   author: { id: string; kind: string; name: string | null; email: string | null }
+  editor?: { id: string; kind: string; name: string | null; email: string | null }
+  private?: boolean
   created_at: string
   updated_at: string
 }
