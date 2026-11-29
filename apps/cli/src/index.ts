@@ -19,6 +19,7 @@ import { makePdfCommand } from './commands/pdf.js'
 import { makeEmbedCommand } from './commands/embed.js'
 import { makeNewCommand } from './commands/new.js'
 import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
+import { makeDataCommand } from './commands/data.js'
 import { makeListCommand } from './commands/list.js'
 import { makePullCommand } from './commands/pull.js'
 import { makeWatchCommand } from './commands/watch.js'
@@ -92,6 +93,7 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeNewCommand(getGlobalOpts))
   program.addCommand(makeVersionsCommand(getGlobalOpts))
   program.addCommand(makeRestoreCommand(getGlobalOpts))
+  program.addCommand(makeDataCommand(getGlobalOpts))
 
   if (process.argv.length <= 2) {
     process.stderr.write(banner(getGlobalOpts()) + '\n')

@@ -722,3 +722,74 @@ export async function getSlideStats(baseUrl: string, id: string, days: number, j
   const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/slides?days=${days}`, { headers: callerHeaders(jwt) })
   return handleResponse<SlideStats>(resp, 'Slide numbers')
 }
+
+/** A page's database: rules, usage, collections and datasets (GET /api/pages/:id/db). Signed-in owner only. */
+export interface PageDbInfo {
+  id: string
+  url: string
+  title: string | null
+  on: boolean
+  rules: Record<string, { read: string; write: string; private?: boolean }>
+  usage: { rows: number; bytes: number; version: number }
+  limits: Record<string, number>
+  collections: Array<{ collection: string; rule: string | null; private: boolean; rows: number; bytes: number; updated_at: string }>
+  datasets: Array<{ name: string; version: number; size: number; rows: number | null; updated_at: string }>
+}
+
+export interface PageDbRow {
+  collection: string
+  id: string
+  data: unknown
+  author: { id: string; kind: string; name: string | null; email: string | null }
+  created_at: string
+  updated_at: string
+}
+
+export async function getPageDb(baseUrl: string, id: string, jwt?: string): Promise<PageDbInfo> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db`, { headers: callerHeaders(jwt) })
+  return handleResponse<PageDbInfo>(resp, 'Data')
+}
+
+/** Replace a page's rules (PUT /api/pages/:id/db/rules). {} turns the database off. */
+export async function putPageDbRules(baseUrl: string, id: string, rules: unknown, jwt?: string): Promise<{ id: string; on: boolean; rules: PageDbInfo['rules'] }> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db/rules`, {
+    method: 'PUT',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rules }),
+  })
+  return handleResponse(resp, 'Rules')
+}
+
+export async function listPageDbRows(
+  baseUrl: string,
+  id: string,
+  collection: string,
+  opts: { limit?: number; cursor?: string; jwt?: string },
+): Promise<{ collection: string; private: boolean; total: number; rows: PageDbRow[]; cursor: string | null }> {
+  const url = new URL(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db/rows`)
+  url.searchParams.set('collection', collection)
+  if (opts.limit !== undefined) url.searchParams.set('limit', String(opts.limit))
+  if (opts.cursor !== undefined) url.searchParams.set('cursor', opts.cursor)
+  const resp = await fetch(url.toString(), { headers: callerHeaders(opts.jwt) })
+  return handleResponse(resp, 'List')
+}
+
+/** The export as text: JSON (one collection or all) or CSV (one collection). */
+export async function exportPageDb(baseUrl: string, id: string, opts: { collection?: string; csv: boolean; jwt?: string }): Promise<string> {
+  const url = new URL(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db/export`)
+  if (opts.collection !== undefined) url.searchParams.set('collection', opts.collection)
+  url.searchParams.set('format', opts.csv ? 'csv' : 'json')
+  const resp = await fetch(url.toString(), { headers: callerHeaders(opts.jwt) })
+  if (!resp.ok) await handleResponse(resp, 'Export')
+  return resp.text()
+}
+
+/** Clear one collection, or all of them (DELETE /api/pages/:id/db). */
+export async function clearPageDb(baseUrl: string, id: string, collection: string | null, jwt?: string): Promise<{ deleted: number }> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db`, {
+    method: 'DELETE',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: JSON.stringify(collection === null ? { all: true } : { collection }),
+  })
+  return handleResponse(resp, 'Clear')
+}
