@@ -117,6 +117,23 @@ test("duplicate keeps Markdown and a deck's notes as published, and never copies
   assert.equal(copyTitle("x".repeat(200)).length, 200);
 });
 
+test("duplicate leaves comments behind and starts with comments off", async () => {
+  const s = setup();
+  const id = await publish(s, kim, { html: page("Feedback wanted") });
+  const on = await s.send("PATCH", `/api/pages/${id}`, { allow_comments: true }, kim);
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  s.d1.raw
+    .prepare("INSERT INTO comment_threads (id, page_id, owner_id, author_name, author_email, body, created_at, last_activity_at) VALUES ('cm_aaaaaaaaaaaa', ?, 7, 'Ana', 'ana@client.com', 'Nice', 1, 1)")
+    .run(id);
+  const dup = await s.send("POST", `/api/pages/${id}/duplicate`, {}, kim);
+  assert.equal(dup.status, 200);
+  const copy = String(dup.body.id);
+  assert.equal((s.d1.raw.prepare("SELECT allow_comments AS v FROM pages WHERE id = ?").get(copy) as { v: number }).v, 0, "comments off on the copy");
+  assert.equal((s.d1.raw.prepare("SELECT count(*) AS n FROM comment_threads WHERE page_id = ?").get(copy) as { n: number }).n, 0);
+  assert.equal((s.d1.raw.prepare("SELECT allow_comments AS v FROM pages WHERE id = ?").get(id) as { v: number }).v, 1, "the original keeps them");
+  assert.equal((s.d1.raw.prepare("SELECT count(*) AS n FROM comment_threads WHERE page_id = ?").get(id) as { n: number }).n, 1);
+});
+
 test("duplicate is for the signed-in owner only", async () => {
   const s = setup();
   const pub = await s.send("POST", "/api/publish", { html: page("Mine") }, kim);

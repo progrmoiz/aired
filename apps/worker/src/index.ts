@@ -3,11 +3,13 @@ import { HTTPException } from "hono/http-exception";
 import type { AppBindings } from "./types.js";
 import { pruneVersions } from "./lib/page-versions.ts";
 import { collect } from "./routes/collect.ts";
+import { pageComments } from "./routes/comments.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { presenter } from "./routes/presenter.ts";
 import { pruneAccessData } from "./lib/access-store.ts";
 import { pruneLibraryData } from "./lib/library-store.ts";
+import { pruneComments } from "./lib/comments-store.ts";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -193,6 +195,9 @@ app.route("/", presenter);
 mountMixed(app);
 // The data layer's calls from published pages (POST /c/:id/*)
 app.route("/", collect);
+// The comment panel's calls (POST /c/:id/comments/*), after the data layer,
+// whose /c/* middleware (body cap, CORS, no-store) they share (routes/comments.ts).
+app.route("/", pageComments);
 
 // Mount viewer routes
 app.route("/", viewer);
@@ -308,7 +313,9 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const access = await pruneAccessData(env.DB, now);
   // Dashboard pins and "Has form" markers of pages that are gone or changed owner.
   const library = await pruneLibraryData(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, library });
+  // Comments on pages that are gone or changed owner.
+  const comments = await pruneComments(env.DB, now);
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library });
 }
 
 /**
