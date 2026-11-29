@@ -21,7 +21,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired comments <id>` | The comments people left on your page (open ones; `--resolved`, `--all`). `aired comments resolve <thread>`, `reopen <thread>`, `reply <thread> "text"`, `delete <thread>`. Signed in |
 | `aired embed <id>` | Print the code to show the page on another site: the embed link, an `<iframe>`, and a linked preview image for READMEs |
 | `aired info <id>` | Title, size, views and expiry; `--slides` (your own deck, Pro, signed in) adds per slide how many reached it, the typical time and where people stopped (`--days 7\|30\|90`) |
-| `aired duplicate <id>` | Copy one of your pages to a new link ("Copy of …", same project, public, no PIN, no expiry); views, responses and the people list stay with the original |
+| `aired duplicate <id>` | Copy one of your pages to a new link ("Copy of …", same project, same PIN or people list; no view limit or expiry); views, responses and comments stay with the original |
 | `aired delete <id>` | Delete a page |
 | `aired feedback` | Report a bug, friction or idea in aired itself |
 | `aired tokens` | List stored update tokens (`aired tokens prune` removes ones for pages that are gone) |

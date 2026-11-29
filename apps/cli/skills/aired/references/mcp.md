@@ -29,7 +29,7 @@
 | `resolve_comment` | owner, signed in | Mark a thread resolved once it's dealt with; `resolved: false` reopens it |
 | `delete_comment` | owner, signed in | Delete a thread and its replies for good (spam, abuse); ask the user first |
 | `update_data` | owner, signed in | Push JSON a page reads with `aired.data`, without republishing |
-| `duplicate_page` | owner, signed in | Copy your page to a new link: same content, "Copy of …", same project, public, no PIN, no expiry; views, responses and the people list stay behind |
+| `duplicate_page` | owner, signed in | Copy your page to a new link: same content, "Copy of …", same project, same PIN or "only these people" list; a view limit and expiry aren't copied (`sharing` says so, tell the user); views, responses and comments stay behind |
 | `list_pages`, `update_page`, `delete_page`, `get_account` | signed in, remote server only | Your pages and account |
 
 Every tool returns `structuredContent` that matches its `outputSchema`, next to the text. Read `url`, `id`, `update_token` and `expires_at` from there.
