@@ -13,7 +13,7 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
   DropdownMenuShortcut, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -249,7 +249,7 @@ function NameDialog({ open, title, description, action, initial = '', taken, onC
             <DialogDescription>{description}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-1.5">
-            <Input autoFocus aria-label="Project name" placeholder="Client work" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} aria-invalid={!!error || undefined} />
+            <Input autoFocus onFocus={(e) => e.currentTarget.select()} aria-label="Project name" placeholder="Client work" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} aria-invalid={!!error || undefined} />
             {error ? <p className="text-[13px] text-destructive" role="alert">{error}</p>
               : merges ? <p className="text-[13px] text-subtle">You already have a project called “{trimmed}”. Its pages and these go together.</p> : null}
           </div>
@@ -296,17 +296,19 @@ export function ProjectChipMenu({ name, count, projects, onChanged }: { name: st
           <EllipsisIcon className="size-4" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-44 rounded-xl p-1.5 shadow-pop">
-          <DropdownMenuLabel className="max-w-56 truncate">{name}</DropdownMenuLabel>
-          <DropdownMenuItem onClick={() => setRenaming(true)}><PencilIcon /> Rename…</DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}><Trash2Icon /> Delete project…</DropdownMenuItem>
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="max-w-56 truncate">{name}</DropdownMenuLabel>
+            <DropdownMenuItem onClick={() => setRenaming(true)}><PencilIcon /> Rename…</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}><Trash2Icon /> Delete project…</DropdownMenuItem>
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <NameDialog open={renaming} title="Rename project" description={`${plural(count, 'page')} move to the new name. Their links don’t change.`} action="Rename" initial={name} taken={projects} onClose={() => setRenaming(false)} onSave={rename} />
+      <NameDialog open={renaming} title="Rename project" description={`${count === 1 ? 'Its page moves' : `Its ${plural(count, 'page')} move`} to the new name. Links don’t change.`} action="Rename" initial={name} taken={projects} onClose={() => setRenaming(false)} onSave={rename} />
       <AlertDialog open={deleting} onOpenChange={(o) => { if (!o && !busy) setDeleting(false) }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete “{name}”?</AlertDialogTitle>
-            <AlertDialogDescription>Only the project goes. Its {plural(count, 'page')} stay here, live, under Not in a project.</AlertDialogDescription>
+            <AlertDialogDescription>Only the project goes. {count === 1 ? 'Its page stays' : `Its ${plural(count, 'page')} stay`} here, live, under Not in a project.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
@@ -323,6 +325,12 @@ export function ProjectChipMenu({ name, count, projects, onChanged }: { name: st
 /* ─── Shared with you ─── */
 
 const coverKind = (k: SharedPage['kind']): Kind => (k === 'deck' ? 'slides' : 'doc')
+
+/** The date and time it was shared, for a tooltip. */
+function sharedWhen(iso: string) {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+}
 
 type SharedState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; pages: SharedPage[] }
 
@@ -376,7 +384,7 @@ export function SharedPages({ state, reload, email, query }: { state: SharedStat
             cover={<PageThumb id={p.id} title={title} tile={p.tile} shared fallback={<PageCover kind={coverKind(p.kind)} title={title} link={`${host}/p/${p.id}`} />} />}
             meta={<>
               <p className="mt-0.5 truncate text-sm text-subtle" title={p.owner.email ?? undefined}>Shared by {ownerName(p)}</p>
-              <p className="mt-0.5 truncate text-sm text-subtle" title={formatDate(p.sharedAt, { dateStyle: 'medium', timeStyle: 'short' } as Intl.DateTimeFormatOptions)}>{formatDate(p.sharedAt)} · {relativeAge(p.sharedAt)}</p>
+              <p className="mt-0.5 truncate text-sm text-subtle" title={sharedWhen(p.sharedAt)}>{formatDate(p.sharedAt)} · {relativeAge(p.sharedAt)}</p>
             </>}
             actions={<CopyLinkAction url={p.url} name={title} />}
           />

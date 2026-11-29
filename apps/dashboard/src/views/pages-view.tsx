@@ -235,12 +235,12 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
 function ListTabs({ tab, onTab, mine, shared }: { tab: 'mine' | 'shared'; onTab: (t: 'mine' | 'shared') => void; mine: number; shared: number | null }) {
   const item = (key: 'mine' | 'shared', label: string, n: number | null) => (
     <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls="pages-panel" onClick={() => onTab(key)}
-      className={cn('-mb-px flex items-baseline gap-2 border-b-2 border-transparent pb-2 text-subheading font-medium tracking-tight text-subtle outline-none transition-colors hover:text-foreground focus-visible:text-foreground', tab === key && 'border-foreground text-foreground')}>
+      className={cn('-mb-px flex shrink-0 items-baseline gap-1.5 border-b-2 border-transparent pb-2 text-[17px] font-medium whitespace-nowrap sm:gap-2 sm:text-subheading tracking-tight text-subtle outline-none transition-colors hover:text-foreground focus-visible:text-foreground', tab === key && 'border-foreground text-foreground')}>
       {label}{n !== null && <span className="text-subtle tabular-nums">{n.toLocaleString()}</span>}
     </button>
   )
   return (
-    <div role="tablist" aria-label="Pages" className="flex gap-6 border-b border-hairline">
+    <div role="tablist" aria-label="Pages" className="flex gap-5 overflow-x-auto border-b border-hairline [scrollbar-width:none] sm:gap-6">
       {item('mine', 'Your pages', mine)}
       {item('shared', 'Shared with you', shared)}
     </div>
