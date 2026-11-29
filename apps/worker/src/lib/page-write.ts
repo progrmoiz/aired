@@ -24,6 +24,8 @@ import { getEntitlements } from "./entitlements.js";
 import { deletePageAccessData } from "./access-store.ts";
 import { deletePageDb } from "./db-store.ts";
 import { pushToRoom } from "./room-push.ts";
+import { deletePageLibraryData, setPageForm } from "./library-store.ts";
+import { usesDataLayer } from "./collect-runtime.ts";
 import { deletePageComments } from "./comments-store.ts";
 
 /**
@@ -129,6 +131,7 @@ export async function createPage(
   } catch (err) {
     console.error({ event: "version_first_failed", id: page.id, error: String(err) });
   }
+  await markForm(env, page.id, html, now);
   return htmlObj;
 }
 
@@ -190,6 +193,7 @@ export async function updatePage(
   if (after.ownerId !== updated.ownerId || after.tokenHash !== updated.tokenHash || after.access !== updated.access || after.pin !== updated.pin) {
     await refreshCache(env.PAGES_KV, after, now);
   }
+  await markForm(env, row.id, html, now);
   // The oldest versions past the plan's count go; housekeeping retries a failure.
   try {
     await trimVersions(env, row.id, VERSION_LIMITS[plan].versions);
@@ -199,6 +203,15 @@ export async function updatePage(
   // Open tabs reload now, through the page's room (lib/live-reload.ts); never throws.
   if (htmlObj?.etag) await pushToRoom(env, row.id, { t: "reload", etag: htmlObj.etag });
   return { metadata, expiresAt: metadata.expiresAt, htmlEtag: htmlObj?.etag ?? null, version };
+}
+
+/** Whether the page's HTML uses the data layer, for the dashboard's "Has form" filter. Best-effort. */
+async function markForm(env: PageEnv, id: string, html: string, now: number): Promise<void> {
+  try {
+    await setPageForm(env.DB, id, usesDataLayer(html), now);
+  } catch (err) {
+    console.error({ event: "page_form_mark_failed", id, error: String(err) });
+  }
 }
 
 /**
@@ -318,6 +331,12 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
   }
   // Open tabs let go of the room.
   await pushToRoom(env, row.id, { t: "gate" });
+  // Its pins and "Has form" marker. Housekeeping catches a failure here too.
+  try {
+    await deletePageLibraryData(env.DB, row.id);
+  } catch (err) {
+    console.error("library data cleanup failed on delete", { id: row.id, err });
+  }
   // Its comments. Housekeeping catches a failure here too (lib/comments-store.ts pruneComments).
   try {
     await deletePageComments(env.DB, row.id);

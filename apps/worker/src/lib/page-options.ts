@@ -25,7 +25,12 @@ export const READS_MAX = 1_000_000;
 /** The TTL `permanent: false` gives a page (DEFAULT_TTL in @aired/core). */
 const DEFAULT_TTL_SECONDS = 604800;
 
-const ALLOWED = ["title", "pin", "ttl", "permanent", "reads", "access", "allow_pdf", "allow_embed", "allow_comments", "update_token"] as const;
+const ALLOWED = ["title", "pin", "ttl", "permanent", "reads", "access", "allow_pdf", "allow_embed", "allow_comments", "project", "update_token"] as const;
+
+/** Longest project name, in characters (MAX_PROJECT_LENGTH in @aired/core). */
+export const PROJECT_MAX = 64;
+/** The "no project" value the dashboard asks for (UNSORTED_PROJECT in @aired/core); never a name. */
+const UNSORTED = "__unsorted__";
 
 /**
  * A validated change. A key that's absent leaves that setting alone; null
@@ -42,6 +47,8 @@ export type OptionsChange = {
   allowPdf?: boolean;
   /** Other sites may show it in a frame while it's public (lib/embed.ts). */
   allowEmbed?: boolean;
+  /** The dashboard project it's in; null takes it out of its project. */
+  project?: string | null;
   /** Viewers may leave comments (lib/comments.ts). Only pages in an account; the route checks. */
   allowComments?: boolean;
 };
@@ -58,7 +65,7 @@ export function parseOptions(body: unknown): ParsedOptions {
   const b = body as Record<string, unknown>;
   const unknown = Object.keys(b).filter((k) => !(ALLOWED as readonly string[]).includes(k));
   if (unknown.length > 0) {
-    return fail(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. You can change title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed and allow_comments.`);
+    return fail(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. You can change title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed, allow_comments and project.`);
   }
 
   const change: OptionsChange = {};
@@ -129,8 +136,29 @@ export function parseOptions(body: unknown): ParsedOptions {
     change.allowComments = b.allow_comments;
   }
 
-  if (Object.keys(change).length === 0) return fail("Nothing to change: send at least one of title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed or allow_comments");
+  if ("project" in b) {
+    const parsed = parseProject(b.project);
+    if (!parsed.ok) return fail(parsed.error);
+    change.project = parsed.project;
+  }
+
+  if (Object.keys(change).length === 0) return fail("Nothing to change: send at least one of title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed, allow_comments or project");
   return { ok: true, change };
+}
+
+/**
+ * A project name as stored: trimmed, 1 to PROJECT_MAX characters, no line
+ * breaks. null (or "") means no project. Case is kept.
+ */
+export function parseProject(v: unknown): { ok: true; project: string | null } | { ok: false; error: string } {
+  if (v === null) return { ok: true, project: null };
+  if (typeof v !== "string") return { ok: false, error: "project must be a string, or null to take the page out of its project" };
+  const t = v.trim();
+  if (t === "") return { ok: true, project: null };
+  if (t.length > PROJECT_MAX) return { ok: false, error: `project can be at most ${PROJECT_MAX} characters` };
+  if (CONTROL.test(t)) return { ok: false, error: "project can't contain line breaks or control characters" };
+  if (t === UNSORTED) return { ok: false, error: `"${UNSORTED}" isn't a project name` };
+  return { ok: true, project: t };
 }
 
 /** A page's settings as its row holds them. */
@@ -146,6 +174,7 @@ export type PageSettings = {
   access: "people" | null;
   allowPdf: boolean;
   allowEmbed: boolean;
+  project: string | null;
   allowComments: boolean;
 };
 
@@ -175,6 +204,7 @@ export function settingsChange(
   if (change.reads !== undefined) next.reads = change.reads;
   if (change.allowPdf !== undefined) next.allowPdf = change.allowPdf;
   if (change.allowEmbed !== undefined) next.allowEmbed = change.allowEmbed;
+  if (change.project !== undefined) next.project = change.project;
   if (change.allowComments !== undefined) next.allowComments = change.allowComments;
   if (change.expiry !== undefined) {
     if ("permanent" in change.expiry) {
@@ -198,6 +228,7 @@ export function changedSettings(change: OptionsChange): string[] {
   if (change.access !== undefined) out.push("access");
   if (change.allowPdf !== undefined) out.push("allow_pdf");
   if (change.allowEmbed !== undefined) out.push("allow_embed");
+  if (change.project !== undefined) out.push("project");
   if (change.allowComments !== undefined) out.push("allow_comments");
   return out;
 }

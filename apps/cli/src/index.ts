@@ -5,6 +5,7 @@ import { banner } from './lib/banner.js'
 import { makePublishCommand } from './commands/publish.js'
 import { makeUpdateCommand } from './commands/update.js'
 import { makeDeleteCommand } from './commands/delete.js'
+import { makeDuplicateCommand } from './commands/duplicate.js'
 import { makeInfoCommand } from './commands/info.js'
 import { makeTokensCommand } from './commands/tokens.js'
 import { makeDoctorCommand } from './commands/doctor.js'
@@ -77,6 +78,7 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makePublishCommand(getGlobalOpts), { isDefault: true })
   program.addCommand(makeUpdateCommand(getGlobalOpts))
   program.addCommand(makeDeleteCommand(getGlobalOpts))
+  program.addCommand(makeDuplicateCommand(getGlobalOpts))
   program.addCommand(makeInfoCommand(getGlobalOpts))
   program.addCommand(makeListCommand(getGlobalOpts))
   program.addCommand(makePullCommand(getGlobalOpts))

@@ -17,7 +17,7 @@
 | `publish_html` | nothing | Publish `html` or `markdown`, with `deck`, `title`, `pin`, `ttl_seconds`, `permanent`; `id` + `update_token` to update (owner: `id` alone); `message` labels the version; `file_path` and `project` on the local server |
 | `get_template` | nothing | Starters: `deck`, `deck-html`, `report`, `one-pager` (no name lists them) |
 | `get_page` | owner, or the `update_token` | Title, URL, size, views, view limit, expiry, project, PIN on or off, doc or deck, live `version`, `updated_at`; `include_source` adds the Markdown or HTML as published and a deck's notes, so you can edit it and update the page from anywhere. On your own deck, signed in: `slide_stats` (Pro: per slide `reached`, `median_seconds`, `drop_off`, last 30 days) or `slide_stats_upgrade_url` (Free) |
-| `set_options` | owner, or the `update_token` | Change `pin` (null removes), `ttl_seconds` or `permanent`, `view_limit` (null removes), `title`, `allow_pdf` (viewers can download a PDF), `allow_embed` (false stops other sites framing it), `allow_comments` (true puts a Comment button on the page; pages in an account); signed in: `access`, `public_results`, `accept_responses` |
+| `set_options` | owner, or the `update_token` | Change `pin` (null removes), `ttl_seconds` or `permanent`, `view_limit` (null removes), `title`, `project` (null takes it out of its project), `allow_pdf` (viewers can download a PDF), `allow_embed` (false stops other sites framing it), `allow_comments` (true puts a Comment button on the page; pages in an account); signed in: `access`, `public_results`, `accept_responses` |
 | `list_versions` | owner, or the `update_token` | Every version kept, newest first, with who made it, when, size and note |
 | `restore_version` | owner, or the `update_token` | Put `version` back as a new version; a page with responses needs the owner |
 | `check_page` | owner, or the `update_token` | Render the page in a browser: errors, failed files, blank screen, screenshot; `viewport` `desktop` or `mobile` |
@@ -29,6 +29,7 @@
 | `resolve_comment` | owner, signed in | Mark a thread resolved once it's dealt with; `resolved: false` reopens it |
 | `delete_comment` | owner, signed in | Delete a thread and its replies for good (spam, abuse); ask the user first |
 | `update_data` | owner, signed in | Push JSON a page reads with `aired.data`, without republishing |
+| `duplicate_page` | owner, signed in | Copy your page to a new link: same content, "Copy of …", same project, same PIN or "only these people" list; a view limit and expiry aren't copied (`sharing` says so, tell the user); views, responses and comments stay behind |
 | `set_db_rules` | owner, signed in | Turn on the page's database (`aired.db`) and say who reads and writes each path: `owner`, `viewer`, `self` or `none`; `{}` turns it off |
 | `query_page_data` | owner, signed in | Without `collection`: rules, collections with row counts, datasets. With one: its rows, newest first, with who wrote each (`limit` up to 500, `cursor`) |
 | `write_page_data` | owner, signed in | Add, replace (`row_id`), `merge` or `delete` one row as the owner; open tabs show it within a second |

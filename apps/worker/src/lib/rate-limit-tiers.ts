@@ -37,6 +37,11 @@ export const TIERS = {
   // Page settings changes and owner detail reads (PATCH /api/pages/:id,
   // GET /api/pages/:id/details): each change writes D1 and KV.
   page_options:  { bucketPrefix: 'rl:opts',   limit: 60, windowSeconds: 3600 },
+  // Dashboard library changes (routes/library.ts): pins, project rename
+  // and delete. Per caller; each is one D1 write.
+  library:       { bucketPrefix: 'rl:lib',    limit: 300, windowSeconds: 3600 },
+  // The dashboard's "Shared with you" list (GET /api/me/shared). Per caller.
+  shared_list:   { bucketPrefix: 'rl:shared', limit: 120, windowSeconds: 3600 },
   // Page history reads (routes/versions.ts): the list, and one version's
   // HTML each, which the dashboard's History panel fetches for its previews.
   // Restores count against page_options, like any other change.

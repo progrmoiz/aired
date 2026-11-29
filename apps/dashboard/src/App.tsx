@@ -68,6 +68,10 @@ export default function App() {
   const removePage = useCallback((id: string) => {
     setPages((p) => (p.status === 'ready' ? { ...p, pages: p.pages.filter((x) => x.id !== id) } : p))
   }, [])
+  // A change made in place (a pin), without loading every page again.
+  const patchPage = useCallback((id: string, patch: Partial<Page>) => {
+    setPages((p) => (p.status === 'ready' ? { ...p, pages: p.pages.map((x) => (x.id === id ? { ...x, ...patch } : x)) } : p))
+  }, [])
 
   const links = [
     { label: 'Pages', href: '#pages', current: view === 'pages' },
@@ -99,7 +103,7 @@ export default function App() {
         </>}
       />
       <main id="main" className="mx-auto w-full max-w-(--aired-page-max) min-w-0 flex-1 px-6 pt-8 pb-20 sm:pt-10">
-        {view === 'pages' && <PagesView pages={pages} reload={reloadPages} removePage={removePage} isPro={plan.loaded && plan.isPro} />}
+        {view === 'pages' && <PagesView pages={pages} reload={reloadPages} removePage={removePage} patchPage={patchPage} email={user?.email ?? null} isPro={plan.loaded && plan.isPro} />}
         {view === 'views' && <Suspense fallback={<div aria-busy="true" className="min-h-[60vh]" />}><ViewsView pageId={sub} pages={pages} /></Suspense>}
         {view === 'responses' && <ResponsesView pageId={sub} pages={pages} />}
         {view === 'data' && <DataView pageId={sub} pages={pages} />}

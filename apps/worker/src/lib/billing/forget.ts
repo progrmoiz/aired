@@ -40,6 +40,8 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM access_codes WHERE page_id IN (SELECT page_id FROM page_access WHERE owner_id = ?)').bind(uid),
     db.prepare('DELETE FROM page_access WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM access_log WHERE owner_id = ?').bind(uid),
+    // The account's dashboard pins (migrations/0023_dashboard_basics.sql).
+    db.prepare('DELETE FROM page_pins WHERE owner_id = ?').bind(uid),
     // Comments on the account's pages: viewers' names and emails go with it.
     db.prepare('DELETE FROM comment_replies WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM comment_threads WHERE owner_id = ?').bind(uid),

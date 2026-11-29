@@ -40,6 +40,10 @@ import {
   LIST_VERSIONS_DESCRIPTION,
   MESSAGE_INPUT,
   RESTORE_VERSION_DESCRIPTION,
+  DUPLICATE_DESCRIPTION,
+  duplicateInput,
+  duplicateOut,
+  duplicateText,
   listVersionsInput,
   restoreOut,
   restoreText,
@@ -436,7 +440,7 @@ server.registerTool(
   {
     title: "Change page settings",
     description:
-      "Change who can open a page (anyone, a PIN, or only named people who confirm their email with a code), its expiry (a TTL, or permanent), view limit, title, or whether viewers can comment after publishing, without sending its HTML again. Send only what should change. For pages your account owns, or any page whose update_token you pass; sharing with named people needs sign-in.",
+      "Change who can open a page (anyone, a PIN, or only named people who confirm their email with a code), its expiry (a TTL, or permanent), view limit, title, project, or whether viewers can comment after publishing, without sending its HTML again. Send only what should change. For pages your account owns, or any page whose update_token you pass; sharing with named people needs sign-in.",
     inputSchema: setOptionsInput,
     outputSchema: outputShapes.set_options,
     annotations: { title: "Change page settings", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -600,6 +604,27 @@ server.registerTool(
     try {
       const out = responsesOut(await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/responses${q.size ? `?${q}` : ""}`), { csv: format === "csv" });
       return { content: [{ type: "text" as const, text: responsesText(out) }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "duplicate_page",
+  {
+    title: "Duplicate a page",
+    description: DUPLICATE_DESCRIPTION,
+    inputSchema: duplicateInput,
+    outputSchema: outputShapes.duplicate_page,
+    annotations: { title: "Duplicate a page", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  async ({ id }) => {
+    if (!PAGE_ID.test(id)) return toolError("That isn't a page id.");
+    if (!signedIn()) return toolError("Sign in first: run `aired login`, or set AIRED_API_KEY.");
+    try {
+      const out = duplicateOut(await api<unknown>("POST", `/api/pages/${encodeURIComponent(id)}/duplicate`, {}));
+      return { content: [{ type: "text" as const, text: duplicateText(out) }], structuredContent: out };
     } catch (err) {
       return toolError(`Error: ${errorMessage(err)}`);
     }

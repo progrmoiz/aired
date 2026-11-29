@@ -10,6 +10,7 @@ import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { presenter } from "./routes/presenter.ts";
 import { pruneAccessData } from "./lib/access-store.ts";
+import { pruneLibraryData } from "./lib/library-store.ts";
 import { pruneComments } from "./lib/comments-store.ts";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
@@ -317,9 +318,11 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const access = await pruneAccessData(env.DB, now);
   // aired.db rows, rules and datasets of pages that are gone or changed hands.
   const pageDbRows = await prunePageDb(env.DB, now);
+  // Dashboard pins and "Has form" markers of pages that are gone or changed owner.
+  const library = await pruneLibraryData(env.DB, now);
   // Comments on pages that are gone or changed owner.
   const comments = await pruneComments(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, pageDbRows });
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows });
 }
 
 /**

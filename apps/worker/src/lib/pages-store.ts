@@ -255,6 +255,7 @@ export type PageOptionsColumns = {
   access?: 'people' | null;
   allowPdf?: boolean;
   allowEmbed?: boolean;
+  project?: string | null;
   allowComments?: boolean;
 };
 
@@ -284,6 +285,7 @@ export async function updatePageOptions(
   if (change.access !== undefined) col('access', change.access);
   if (change.allowPdf !== undefined) col('allow_pdf', change.allowPdf ? 1 : 0);
   if (change.allowEmbed !== undefined) col('allow_embed', change.allowEmbed ? 1 : 0);
+  if (change.project !== undefined) col('project', change.project);
   if (change.allowComments !== undefined) col('allow_comments', change.allowComments ? 1 : 0);
   col('updated_at', now);
   const result = await db

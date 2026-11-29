@@ -31,6 +31,14 @@ export type Page = {
   tile?: TileInfo | null
   /** Stored responses (aired.collect). Older servers leave it out. */
   responses?: number
+  /** When its content or settings last changed. */
+  updatedAt?: string
+  /** page, doc (Markdown) or deck, from its live version. Older servers leave it out. */
+  kind?: 'page' | 'doc' | 'deck'
+  /** Whether its HTML uses aired.collect or aired.data; null when not recorded yet. */
+  hasForm?: boolean | null
+  /** When you pinned it to the top of the dashboard, or null. */
+  pinnedAt?: string | null
   /** Which list it came from: a project name or UNSORTED. Set by loadAllPages. */
   group: string
 }
@@ -122,6 +130,37 @@ export async function loadAllPages(): Promise<{ pages: Page[]; projects: string[
   pages.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
   if (pages.length > PAGE_CAP) truncated = true
   return { pages: pages.slice(0, PAGE_CAP), projects: names, truncated }
+}
+
+/** A page someone else shared with you by name (GET /api/me/shared). */
+export type SharedPage = {
+  id: string
+  url: string
+  title: string | null
+  kind: 'page' | 'doc' | 'deck'
+  /** Their name or login (never their email), or "Someone". */
+  owner: { name: string }
+  sharedAt: string
+  /** When you last opened it. */
+  openedAt: string
+  updatedAt: string
+}
+
+export async function loadShared(): Promise<SharedPage[]> {
+  const { pages = [] } = await getJson<{ pages?: SharedPage[] }>('/api/me/shared')
+  return pages
+}
+
+/** Who shared it: their name or login, as the server gives it. */
+export const ownerName = (p: SharedPage) => p.owner?.name || 'Someone'
+
+/** A failed library call's message, for a toast. */
+export async function failure(res: Response, fallback: string): Promise<{ message: string; upgradeUrl: string | null }> {
+  const data = await readJson(res)
+  const upgradeUrl = typeof data.upgrade_url === 'string' && isNavigableUrl(data.upgrade_url) ? data.upgrade_url : null
+  if (res.status === 402) return { message: 'This page is too big to copy on the Free plan.', upgradeUrl }
+  if (res.status === 429) return { message: 'You’ve published a lot in the last hour. Try again a little later.', upgradeUrl: null }
+  return { message: typeof data.error === 'string' && data.error ? data.error : fallback, upgradeUrl }
 }
 
 /** Sign-out and account deletion may hand back an AuthKit logout URL. */

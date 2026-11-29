@@ -21,6 +21,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired comments <id>` | The comments people left on your page (open ones; `--resolved`, `--all`). `aired comments resolve <thread>`, `reopen <thread>`, `reply <thread> "text"`, `delete <thread>`. Signed in |
 | `aired embed <id>` | Print the code to show the page on another site: the embed link, an `<iframe>`, and a linked preview image for READMEs |
 | `aired info <id>` | Title, size, views and expiry; `--slides` (your own deck, Pro, signed in) adds per slide how many reached it, the typical time and where people stopped (`--days 7\|30\|90`) |
+| `aired duplicate <id>` | Copy one of your pages to a new link ("Copy of …", same project, same PIN or people list; no view limit or expiry); views, responses and comments stay with the original |
 | `aired delete <id>` | Delete a page |
 | `aired feedback` | Report a bug, friction or idea in aired itself |
 | `aired tokens` | List stored update tokens (`aired tokens prune` removes ones for pages that are gone) |
@@ -93,6 +94,7 @@ aired set abc123 --reads 50 --title "Q4"     # view limit and title
 aired set abc123 --clear-pin --permanent     # PIN off, never expires
 aired set abc123 --only alice@client.com,@client.com   # only these people (each gets an email code)
 aired set abc123 --public                    # anyone with the link again
+aired set abc123 --project "Client work"     # move it to a project in your dashboard (--clear-project takes it out)
 ```
 
 Also `--clear-title` and `--clear-reads`, `--allow-pdf` / `--no-allow-pdf` to give viewers a Download PDF button or take it away (off by default; not on pages with a view limit), and `--no-allow-embed` / `--allow-embed` to stop or allow other sites framing the page (on by default; see `aired embed`), and `--allow-comments` / `--no-allow-comments` to put a Comment button on the page or take it away (off by default; pages in your account; read them with `aired comments`). PINs are 4–64 characters, TTLs a minute to a year (use `--permanent` beyond that), titles up to 200 characters. It uses the stored update token, else your sign-in or `AIRED_API_KEY` (your own pages only). `--only` needs sign-in and a page in your account.
