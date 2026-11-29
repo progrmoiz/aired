@@ -73,6 +73,13 @@ export const CELL_PREVIEW_CHARS = 200;
 export const MAX_REDIRECTS = 3;
 /** Pages of a paginated API (Airtable, Notion, GitHub) read per run. */
 export const MAX_API_PAGES = 20;
+/**
+ * Rows read from a source before a transform that filters or groups them,
+ * so a count or a sum covers the whole answer, not just the rows the plan
+ * keeps (the answer's byte cap still applies). Without one, a run reads
+ * only the rows it keeps.
+ */
+export const INPUT_MAX_ROWS = 50_000;
 
 // --- The cron (index.ts runDataSources, lib/source-runner.ts) ---------------
 /** Due sources a cron run takes. */

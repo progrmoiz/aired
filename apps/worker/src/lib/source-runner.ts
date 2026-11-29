@@ -24,7 +24,7 @@ import { fetchSource, missingSecret, sourceSummary, type KindConfig } from "./so
 import { applyTransform, columnsOf, type Row, type Transform } from "./source-transform.ts";
 import { backoffMs, nextRunAt } from "./source-schedule.ts";
 import { claimSource, dueSources, finishRun, releaseSource, staleSources, type SourceRow } from "./source-store.ts";
-import { CRON_BATCH, CRON_BUDGET_MS, CRON_CONCURRENCY, MAX_COLUMNS, OPEN_REFRESH_MAX, PAUSE_AFTER_FAILURES, sourceLimits, type SourcePlanLimits } from "./source-limits.ts";
+import { CRON_BATCH, CRON_BUDGET_MS, CRON_CONCURRENCY, INPUT_MAX_ROWS, MAX_COLUMNS, OPEN_REFRESH_MAX, PAUSE_AFTER_FAILURES, sourceLimits, type SourcePlanLimits } from "./source-limits.ts";
 import { PageDataError, writePageData, type PageDataEnv } from "./page-data-write.ts";
 
 export type RunnerEnv = PageDataEnv & SecretsEnv & { SITE_ORIGIN?: string };
@@ -76,6 +76,8 @@ export async function fetchRows(
 ): Promise<FetchedRows> {
   const now = deps.now ?? Date.now;
   const fetcher = deps.fetcher ?? fetch;
+  // A transform that filters or groups needs the whole answer for its counts and sums.
+  const reduces = input.transform !== null && (input.transform.filter !== undefined || input.transform.group !== undefined);
   const fetched = await fetchSource(input.kind, input.config, input.secrets, {
     deadline: now() + limits.timeoutMs,
     maxBytes: limits.maxResponseBytes,
@@ -83,7 +85,7 @@ export async function fetchRows(
     ownHosts: ownHosts(env),
     resolve: deps.resolve ?? dohResolver(fetcher),
     fetcher,
-    maxRows: limits.maxRows,
+    maxRows: reduces ? INPUT_MAX_ROWS : limits.maxRows,
   });
   const shaped = shape(applyTransform(fetched.data, input.transform), limits);
   const note = [fetched.note, shaped.note].filter(Boolean).join(" ");

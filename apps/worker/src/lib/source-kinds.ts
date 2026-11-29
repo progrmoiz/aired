@@ -34,7 +34,7 @@ export type ParsedKind = { ok: true; config: KindConfig; secrets: Secrets } | { 
 export type Fetched = { data: unknown; bytes: number; note?: string };
 
 export type FetchContext = SafeFetchOptions & {
-  /** Rows the plan keeps: pagination stops once there are this many. */
+  /** Rows to read: CSV parsing and pagination stop once there are this many. */
   maxRows: number;
   /** Bytes left for the run; each request takes from it. */
   bytesLeft: { n: number };
@@ -399,6 +399,15 @@ function nextLink(link: string | null): string | null {
   return m ? m[1]! : null;
 }
 
+/** CSV rows, at most `max`, saying so when the file had more. */
+function csvRows(text: string, max: number, bytes: number): Fetched {
+  const rows = csvToRows(text, max + 1);
+  if (rows.length <= max) return { data: rows, bytes };
+  return { data: rows.slice(0, max), bytes, note: `Read the first ${max} rows; the file has more.` };
+}
+
+const MORE = (n: number) => `Read the first ${n} records; the source has more.`;
+
 /** Fetch a source and give its answer back as the transform's input. */
 export async function fetchSource(kind: string, config: KindConfig, secrets: Secrets, ctx: FetchContext): Promise<Fetched> {
   const start = ctx.bytesLeft.n;
@@ -411,14 +420,14 @@ export async function fetchSource(kind: string, config: KindConfig, secrets: Sec
       for (const [k, v] of Object.entries(secrets)) if (k.startsWith("query:")) target.searchParams.set(k.slice(6), v);
       const res = await get(ctx, target.toString(), headers);
       const csv = config.format === "csv" || (config.format !== "json" && looksCsv(res.headers.get("Content-Type"), res.url, res.text));
-      return { data: csv ? csvToRows(res.text, ctx.maxRows) : parseJson(res.text, "The URL"), bytes: used() };
+      return csv ? csvRows(res.text, ctx.maxRows, used()) : { data: parseJson(res.text, "The URL"), bytes: used() };
     }
     case "google_sheet": {
       const res = await get(ctx, sheetCsvUrl(String(config.url))!, { Accept: "text/csv", "User-Agent": "aired-data-sources" });
       if (/text\/html/i.test(res.headers.get("Content-Type") ?? "")) {
         throw new SourceFetchError("http_error", "Google answered with a sign-in page: share the sheet so anyone with the link can view, or publish it to the web as CSV.");
       }
-      return { data: csvToRows(res.text, ctx.maxRows), bytes: used() };
+      return csvRows(res.text, ctx.maxRows, used());
     }
     case "airtable": {
       const rows: Row[] = [];
@@ -434,7 +443,7 @@ export async function fetchSource(kind: string, config: KindConfig, secrets: Sec
         offset = typeof j.offset === "string" ? j.offset : null;
         if (offset === null || rows.length >= ctx.maxRows) break;
       }
-      return { data: rows, bytes: used(), ...(offset ? { note: "More records than the plan keeps; the first ones were kept." } : {}) };
+      return { data: rows, bytes: used(), ...(offset ? { note: MORE(rows.length) } : {}) };
     }
     case "notion": {
       const rows: Row[] = [];
@@ -458,7 +467,7 @@ export async function fetchSource(kind: string, config: KindConfig, secrets: Sec
         cursor = j.has_more && typeof j.next_cursor === "string" ? j.next_cursor : null;
         if (cursor === null || rows.length >= ctx.maxRows) break;
       }
-      return { data: rows, bytes: used() };
+      return { data: rows, bytes: used(), ...(cursor ? { note: MORE(rows.length) } : {}) };
     }
     case "github": {
       const repo = String(config.repo);
@@ -521,10 +530,10 @@ export async function fetchSource(kind: string, config: KindConfig, secrets: Sec
             });
           }
         }
-        if (rows.length >= ctx.maxRows) break;
         url = nextLink(res.headers.get("Link"));
+        if (rows.length >= ctx.maxRows) break;
       }
-      return { data: rows, bytes: used() };
+      return { data: rows, bytes: used(), ...(url ? { note: MORE(rows.length) } : {}) };
     }
     case "postgres_http": {
       if (config.provider === "neon") {

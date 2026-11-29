@@ -15,7 +15,7 @@
  * Steps run in that order, whatever order the keys come in: root, filter,
  * group, fields, rename, sort, limit. So sort names the columns as renamed.
  * Filter ops: eq, ne, gt, gte, lt, lte, contains, in, exists, missing.
- * Aggregates: count (rows, or non-empty values of a field), sum, avg, min, max.
+ * Aggregates: count (rows, or non-empty values of a field), sum, avg (to 2 decimals), min, max.
  *
  * No runtime imports beyond the limits, so tests load it directly.
  */
@@ -205,7 +205,8 @@ function aggregate(rows: Row[], a: NonNullable<Transform["group"]>["aggregates"]
   const nums = values.map(num).filter((n): n is number => n !== null);
   const sum = nums.reduce((s, n) => s + n, 0);
   if (a.op === "sum") return round(sum);
-  return nums.length === 0 ? null : round(sum / nums.length);
+  // An average to 2 decimals: 13.45, not 13.454602184.
+  return nums.length === 0 ? null : Math.round((sum / nums.length) * 100) / 100;
 }
 
 /** Float sums (0.1 + 0.2) shown the way a person would write them. */

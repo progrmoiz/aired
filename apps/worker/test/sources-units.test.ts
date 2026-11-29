@@ -467,3 +467,17 @@ test("XLSX: a valid zip with a workbook, a bold header and typed cells; strings 
   assert.match(sheet, /&lt;b&gt;&amp;/);
   assert.match(parts.get("xl/workbook.xml")!, /name="Sales Q4"/);
 });
+
+test("a run: a grouping transform counts every row of the source, not just the rows the plan keeps", async () => {
+  const csv = "weather,temp\n" + Array.from({ length: 1200 }, (_, i) => `${i % 3 === 0 ? "sun" : "rain"},${i % 10}`).join("\n") + "\n";
+  const m = mockFetch([[/w\.csv/, () => new Response(csv, { headers: { "Content-Type": "text/csv" } })]]);
+  const t = parseTransform({ group: { by: ["weather"], aggregates: [{ op: "count", as: "days" }] }, sort: "-days" });
+  assert.ok(t.ok);
+  const got = await fetchRows({}, { kind: "url", config: { url: "https://x.example.com/w.csv", format: "auto" }, secrets: {}, transform: t.ok ? t.transform : null }, SOURCE_LIMITS.free, { fetcher: m.fetcher, resolve: async () => ["1.1.1.1"] });
+  assert.deepEqual(got.rows, [{ weather: "rain", days: 800 }, { weather: "sun", days: 400 }]);
+  assert.equal(got.note, undefined);
+  // Without a transform that reduces, only the kept rows are read, and the run says the file had more.
+  const plain = await fetchRows({}, { kind: "url", config: { url: "https://x.example.com/w.csv", format: "auto" }, secrets: {}, transform: null }, SOURCE_LIMITS.free, { fetcher: m.fetcher, resolve: async () => ["1.1.1.1"] });
+  assert.equal(plain.rows.length, SOURCE_LIMITS.free.maxRows);
+  assert.match(plain.note ?? "", /first 500 rows; the file has more/);
+});
