@@ -47,6 +47,8 @@ import {
   versionsOut,
   versionsText,
   COMMENT_THREAD_ID,
+  DELETE_COMMENT_DESCRIPTION,
+  deleteCommentInput,
   LIST_COMMENTS_DESCRIPTION,
   REPLY_COMMENT_DESCRIPTION,
   RESOLVE_COMMENT_DESCRIPTION,
@@ -641,6 +643,28 @@ server.registerTool(
     try {
       const out = { thread: commentThreadOut(await api<unknown>("POST", `/api/comments/${thread}/${resolved === false ? "reopen" : "resolve"}`, {})) };
       return { content: [{ type: "text" as const, text: commentThreadText(out.thread, out.thread.status === "resolved" ? "Resolved." : "Reopened.") }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "delete_comment",
+  {
+    title: "Delete a comment",
+    description: DELETE_COMMENT_DESCRIPTION,
+    inputSchema: deleteCommentInput,
+    outputSchema: outputShapes.delete_comment,
+    annotations: { title: "Delete a comment", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  async ({ thread }) => {
+    if (!COMMENT_THREAD_ID.test(thread)) return toolError("That isn't a comment thread id: they look like cm_ and 12 letters or digits, from list_comments.");
+    if (!signedIn()) return toolError("Sign in first: run `aired login`, or set AIRED_API_KEY.");
+    try {
+      await api<unknown>("DELETE", `/api/comments/${thread}`);
+      const out = { id: thread, deleted: true };
+      return { content: [{ type: "text" as const, text: `Deleted comment ${thread} and its replies.` }], structuredContent: out };
     } catch (err) {
       return toolError(`Error: ${errorMessage(err)}`);
     }

@@ -752,3 +752,9 @@ export async function replyComment(baseUrl: string, thread: string, body: string
   })
   return handleResponse<CommentThread>(resp, 'Reply')
 }
+
+/** Delete a thread and its replies for good (DELETE /api/comments/:thread). */
+export async function deleteComment(baseUrl: string, thread: string, jwt?: string): Promise<{ id: string; page_id: string; deleted: boolean }> {
+  const resp = await fetch(`${baseUrl}/api/comments/${encodeURIComponent(thread)}`, { method: 'DELETE', headers: callerHeaders(jwt) })
+  return handleResponse<{ id: string; page_id: string; deleted: boolean }>(resp, 'Delete')
+}

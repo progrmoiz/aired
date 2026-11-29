@@ -234,8 +234,8 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // to the gate, naming the owner when it's them looking; never anyone else.
   const commentPanel = await commentPanelFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, allowComments: metadata.allowComments === true, embed,
-    viewerId: viewerUser ? viewerUser.id : null, gate: gateMaterial(metadata.pin, metadata.access, entries),
-    open: async () => (await commentCounts(c.env.DB, id)).open, raised: badge || pdfHref !== null, nowMs: now,
+    viewerId: viewerUser ? viewerUser.id : null, verifiedEmail: visitor, gate: gateMaterial(metadata.pin, metadata.access, entries),
+    open: async () => (await commentCounts(c.env.DB, id, metadata.ownerId!)).open, raised: badge || pdfHref !== null, nowMs: now,
   }).catch((err) => {
     console.error("comment panel failed", { id, err });
     return "";

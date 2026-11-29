@@ -85,3 +85,13 @@ export function mergeViewTotals<T extends { publishes: number; views: number; ge
   }
   return { publishes: frozen.publishes, views, geo };
 }
+
+/**
+ * Whether a view-limited page has used up its views: the D1 count (where
+ * views are counted now), else the count frozen in its KV record. False for
+ * a page with no limit, without a query. Throws on a D1 error.
+ */
+export async function viewsUsedUp(db: D1Database, id: string, reads: number | null, kvCount: number): Promise<boolean> {
+  if (reads === null) return false;
+  return viewCountOf(await pageViewCounts(db, [id]), id, kvCount) >= reads;
+}

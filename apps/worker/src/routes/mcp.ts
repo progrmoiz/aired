@@ -60,6 +60,8 @@ import {
   versionsText,
   type SlideStatsInput,
   COMMENT_THREAD_ID,
+  DELETE_COMMENT_DESCRIPTION,
+  deleteCommentInput,
   LIST_COMMENTS_DESCRIPTION,
   REPLY_COMMENT_DESCRIPTION,
   RESOLVE_COMMENT_DESCRIPTION,
@@ -536,6 +538,25 @@ export function createAiredMcpServer(
       if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
       const out = { thread: commentThreadOut(res.body) };
       return { content: [{ type: "text" as const, text: commentThreadText(out.thread, out.thread.status === "resolved" ? "Resolved." : "Reopened.") }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "delete_comment",
+    {
+      title: "Delete a comment",
+      description: DELETE_COMMENT_DESCRIPTION,
+      inputSchema: deleteCommentInput,
+      outputSchema: outputShapes.delete_comment,
+      annotations: { title: "Delete a comment", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ thread }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!COMMENT_THREAD_ID.test(thread)) return errorText("That isn't a comment thread id: they look like cm_ and 12 letters or digits, from list_comments.");
+      const res = await callApi("DELETE", `/api/comments/${thread}`);
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = { id: thread, deleted: true };
+      return { content: [{ type: "text" as const, text: `Deleted comment ${thread} and its replies.` }], structuredContent: out };
     },
   );
 

@@ -76,7 +76,14 @@ export type Author = { userId: number; name: string | null } | { userId: null; n
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_ANY = /[\u0000-\u001f\u007f]/;
-const EMAIL = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]+$/;
+/** C1 control characters (U+0080–U+009F): some terminals read U+009B as an escape. */
+const C1 = /[\u0080-\u009f]/;
+/**
+ * Plain addresses only: letters, digits and . _ + - before the @, a host
+ * name after it. No ? & = % # / or quotes, so an address can't turn a
+ * mailto: link into one with a subject, body or extra recipients.
+ */
+const EMAIL = /^[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 
 type Fail = { ok: false; error: string; field: string };
 const fail = (field: string, error: string): Fail => ({ ok: false, error, field });
@@ -87,7 +94,7 @@ export function parseBody(v: unknown): { ok: true; body: string } | Fail {
   const body = v.replace(/\r\n?/g, "\n").trim();
   if (body === "") return fail("body", "The comment is empty");
   if (body.length > COMMENT_BODY_MAX) return fail("body", `A comment can be at most ${COMMENT_BODY_MAX} characters`);
-  if (CONTROL.test(body)) return fail("body", "The comment can't contain control characters");
+  if (CONTROL.test(body) || C1.test(body)) return fail("body", "The comment can't contain control characters");
   return { ok: true, body };
 }
 
@@ -108,7 +115,8 @@ export function parseAnchor(v: unknown): { ok: true; anchor: Anchor } | Fail {
   let quote: string | null = null;
   if (a.quote !== undefined && a.quote !== null) {
     if (typeof a.quote !== "string") return fail("anchor", "anchor.quote must be text from the page");
-    const q = a.quote.replace(/\s+/g, " ").trim();
+    const q = a.quote.replace(/[\t\n\r\f\v ]+/g, " ").trim();
+    if (CONTROL_ANY.test(q) || C1.test(q)) return fail("anchor", "anchor.quote can't contain control characters");
     if (q.length > COMMENT_QUOTE_MAX) return fail("anchor", `anchor.quote can be at most ${COMMENT_QUOTE_MAX} characters`);
     quote = q === "" ? null : q;
   }
@@ -120,7 +128,7 @@ export function parseViewer(name: unknown, email: unknown): { ok: true; name: st
   if (typeof name !== "string" || name.trim() === "") return fail("name", "Add your name");
   const n = name.replace(/\s+/g, " ").trim();
   if (n.length > COMMENT_NAME_MAX) return fail("name", `Your name can be at most ${COMMENT_NAME_MAX} characters`);
-  if (CONTROL_ANY.test(n)) return fail("name", "Your name can't contain control characters");
+  if (CONTROL_ANY.test(n) || C1.test(n)) return fail("name", "Your name can't contain control characters");
   if (typeof email !== "string" || email.trim() === "") return fail("email", "Add your email, so the page's owner can reply");
   const e = email.trim().toLowerCase();
   if (e.length > COMMENT_EMAIL_MAX || !EMAIL.test(e)) return fail("email", "That doesn't look like an email address");

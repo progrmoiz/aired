@@ -149,11 +149,13 @@ export async function listThreads(
   db: D1Database,
   pageId: string,
   status: StatusFilter,
+  /** The page's owner now: comments written under an earlier owner (before housekeeping clears them) stay hidden. */
+  ownerId: number,
 ): Promise<Array<{ thread: ThreadRow; replies: ReplyRow[] }>> {
   const where = status === "open" ? " AND resolved_at IS NULL" : status === "resolved" ? " AND resolved_at IS NOT NULL" : "";
   const [threads, replies] = await Promise.all([
-    db.prepare(`SELECT ${THREAD_COLUMNS} FROM comment_threads WHERE page_id = ?${where} ORDER BY created_at DESC, id DESC`).bind(pageId).all<DbThread>(),
-    db.prepare(`SELECT ${REPLY_COLUMNS} FROM comment_replies WHERE page_id = ? ORDER BY created_at, id`).bind(pageId).all<DbReply>(),
+    db.prepare(`SELECT ${THREAD_COLUMNS} FROM comment_threads WHERE page_id = ? AND owner_id = ?${where} ORDER BY created_at DESC, id DESC`).bind(pageId, ownerId).all<DbThread>(),
+    db.prepare(`SELECT ${REPLY_COLUMNS} FROM comment_replies WHERE page_id = ? AND owner_id = ? ORDER BY created_at, id`).bind(pageId, ownerId).all<DbReply>(),
   ]);
   const byThread = new Map<string, ReplyRow[]>();
   for (const r of replies.results) {
@@ -166,11 +168,11 @@ export async function listThreads(
 
 export type CommentCounts = { open: number; resolved: number };
 
-/** How many threads a page has, open and resolved. */
-export async function commentCounts(db: D1Database, pageId: string): Promise<CommentCounts> {
+/** How many threads a page has under its current owner, open and resolved. */
+export async function commentCounts(db: D1Database, pageId: string, ownerId: number): Promise<CommentCounts> {
   const r = await db
-    .prepare("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN resolved_at IS NULL THEN 1 ELSE 0 END), 0) AS open FROM comment_threads WHERE page_id = ?")
-    .bind(pageId)
+    .prepare("SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN resolved_at IS NULL THEN 1 ELSE 0 END), 0) AS open FROM comment_threads WHERE page_id = ? AND owner_id = ?")
+    .bind(pageId, ownerId)
     .first<{ total: number; open: number }>();
   const total = Number(r?.total ?? 0);
   const open = Number(r?.open ?? 0);
@@ -212,6 +214,19 @@ export async function setResolved(db: D1Database, threadId: string, resolved: { 
           .bind(resolved.now, resolved.userId, resolved.now, threadId)
           .first<DbThread>();
   return row === null ? null : threadFrom(row);
+}
+
+/**
+ * Delete one thread and its replies (the owner's moderation). The page's
+ * thread count drops with it, so a deleted thread frees its place under
+ * THREADS_PER_PAGE. True when there was a thread to delete.
+ */
+export async function deleteThread(db: D1Database, threadId: string): Promise<boolean> {
+  const [, gone] = await db.batch([
+    db.prepare("DELETE FROM comment_replies WHERE thread_id = ?").bind(threadId),
+    db.prepare("DELETE FROM comment_threads WHERE id = ? RETURNING id").bind(threadId),
+  ]);
+  return (((gone as { results?: unknown[] } | undefined)?.results ?? []) as unknown[]).length > 0;
 }
 
 /** Every comment on a page: when it's deleted. */

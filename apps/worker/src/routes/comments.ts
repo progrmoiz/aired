@@ -13,6 +13,7 @@ import { getAccessEntries } from "../lib/access-store.ts";
 import { underBurstLimit } from "../lib/burst-limit.ts";
 import { visitorNetwork } from "../lib/pin-guess.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
+import { viewsUsedUp } from "../lib/view-counts.ts";
 import {
   COMMENT_WRITE_LIMITS,
   REPLIES_PER_THREAD,
@@ -31,7 +32,7 @@ import {
   type Author,
   type ThreadRow,
 } from "../lib/comments.ts";
-import { commentCounts, getThread, insertReply, insertThread, listThreads, repliesOf, setResolved } from "../lib/comments-store.ts";
+import { commentCounts, deleteThread, getThread, insertReply, insertThread, listThreads, repliesOf, setResolved } from "../lib/comments-store.ts";
 
 /**
  * Comments on a page (lib/comments.ts has the rules).
@@ -42,6 +43,7 @@ import { commentCounts, getThread, insertReply, insertThread, listThreads, repli
  * - POST /api/comments/:thread/replies    { body }: reply, as the owner
  * - POST /api/comments/:thread/resolve    mark it resolved
  * - POST /api/comments/:thread/reopen     open it again
+ * - DELETE /api/comments/:thread          delete it and its replies (moderation)
  * Signed-in owner only (session, CLI sign-in, API key or OAuth): comments
  * hold viewers' emails, so the update token isn't enough. Someone else's
  * page or thread answers 404, like a missing one.
@@ -53,6 +55,7 @@ import { commentCounts, getThread, insertReply, insertThread, listThreads, repli
  * - POST /c/:id/comments/new       { token, body, anchor?, name?, email? }
  * - POST /c/:id/comments/reply     { token, thread, body, name?, email? }
  * - POST /c/:id/comments/resolve   { token, thread, resolved }: the owner's token only
+ * - POST /c/:id/comments/delete    { token, thread }: the owner's token only
  * Each body is JSON sent as text/plain (a simple request from the page's
  * opaque origin) with the comment token the page was served with
  * (lib/collect-token.ts). No cookies are read.
@@ -122,7 +125,7 @@ comments.get("/pages/:id/comments", rateLimit(TIERS.comments), async (c) => {
   if (page instanceof Response) return page;
   c.header("Cache-Control", "private, no-store");
   try {
-    const [threads, counts] = await Promise.all([listThreads(c.env.DB, id, status), commentCounts(c.env.DB, id)]);
+    const [threads, counts] = await Promise.all([listThreads(c.env.DB, id, status, page.row.ownerId!), commentCounts(c.env.DB, id, page.row.ownerId!)]);
     return c.json({
       id,
       allow_comments: page.row.allowComments,
@@ -203,6 +206,18 @@ for (const [path, resolve] of [["/comments/:thread/resolve", true], ["/comments/
   });
 }
 
+comments.delete("/comments/:thread", requireCsrfHeader, rateLimit(TIERS.comments), async (c) => {
+  const own = await ownThread(c);
+  if (own instanceof Response) return own;
+  try {
+    await deleteThread(c.env.DB, own.thread.id);
+    return c.json({ id: own.thread.id, page_id: own.thread.pageId, deleted: true });
+  } catch (err) {
+    console.error({ event: "comment_delete_failed", thread: own.thread.id, error: String(err) });
+    return unavailable(c);
+  }
+});
+
 // --- The viewer's side: the comment panel -----------------------------------
 
 async function readBody(c: Ctx): Promise<Record<string, unknown> | Response> {
@@ -225,6 +240,8 @@ type Visit = {
   ownerId: number;
   /** The token was minted for the page's signed-in owner. */
   isOwner: boolean;
+  /** The email the visitor confirmed at an "only these people" page's gate, from the token. */
+  verifiedEmail: string | null;
   body: Record<string, unknown>;
   network: string;
 };
@@ -258,7 +275,11 @@ async function visit(c: Ctx): Promise<Visit | Response> {
     return unavailable(c);
   }
   if (page === null) return apiError(c, 410, "gone", "This page is gone.");
-  if (page.row.reads !== null && (page.kv?.readCount ?? 0) >= page.row.reads) return apiError(c, 410, "gone", "This page is gone.");
+  try {
+    if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return apiError(c, 410, "gone", "This page is gone.");
+  } catch {
+    return unavailable(c);
+  }
   if (page.row.ownerId === null || !page.row.allowComments) return apiError(c, 403, "comments_off", "Comments are off for this page.");
   let gate: string;
   try {
@@ -268,7 +289,10 @@ async function visit(c: Ctx): Promise<Visit | Response> {
     return unavailable(c);
   }
   if (gate !== check.gate) return apiError(c, 403, "expired", "This page's access changed. Reload it to keep going.");
-  return { id, page, ownerId: page.row.ownerId, isOwner: check.userId !== 0 && check.userId === page.row.ownerId, body, network };
+  const isOwner = check.userId !== 0 && check.userId === page.row.ownerId;
+  // An "only these people" visitor comments as the email they confirmed, never one they type.
+  if (page.row.access === "people" && !isOwner && check.email === null) return apiError(c, 403, "expired", "Reload the page to keep commenting.");
+  return { id, page, ownerId: page.row.ownerId, isOwner, verifiedEmail: check.email, body, network };
 }
 
 /** Who's writing: the owner as themself, or a viewer with the name and email they gave. */
@@ -277,7 +301,7 @@ async function writer(c: Ctx, v: Visit): Promise<Author | Response> {
     const row = await c.env.DB.prepare("SELECT name FROM users WHERE id = ?").bind(v.ownerId).first<{ name: string | null }>().catch(() => null);
     return { userId: v.ownerId, name: row?.name ?? null };
   }
-  const who = parseViewer(v.body.name, v.body.email);
+  const who = parseViewer(v.body.name, v.verifiedEmail ?? v.body.email);
   if (!who.ok) return apiError(c, 400, "invalid_input", who.error, { field: who.field });
   return { userId: null, name: who.name, email: who.email };
 }
@@ -304,7 +328,7 @@ async function writeAllowed(c: Ctx, v: Visit): Promise<Response | null> {
 }
 
 async function viewerList(c: Ctx, v: Visit) {
-  const threads = await listThreads(c.env.DB, v.id, "all");
+  const threads = await listThreads(c.env.DB, v.id, "all", v.ownerId);
   return threads.map((t) => viewerThread(t.thread, t.replies, v.ownerId));
 }
 
@@ -391,6 +415,22 @@ pageComments.post("/c/:id/comments/resolve", async (c) => {
     const thread = await setResolved(c.env.DB, tid, v.body.resolved ? { userId: v.ownerId, now: Date.now() } : null);
     if (thread === null) return apiError(c, 404, "not_found", "That comment is gone.");
     return c.json({ thread: viewerThread(thread, await repliesOf(c.env.DB, tid), v.ownerId) });
+  } catch {
+    return unavailable(c);
+  }
+});
+
+pageComments.post("/c/:id/comments/delete", async (c) => {
+  const v = await visit(c);
+  if (v instanceof Response) return v;
+  if (!v.isOwner) return apiError(c, 403, "owner_required", "Only the page's owner can delete comments.");
+  const tid = v.body.thread;
+  if (typeof tid !== "string" || !THREAD_ID.test(tid)) return apiError(c, 404, "not_found", "That comment is gone.");
+  try {
+    const current = await getThread(c.env.DB, tid);
+    if (current === null || current.pageId !== v.id) return apiError(c, 404, "not_found", "That comment is gone.");
+    await deleteThread(c.env.DB, tid);
+    return c.json({ id: tid, deleted: true });
   } catch {
     return unavailable(c);
   }

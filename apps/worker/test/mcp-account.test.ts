@@ -72,7 +72,7 @@ test("wiring: only an API key or an MCP OAuth token signs MCP callers in, and th
   // Anonymous callers' API calls carry no credentials at all.
   assert.match(mcp, /if \(signedIn !== null && asKey\) headers\.set\("Authorization", authorization!\);/);
   assert.match(mcp, /signedIn !== null && asOAuth \? user!\.id : undefined/);
-  for (const tool of ["list_pages", "update_page", "delete_page", "get_account", "get_responses", "list_comments", "reply_comment", "resolve_comment", "update_data"]) {
+  for (const tool of ["list_pages", "update_page", "delete_page", "get_account", "get_responses", "list_comments", "reply_comment", "resolve_comment", "delete_comment", "update_data"]) {
     assert.match(mcp, new RegExp(`"${tool}",[\\s\\S]*?if \\(signedIn === null\\) return signInRequired\\(origin\\);`), tool);
   }
   const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");

@@ -194,7 +194,7 @@ async function commentsFor(c: Context<AppBindings>, row: { id: string; ownerId: 
   const user = c.get("user");
   if (user === null || row.ownerId === null || row.ownerId !== user.id) return {};
   try {
-    return { comments: await commentCounts(c.env.DB, row.id) };
+    return { comments: await commentCounts(c.env.DB, row.id, row.ownerId) };
   } catch (err) {
     console.error("comment count failed", { id: row.id, err });
     return {};

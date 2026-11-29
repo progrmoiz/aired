@@ -221,6 +221,14 @@ const COMMENT_OPERATIONS: Record<string, Op> = {
     ok: { description: "The thread.", schema: COMMENT_THREAD },
     errors: [401, 404, 429, 503],
   },
+  "DELETE /api/comments/:thread": {
+    summary: "Delete a comment",
+    description: "Deletes the thread and its replies for good (moderation). It no longer counts toward the page's 500 threads. Owner of the page only; anyone else gets a 404.",
+    tags: ["Comments"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "What was deleted.", schema: obj({ id: str(), page_id: str(), deleted: bool() }, ["id", "page_id", "deleted"]) },
+    errors: [401, 404, 429, 503],
+  },
   "POST /api/comments/:thread/reopen": {
     summary: "Reopen a resolved comment",
     tags: ["Comments"],
