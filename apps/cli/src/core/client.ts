@@ -813,6 +813,7 @@ export async function clearPageDb(baseUrl: string, id: string, collection: strin
     body: JSON.stringify(collection === null ? { all: true } : { collection }),
   })
   return handleResponse(resp, 'Clear')
+}
 
 /**
  * The comments on one of your pages (GET /api/pages/:id/comments): open,
