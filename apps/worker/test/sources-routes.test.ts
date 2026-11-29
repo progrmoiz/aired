@@ -18,7 +18,9 @@ const { mintPanelToken } = await import("../src/lib/data-panel.ts");
 const { runDueSources, runSource } = await import("../src/lib/source-runner.ts");
 const { SOURCE_LIMITS, PAUSE_AFTER_FAILURES, BACKOFF_BASE_MS } = await import("../src/lib/source-limits.ts");
 const { getLiveData, putLiveData } = await import("../src/lib/collect-store.ts");
-const { pruneSources } = await import("../src/lib/source-store.ts");
+const { pruneSources, dueSources } = await import("../src/lib/source-store.ts");
+const { pool } = await import("../src/lib/source-runner.ts");
+const { CRON_PER_OWNER, HOST_CONCURRENCY } = await import("../src/lib/source-limits.ts");
 const { setLogSink } = await import("../src/lib/log.ts");
 
 const SECRET = "test-session-secret-0123456789abcdef";
@@ -705,4 +707,54 @@ test("without SOURCES_KEY: a source with secrets is refused with 503; one withou
   const open = await t.owner("POST", "/api/pages/board/sources", 7, salesSource({ secrets: undefined }));
   assert.equal(open.status, 201);
   assert.equal((await json(open)).run.status, "ok");
+});
+
+test("the cron is fair: at most a few due sources per account in a run", async () => {
+  const t = await setup();
+  const add = (id: string, owner: number, at: number) =>
+    t.raw.prepare("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, next_run_at, created_at, updated_at) VALUES (?, 'board', ?, ?, 'github', '{\"repo\":\"a/b\",\"resource\":\"stats\"}', 'hourly', ?, 1, 1)").run(id, owner, id.replace(/\W/g, "").toLowerCase(), at);
+  for (let i = 0; i < 12; i++) add(`src_hog${String(i).padStart(9, "0")}`, 7, 1000 + i);
+  add("src_small0000001", 8, 5000);
+  add("src_small0000002", 8, 5001);
+  const due = await dueSources(t.db, Date.now(), 30, CRON_PER_OWNER);
+  assert.equal(due.filter((s) => s.ownerId === 7).length, CRON_PER_OWNER);
+  assert.equal(due.filter((s) => s.ownerId === 8).length, 2, "the small account isn't crowded out");
+  assert.deepEqual(due.map((s) => s.nextRunAt), [...due.map((s) => s.nextRunAt)].sort((a, b) => a! - b!), "soonest first");
+});
+
+test("the cron's pool: at most a couple of runs per host at once, other hosts keep going", async () => {
+  const live = new Map<string, number>();
+  let maxSame = 0;
+  let maxAll = 0;
+  let all = 0;
+  const items = ["a", "a", "a", "a", "b", "c", "a", "b"].map((host, i) => ({ host, i }));
+  const order: number[] = [];
+  const ran = await pool(items, { concurrency: 4, perKey: HOST_CONCURRENCY, keyOf: (x) => x.host, budgetMs: 10_000, now: Date.now }, async (x) => {
+    live.set(x.host, (live.get(x.host) ?? 0) + 1);
+    all++;
+    maxSame = Math.max(maxSame, ...live.values());
+    maxAll = Math.max(maxAll, all);
+    order.push(x.i);
+    await new Promise((r) => setTimeout(r, x.host === "a" ? 20 : 5));
+    live.set(x.host, live.get(x.host)! - 1);
+    all--;
+  });
+  assert.equal(ran, items.length);
+  assert.ok(maxSame <= HOST_CONCURRENCY, `host limit (${maxSame})`);
+  assert.ok(maxAll <= 4);
+  assert.ok(order.indexOf(4) < order.indexOf(2), "b didn't wait behind the busy host a");
+});
+
+test("Pro: a cap on sources refreshing every 5 minutes per account", async () => {
+  const t = await setup({ billing: true, pro: [8] });
+  apiAnswer = () => Response.json(SALES);
+  const { SOURCE_LIMITS: L } = await import("../src/lib/source-limits.ts");
+  for (let i = 0; i < L.pro.fastSourcesPerAccount; i++) {
+    t.raw.prepare("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, created_at, updated_at) VALUES (?, 'x', 8, ?, 'github', '{}', '5m', 1, 1)").run(`src_fast${String(i).padStart(8, "0")}`, `f${i}`);
+  }
+  const res = await t.owner("POST", "/api/pages/other/sources", 8, salesSource({ schedule: "5m", run: false }));
+  assert.equal(res.status, 403);
+  assert.match((await json(res)).error.message, /every 5 minutes/);
+  const ok = await json(await t.owner("POST", "/api/pages/other/sources", 8, salesSource({ schedule: "15m", run: false })));
+  assert.equal((await t.owner("PATCH", `/api/pages/other/sources/${ok.source.id}`, 8, { schedule: "5m" })).status, 403);
 });

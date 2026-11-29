@@ -325,6 +325,33 @@ export function secretBinding(kind: string, config: KindConfig): string {
   }
 }
 
+/** The host a source's requests go to, for the cron's per-host limit. */
+export function sourceHost(kind: string, config: KindConfig): string {
+  const host = (raw: unknown) => {
+    try {
+      return new URL(String(raw)).hostname;
+    } catch {
+      return "";
+    }
+  };
+  switch (kind) {
+    case "url":
+      return host(config.url);
+    case "google_sheet":
+      return "docs.google.com";
+    case "airtable":
+      return "api.airtable.com";
+    case "notion":
+      return "api.notion.com";
+    case "github":
+      return "api.github.com";
+    case "postgres_http":
+      return config.provider === "supabase" ? host(config.url) : String(config.host ?? "neon");
+    default:
+      return kind;
+  }
+}
+
 /** A binding in words, for "send its secrets again for …". */
 export function bindingLabel(binding: string): string {
   const m = /^(?:https?:\/\/)(.+)$/.exec(binding);

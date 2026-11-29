@@ -307,16 +307,28 @@ export async function listRuns(db: D1Database, sourceId: string, limit: number):
   return results.map((r) => ({ id: r.id, trigger: r.trigger, startedAt: r.started_at, durationMs: r.duration_ms, status: r.status, rows: r.rows, bytes: r.bytes, error: r.error }));
 }
 
-/** Sources the cron should run now, soonest first: not paused, not held by a run. */
-export async function dueSources(db: D1Database, now: number, limit: number): Promise<SourceRow[]> {
+/**
+ * Sources the cron should run now, soonest first: not paused, not held by
+ * a run, and at most `perOwner` of any one account, so a busy account
+ * can't crowd out everyone else.
+ */
+export async function dueSources(db: D1Database, now: number, limit: number, perOwner: number): Promise<SourceRow[]> {
   const { results } = await db
     .prepare(
-      `SELECT * FROM page_sources WHERE next_run_at IS NOT NULL AND next_run_at <= ? AND paused = 0 AND (lease_until IS NULL OR lease_until < ?)
-       ORDER BY next_run_at LIMIT ?`,
+      `SELECT * FROM (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY owner_id ORDER BY next_run_at) AS owner_rank FROM page_sources
+         WHERE next_run_at IS NOT NULL AND next_run_at <= ? AND paused = 0 AND (lease_until IS NULL OR lease_until < ?)
+       ) WHERE owner_rank <= ? ORDER BY next_run_at LIMIT ?`,
     )
-    .bind(now, now, limit)
+    .bind(now, now, perOwner, limit)
     .all<DbRow>();
   return results.map(fromDb);
+}
+
+/** How many of an account's sources refresh every 5 minutes, leaving one out (the one being changed). */
+export async function fastSourceCount(db: D1Database, ownerId: number, except: string | null): Promise<number> {
+  const r = await db.prepare("SELECT COUNT(*) AS n FROM page_sources WHERE owner_id = ? AND schedule = '5m' AND id != ?").bind(ownerId, except ?? "").first<{ n: number }>();
+  return r?.n ?? 0;
 }
 
 /** A page's sources whose last good run is older than their "refresh on open" setting. */

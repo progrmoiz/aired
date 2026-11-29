@@ -29,6 +29,10 @@ export type SourcePlanLimits = {
   timeoutMs: number;
   /** The shortest "refresh on open if older than", in seconds. */
   minStaleAfter: number;
+  /** Sources refreshing every 5 minutes, across all of an account's pages. */
+  fastSourcesPerAccount: number;
+  /** Runs of all an account's sources in a UTC day, so removing and re-adding a source doesn't reset its count. */
+  runsPerDayPerAccount: number;
 };
 
 export const SOURCE_LIMITS: Record<SourcePlan, SourcePlanLimits> = {
@@ -41,6 +45,8 @@ export const SOURCE_LIMITS: Record<SourcePlan, SourcePlanLimits> = {
     maxResponseBytes: 2 * 1024 * 1024,
     timeoutMs: 10_000,
     minStaleAfter: 3600,
+    fastSourcesPerAccount: 0,
+    runsPerDayPerAccount: 150,
   },
   pro: {
     sourcesPerPage: 10,
@@ -51,6 +57,8 @@ export const SOURCE_LIMITS: Record<SourcePlan, SourcePlanLimits> = {
     maxResponseBytes: 10 * 1024 * 1024,
     timeoutMs: 20_000,
     minStaleAfter: 300,
+    fastSourcesPerAccount: 10,
+    runsPerDayPerAccount: 5000,
   },
 };
 
@@ -86,6 +94,10 @@ export const INPUT_MAX_ROWS = 50_000;
 export const CRON_BATCH = 30;
 /** Sources a cron run fetches at once, so one slow source doesn't hold up the rest. */
 export const CRON_CONCURRENCY = 6;
+/** Due sources one account gets in a cron run, so one account can't fill the batch. */
+export const CRON_PER_OWNER = 5;
+/** Sources a cron run fetches from one host at once. */
+export const HOST_CONCURRENCY = 2;
 /** A cron run starts no new source after this long. */
 export const CRON_BUDGET_MS = 90_000;
 /** A run holds its source this long; a crashed run's lease simply runs out. */

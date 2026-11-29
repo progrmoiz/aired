@@ -20,11 +20,11 @@ import { siteOrigin, PRODUCTION_ORIGIN } from "./origin.ts";
 import { log } from "./log.ts";
 import { openSecrets, redact, SourcesKeyMissing, type Secrets, type SecretsEnv } from "./source-secrets.ts";
 import { dohResolver, SourceFetchError, type Resolver } from "./source-net.ts";
-import { fetchSource, missingSecret, secretBinding, sourceSummary, type KindConfig } from "./source-kinds.ts";
+import { fetchSource, missingSecret, secretBinding, sourceHost, sourceSummary, type KindConfig } from "./source-kinds.ts";
 import { applyTransform, columnsOf, type Row, type Transform } from "./source-transform.ts";
 import { backoffMs, nextRunAt } from "./source-schedule.ts";
 import { claimSource, dueSources, finishRun, releaseSource, staleSources, type SourceRow } from "./source-store.ts";
-import { CRON_BATCH, CRON_BUDGET_MS, CRON_CONCURRENCY, INPUT_MAX_ROWS, MAX_COLUMNS, OPEN_REFRESH_MAX, PAUSE_AFTER_FAILURES, sourceLimits, type SourcePlanLimits } from "./source-limits.ts";
+import { CRON_BATCH, CRON_BUDGET_MS, CRON_CONCURRENCY, CRON_PER_OWNER, HOST_CONCURRENCY, INPUT_MAX_ROWS, MAX_COLUMNS, OPEN_REFRESH_MAX, PAUSE_AFTER_FAILURES, sourceLimits, type SourcePlanLimits } from "./source-limits.ts";
 import { PageDataError, writePageData, type PageDataEnv } from "./page-data-write.ts";
 
 export type RunnerEnv = PageDataEnv & SecretsEnv & { SITE_ORIGIN?: string };
@@ -192,28 +192,50 @@ async function finish(env: RunnerEnv, source: SourceRow, trigger: string, starte
   return { status: "ok", rows: done.rows, bytes: done.bytes, durationMs, columns: done.columns, version: done.version, ...(done.note ? { note: done.note } : {}) };
 }
 
-/** Run these at most `concurrency` at a time, starting none after `budgetMs`. */
-async function pool<T>(items: T[], concurrency: number, budgetMs: number, now: () => number, work: (item: T) => Promise<void>): Promise<number> {
-  const deadline = now() + budgetMs;
-  let next = 0;
+/**
+ * Run these at most `concurrency` at a time and at most `perKey` with the
+ * same key (a host) at a time, in order otherwise, starting none after
+ * `budgetMs`. A host that's busy doesn't hold up items for other hosts.
+ */
+export async function pool<T>(
+  items: T[],
+  opts: { concurrency: number; perKey: number; keyOf: (item: T) => string; budgetMs: number; now: () => number },
+  work: (item: T) => Promise<void>,
+): Promise<number> {
+  const deadline = opts.now() + opts.budgetMs;
+  const waiting = [...items];
+  const busy = new Map<string, number>();
+  const running = new Set<Promise<void>>();
   let started = 0;
-  const lane = async () => {
-    while (next < items.length && now() < deadline) {
-      const item = items[next++]!;
+  for (;;) {
+    while (running.size < opts.concurrency && opts.now() < deadline) {
+      const i = waiting.findIndex((it) => (busy.get(opts.keyOf(it)) ?? 0) < opts.perKey);
+      if (i < 0) break;
+      const item = waiting.splice(i, 1)[0]!;
+      const key = opts.keyOf(item);
+      busy.set(key, (busy.get(key) ?? 0) + 1);
       started++;
-      await work(item).catch(() => {});
+      const p: Promise<void> = work(item)
+        .catch(() => {})
+        .finally(() => {
+          busy.set(key, (busy.get(key) ?? 1) - 1);
+          running.delete(p);
+        });
+      running.add(p);
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, lane));
+    if (running.size === 0) break;
+    await Promise.race(running);
+  }
   return started;
 }
 
 /** The cron's job: every due source, a few at a time. */
 export async function runDueSources(env: RunnerEnv, deps: RunDeps = {}): Promise<{ due: number; ran: number; ok: number; failed: number; skipped: number }> {
   const now = deps.now ?? Date.now;
-  const due = await dueSources(env.DB, now(), CRON_BATCH);
+  const due = await dueSources(env.DB, now(), CRON_BATCH, CRON_PER_OWNER);
   const tally = { due: due.length, ran: 0, ok: 0, failed: 0, skipped: 0 };
-  await pool(due, CRON_CONCURRENCY, CRON_BUDGET_MS, now, async (s) => {
+  const poolOpts = { concurrency: CRON_CONCURRENCY, perKey: HOST_CONCURRENCY, keyOf: (s: SourceRow) => sourceHost(s.kind, s.config), budgetMs: CRON_BUDGET_MS, now };
+  await pool(due, poolOpts, async (s) => {
     const r = await runSource(env, s.id, "cron", deps).catch((err): RunResult => {
       log("error", "source_run_crashed", { source: s.id, err: redact(String(err)) });
       return { status: "error", error: "crashed", code: "failed", durationMs: 0 };

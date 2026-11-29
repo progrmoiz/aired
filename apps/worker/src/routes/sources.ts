@@ -37,6 +37,7 @@ import {
   setDataSettings,
   SOURCE_ID,
   sourceCounts,
+  fastSourceCount,
   updateSource,
   type DataPanel,
   type RunRow,
@@ -175,6 +176,8 @@ function limitsView(l: SourcePlanLimits, plan: string) {
     max_response_bytes: l.maxResponseBytes,
     timeout_ms: l.timeoutMs,
     min_stale_after: l.minStaleAfter,
+    fast_sources_per_account: l.fastSourcesPerAccount,
+    runs_per_day_per_account: l.runsPerDayPerAccount,
   };
 }
 
@@ -338,6 +341,9 @@ sources.post("/pages/:id/sources", requireCsrfHeader, rateLimit(TIERS.responses)
   const counts = await sourceCounts(c.env.DB, page.row.id, user.id);
   if (counts.page >= limits.sourcesPerPage) return planRefusal(c, ent.plan, `A page can have ${limits.sourcesPerPage} sources on your plan.`);
   if (counts.account >= limits.sourcesPerAccount) return planRefusal(c, ent.plan, `Your plan has room for ${limits.sourcesPerAccount} sources across all pages.`);
+  if (fields.schedule === "5m" && (await fastSourceCount(c.env.DB, user.id, null)) >= limits.fastSourcesPerAccount) {
+    return planRefusal(c, ent.plan, `Your plan has room for ${limits.fastSourcesPerAccount} sources refreshing every 5 minutes. Use 15m or hourly for the rest.`);
+  }
   const id = newSourceId();
   const now = Date.now();
   const secrets = fields.secrets ?? {};
@@ -473,6 +479,9 @@ sources.patch("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.resp
   const fields = parseFields(c, body, s.kind, limits, ent.plan, { config: s.config, secrets: saved?.secrets ?? {}, bound: saved?.bound ?? null });
   if (fields instanceof Response) return fields;
   if (fields.secrets !== undefined && Object.keys(fields.secrets).length > 0 && !sourcesKeySet(c.env)) return keyMissing(c);
+  if (fields.schedule === "5m" && s.schedule !== "5m" && (await fastSourceCount(c.env.DB, s.ownerId, s.id)) >= limits.fastSourcesPerAccount) {
+    return planRefusal(c, ent.plan, `Your plan has room for ${limits.fastSourcesPerAccount} sources refreshing every 5 minutes. Use 15m or hourly for the rest.`);
+  }
   const now = Date.now();
   const settingsChanged = fields.config !== undefined || fields.transform !== undefined || fields.schedule !== undefined;
   const schedule = fields.schedule ?? s.schedule;
