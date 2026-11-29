@@ -13,7 +13,8 @@
  * while someone types).
  *
  * A deck's comment points at the slide on screen; on any page, text the
- * viewer selects is quoted. The colours are the site's tokens
+ * viewer selects is quoted. On a phone a deck's button sits top-right,
+ * clear of the slide controls at the bottom. The colours are the site's tokens
  * (packages/ui-tokens/tokens.css): Midnight, or Daylight when the viewer's
  * system is light.
  */
@@ -46,6 +47,7 @@ button{cursor:pointer}
 :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .fab{position:fixed;right:14px;bottom:var(--b,14px);z-index:2147483646;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);color:var(--text-1);font-size:13px;font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.2),0 6px 20px rgba(0,0,0,.18);transition:transform .2s var(--ease)}
 .fab:hover{transform:translateY(-1px)}
+@media (max-width:640px){.deck .fab{top:14px;bottom:auto}}
 .fab svg{width:15px;height:15px;flex:none}
 .fab .n{font-variant-numeric:tabular-nums;color:var(--text-2)}
 .shade{position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.35)}
@@ -165,7 +167,7 @@ b.body=body;var a={};if(slideNow)a.slide=slideNow;if(quote)a.quote=quote;if(a.sl
 call("new",b).then(function(j){busy=false;post.disabled=false;ta.value="";quote="";drawAnchor();threads=(threads||[]);threads.unshift(j.thread);tab="open";render();setCount();list.scrollTop=0},function(e){busy=false;post.disabled=false;showErr(e.message)})}
 function build(){if(!d.body||d.getElementById("__aired-comments"))return;
 host=el("div");host.id="__aired-comments";root=host.attachShadow({mode:"closed"});
-var st=el("style");st.textContent=C.css;root.appendChild(st);var r=el("div","r");r.style.setProperty("--b",C.b+"px");root.appendChild(r);
+var st=el("style");st.textContent=C.css;root.appendChild(st);var r=el("div","r"+(d.querySelector("[data-aired-slide]")?" deck":""));r.style.setProperty("--b",C.b+"px");root.appendChild(r);
 fab=el("button","fab");fab.type="button";fab.setAttribute("aria-haspopup","dialog");fab.setAttribute("aria-expanded","false");fab.innerHTML=C.icon;fab.appendChild(el("span",null,"Comment"));count=el("span","n");fab.appendChild(count);r.appendChild(fab);
 shade=el("div","shade");shade.hidden=true;r.appendChild(shade);
 panel=el("div","panel");panel.setAttribute("role","dialog");panel.setAttribute("aria-label","Comments");r.appendChild(panel);
@@ -174,9 +176,9 @@ var tb=el("div","tabs");tb.setAttribute("role","tablist");tabs=[el("button","tab
 list=el("div","list");panel.appendChild(list);
 var cp=el("div","compose");chipRow=el("div","anchor");cp.appendChild(chipRow);
 ta=el("textarea");ta.maxLength=C.max.body;ta.placeholder="Add a comment\\u2026";ta.setAttribute("aria-label","Comment");cp.appendChild(ta);
-if(!C.owner){var row=el("div","row");nm=el("input");nm.maxLength=C.max.name;nm.placeholder="Your name";nm.setAttribute("aria-label","Your name");nm.autocomplete="name";em=el("input");em.type="email";em.maxLength=C.max.email;em.placeholder="Email (only the owner sees it)";em.setAttribute("aria-label","Your email, only the page's owner sees it");em.autocomplete="email";row.appendChild(nm);row.appendChild(em);cp.appendChild(row)}
+if(!C.owner){var row=el("div","row");nm=el("input");nm.maxLength=C.max.name;nm.placeholder="Your name";nm.setAttribute("aria-label","Your name");nm.autocomplete="name";em=el("input");em.type="email";em.maxLength=C.max.email;em.placeholder="Your email";em.setAttribute("aria-label","Your email, only the page's owner sees it");em.autocomplete="email";row.appendChild(nm);row.appendChild(em);cp.appendChild(row)}
 err=el("div","err");err.hidden=true;err.setAttribute("role","alert");cp.appendChild(err);
-var go=el("div","go");go.appendChild(el("span","hint",C.owner?"Commenting as the page's owner":"Anyone who can open this page sees your name and comment."));post=el("button","btn","Post");post.type="button";go.appendChild(post);cp.appendChild(go);panel.appendChild(cp);
+var go=el("div","go");go.appendChild(el("span","hint",C.owner?"Commenting as the page's owner":"Anyone who can open this page sees your name and comment. Only the owner sees your email."));post=el("button","btn","Post");post.type="button";go.appendChild(post);cp.appendChild(go);panel.appendChild(cp);
 fab.addEventListener("pointerdown",function(){var s=readSelection();if(s)quote=s});
 fab.addEventListener("click",function(){panel.classList.contains("on")?closePanel():openPanel()});
 x.addEventListener("click",closePanel);shade.addEventListener("click",closePanel);post.addEventListener("click",submit);
