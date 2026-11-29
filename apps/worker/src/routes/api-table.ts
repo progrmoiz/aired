@@ -8,6 +8,7 @@ import { favicon } from "./favicon.ts";
 import { me } from "./me.js";
 import { pageTools } from "./page-tools.ts";
 import { responses } from "./responses.ts";
+import { sources } from "./sources.ts";
 import { versions } from "./versions.ts";
 import { slides } from "./slides.ts";
 import { openapi } from "./openapi.ts";
@@ -38,6 +39,7 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api", pageTools],
   ["/api", slides],
   ["/api", responses],
+  ["/api", sources],
   ["/api", oembed],
   ["/api", versions],
   ["/api", openapi],

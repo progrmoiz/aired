@@ -358,6 +358,95 @@ const OPERATIONS: Record<string, Op> = {
     ok: { description: "The new data's version.", schema: obj({ version: int(), updated_at: str() }) },
     errors: [400, 401, 402, 404, 413, 429],
   },
+  "GET /api/pages/:id/sources": {
+    summary: "A page's data sources",
+    description: "The sources aired fetches for this page on a schedule, with their last run, row count and error, the page's data settings and your plan's source limits. Secrets are named, never shown. Signed in as the owner only.",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Sources.", schema: obj({ sources: arr(ref("Source")), settings: ref("DataSettings"), limits: looseObject("plan, sources_per_page, sources_per_account, schedules, refreshes_per_day, max_rows, max_response_bytes, timeout_ms, min_stale_after.") }) },
+    errors: [401, 404, 429],
+  },
+  "POST /api/pages/:id/sources": {
+    summary: "Add a data source",
+    description: "kind: url, google_sheet, airtable, notion, github or postgres_http. config holds the kind's settings, secrets its tokens (stored encrypted, never returned). The rows become the page's dataset `name` (aired.data.get(name)). Runs once now unless run is false.",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: ref("SourceInput"),
+    ok: { status: 201, description: "The source and its first run.", schema: obj({ source: ref("Source"), run: nullable(ref("SourceRun")) }) },
+    errors: [400, 401, 402, 403, 404, 409, 429],
+  },
+  "POST /api/pages/:id/sources/test": {
+    summary: "Test a source without saving it",
+    description: "Fetches and transforms like a run, and answers with the first rows. With source_id, the saved source's kind, settings and secrets fill in what isn't sent.",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ source_id: str(), kind: str(), config: looseObject("The kind's settings."), secrets: looseObject("The kind's secrets."), transform: looseObject("A declarative transform.") }),
+    ok: { description: "A preview.", schema: obj({ ok: bool(), summary: str(), columns: arr(str()), row_count: int(), rows: arr(looseObject("A row.")), bytes: int(), duration_ms: int(), note: str() }) },
+    errors: [400, 401, 404, 422, 429],
+  },
+  "POST /api/pages/:id/sources/refresh": {
+    summary: "Refresh every source on a page now",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Each source's run.", schema: obj({ results: arr(obj({ id: str(), name: str(), run: ref("SourceRun") })), sources: arr(ref("Source")) }) },
+    errors: [401, 404, 429],
+  },
+  "GET /api/pages/:id/sources/:sid": {
+    summary: "One data source",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "The source.", schema: obj({ source: ref("Source") }) },
+    errors: [401, 404, 429],
+  },
+  "PATCH /api/pages/:id/sources/:sid": {
+    summary: "Change a data source",
+    description: "Send what changes. secrets: a key sent replaces that secret, null removes it, a key left out is kept. New settings or a new schedule un-pause it. paused: true stops its schedule. run: true refreshes it after.",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: ref("SourceInput"),
+    ok: { description: "The source.", schema: obj({ source: ref("Source"), run: nullable(ref("SourceRun")) }) },
+    errors: [400, 401, 402, 403, 404, 429],
+  },
+  "DELETE /api/pages/:id/sources/:sid": {
+    summary: "Remove a data source",
+    description: "Its dataset leaves the page too, unless ?keep_data=1.",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    query: [{ name: "keep_data", schema: str(), description: "1 keeps the rows on the page." }],
+    ok: { description: "Removed.", schema: obj({ id: str(), name: str(), removed: bool(), data_removed: bool() }) },
+    errors: [401, 404, 429],
+  },
+  "POST /api/pages/:id/sources/:sid/refresh": {
+    summary: "Refresh a data source now",
+    description: "Runs it now, pushes the rows to open pages, and answers with the run. Counts toward the plan's refreshes per day.",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "The source and the run.", schema: obj({ source: ref("Source"), run: ref("SourceRun") }) },
+    errors: [401, 402, 404, 409, 429],
+  },
+  "GET /api/pages/:id/sources/:sid/runs": {
+    summary: "A data source's run history",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    query: [{ name: "limit", schema: { type: "integer", maximum: 50 }, description: "Up to 50 (default 20)." }],
+    ok: { description: "Runs, newest first.", schema: obj({ runs: arr(obj({ id: int(), trigger: str("cron, manual, open or create."), started_at: str(), duration_ms: int(), status: str(), rows: nullable(int()), bytes: nullable(int()), error: nullable(str()), note: nullable(str()) })) }) },
+    errors: [401, 404, 429],
+  },
+  "GET /api/pages/:id/data-settings": {
+    summary: "A page's Data panel and table download settings",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "The settings.", schema: obj({ settings: ref("DataSettings") }) },
+    errors: [401, 404, 429],
+  },
+  "PATCH /api/pages/:id/data-settings": {
+    summary: "Change a page's Data panel and table downloads",
+    tags: ["Sources"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: ref("DataSettings"),
+    ok: { description: "The settings.", schema: obj({ settings: ref("DataSettings") }) },
+    errors: [400, 401, 404, 429],
+  },
   "GET /api/me": {
     summary: "Your account",
     tags: ["Account"],
@@ -577,10 +666,55 @@ export function specRoutes(): string[] {
   return Object.keys(OPERATIONS);
 }
 
+const SOURCE_SCHEMAS: Record<string, Schema> = {
+  Source: obj({
+    id: str(),
+    name: str("The dataset the page reads: aired.data.get(name)."),
+    description: str(),
+    kind: { type: "string", enum: ["url", "google_sheet", "airtable", "notion", "github", "postgres_http"] },
+    summary: str("A non-secret line, like Airtable · Sales · Grid view."),
+    config: looseObject("The kind's settings (never secrets)."),
+    secrets: arr(str("Which secrets are set, by name. Never their values.")),
+    transform: nullable({ type: "object" }),
+    schedule: str("manual, 5m, 15m, hourly, daily@HH:MM or weekly@D@HH:MM (UTC)."),
+    schedule_text: str(),
+    stale_after: nullable(int("Seconds: a page opened when the data is older than this refreshes it.")),
+    status: { type: "string", enum: ["ok", "error", "never", "running", "paused"] },
+    last_run_at: nullable(str()),
+    last_ok_at: nullable(str()),
+    last_error: nullable(str("Secrets taken out.")),
+    rows: nullable(int()),
+    columns: arr(str()),
+    fail_count: int(),
+    next_run_at: nullable(str()),
+    runs_today: int(),
+  }),
+  SourceInput: obj({
+    name: str("a-z, 0-9, _; starts with a letter; up to 40."),
+    kind: str(),
+    description: str(),
+    config: looseObject("url: { url, format }; google_sheet: { url }; airtable: { base, table, view }; notion: { database_id, filter }; github: { repo, resource: stats|issues|releases, state }; postgres_http: { provider: neon, sql } or { provider: supabase, url, table, select, query }."),
+    secrets: looseObject("url: header:<Name>, query:<name>; airtable, notion, github: token; neon: connection_string; supabase: key."),
+    transform: looseObject("root, filter, group, fields, rename, sort, limit."),
+    schedule: { type: "string", enum: ["manual", "5m", "15m", "hourly", "daily", "weekly"] },
+    at: str("UTC time for daily and weekly, HH:MM."),
+    day: str("Weekday for weekly: mon … sun."),
+    stale_after: nullable(int()),
+    run: bool("Run it now (create: default true; change: default false)."),
+    paused: bool(),
+  }),
+  SourceRun: obj({ status: { type: "string", enum: ["ok", "error", "skipped"] }, rows: int(), bytes: int(), duration_ms: int(), columns: arr(str()), error: str(), code: str(), reason: str(), note: str() }),
+  DataSettings: obj({
+    data_panel: { type: "string", enum: ["everyone", "owner", "hidden"], description: "Who sees the page's Data button." },
+    allow_table_download: bool("A CSV/XLSX control on every table, for viewers."),
+  }),
+};
+
 const toOpenApiPath = (path: string): string => path.replace(/:([A-Za-z_]+)/g, "{$1}");
 const PARAM_TEXT: Record<string, string> = {
   id: ID.description,
   n: "The version number, from the page's history.",
+  sid: "The source id (src_…), from GET /api/pages/:id/sources.",
 };
 
 function operation(key: string, op: Op): Schema {
@@ -661,7 +795,7 @@ export function openApiDocument(origin: string): Schema {
     },
     servers: [{ url: origin }],
     externalDocs: { url: `${origin}/docs#api` },
-    tags: ["Pages", "History", "Data", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
+    tags: ["Pages", "History", "Data", "Sources", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
     paths,
     components: {
       securitySchemes: {
@@ -679,7 +813,7 @@ export function openApiDocument(origin: string): Schema {
           description: "The website's sign-in. Writes must also send X-Aired-Request: 1.",
         },
       },
-      schemas: { Error: ERROR_SCHEMA },
+      schemas: { Error: ERROR_SCHEMA, ...SOURCE_SCHEMAS },
       responses: {
         Error: { description: "An error.", content: { "application/json": { schema: ref("Error") } } },
         ...Object.fromEntries(

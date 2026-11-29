@@ -1,0 +1,117 @@
+/**
+ * Every limit on data sources, in one place (lib/source-*.ts,
+ * routes/sources.ts, routes/data-panel.ts). Docs, llms.txt and the skill
+ * state these numbers; test/sources.test.ts ties them to this file.
+ *
+ * No imports, so tests load it directly.
+ */
+
+export type SourcePlan = "free" | "pro";
+
+/** How often a source refreshes on its own. daily and weekly take a UTC time. */
+export const SCHEDULE_KINDS = ["manual", "5m", "15m", "hourly", "daily", "weekly"] as const;
+export type ScheduleKind = (typeof SCHEDULE_KINDS)[number];
+
+export type SourcePlanLimits = {
+  /** Sources on one page. */
+  sourcesPerPage: number;
+  /** Sources across all of an account's pages. */
+  sourcesPerAccount: number;
+  /** The schedules this plan may pick. */
+  schedules: readonly ScheduleKind[];
+  /** Runs of one source in a UTC day, scheduled and "refresh now" together. */
+  refreshesPerDay: number;
+  /** Rows a source keeps after its transform (more are cut, with a note in the run). */
+  maxRows: number;
+  /** Bytes aired reads from a source's answer (all pages of it); more fails the run. */
+  maxResponseBytes: number;
+  /** How long one run may take, every request in it together. */
+  timeoutMs: number;
+  /** The shortest "refresh on open if older than", in seconds. */
+  minStaleAfter: number;
+};
+
+export const SOURCE_LIMITS: Record<SourcePlan, SourcePlanLimits> = {
+  free: {
+    sourcesPerPage: 2,
+    sourcesPerAccount: 5,
+    schedules: ["manual", "daily", "weekly"],
+    refreshesPerDay: 24,
+    maxRows: 500,
+    maxResponseBytes: 2 * 1024 * 1024,
+    timeoutMs: 10_000,
+    minStaleAfter: 3600,
+  },
+  pro: {
+    sourcesPerPage: 10,
+    sourcesPerAccount: 100,
+    schedules: SCHEDULE_KINDS,
+    refreshesPerDay: 400,
+    maxRows: 10_000,
+    maxResponseBytes: 10 * 1024 * 1024,
+    timeoutMs: 20_000,
+    minStaleAfter: 300,
+  },
+};
+
+/** A source's name: what the page reads it by (aired.data.get(name)). */
+export const SOURCE_NAME = /^[a-z][a-z0-9_]{0,39}$/;
+export const DESCRIPTION_MAX = 200;
+/** The kind's settings and its secrets, each as JSON. */
+export const CONFIG_MAX_BYTES = 8 * 1024;
+export const SECRETS_MAX_BYTES = 8 * 1024;
+/** SQL for postgres_http. */
+export const SQL_MAX = 4000;
+/** Steps in a transform (filters + aggregates + sorts + fields). */
+export const TRANSFORM_MAX_STEPS = 50;
+/** Columns kept per row; a wider answer keeps the first ones. */
+export const MAX_COLUMNS = 100;
+/** A cell's text in previews and on the page panel. */
+export const CELL_PREVIEW_CHARS = 200;
+
+/** Redirects followed per request, each one checked again (lib/source-net.ts). */
+export const MAX_REDIRECTS = 3;
+/** Pages of a paginated API (Airtable, Notion, GitHub) read per run. */
+export const MAX_API_PAGES = 20;
+
+// --- The cron (index.ts runDataSources, lib/source-runner.ts) ---------------
+/** Due sources a cron run takes. */
+export const CRON_BATCH = 30;
+/** Sources a cron run fetches at once, so one slow source doesn't hold up the rest. */
+export const CRON_CONCURRENCY = 6;
+/** A cron run starts no new source after this long. */
+export const CRON_BUDGET_MS = 90_000;
+/** A run holds its source this long; a crashed run's lease simply runs out. */
+export const LEASE_MS = 2 * 60_000;
+/** After a failed run: wait BACKOFF_BASE_MS × 2^(failures − 1), at most BACKOFF_MAX_MS. */
+export const BACKOFF_BASE_MS = 5 * 60_000;
+export const BACKOFF_MAX_MS = 24 * 3600_000;
+/** Consecutive failures that pause a source's schedule until a run succeeds. */
+export const PAUSE_AFTER_FAILURES = 10;
+/** Runs kept per source in its history. */
+export const RUNS_KEPT = 50;
+/** Sources refreshed because a page was opened with stale data, per open. */
+export const OPEN_REFRESH_MAX = 3;
+
+// --- Owner API ---------------------------------------------------------------
+/** "Refresh now" and "test" calls per account an hour, over every source. */
+export const MANUAL_RUNS_PER_HOUR = { limit: 120, windowSeconds: 3600 } as const;
+/** Rows a test (preview before saving) answers with. */
+export const TEST_PREVIEW_ROWS = 20;
+
+// --- The page's Data panel and downloads (routes/data-panel.ts) ---------------
+/** Rows of each dataset in the panel's preview. */
+export const PANEL_PREVIEW_ROWS = 20;
+/** Dataset and table downloads per network per page an hour. */
+export const DOWNLOADS_PER_HOUR = { limit: 60, windowSeconds: 3600 } as const;
+/** A table the page sends to be turned into a file. */
+export const TABLE_MAX_ROWS = 20_000;
+export const TABLE_MAX_COLUMNS = 100;
+export const TABLE_MAX_BYTES = 2 * 1024 * 1024;
+/** How long a table's download link works (one use). */
+export const TABLE_LINK_SECONDS = 120;
+
+/** The limits a plan gets; anything but "pro" is Free. */
+export function sourceLimits(plan: string): SourcePlanLimits {
+  return plan === "pro" ? SOURCE_LIMITS.pro : SOURCE_LIMITS.free;
+}

@@ -133,6 +133,13 @@ export type Env = {
    */
   ACCESS_EMAIL?: { send(message: { to: string; from: string | { email: string; name: string }; subject: string; text?: string; html?: string }): Promise<unknown> };
   RESEND_API_KEY?: string;
+  /**
+   * Secret: the key data sources' secrets (API tokens, headers, database
+   * keys) are encrypted with (lib/source-secrets.ts), 16+ characters.
+   * Unset: derived from SESSION_SECRET (fine locally; set it in production
+   * so rotating sessions doesn't lose every source's secrets).
+   */
+  SOURCES_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_MODE?: string;
 };

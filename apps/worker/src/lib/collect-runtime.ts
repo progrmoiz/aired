@@ -11,6 +11,8 @@
  *   aired.collect.notice                 the sentence to show viewers
  *   aired.data.get()                     → Promise<data | null>  what update_data pushed
  *   aired.data.subscribe(fn)             → unsubscribe; fn(data) now and on every push
+ *   aired.data.get(name)                 → Promise<rows | null>  one named dataset (a data source's
+ *   aired.data.subscribe(name, fn)         rows, lib/page-data-write.ts): the key `name` of the data
  *   aired.viewer                         this viewer's id on this page
  *
  * The token (lib/collect-token.ts) lives in this closure. Calls go to
@@ -70,10 +72,12 @@ try{window.dispatchEvent(new CustomEvent("aired:data",{detail:last}))}catch(_){}
 function tick(){if(document.visibilityState!=="hidden")pull().catch(function(){})}
 function start(){if(timer||!C.on)return;timer=setInterval(tick,${LIVE_DATA_POLL_SECONDS * 1000});
 document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")tick()})}
-var data={get:function(){return ver>=0?Promise.resolve(last):pull()},
-subscribe:function(fn){if(typeof fn!=="function")throw new TypeError("subscribe takes a function");subs.push(fn);
-if(ver>=0){try{fn(last)}catch(e){setTimeout(function(){throw e})}}else pull().catch(function(){});start();
-return function(){subs=subs.filter(function(f){return f!==fn})}}};
+function pick(d,n){return d&&typeof d==="object"&&!Array.isArray(d)&&Object.prototype.hasOwnProperty.call(d,n)?d[n]:null}
+var data={get:function(name){var p=ver>=0?Promise.resolve(last):pull();return typeof name==="string"?p.then(function(d){return pick(d,name)}):p},
+subscribe:function(name,fn){if(typeof name==="function"){fn=name;name=null}if(typeof fn!=="function")throw new TypeError("subscribe takes a function");
+var f=name==null?fn:function(d){fn(pick(d,String(name)))};subs.push(f);
+if(ver>=0){try{f(last)}catch(e){setTimeout(function(){throw e})}}else pull().catch(function(){});start();
+return function(){subs=subs.filter(function(g){return g!==f})}}};
 var a=window.aired&&typeof window.aired==="object"?window.aired:{};a.collect=collect;a.data=data;a.viewer=C.on?C.viewer:null;window.aired=a;
 function notice(){var els=document.querySelectorAll("[data-aired-notice]");for(var i=0;i<els.length;i++)if(!els[i].textContent)els[i].textContent=N}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",notice);else notice();

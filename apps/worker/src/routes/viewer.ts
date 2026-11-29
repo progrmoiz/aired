@@ -25,6 +25,9 @@ import { viewerPdfHref } from "../lib/pdf-export.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
 import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
+import { pageDataFlags } from "../lib/source-store.ts";
+import { dataPanelFor } from "../lib/data-panel.ts";
+import { refreshStaleOnOpen } from "../lib/source-runner.ts";
 import type { Context } from "hono";
 
 /** A page that has used up its view limit. */
@@ -128,6 +131,16 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     console.error("view count failed", { id, err });
     return null;
   });
+  // Data sources (lib/data-panel.ts): whether this page shows a Data
+  // button or table downloads, read alongside the HTML. Owned pages only;
+  // not in an embed (the frame is for looking at the page). A D1 error
+  // just leaves them off.
+  const dataFlags = metadata.ownerId !== null && !embed
+    ? pageDataFlags(c.env.DB, id).catch((err) => {
+        console.error("data flags read failed", { id, err: String(err) });
+        return null;
+      })
+    : Promise.resolve(null);
   const obj = await c.env.PAGES_BUCKET.get(`pages/${id}/index.html`);
   const counted = await counting;
   if (obj === null) {
@@ -228,6 +241,27 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Different for the owner than for everyone else: no shared cache keeps it.
   if (slideBeacon !== "") headers.set("Cache-Control", "private, no-store");
 
+  // The Data button and table downloads (lib/data-panel.ts), for a page
+  // with sources or named datasets whose owner shows them to this visitor.
+  // Its token is tied to the gate and says whether the owner is looking.
+  const flags = await dataFlags;
+  let dataPanel = "";
+  if (flags !== null) {
+    const isOwner = viewerUser !== null && viewerUser.id === metadata.ownerId;
+    const hasData = flags.sources > 0 || flags.hasData;
+    const panel = hasData && (flags.dataPanel === "everyone" || (flags.dataPanel === "owner" && isOwner));
+    dataPanel = await dataPanelFor({
+      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), panel, tables: flags.allowTables, owner: isOwner, nowMs: now,
+    }).catch((err) => {
+      console.error("data panel token failed", { id, err: String(err) });
+      return "";
+    });
+    if (dataPanel !== "") headers.set("Cache-Control", "private, no-store");
+    // "Refresh on open if older than": stale sources refresh in the
+    // background, and the open page gets the new rows on its next poll.
+    if (flags.sources > 0) c.executionCtx.waitUntil(refreshStaleOnOpen(c.env, id).catch((err) => console.error("stale refresh failed", { id, err: String(err) })));
+  }
+
   // The shim must run before page scripts, so it goes in after the bar's
   // own <head> injection.
   const wrappedHtml = injectEarlyScript(
@@ -245,7 +279,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      SANDBOX_SHIM + (dataLayer?.script ?? "") + liveReload + slideBeacon,
+      SANDBOX_SHIM + (dataLayer?.script ?? "") + liveReload + slideBeacon + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

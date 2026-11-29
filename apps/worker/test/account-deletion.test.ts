@@ -17,6 +17,7 @@ function d1() {
   db.exec(migration("0010_pages.sql"));
   db.exec(migration("0014_collect.sql"));
   db.exec(migration("0017_page_access.sql"));
+  db.exec(migration("0025_data_sources.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {
@@ -46,9 +47,13 @@ function seed(raw: DatabaseSync, uid: number, cus: string) {
   raw.prepare("INSERT INTO page_access (page_id, entry, owner_id, created_at) VALUES (?, 'client@example.com', ?, 1)").run(`page${uid}`, uid);
   raw.prepare("INSERT INTO access_codes (page_id, email_key, code_hash, expires_at, attempts, created_at) VALUES (?, 'k', 'h', 9999999999999, 0, 1)").run(`page${uid}`);
   raw.prepare("INSERT INTO access_log (page_id, email, owner_id, first_at, last_at, views) VALUES (?, 'client@example.com', ?, 1, 1, 1)").run(`page${uid}`, uid);
+  // A data source (with its encrypted token), a run and the page's data settings.
+  raw.prepare("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, secrets, created_at, updated_at) VALUES (?, ?, ?, 'sales', 'airtable', '{}', 'v1.x.y', 1, 1)").run(`src_${uid}`, `page${uid}`, uid);
+  raw.prepare("INSERT INTO source_runs (source_id, page_id, owner_id, trigger, started_at, duration_ms, status) VALUES (?, ?, ?, 'cron', 1, 1, 'ok')").run(`src_${uid}`, `page${uid}`, uid);
+  raw.prepare("INSERT INTO page_data_settings (page_id, owner_id, updated_at) VALUES (?, ?, 1)").run(`page${uid}`, uid);
 }
 
-const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id" };
+const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id", page_sources: "owner_id", source_runs: "owner_id", page_data_settings: "owner_id" };
 const count = (raw: DatabaseSync, table: string, uid: number) =>
   (raw.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${OWNER_COLUMN[table] ?? "user_id"} = ?`).get(uid) as { n: number }).n;
 
@@ -57,7 +62,7 @@ test("account deletion removes the user's billing, sign-in and response rows, an
   seed(raw, 1, "cus_1");
   seed(raw, 2, "cus_2");
   await deleteAccountRows(db, 1);
-  for (const table of ["subscriptions", "billing_customers", "identities", "users", "api_keys", "responses", "page_data", "page_access", "access_log"]) {
+  for (const table of ["subscriptions", "billing_customers", "identities", "users", "api_keys", "responses", "page_data", "page_access", "access_log", "page_sources", "source_runs", "page_data_settings"]) {
     assert.equal(count(raw, table, 1), 0, table);
     assert.equal(count(raw, table, 2), 1, table);
   }

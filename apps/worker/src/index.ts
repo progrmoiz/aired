@@ -3,6 +3,9 @@ import { HTTPException } from "hono/http-exception";
 import type { AppBindings } from "./types.js";
 import { pruneVersions } from "./lib/page-versions.ts";
 import { collect } from "./routes/collect.ts";
+import { dataPanel } from "./routes/data-panel.ts";
+import { runDueSources } from "./lib/source-runner.ts";
+import { pruneSources } from "./lib/source-store.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { presenter } from "./routes/presenter.ts";
@@ -190,6 +193,9 @@ app.route("/", presenter);
 // PDF export: GET /p/:id/pdf and POST /api/pages/:id/pdf (routes/pdf.ts);
 // "only these people": the gate's two steps and the owner's list (routes/access.ts).
 mountMixed(app);
+// The Data panel and its downloads (routes/data-panel.ts), before the data
+// layer so its 16 KB body cap doesn't apply to a table being downloaded.
+app.route("/", dataPanel);
 // The data layer's calls from published pages (POST /c/:id/*)
 app.route("/", collect);
 
@@ -305,7 +311,19 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const versions = await pruneVersions(env, now);
   // Spent "only these people" codes, and lists and visit logs of pages that are gone.
   const access = await pruneAccessData(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions });
+  // Data sources of pages that are gone or changed owner, and their history.
+  const sources = await pruneSources(env.DB, now);
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, sources });
+}
+
+/**
+ * Data sources that are due (lib/source-runner.ts): a batch per run, a few
+ * at a time, each with its own deadline, so one slow source can't hold up
+ * the others or the jobs before it.
+ */
+async function runDataSources(env: Env): Promise<void> {
+  const result = await runDueSources(env);
+  if (result.due > 0) log("info", "data_sources", result);
 }
 
 /**
@@ -321,6 +339,7 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["expired_sweep", runExpiredSweep],
     ["backup", runBackup],
     ["housekeeping", runHousekeeping],
+    ["data_sources", runDataSources],
   ];
   let failure: unknown = null;
   for (const [job, run] of jobs) {
