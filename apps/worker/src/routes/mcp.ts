@@ -52,6 +52,10 @@ import {
   LIST_VERSIONS_DESCRIPTION,
   MESSAGE_INPUT,
   RESTORE_VERSION_DESCRIPTION,
+  DUPLICATE_DESCRIPTION,
+  duplicateInput,
+  duplicateOut,
+  duplicateText,
   listVersionsInput,
   restoreOut,
   restoreText,
@@ -59,8 +63,41 @@ import {
   versionsOut,
   versionsText,
   type SlideStatsInput,
+  COMMENT_THREAD_ID,
+  DELETE_COMMENT_DESCRIPTION,
+  deleteCommentInput,
+  LIST_COMMENTS_DESCRIPTION,
+  REPLY_COMMENT_DESCRIPTION,
+  RESOLVE_COMMENT_DESCRIPTION,
+  commentThreadOut,
+  commentThreadText,
+  listCommentsInput,
+  listCommentsOut,
+  listCommentsText,
+  replyCommentInput,
+  resolveCommentInput,
 } from "../lib/mcp-shapes.ts";
 import { registerPrompts, registerResources } from "../lib/mcp-extras.ts";
+import {
+  EXPORT_PAGE_DATA_DESCRIPTION,
+  QUERY_PAGE_DATA_DESCRIPTION,
+  SET_DB_RULES_DESCRIPTION,
+  WRITE_PAGE_DATA_DESCRIPTION,
+  dbOutputShapes,
+  exportPageDataInput,
+  exportPageDataOut,
+  exportPageDataText,
+  queryPageDataInput,
+  queryPageDataOut,
+  queryPageDataText,
+  setDbRulesInput,
+  setDbRulesOut,
+  setDbRulesText,
+  writePageDataCall,
+  writePageDataInput,
+  writePageDataOut,
+  writePageDataText,
+} from "../lib/mcp-db-shapes.ts";
 import { carded, cardTitle, cardToolMeta, registerCard } from "../lib/mcp-card.ts";
 import { CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../lib/mcp-templates.ts";
 import { registerSourceTools } from "../lib/mcp-sources.ts";
@@ -107,7 +144,7 @@ export function createAiredMcpServer(
 ) {
   const server = new McpServer({
     name: "aired",
-    version: "1.11.0",
+    version: "1.12.0",
   });
   const origin = siteOrigin(env);
 
@@ -231,7 +268,7 @@ export function createAiredMcpServer(
     {
       title: "Change page settings",
       description:
-        "Change who can open a page (anyone, a PIN, or only named people who confirm their email with a code), its expiry (a TTL, or permanent), view limit or title after publishing, without sending its HTML again. Send only what should change. For your own pages, or any page whose update_token you pass; sharing with named people needs sign-in.",
+        "Change who can open a page (anyone, a PIN, or only named people who confirm their email with a code), its expiry (a TTL, or permanent), view limit, title, project, or whether viewers can comment after publishing, without sending its HTML again. Send only what should change. For your own pages, or any page whose update_token you pass; sharing with named people needs sign-in.",
       inputSchema: setOptionsInput,
       outputSchema: outputShapes.set_options,
       annotations: { title: "Change page settings", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -451,6 +488,25 @@ export function createAiredMcpServer(
   );
 
   server.registerTool(
+    "duplicate_page",
+    {
+      title: "Duplicate a page",
+      description: DUPLICATE_DESCRIPTION,
+      inputSchema: duplicateInput,
+      outputSchema: outputShapes.duplicate_page,
+      annotations: { title: "Duplicate a page", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ id }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      const res = await callApi("POST", `/api/pages/${encodeURIComponent(id)}/duplicate`, {});
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = duplicateOut(res.body);
+      return { content: [{ type: "text" as const, text: duplicateText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
     "get_responses",
     {
       title: "Read a page's responses",
@@ -473,6 +529,82 @@ export function createAiredMcpServer(
   );
 
   server.registerTool(
+    "list_comments",
+    {
+      title: "Read a page's comments",
+      description: LIST_COMMENTS_DESCRIPTION,
+      inputSchema: listCommentsInput,
+      outputSchema: outputShapes.list_comments,
+      annotations: { title: "Read a page's comments", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, status }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      const res = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/comments?status=${status ?? "open"}`);
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = listCommentsOut(res.body, origin);
+      return { content: [{ type: "text" as const, text: listCommentsText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "reply_comment",
+    {
+      title: "Reply to a comment",
+      description: REPLY_COMMENT_DESCRIPTION,
+      inputSchema: replyCommentInput,
+      outputSchema: outputShapes.reply_comment,
+      annotations: { title: "Reply to a comment", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ thread, body }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!COMMENT_THREAD_ID.test(thread)) return errorText("That isn't a comment thread id: they look like cm_ and 12 letters or digits, from list_comments.");
+      const res = await callApi("POST", `/api/comments/${thread}/replies`, { body });
+      if (res.status !== 201) return apiErrorResult(res.status, res.body, origin);
+      const out = { thread: commentThreadOut(res.body) };
+      return { content: [{ type: "text" as const, text: commentThreadText(out.thread, "Replied.") }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "resolve_comment",
+    {
+      title: "Resolve a comment",
+      description: RESOLVE_COMMENT_DESCRIPTION,
+      inputSchema: resolveCommentInput,
+      outputSchema: outputShapes.resolve_comment,
+      annotations: { title: "Resolve a comment", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ thread, resolved }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!COMMENT_THREAD_ID.test(thread)) return errorText("That isn't a comment thread id: they look like cm_ and 12 letters or digits, from list_comments.");
+      const res = await callApi("POST", `/api/comments/${thread}/${resolved === false ? "reopen" : "resolve"}`, {});
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = { thread: commentThreadOut(res.body) };
+      return { content: [{ type: "text" as const, text: commentThreadText(out.thread, out.thread.status === "resolved" ? "Resolved." : "Reopened.") }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "delete_comment",
+    {
+      title: "Delete a comment",
+      description: DELETE_COMMENT_DESCRIPTION,
+      inputSchema: deleteCommentInput,
+      outputSchema: outputShapes.delete_comment,
+      annotations: { title: "Delete a comment", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ thread }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!COMMENT_THREAD_ID.test(thread)) return errorText("That isn't a comment thread id: they look like cm_ and 12 letters or digits, from list_comments.");
+      const res = await callApi("DELETE", `/api/comments/${thread}`);
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = { id: thread, deleted: true };
+      return { content: [{ type: "text" as const, text: `Deleted comment ${thread} and its replies.` }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
     "update_data",
     {
       title: "Push live data to a page",
@@ -488,6 +620,96 @@ export function createAiredMcpServer(
       if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
       const out = updateDataOut(res.body);
       return { content: [{ type: "text" as const, text: updateDataText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "set_db_rules",
+    {
+      title: "Set a page's database rules",
+      description: SET_DB_RULES_DESCRIPTION,
+      inputSchema: setDbRulesInput,
+      outputSchema: dbOutputShapes.set_db_rules,
+      annotations: { title: "Set a page's database rules", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ id, rules }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      const res = await callApi("PUT", `/api/pages/${encodeURIComponent(id)}/db/rules`, { rules });
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = setDbRulesOut(res.body);
+      return { content: [{ type: "text" as const, text: setDbRulesText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "query_page_data",
+    {
+      title: "Read a page's database",
+      description: QUERY_PAGE_DATA_DESCRIPTION,
+      inputSchema: queryPageDataInput,
+      outputSchema: dbOutputShapes.query_page_data,
+      annotations: { title: "Read a page's database", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, collection, limit, cursor }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      const overview = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/db`);
+      if (overview.status !== 200) return apiErrorResult(overview.status, overview.body, origin);
+      let rows: unknown = null;
+      if (collection !== undefined) {
+        const q = new URLSearchParams({ collection });
+        if (limit !== undefined) q.set("limit", String(limit));
+        if (cursor) q.set("cursor", cursor);
+        const res = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/db/rows?${q}`);
+        if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+        rows = res.body;
+      }
+      const out = queryPageDataOut(overview.body, rows);
+      return { content: [{ type: "text" as const, text: queryPageDataText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "write_page_data",
+    {
+      title: "Write a row to a page's database",
+      description: WRITE_PAGE_DATA_DESCRIPTION,
+      inputSchema: writePageDataInput,
+      outputSchema: dbOutputShapes.write_page_data,
+      annotations: { title: "Write a row to a page's database", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    async (args) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(args.id)) return badId();
+      const call = writePageDataCall(args);
+      if (!call.ok) return errorText(call.error);
+      const res = await callApi(call.method, call.path, call.body);
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = writePageDataOut(res.body, call.method === "DELETE");
+      return { content: [{ type: "text" as const, text: writePageDataText(out, call.method === "DELETE") }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "export_page_data",
+    {
+      title: "Export a page's database",
+      description: EXPORT_PAGE_DATA_DESCRIPTION,
+      inputSchema: exportPageDataInput,
+      outputSchema: dbOutputShapes.export_page_data,
+      annotations: { title: "Export a page's database", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, collection, format }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      if (format === "csv" && collection === undefined) return errorText("CSV is one collection at a time: add collection.");
+      const q = new URLSearchParams({ format: "json" });
+      if (collection !== undefined) q.set("collection", collection);
+      const res = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/db/export?${q}`);
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = exportPageDataOut(res.body, { collection: collection ?? null, csv: format === "csv" });
+      return { content: [{ type: "text" as const, text: exportPageDataText(out) }], structuredContent: out };
     },
   );
 

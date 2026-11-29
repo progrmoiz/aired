@@ -21,6 +21,7 @@ import { versionCounts } from "../lib/page-versions.ts";
 import { fromEntries, overLimit, toEntries } from "../lib/access-list.ts";
 import { clearAccessList, getAccessEntries, replaceAccessList } from "../lib/access-store.ts";
 import { emailSenderFor } from "../lib/email-sender.ts";
+import { commentCounts } from "../lib/comments-store.ts";
 import {
   createFromPublish,
   invalidInput,
@@ -181,8 +182,24 @@ api.get("/pages/:id/details", rateLimit(TIERS.page_options), async (c) => {
   if (!access.ok) return apiError(c, access.status, access.code, access.error);
   const allowed = await allowedFor(c, page.row);
   if (allowed instanceof Response) return allowed;
-  return c.json({ ...pageDetails(page.row, await viewCount(c, page), siteOrigin(c.env)), ...(await kindDetails(c, id)), ...(await versionCounts(c.env.DB, id)), ...allowed });
+  return c.json({ ...pageDetails(page.row, await viewCount(c, page), siteOrigin(c.env)), ...(await kindDetails(c, id)), ...(await versionCounts(c.env.DB, id)), ...(await commentsFor(c, page.row)), ...allowed });
 });
+
+/**
+ * How many comment threads a page has, open and resolved, for its signed-in
+ * owner (lib/comments-store.ts). Left out for a token caller, and if the
+ * lookup fails.
+ */
+async function commentsFor(c: Context<AppBindings>, row: { id: string; ownerId: number | null }): Promise<{ comments?: { open: number; resolved: number } }> {
+  const user = c.get("user");
+  if (user === null || row.ownerId === null || row.ownerId !== user.id) return {};
+  try {
+    return { comments: await commentCounts(c.env.DB, row.id, row.ownerId) };
+  } catch (err) {
+    console.error("comment count failed", { id: row.id, err });
+    return {};
+  }
+}
 
 /**
  * An "only these people" page's list, for its signed-in owner only (a token
@@ -247,6 +264,10 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
     if (user === null || user.id !== page.row.ownerId) {
       return apiError(c, 403, "owner_required", "Only the page's owner, signed in (aired login, an API key or the dashboard), can change who can open it.");
     }
+  }
+  // Comments hold viewers' names and emails, for an owner to read: only pages in an account.
+  if (change.allowComments === true && page.row.ownerId === null) {
+    return apiError(c, 403, "owner_required", "Only pages in an account can take comments. Sign in and keep the page in your account first.");
   }
   if (change.access?.mode === "pin" && change.pin === undefined && page.row.pin === null) {
     return invalidInput(c, 'access.mode "pin" needs a pin: this page has none yet', "pin");

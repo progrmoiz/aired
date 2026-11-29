@@ -14,7 +14,15 @@ import { pageViewCounts } from "../lib/view-counts.ts";
 import { log } from "../lib/log.ts";
 import { DOWNLOAD_TOKEN_SECONDS, mintPanelToken, verifyPanelToken, type PanelPurpose } from "../lib/data-panel.ts";
 import { listSources, pageDataFlags, type SourceRow } from "../lib/source-store.ts";
-import { readPageDatasets } from "../lib/page-data-write.ts";
+import { DATASET_NAME, listPageDatasets, readPageDataset } from "../lib/page-data-write.ts";
+
+/** The page's datasets with their values (lib/page-data-write.ts), at most `max`, newest first. */
+async function readDatasets(db: D1Database, pageId: string, max = 30): Promise<Map<string, { value: unknown; updatedAt: number }>> {
+  const list = (await listPageDatasets(db, pageId)).slice(0, max);
+  const out = new Map<string, { value: unknown; updatedAt: number }>();
+  for (const d of await Promise.all(list.map((s) => readPageDataset(db, pageId, s.name)))) if (d !== null) out.set(d.name, { value: d.value, updatedAt: d.updatedAt });
+  return out;
+}
 import { sourceSummary } from "../lib/source-kinds.ts";
 import { columnsOf, type Row } from "../lib/source-transform.ts";
 import { describeSchedule } from "../lib/source-schedule.ts";
@@ -47,7 +55,7 @@ import { previewRow } from "./sources.ts";
 const dataPanel = new Hono<AppBindings>();
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const DATASET_FILE = /^([a-z][a-z0-9_]{0,39})\.(csv|xlsx)$/;
+const DATASET_FILE = /^([A-Za-z0-9_.-]{1,64})\.(csv|xlsx)$/;
 const TABLE_KEY = /^([A-Za-z0-9_-]{22})\.(csv|xlsx)$/;
 
 type C = Context<AppBindings>;
@@ -153,8 +161,8 @@ function datasetView(name: string, rows: unknown[] | null, source: SourceRow | n
     name,
     description: source?.description ?? "",
     kind: source?.kind ?? "pushed",
-    summary: source ? sourceSummary(source.kind, source.config) : "Pushed by the page's owner (update_data)",
-    updated_at: iso(source ? (source.lastOkAt ?? null) : updatedAt),
+    summary: source ? sourceSummary(source.kind, source.config) : "Written by the page's owner",
+    updated_at: iso(source ? (source.lastOkAt ?? updatedAt) : updatedAt),
     next_refresh_at: source && !source.paused ? iso(source.nextRunAt) : null,
     schedule_text: source ? describeSchedule(source.schedule) : null,
     status: source?.lastStatus ?? (rows ? "ok" : null),
@@ -173,26 +181,28 @@ dataPanel.post("/c/:id/sources", async (c) => {
   if (v instanceof Response) return v;
   const id = v.page.row.id;
   let sourcesList: SourceRow[];
-  let data: Awaited<ReturnType<typeof readPageDatasets>>;
+  let data: Awaited<ReturnType<typeof readDatasets>>;
   try {
-    [sourcesList, data] = await Promise.all([listSources(c.env.DB, id), readPageDatasets(c.env, id)]);
+    [sourcesList, data] = await Promise.all([listSources(c.env.DB, id), readDatasets(c.env.DB, id)]);
   } catch {
     return problem(c, 503, "unavailable", "Couldn't load the data. Try again.");
   }
   const byName = new Map(sourcesList.filter((s) => s.ownerId === v.page.row.ownerId).map((s) => [s.name, s]));
-  const names = [...new Set([...byName.keys(), ...data.datasets.keys()])];
+  const names = [...new Set([...byName.keys(), ...data.keys()])];
   const downloads = v.owner || !v.viewLimited;
   const origin = siteOrigin(c.env);
   const dlToken = downloads
     ? await mintPanelToken(c.env.SESSION_SECRET, id, Math.floor(Date.now() / 1000) + DOWNLOAD_TOKEN_SECONDS, v.gate, v.owner, "d")
     : null;
   const datasets = names.map((n) => {
-    const view = datasetView(n, data.datasets.get(n) ?? null, byName.get(n) ?? null, data.updatedAt, v.owner);
-    const has = data.datasets.has(n);
+    const d = data.get(n);
+    const rows = d && Array.isArray(d.value) ? d.value : null;
+    const view = datasetView(n, rows, byName.get(n) ?? null, d?.updatedAt ?? null, v.owner);
+    const has = rows !== null;
     return {
       ...view,
-      csv_url: dlToken && has ? `${origin}/c/${encodeURIComponent(id)}/dl/${n}.csv?t=${encodeURIComponent(dlToken)}` : null,
-      xlsx_url: dlToken && has ? `${origin}/c/${encodeURIComponent(id)}/dl/${n}.xlsx?t=${encodeURIComponent(dlToken)}` : null,
+      csv_url: dlToken && has ? `${origin}/c/${encodeURIComponent(id)}/dl/${encodeURIComponent(n)}.csv?t=${encodeURIComponent(dlToken)}` : null,
+      xlsx_url: dlToken && has ? `${origin}/c/${encodeURIComponent(id)}/dl/${encodeURIComponent(n)}.xlsx?t=${encodeURIComponent(dlToken)}` : null,
     };
   });
   return c.json({
@@ -215,13 +225,15 @@ dataPanel.get("/c/:id/dl/:file", async (c) => {
   if (!v.owner && v.settings.dataPanel !== "everyone") return problem(c, 403, "hidden", "The owner hasn't shared this page's data.");
   const limited = await downloadSlot(c, v.page.row.id);
   if (limited !== null) return limited;
+  if (!DATASET_NAME.test(name)) return problem(c, 404, "not_found", "Not found");
   let rows: unknown[] | undefined;
   try {
-    rows = (await readPageDatasets(c.env, v.page.row.id)).datasets.get(name);
+    const d = await readPageDataset(c.env.DB, v.page.row.id, name);
+    rows = d && Array.isArray(d.value) ? d.value : undefined;
   } catch {
     return problem(c, 503, "unavailable", "Couldn't load the data. Try again.");
   }
-  if (rows === undefined) return problem(c, 404, "not_found", "That dataset isn't on this page (yet).");
+  if (rows === undefined) return problem(c, 404, "not_found", "That dataset isn't on this page (yet), or isn't a table.");
   const list = rows.filter((r): r is Row => typeof r === "object" && r !== null && !Array.isArray(r));
   const columns = columnsOf(list);
   const table = rowsToTable(list, columns);

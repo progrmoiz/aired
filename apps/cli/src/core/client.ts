@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { USER_AGENT } from '../lib/constants.js'
 import { AUTH_HEADER, CSRF_HEADER } from '@aired/core'
 import type { User } from '@aired/core'
-import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, OwnPage, PageSource, OEmbed } from './types.js'
+import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, OwnPage, PageSource, OEmbed, CommentList, CommentThread } from './types.js'
 import type { PageContent } from './markdown.js'
 
 /**
@@ -542,6 +542,25 @@ export async function setPageOptions(
   return handleResponse<PageDetails>(resp, 'Set')
 }
 
+/** What a duplicate answers: the new page, and what it was copied from. */
+export type DuplicateResult = PublishResponse & {
+  duplicated_from: string
+  title: string | null
+  project: string | null
+  /** Who can open the copy (the same as the original) and, in words, what wasn't copied. */
+  sharing?: { access: 'public' | 'pin' | 'people'; message: string }
+}
+
+/** Copy one of your pages to a new link (POST /api/pages/:id/duplicate). Needs sign-in or AIRED_API_KEY. */
+export async function duplicatePage(baseUrl: string, id: string, jwt?: string): Promise<DuplicateResult> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/duplicate`, {
+    method: 'POST',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  return handleResponse<DuplicateResult>(resp, 'Duplicate')
+}
+
 /** The owner's view of a page (GET /api/pages/:id/details). */
 export async function getPageDetails(baseUrl: string, id: string, token: string, jwt?: string): Promise<PageDetails> {
   const headers = callerHeaders(jwt)
@@ -721,6 +740,115 @@ export interface SlideStats {
 export async function getSlideStats(baseUrl: string, id: string, days: number, jwt?: string): Promise<SlideStats> {
   const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/slides?days=${days}`, { headers: callerHeaders(jwt) })
   return handleResponse<SlideStats>(resp, 'Slide numbers')
+}
+
+/** A page's database: rules, usage, collections and datasets (GET /api/pages/:id/db). Signed-in owner only. */
+export interface PageDbInfo {
+  id: string
+  url: string
+  title: string | null
+  on: boolean
+  rules: Record<string, { read: string; write: string; private?: boolean }>
+  usage: { rows: number; bytes: number; version: number }
+  limits: Record<string, number>
+  collections: Array<{ collection: string; rule: string | null; private: boolean; rows: number; bytes: number; updated_at: string }>
+  datasets: Array<{ name: string; version: number; size: number; rows: number | null; updated_at: string }>
+}
+
+export interface PageDbRow {
+  collection: string
+  id: string
+  data: unknown
+  author: { id: string; kind: string; name: string | null; email: string | null }
+  editor?: { id: string; kind: string; name: string | null; email: string | null }
+  private?: boolean
+  created_at: string
+  updated_at: string
+}
+
+export async function getPageDb(baseUrl: string, id: string, jwt?: string): Promise<PageDbInfo> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db`, { headers: callerHeaders(jwt) })
+  return handleResponse<PageDbInfo>(resp, 'Data')
+}
+
+/** Replace a page's rules (PUT /api/pages/:id/db/rules). {} turns the database off. */
+export async function putPageDbRules(baseUrl: string, id: string, rules: unknown, jwt?: string): Promise<{ id: string; on: boolean; rules: PageDbInfo['rules'] }> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db/rules`, {
+    method: 'PUT',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rules }),
+  })
+  return handleResponse(resp, 'Rules')
+}
+
+export async function listPageDbRows(
+  baseUrl: string,
+  id: string,
+  collection: string,
+  opts: { limit?: number; cursor?: string; jwt?: string },
+): Promise<{ collection: string; private: boolean; total: number; rows: PageDbRow[]; cursor: string | null }> {
+  const url = new URL(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db/rows`)
+  url.searchParams.set('collection', collection)
+  if (opts.limit !== undefined) url.searchParams.set('limit', String(opts.limit))
+  if (opts.cursor !== undefined) url.searchParams.set('cursor', opts.cursor)
+  const resp = await fetch(url.toString(), { headers: callerHeaders(opts.jwt) })
+  return handleResponse(resp, 'List')
+}
+
+/** The export as text: JSON (one collection or all) or CSV (one collection). */
+export async function exportPageDb(baseUrl: string, id: string, opts: { collection?: string; csv: boolean; jwt?: string }): Promise<string> {
+  const url = new URL(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db/export`)
+  if (opts.collection !== undefined) url.searchParams.set('collection', opts.collection)
+  url.searchParams.set('format', opts.csv ? 'csv' : 'json')
+  const resp = await fetch(url.toString(), { headers: callerHeaders(opts.jwt) })
+  if (!resp.ok) await handleResponse(resp, 'Export')
+  return resp.text()
+}
+
+/** Clear one collection, or all of them (DELETE /api/pages/:id/db). */
+export async function clearPageDb(baseUrl: string, id: string, collection: string | null, jwt?: string): Promise<{ deleted: number }> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/db`, {
+    method: 'DELETE',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: JSON.stringify(collection === null ? { all: true } : { collection }),
+  })
+  return handleResponse(resp, 'Clear')
+}
+
+/**
+ * The comments on one of your pages (GET /api/pages/:id/comments): open,
+ * resolved or all threads with their replies. Signed in by `jwt`, else by
+ * AIRED_API_KEY; the update token isn't enough.
+ */
+export async function listComments(baseUrl: string, id: string, status: 'open' | 'resolved' | 'all', jwt?: string): Promise<CommentList> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/comments?status=${status}`, { headers: callerHeaders(jwt) })
+  return handleResponse<CommentList>(resp, 'Comments')
+}
+
+/** Resolve a thread (POST /api/comments/:thread/resolve), or reopen it. */
+export async function resolveComment(baseUrl: string, thread: string, resolved: boolean, jwt?: string): Promise<CommentThread> {
+  const resp = await fetch(`${baseUrl}/api/comments/${encodeURIComponent(thread)}/${resolved ? 'resolve' : 'reopen'}`, {
+    method: 'POST',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  return handleResponse<CommentThread>(resp, resolved ? 'Resolve' : 'Reopen')
+}
+
+/** Reply to a thread as the page's owner (POST /api/comments/:thread/replies). */
+export async function replyComment(baseUrl: string, thread: string, body: string, jwt?: string): Promise<CommentThread> {
+  const resp = await fetch(`${baseUrl}/api/comments/${encodeURIComponent(thread)}/replies`, {
+    method: 'POST',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body }),
+  })
+  return handleResponse<CommentThread>(resp, 'Reply')
+}
+
+/** Delete a thread and its replies for good (DELETE /api/comments/:thread). */
+export async function deleteComment(baseUrl: string, thread: string, jwt?: string): Promise<{ id: string; page_id: string; deleted: boolean }> {
+  const resp = await fetch(`${baseUrl}/api/comments/${encodeURIComponent(thread)}`, { method: 'DELETE', headers: callerHeaders(jwt) })
+  return handleResponse<{ id: string; page_id: string; deleted: boolean }>(resp, 'Delete')
 }
 
 /**

@@ -9,8 +9,10 @@ import { me } from "./me.js";
 import { pageTools } from "./page-tools.ts";
 import { responses } from "./responses.ts";
 import { sources } from "./sources.ts";
+import { pageDbOwner } from "./page-db-owner.ts";
 import { versions } from "./versions.ts";
 import { slides } from "./slides.ts";
+import { comments } from "./comments.ts";
 import { openapi } from "./openapi.ts";
 import { oembed } from "./oembed.ts";
 import { api } from "./api.js";
@@ -18,6 +20,7 @@ import { report } from "./report.js";
 import { siteEvent } from "./site-event.js";
 import { pdf } from "./pdf.ts";
 import { access } from "./access.ts";
+import { library } from "./library.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -35,11 +38,16 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api/me/keys", keys],
   ["/api/me/analytics", analytics],
   ["/api/favicon", favicon],
+  // Pins, projects and "Shared with you" (/api/me/...) and duplicate: before
+  // /api/me, so its own sign-in check answers in the API's error shape.
+  ["/api", library],
   ["/api/me", me],
   ["/api", pageTools],
   ["/api", slides],
+  ["/api", comments],
   ["/api", responses],
   ["/api", sources],
+  ["/api", pageDbOwner],
   ["/api", oembed],
   ["/api", versions],
   ["/api", openapi],

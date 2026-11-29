@@ -20,6 +20,7 @@ import {
 import { COLLECT_WRITE_LIMITS, READ_PAGE_MAX, SLIDE_EVENT_LIMIT } from "../lib/collect-limits.ts";
 import { parseBeacon, slideEvent } from "../lib/slide-event.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
+import { viewsUsedUp } from "../lib/view-counts.ts";
 import { getEntitlements } from "../lib/entitlements.js";
 import { loadPage } from "../lib/page-write.ts";
 import { visitorNetwork } from "../lib/pin-guess.js";
@@ -131,7 +132,12 @@ async function ownedPage(c: Context<AppBindings>, who: Caller): Promise<{ ownerI
   if (page.row.ownerId === null) {
     return problem(c, { status: 403, code: "sign_in_required", error: "Only pages published from an aired account can save data." });
   }
-  if (page.row.reads !== null && (page.kv?.readCount ?? 0) >= page.row.reads) return problem(c, { status: 410, code: "gone", error: "This page is gone." });
+  // The D1 count: the KV record's readCount stopped moving when views moved to D1.
+  try {
+    if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return problem(c, { status: 410, code: "gone", error: "This page is gone." });
+  } catch {
+    return problem(c, { status: 503, code: "unavailable", error: "Couldn't reach storage. Try again." });
+  }
   let gate: string;
   try {
     gate = await currentGate(c, id, page.row.pin, page.row.access);

@@ -6,10 +6,15 @@ import { collect } from "./routes/collect.ts";
 import { dataPanel } from "./routes/data-panel.ts";
 import { runDueSources } from "./lib/source-runner.ts";
 import { pruneSources } from "./lib/source-store.ts";
+import { pageDb } from "./routes/page-db.ts";
+import { prunePageDb } from "./lib/db-store.ts";
+import { pageComments } from "./routes/comments.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { presenter } from "./routes/presenter.ts";
 import { pruneAccessData } from "./lib/access-store.ts";
+import { pruneLibraryData } from "./lib/library-store.ts";
+import { pruneComments } from "./lib/comments-store.ts";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -196,8 +201,14 @@ mountMixed(app);
 // The Data panel and its downloads (routes/data-panel.ts), before the data
 // layer so its 16 KB body cap doesn't apply to a table being downloaded.
 app.route("/", dataPanel);
+// aired.db, datasets, the live channel's socket and "save as you"
+// (routes/page-db.ts), before collect's catch-all for /c/:id/:op.
+app.route("/", pageDb);
 // The data layer's calls from published pages (POST /c/:id/*)
 app.route("/", collect);
+// The comment panel's calls (POST /c/:id/comments/*), after the data layer,
+// whose /c/* middleware (body cap, CORS, no-store) they share (routes/comments.ts).
+app.route("/", pageComments);
 
 // Mount viewer routes
 app.route("/", viewer);
@@ -311,9 +322,15 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const versions = await pruneVersions(env, now);
   // Spent "only these people" codes, and lists and visit logs of pages that are gone.
   const access = await pruneAccessData(env.DB, now);
+  // aired.db rows, rules and datasets of pages that are gone or changed hands.
+  const pageDbRows = await prunePageDb(env.DB, now);
+  // Dashboard pins and "Has form" markers of pages that are gone or changed owner.
+  const library = await pruneLibraryData(env.DB, now);
+  // Comments on pages that are gone or changed owner.
+  const comments = await pruneComments(env.DB, now);
   // Data sources of pages that are gone or changed owner, and their history.
   const sources = await pruneSources(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, sources });
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources });
 }
 
 /**
@@ -352,6 +369,9 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
   }
   if (failure !== null) throw failure;
 }
+
+// The per-page room for pushed updates (lib/page-room.ts, wrangler.toml durable_objects).
+export { PageRoom } from "./lib/page-room.ts";
 
 export default {
   fetch: app.fetch,

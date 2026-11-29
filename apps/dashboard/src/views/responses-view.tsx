@@ -91,6 +91,7 @@ export function ResponsesView({ pageId, pages }: { pageId: string; pages: PagesS
   const description = (
     <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <a href="#pages" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeftIcon className="size-3.5" />All your pages</a>
+      {pageId && <a href={`#data/${pageId}`} className="inline-flex items-center gap-1.5 hover:text-foreground">Page data</a>}
       {pageId && (
         <a href={`/p/${pageId}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 font-mono text-[13px] hover:text-foreground">
           {window.location.host}/p/{pageId}<ExternalLinkIcon className="size-3.5" />

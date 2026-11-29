@@ -44,8 +44,7 @@ import {
   type SourceRow,
 } from "../lib/source-store.ts";
 import { fetchRows, runError, runSource, type RunResult } from "../lib/source-runner.ts";
-import { PageDataError, removePageDataset, writePageData } from "../lib/page-data-write.ts";
-import { LIVE_DATA_PUSH_LIMIT } from "../lib/collect-limits.ts";
+import { deletePageDataset, writePageData } from "../lib/page-data-write.ts";
 
 /**
  * Data sources, the owner's side (lib/source-*.ts):
@@ -537,7 +536,7 @@ sources.delete("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.res
   if (s instanceof Response) return s;
   await deleteSource(c.env.DB, page.row.id, s.id);
   const keep = c.req.query("keep_data") === "1" || c.req.query("keep_data") === "true";
-  if (!keep) await removePageDataset(c.env, page.row.id, s.name).catch((err) => log("warn", "source_dataset_remove_failed", { page: page.row.id, err: redact(String(err)) }));
+  if (!keep) await deletePageDataset(c.env, page.row.id, s.name).catch((err) => log("warn", "source_dataset_remove_failed", { page: page.row.id, err: redact(String(err)) }));
   return c.json({ id: s.id, name: s.name, removed: true, data_removed: !keep });
 });
 
@@ -570,7 +569,7 @@ sources.get("/pages/:id/sources/:sid/runs", rateLimit(TIERS.responses), async (c
   return c.json({ id: s.id, name: s.name, runs: runs.map(runView) });
 });
 
-// One named dataset, pushed by its owner or their agent (aired data --dataset).
+// One named dataset, pushed by its owner or their agent (aired push --dataset).
 // Unlike PUT /data, it replaces only this name, so the datasets sources write stay.
 sources.put("/pages/:id/datasets/:name", requireCsrfHeader, rateLimit(TIERS.responses), async (c) => {
   const page = await ownPage(c, "dataset_put");
@@ -584,17 +583,13 @@ sources.put("/pages/:id/datasets/:name", requireCsrfHeader, rateLimit(TIERS.resp
   }
   const taken = (await listSources(c.env.DB, page.row.id)).some((s) => s.name === name);
   if (taken) return apiError(c, 409, "name_taken", `A data source writes ${name}; its next refresh would replace these rows. Use another name.`, { field: "name" });
-  if (!(await takeDurableSlot(c.env.DB, `data:push:${page.row.id}`, LIVE_DATA_PUSH_LIMIT, Date.now()))) {
-    c.header("Retry-After", "60");
-    return apiError(c, 429, "rate_limited", `A page's data can change ${LIVE_DATA_PUSH_LIMIT.limit} times an hour.`);
+  const out = await writePageData(c.env, page.row.id, { dataset: name, rows: body.rows as unknown[], meta: { source: "pushed", rows: (body.rows as unknown[]).length } });
+  if (!out.ok) {
+    const status = out.code === "too_large" ? 413 : out.code === "rate_limited" ? 429 : out.code === "not_found" ? 404 : out.code === "limit" ? 409 : 400;
+    const code = out.code === "too_large" ? "payload_too_large" : out.code === "invalid" ? "invalid_input" : out.code;
+    return apiError(c, status, code, out.error, { field: "rows" });
   }
-  try {
-    const out = await writePageData(c.env, page.row.id, { dataset: name, rows: body.rows as unknown[] });
-    return c.json({ id: page.row.id, url: `${siteOrigin(c.env)}/p/${page.row.id}`, dataset: name, rows: (body.rows as unknown[]).length, version: out.version, size: out.size, updated_at: new Date().toISOString() });
-  } catch (err) {
-    if (err instanceof PageDataError) return apiError(c, err.code === "too_large" ? 413 : 409, err.code === "too_large" ? "payload_too_large" : err.code, err.message, { field: "rows" });
-    throw err;
-  }
+  return c.json({ id: page.row.id, url: `${siteOrigin(c.env)}/p/${page.row.id}`, dataset: name, rows: (body.rows as unknown[]).length, version: out.version, size: out.size, updated_at: new Date(out.updatedAt).toISOString() });
 });
 
 sources.get("/pages/:id/data-settings", rateLimit(TIERS.responses), async (c) => {

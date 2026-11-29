@@ -1,7 +1,7 @@
 /**
  * aired schedule's cron expressions and snippets: a cron line, a GitHub
  * Actions workflow and a Claude routine that run an agent on a schedule and
- * push what it made with aired data. No imports, so tests load it directly.
+ * push what it made with aired push. No imports, so tests load it directly.
  */
 
 const EVERY: Record<string, string> = { '15m': '*/15 * * * *', '30m': '*/30 * * * *', hourly: '0 * * * *', daily: '0 6 * * *', weekly: '0 6 * * 1' }
@@ -59,7 +59,7 @@ export function scheduleSnippets(o: { id: string; task: string; cron: string; ag
   const prompt = agentPrompt(o.task, file, o.dataset)
   const run = (AGENTS[o.agent] ?? AGENTS.claude!)(prompt)
   const api = o.apiUrl === 'https://aired.sh' ? '' : ` --api-url ${o.apiUrl}`
-  const push = `npx -y aired${api} data ${o.id} ${file}${o.dataset ? ` --dataset ${o.dataset}` : ''}`
+  const push = `npx -y aired${api} push ${o.id} ${file}${o.dataset ? ` --dataset ${o.dataset}` : ''}`
   const dir = o.dir ?? '$HOME/aired-jobs/' + o.id
   const cron = `# ${o.task.slice(0, 70)} → aired page ${o.id}\n# Needs AIRED_API_KEY (dashboard → API keys) in the cron environment, and the agent signed in.\n${o.cron} mkdir -p ${dir} && cd ${dir} && ${run.replace(/%/g, '\\%')} && ${push} >> ${dir}/run.log 2>&1`
   const github = `# .github/workflows/aired-${o.id}.yml

@@ -26,7 +26,24 @@ import { backoffMs, nextRunAt, utcDay } from "./source-schedule.ts";
 import { claimSource, dueSources, finishRun, releaseSource, staleSources, type SourceRow } from "./source-store.ts";
 import { takeDurableSlot } from "./durable-limit.ts";
 import { CRON_BATCH, CRON_BUDGET_MS, CRON_CONCURRENCY, CRON_PER_OWNER, HOST_CONCURRENCY, INPUT_MAX_ROWS, MAX_COLUMNS, OPEN_REFRESH_MAX, PAUSE_AFTER_FAILURES, sourceLimits, type SourcePlanLimits } from "./source-limits.ts";
-import { PageDataError, writePageData, type PageDataEnv } from "./page-data-write.ts";
+import { writePageData, type PageDataEnv } from "./page-data-write.ts";
+
+/** writePageData refused the rows (too large, too many datasets, rate limited): the run fails with its reason. */
+export class DatasetWriteError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "DatasetWriteError";
+    this.code = code;
+  }
+}
+
+/** The facts the page gets with the rows (subscribe's second argument), kept under writePageData's 2 KB. */
+export function datasetMeta(source: { description: string; kind: string; config: KindConfig }, columns: string[], rows: number, at: number): Record<string, unknown> {
+  const meta: Record<string, unknown> = { source: source.kind, summary: sourceSummary(source.kind, source.config), description: source.description.slice(0, 200), rows, fetched_at: new Date(at).toISOString(), columns };
+  while (JSON.stringify(meta).length > 1900 && (meta.columns as string[]).length > 0) meta.columns = (meta.columns as string[]).slice(0, Math.floor((meta.columns as string[]).length / 2));
+  return meta;
+}
 
 export type RunnerEnv = PageDataEnv & SecretsEnv & { SITE_ORIGIN?: string };
 
@@ -105,14 +122,14 @@ export async function fetchRows(
 
 function errorCode(err: unknown): string {
   if (err instanceof SourceFetchError) return err.code;
-  if (err instanceof PageDataError) return err.code;
+  if (err instanceof DatasetWriteError) return err.code;
   return "failed";
 }
 
 /** A thrown error as the sentence the owner reads, with secrets taken out. */
 export function runError(err: unknown, secrets: Secrets): string {
   let msg: string;
-  if (err instanceof SourceFetchError || err instanceof PageDataError) msg = err.message;
+  if (err instanceof SourceFetchError || err instanceof DatasetWriteError) msg = err.message;
   else if (err instanceof SyntaxError) msg = "The source's answer couldn't be read.";
   else msg = "The run failed.";
   if (err instanceof SourceFetchError && err.status === 401) msg += " Check the token: it may have expired or lack access.";
@@ -168,11 +185,12 @@ export async function runSource(env: RunnerEnv, sourceId: string, trigger: "cron
   if (missing !== null) return finish(env, source, trigger, started, now, { error: `The source needs its ${missing}.`, code: "secrets" }, secrets);
   try {
     const got = await fetchRows(env, { kind: source.kind, config: source.config, secrets, transform: source.transform }, limits, deps);
-    const written = await writePageData(env, source.pageId, {
-      dataset: source.name,
-      rows: got.rows,
-      meta: { description: source.description, kind: source.kind, summary: sourceSummary(source.kind, source.config), columns: got.columns, rowCount: got.rows.length, updatedAt: now() },
-    });
+    // Stored and pushed to the page's open tabs over their socket (lib/page-data-write.ts).
+    const written = await writePageData(env, source.pageId, { dataset: source.name, rows: got.rows, meta: datasetMeta(source, got.columns, got.rows.length, now()) });
+    if (!written.ok) {
+      const why = written.code === "too_large" ? `${written.error} Keep fewer rows or columns (a transform's fields and limit).` : written.error;
+      throw new DatasetWriteError(written.code, why);
+    }
     return finish(env, source, trigger, started, now, { rows: got.rows.length, bytes: got.bytes, columns: got.columns, version: written.version, ...(got.note ? { note: got.note } : {}) }, secrets);
   } catch (err) {
     return finish(env, source, trigger, started, now, { error: runError(err, secrets), code: errorCode(err) }, secrets);

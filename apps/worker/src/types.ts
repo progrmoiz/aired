@@ -91,6 +91,14 @@ export type Env = {
   LIVE_BURST?: RateLimit;
   /** Slide beacons from decks (routes/collect.ts /c/:id/slide), per network. */
   SLIDE_BURST?: RateLimit;
+  /**
+   * PageRoom Durable Objects (lib/page-room.ts, wrangler.toml), one per
+   * page: open tabs' sockets for pushed db changes, data, reloads and
+   * aired.room. Optional so tests run without it; without it, pages poll.
+   */
+  PAGE_ROOM?: DurableObjectNamespace;
+  /** Comment panel calls from open pages (routes/comments.ts /c/:id/comments/*), per network. */
+  COMMENT_BURST?: RateLimit;
   /** Workers Rate Limiting binding: page checks per caller per minute (routes/page-tools.ts). */
   CHECK_BURST?: { limit(options: { key: string }): Promise<{ success: boolean }> };
   /**

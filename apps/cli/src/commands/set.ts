@@ -11,6 +11,7 @@ import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { parseTtl } from '../lib/duration.js'
 import { printPageDetails } from '../lib/page-details.js'
 import { accessFromOnly } from '../lib/access-flags.js'
+import { projectFromFlags } from '../lib/project-flags.js'
 
 interface SetOpts {
   title?: string
@@ -27,6 +28,10 @@ interface SetOpts {
   allowPdf?: boolean
   /** --allow-embed (true) or --no-allow-embed (false); undefined when neither is given. */
   allowEmbed?: boolean
+  project?: string
+  clearProject?: boolean
+  /** --allow-comments (true) or --no-allow-comments (false); undefined when neither is given. */
+  allowComments?: boolean
 }
 
 
@@ -68,15 +73,19 @@ export function changeFromFlags(o: SetOpts): { change: Record<string, unknown> }
   if (o.public) change['access'] = { mode: 'public' }
   if (o.allowPdf !== undefined) change['allow_pdf'] = o.allowPdf
   if (o.allowEmbed !== undefined) change['allow_embed'] = o.allowEmbed
+  const project = projectFromFlags(o)
+  if ('error' in project) return project
+  if (project.project !== undefined) change['project'] = project.project
+  if (o.allowComments !== undefined) change['allow_comments'] = o.allowComments
   if (Object.keys(change).length === 0) {
-    return { error: 'Nothing to change. Pass --title, --pin, --clear-pin, --only, --public, --ttl, --permanent, --reads, --clear-reads, --allow-pdf or --no-allow-embed.' }
+    return { error: 'Nothing to change. Pass --title, --pin, --clear-pin, --only, --public, --ttl, --permanent, --reads, --clear-reads, --project, --allow-pdf, --no-allow-embed or --allow-comments.' }
   }
   return { change }
 }
 
 export function makeSetCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('set')
-    .description("Change who can open a page, its expiry, view limit or title without re-uploading it")
+    .description("Change who can open a page, its expiry, view limit, title or project without re-uploading it")
     .argument('<id>', 'Page ID')
     .option('-t, --title <title>', 'New title')
     .option('--clear-title', 'Remove the title')
@@ -88,10 +97,14 @@ export function makeSetCommand(globalOpts: () => GlobalOpts): Command {
     .option('--permanent', 'Never expire')
     .option('--reads <n>', 'Gone after this many views')
     .option('--clear-reads', 'Remove the view limit')
+    .option('--project <name>', 'Move it to this project in your dashboard (a new name makes a new project)')
+    .option('--clear-project', 'Take it out of its project')
     .option('--allow-pdf', 'Give viewers a Download PDF button (not on pages with a view limit)')
     .option('--no-allow-pdf', 'Take the Download PDF button away (you can still use aired pdf)')
     .option('--allow-embed', 'Let other sites show it in an iframe while it is public (the default; see aired embed)')
     .option('--no-allow-embed', 'Stop other sites showing it in an iframe (aired.sh/embed/<id> and pasted-link embeds)')
+    .option('--allow-comments', 'Put a Comment button on the page: anyone who can open it can comment (read them with aired comments)')
+    .option('--no-allow-comments', 'Turn comments off (the default); the ones left stay in aired comments')
     .action(async (id: string, cmdOpts: SetOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)

@@ -59,9 +59,9 @@ aired update abc123 dashboard-v2.html
 
 | Command | Description |
 |---------|-------------|
-| `publish [file]` | Publish an HTML file (or pipe via stdin) |
+| `publish [file]` | Publish an HTML or Markdown file, a folder, or stdin. A project folder (package.json with a build script) is built first: `--build` without asking, `--no-build` never |
 | `update <id> <file>` | Update an existing page using the stored token (open tabs reload by themselves) |
-| `watch <path>` | Publish a file or folder, then update the page every time you save it (`--id <id>` for an existing page) |
+| `watch <path>` | Publish a file or folder, then update the page every time you save it (`--id <id>` for an existing page). A project folder is rebuilt on each save |
 | `delete <id>` | Delete a page using the stored token |
 | `info <id>` | Show page metadata (title, size, reads, expiry) |
 | `pdf <id>` | Download a page as a PDF (`-o, --out <file>`, `--paper a4\|letter`, `--notes` for a deck's speaker notes) |
@@ -72,6 +72,7 @@ aired update abc123 dashboard-v2.html
 |---------|-------------|
 | `list` | Your pages: id, title, link, last update, views (`--project`, `--limit`; signed out: the pages you have tokens for) |
 | `pull <id>` | Download a page's current source to edit and update: `<id>.md` or `<id>.html` (`-o <file>`, `--force`) |
+| `setup` | Add aired to Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex and Gemini CLI, and the skills to Claude Code (`--dry-run`, `--yes`, `--tool <names>`, `--transport local\|hosted`, `--no-skills`) |
 | `tokens` | List stored tokens |
 | `tokens prune` | Remove tokens for pages that no longer exist |
 | `doctor` | Run diagnostic checks |
@@ -129,7 +130,7 @@ Spawn the MCP server for AI tool integration:
 aired --mcp
 ```
 
-This starts a stdio MCP server with `publish_html`, `get_page`, `set_options`, `list_versions`, `restore_version`, `check_page`, `export_pdf`, `get_template`, `get_responses`, `update_data` and `send_feedback`. Configure it in your AI tool's MCP settings, or `claude mcp add aired -- npx aired --mcp`.
+This starts a stdio MCP server with `publish_html`, `get_page`, `set_options`, `list_versions`, `restore_version`, `check_page`, `export_pdf`, `get_template`, `get_responses`, `update_data` and `send_feedback`. Configure it in your AI tool's MCP settings, or `claude mcp add aired -- npx aired --mcp`, or let `aired setup` add it to every AI tool on the computer.
 
 ---
 

@@ -169,3 +169,24 @@ export function validateEntryKey(key: unknown): { ok: true; key: string | null }
   }
   return { ok: true, key };
 }
+
+/**
+ * One aired.db document: a JSON object up to maxBytes, nested at most
+ * maxDepth deep. From a viewer (`fromViewer`), the record rules apply too:
+ * key and item counts, and no secrets. The owner's own writes skip those.
+ */
+export function validateDocument(value: unknown, opts: { maxBytes: number; maxDepth: number; fromViewer: boolean }): ValidRecord | Invalid {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return invalid('A document is an object, like { title: "Buy milk", done: false }.');
+  }
+  let json: string;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    return invalid("The document can't be turned into JSON.");
+  }
+  const size = enc.encode(json).byteLength;
+  if (size > opts.maxBytes) return { ok: false, code: "too_large", error: `One document can be at most ${Math.round(opts.maxBytes / 1024)} KB of JSON on this page's plan.` };
+  const err = walk(JSON.parse(json), 0, opts.fromViewer, opts.maxDepth);
+  return err ?? { ok: true, json, size };
+}

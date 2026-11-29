@@ -376,7 +376,7 @@ export async function setDataSettings(db: D1Database, pageId: string, ownerId: n
 
 /**
  * What GET /p/:id needs, in one read: the settings, how many sources the
- * page has, and whether its live data holds anything.
+ * page has, and whether it holds any named datasets (lib/page-data-write.ts).
  */
 export async function pageDataFlags(db: D1Database, pageId: string): Promise<DataSettings & { sources: number; hasData: boolean }> {
   const r = await db
@@ -384,8 +384,7 @@ export async function pageDataFlags(db: D1Database, pageId: string): Promise<Dat
       `SELECT (SELECT data_panel FROM page_data_settings WHERE page_id = ?) AS data_panel,
               (SELECT allow_tables FROM page_data_settings WHERE page_id = ?) AS allow_tables,
               (SELECT COUNT(*) FROM page_sources WHERE page_id = ?) AS sources,
-              (SELECT EXISTS (SELECT 1 FROM json_each(d.data) j WHERE j.type = 'array' AND j.key GLOB '[a-z]*')
-                 FROM page_data d WHERE d.page_id = ? AND d.data IS NOT NULL AND json_type(d.data) = 'object') AS has_data`,
+              EXISTS (SELECT 1 FROM page_datasets WHERE page_id = ?) AS has_data`,
     )
     .bind(pageId, pageId, pageId, pageId)
     .first<{ data_panel: string | null; allow_tables: number | null; sources: number; has_data: number | null }>();

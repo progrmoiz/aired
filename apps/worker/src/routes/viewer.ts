@@ -19,11 +19,18 @@ import { pinGuessKeys, visitorNetwork } from "../lib/pin-guess.js";
 import { releasePinAttempt, reservePinAttempt } from "../lib/pin-failures.js";
 import { hashToHex } from "@aired/core";
 import { dataLayerFor, VIEWER_COOKIE } from "../lib/collect-page.ts";
+import { usesDataLayer } from "../lib/collect-runtime.ts";
 import { accessGate, logVisit } from "./access.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { viewerPdfHref } from "../lib/pdf-export.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
+import { liveChannelFor } from "../lib/live-channel.ts";
+import { pushToRoom } from "../lib/room-push.ts";
+import { consentCookieName, verifyConsentCookie } from "../lib/viewer-identity.ts";
+import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
+import { commentPanelFor } from "../lib/comment-panel.ts";
+import { commentCounts } from "../lib/comments-store.ts";
 import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import { pageDataFlags } from "../lib/source-store.ts";
 import { dataPanelFor } from "../lib/data-panel.ts";
@@ -150,6 +157,11 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     return viewLimitReached();
   }
   const newReadCount = counted !== null ? counted.count : metadata.readCount + 1;
+  // That was the last view the page allows: open tabs reconnect and are
+  // refused (the socket route checks the D1 count), as their db calls are.
+  if (counted !== null && metadata.reads !== null && counted.count >= metadata.reads) {
+    c.executionCtx.waitUntil(pushToRoom(c.env, id, { t: "recheck" }));
+  }
 
   const html = await obj.text();
 
@@ -197,10 +209,22 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     }
   }
 
+  // Who the viewer is, for aired.viewer and aired.db (lib/viewer-identity.ts):
+  // the email an "only these people" page confirmed, or an aired account
+  // that chose "save as you" on this page; anyone else is anonymous. A
+  // signed-in viewer is never named to a page without that choice.
+  const viewerUser = c.get("user");
+  let known: KnownViewer = null;
+  if (visitor !== null) known = { kind: "email", email: visitor };
+  else if (viewerUser && metadata.ownerId !== null && usesDataLayer(html)) {
+    const agreed = await verifyConsentCookie(c.env.SESSION_SECRET, id, viewerUser.id, getCookie(c, consentCookieName(id)), Math.floor(now / 1000)).catch(() => false);
+    if (agreed) known = { kind: "aired", userId: viewerUser.id, name: viewerUser.name ?? viewerUser.login, email: viewerUser.email };
+  }
+
   // window.aired for pages that use the data layer (lib/collect-page.ts):
   // a per-viewer token, so the response is never cached.
   const dataLayer = await dataLayerFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMaterial(metadata.pin, metadata.access, entries), html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMaterial(metadata.pin, metadata.access, entries), html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known,
   });
   if (dataLayer !== null) {
     headers.set("Cache-Control", "private, no-store");
@@ -227,10 +251,20 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     return "";
   });
 
+  // The live channel (lib/live-channel.ts): one socket to the page's room,
+  // so reloads, data and db changes are pushed, not polled. With the data
+  // layer it carries the db token (the room knows the viewer); otherwise a
+  // watch token. Off whenever live reload is.
+  const channel = liveReload === "" ? "" : await liveChannelFor({
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag: obj.etag, dbToken: dataLayer?.dbToken ?? null, nowMs: now,
+  }).catch((err) => {
+    console.error("live channel token failed", { id, err });
+    return "";
+  });
+
   // Per-slide analytics (lib/slide-beacon.ts): a Pro owner's deck, opened
   // by anyone but its signed-in owner, reports which slides were seen and
   // for how long. A page-scoped token, tied to the gate; no viewer id.
-  const viewerUser = c.get("user");
   const slideBeacon = await slideBeaconFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, html, ownerId: metadata.ownerId,
     viewerId: viewerUser ? viewerUser.id : null, plan, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
@@ -240,6 +274,18 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   });
   // Different for the owner than for everyone else: no shared cache keeps it.
   if (slideBeacon !== "") headers.set("Cache-Control", "private, no-store");
+
+  // Comments (lib/comment-panel.ts): the owner turned them on. A token tied
+  // to the gate, naming the owner when it's them looking; never anyone else.
+  const commentPanel = await commentPanelFor({
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, allowComments: metadata.allowComments === true, embed,
+    viewerId: viewerUser ? viewerUser.id : null, verifiedEmail: visitor, gate: gateMaterial(metadata.pin, metadata.access, entries),
+    open: async () => (await commentCounts(c.env.DB, id, metadata.ownerId!)).open, raised: badge || pdfHref !== null, nowMs: now,
+  }).catch((err) => {
+    console.error("comment panel failed", { id, err });
+    return "";
+  });
+  if (commentPanel !== "") headers.set("Cache-Control", "private, no-store");
 
   // The Data button and table downloads (lib/data-panel.ts), for a page
   // with sources or named datasets whose owner shows them to this visitor.
@@ -279,7 +325,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      SANDBOX_SHIM + (dataLayer?.script ?? "") + liveReload + slideBeacon + dataPanel,
+      SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + commentPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

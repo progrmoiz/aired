@@ -137,7 +137,7 @@ test("a slide token is for one page, signed, and expires", async () => {
   const exp = Math.floor(NOW / 1000) + 60;
   const token = await mintSlideToken(SECRET, "deck", exp, gate);
   assert.match(token, /^s1\.deck\.\d+\.[A-Za-z0-9_-]{11}\.[A-Za-z0-9_-]+$/);
-  assert.deepEqual(await verifySlideToken(SECRET, "deck", token, exp - 1), { ok: true, gate });
+  assert.deepEqual(await verifySlideToken(SECRET, "deck", token, exp - 1), { ok: true, gate, exp });
   assert.deepEqual(await verifySlideToken(SECRET, "deck2", token, exp - 1), { ok: false, reason: "wrong_page" });
   assert.deepEqual(await verifySlideToken(SECRET, "deck", token, exp), { ok: false, reason: "expired" });
   assert.deepEqual(await verifySlideToken("another-secret-0123456789", "deck", token, exp - 1), { ok: false, reason: "bad_signature" });

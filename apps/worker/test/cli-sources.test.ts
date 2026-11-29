@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./helpers/worker-loader.ts";
 
-// The CLI's aired source / aired data / aired schedule helpers (apps/cli), and
+// The CLI's aired source / aired push / aired schedule helpers (apps/cli), and
 // the MCP tools both servers register for data sources.
 const { sourceBody, parseStaleAfter, sourceRows } = await import("../../cli/src/lib/source-flags.ts");
 const { cronFor, scheduleSnippets, agentPrompt, shellQuote } = await import("../../cli/src/lib/schedule-snippets.ts");
@@ -43,7 +43,7 @@ test("aired source list: rows say where the data comes from and how fresh it is"
   assert.deepEqual(row, { name: "sales", id: "src_aaaaaaaaaaaa", from: "Airtable · Sales", status: "error: The source answered 401.", rows: "3", updated: "5 min ago", schedule: "Daily at 06:00 UTC" });
 });
 
-test("aired schedule: cron expressions, and snippets that run an agent then push with aired data", () => {
+test("aired schedule: cron expressions, and snippets that run an agent then push with aired push", () => {
   assert.equal(cronFor(undefined, undefined, undefined, undefined), "0 6 * * *");
   assert.equal(cronFor("daily", "08:30", undefined, undefined), "30 8 * * *");
   assert.equal(cronFor("weekly", "17:00", "fri", undefined), "0 17 * * 5");
@@ -53,15 +53,15 @@ test("aired schedule: cron expressions, and snippets that run an agent then push
   assert.throws(() => cronFor(undefined, undefined, undefined, "every day"));
   const s = scheduleSnippets({ id: "abc123", task: "Sum 100% of this week's sales", cron: "0 6 * * *", agent: "claude", dataset: "weekly", apiUrl: "https://aired.sh" });
   assert.match(s.cron, /^# Sum/);
-  assert.match(s.cron, /0 6 \* \* \* mkdir -p .* && claude -p .* && npx -y aired data abc123 aired-data\.json --dataset weekly >> /);
+  assert.match(s.cron, /0 6 \* \* \* mkdir -p .* && claude -p .* && npx -y aired push abc123 aired-data\.json --dataset weekly >> /);
   assert.ok(s.cron.includes("100\\%"), "crontab needs % escaped");
   assert.match(s.github, /cron: "0 6 \* \* \*"/);
   assert.match(s.github, /secrets\.AIRED_API_KEY/);
-  assert.match(s.github, /run: npx -y aired data abc123 aired-data\.json --dataset weekly/);
+  assert.match(s.github, /run: npx -y aired push abc123 aired-data\.json --dataset weekly/);
   assert.match(s.routine, /--dataset weekly/);
   const whole = scheduleSnippets({ id: "abc123", task: "Summarise", cron: "0 6 * * *", agent: "codex", apiUrl: "http://127.0.0.1:8787" });
   assert.match(whole.cron, /codex exec --full-auto/);
-  assert.match(whole.cron, /npx -y aired --api-url http:\/\/127\.0\.0\.1:8787 data abc123 aired-data\.json >> /);
+  assert.match(whole.cron, /npx -y aired --api-url http:\/\/127\.0\.0\.1:8787 push abc123 aired-data\.json >> /);
   assert.match(whole.routine, /update_data tool with id "abc123"/);
   assert.match(agentPrompt("Count tickets", "f.json", "t"), /^Count tickets\. Write the result to f\.json as a JSON list/);
   assert.equal(shellQuote("it's"), "'it'\\''s'");

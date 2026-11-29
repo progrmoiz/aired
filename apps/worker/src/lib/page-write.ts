@@ -23,6 +23,11 @@ import { VERSION_LIMITS } from "./version-limits.ts";
 import { getEntitlements } from "./entitlements.js";
 import { deletePageAccessData } from "./access-store.ts";
 import { deletePageSources } from "./source-store.ts";
+import { deletePageDb } from "./db-store.ts";
+import { pushToRoom } from "./room-push.ts";
+import { deletePageLibraryData, setPageForm } from "./library-store.ts";
+import { usesDataLayer } from "./collect-runtime.ts";
+import { deletePageComments } from "./comments-store.ts";
 
 /**
  * The one way every route creates, updates, deletes or looks up a page in
@@ -37,7 +42,7 @@ import { deletePageSources } from "./source-store.ts";
  * (docs/pages-in-d1.md, "Retiring the old copies").
  */
 
-type PageEnv = { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string };
+type PageEnv = { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string; PAGE_ROOM?: DurableObjectNamespace };
 
 export const HTML_TYPE = { httpMetadata: { contentType: "text/html; charset=utf-8" } };
 
@@ -127,6 +132,7 @@ export async function createPage(
   } catch (err) {
     console.error({ event: "version_first_failed", id: page.id, error: String(err) });
   }
+  await markForm(env, page.id, html, now);
   return htmlObj;
 }
 
@@ -188,13 +194,25 @@ export async function updatePage(
   if (after.ownerId !== updated.ownerId || after.tokenHash !== updated.tokenHash || after.access !== updated.access || after.pin !== updated.pin) {
     await refreshCache(env.PAGES_KV, after, now);
   }
+  await markForm(env, row.id, html, now);
   // The oldest versions past the plan's count go; housekeeping retries a failure.
   try {
     await trimVersions(env, row.id, VERSION_LIMITS[plan].versions);
   } catch (err) {
     console.error({ event: "version_trim_failed", id: row.id, error: String(err) });
   }
+  // Open tabs reload now, through the page's room (lib/live-reload.ts); never throws.
+  if (htmlObj?.etag) await pushToRoom(env, row.id, { t: "reload", etag: htmlObj.etag });
   return { metadata, expiresAt: metadata.expiresAt, htmlEtag: htmlObj?.etag ?? null, version };
+}
+
+/** Whether the page's HTML uses the data layer, for the dashboard's "Has form" filter. Best-effort. */
+async function markForm(env: PageEnv, id: string, html: string, now: number): Promise<void> {
+  try {
+    await setPageForm(env.DB, id, usesDataLayer(html), now);
+  } catch (err) {
+    console.error({ event: "page_form_mark_failed", id, error: String(err) });
+  }
 }
 
 /**
@@ -237,6 +255,12 @@ export async function setPageOptions(
   if (after.updatedAt !== written.updatedAt && isLive(after, now)) {
     await env.PAGES_KV.put(kvKeys.page(row.id), serializeMetadata(record(after)), kvOptions(after.expiresAt, now));
   }
+  // A new PIN or a change of who may open it ends every open tab's socket
+  // (their tokens no longer match the gate). Never throws.
+  if (change.pin !== undefined || change.access !== undefined) await pushToRoom(env, row.id, { t: "gate" });
+  // A new view limit or expiry: open tabs reconnect, and the socket route
+  // checks the page again (and gives them the new closing time).
+  else if (change.reads !== undefined || change.expiresAt !== undefined || change.permanent !== undefined) await pushToRoom(env, row.id, { t: "recheck" });
   return { row: after, metadata };
 }
 
@@ -305,6 +329,26 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
     await deletePageSources(env.DB, row.id);
   } catch (err) {
     console.error("data source cleanup failed on delete", { id: row.id, err });
+  }
+  // Its aired.db rows, rules and datasets (lib/db-store.ts prunePageDb catches a failure).
+  try {
+    await deletePageDb(env.DB, row.id);
+  } catch (err) {
+    console.error("page db cleanup failed on delete", { id: row.id, err });
+  }
+  // Open tabs let go of the room.
+  await pushToRoom(env, row.id, { t: "gate" });
+  // Its pins and "Has form" marker. Housekeeping catches a failure here too.
+  try {
+    await deletePageLibraryData(env.DB, row.id);
+  } catch (err) {
+    console.error("library data cleanup failed on delete", { id: row.id, err });
+  }
+  // Its comments. Housekeeping catches a failure here too (lib/comments-store.ts pruneComments).
+  try {
+    await deletePageComments(env.DB, row.id);
+  } catch (err) {
+    console.error("comment cleanup failed on delete", { id: row.id, err });
   }
 }
 

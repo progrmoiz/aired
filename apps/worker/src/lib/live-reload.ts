@@ -4,10 +4,14 @@
  * viewers who have it open get the new version within a few seconds,
  * without reloading by hand.
  *
- * It rides the same channel as update_data's live data (routes/collect.ts):
- * the served page gets a small script with a signed token, and while its
- * tab is showing it asks POST /c/:id/live every LIVE_RELOAD_POLL_SECONDS
- * whether the HTML it was served is still the live one (the R2 etag). The
+ * Pushed when it can be: the live channel (lib/live-channel.ts), a socket
+ * to the page's room, gets { t: "reload", etag } the moment updatePage
+ * stores new HTML, and while that socket is open this script doesn't
+ * poll. Otherwise it polls as before: the served page gets a small script
+ * with a signed token, and while its tab is showing it asks POST
+ * /c/:id/live every LIVE_RELOAD_POLL_SECONDS whether the HTML it was
+ * served is still the live one (the R2 etag). It checks once each time
+ * the socket opens, for an update it missed while it was down. The
  * token is a watch token (lib/collect-token.ts): one page, its gate, an
  * expiry, no viewer, so it can't save or read anything, and a PIN or
  * people-list change ends it.
@@ -48,7 +52,8 @@ b.textContent="This page was updated \\u00b7 Reload";
 b.setAttribute("style","all:initial;position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:2147483647;cursor:pointer;padding:8px 14px;border-radius:999px;font:500 13px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;background:#0a0a0b;color:#fff;box-shadow:0 6px 20px rgba(10,10,11,.25)");
 b.addEventListener("click",function(){edited=false;reload()});d.body.appendChild(b)}
 function changed(){if(edited)offer();else reload()}
-function tick(){if(stopped||busy||d.visibilityState==="hidden")return;busy=true;
+var CH=window.__airedCh||null;try{delete window.__airedCh}catch(e){}
+function tick(force){if(stopped||busy||d.visibilityState==="hidden"||(!force&&CH&&CH.open()))return;busy=true;
 F(L.base+"/live",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({token:L.token,etag:L.etag}),credentials:"omit",cache:"no-store"})
 .then(function(r){if(r.status===403||r.status===404||r.status===410){stopped=true;return null}return r.ok?r.json():null})
 .then(function(j){busy=false;if(j&&j.changed===true){stopped=true;changed()}},function(){busy=false})}
@@ -56,6 +61,8 @@ var t0=Date.now(),tm=0;
 function gap(){var e=Date.now()-t0;return e<12e4?L.ms:e<6e5?15e3:e<72e5?6e4:0}
 function loop(){clearTimeout(tm);var g=gap();if(stopped||!g)return;tm=setTimeout(function(){tick();loop()},g)}
 loop();
+if(CH){CH.on("reload",function(m){if(!stopped&&m&&typeof m.etag==="string"&&m.etag!==L.etag){stopped=true;changed()}});
+CH.on("state",function(s){if(stopped)return;if(s==="open")tick(true);else{t0=Date.now();loop()}})}
 d.addEventListener("visibilitychange",function(){if(d.visibilityState==="visible"&&!stopped){t0=Date.now();tick();loop()}});
 })();</script>`;
 }

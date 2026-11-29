@@ -22,6 +22,9 @@ npx aired file.html
 # Publish a directory (bundles index.html + CSS + JS + images)
 npx aired ./my-project/
 
+# Build a Vite, React, Astro, SvelteKit or Next.js (static export) app and publish it
+npx aired ./my-app --build
+
 # With options
 npx aired file.html --ttl 1h --pin 1234
 
@@ -42,8 +45,11 @@ npx aired list
 npx aired pull <id>            # saves <id>.md or <id>.html
 npx aired update <id> <id>.md
 
-# Publish once, then update on every save
+# Publish once, then update on every save (a project folder is rebuilt each time)
 npx aired watch page.html
+
+# Add aired to Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex and Gemini CLI
+npx aired setup --dry-run      # shows the changes; drop --dry-run to make them
 
 # Page info
 npx aired info <id>
@@ -85,6 +91,8 @@ Connected to the MCP server? Nothing to install: each skill is a resource at `sk
 ### MCP
 
 Two transports: **Streamable HTTP** (remote, zero install) and **STDIO** (local, supports `file_path`).
+
+`npx aired setup` adds it to every AI tool it finds on your computer (keeping their other servers, with a `.bak` of each file it changes). Or add it by hand:
 
 #### Claude Code
 
@@ -322,7 +330,7 @@ wrangler secret put SOURCES_KEY           # 32+ random characters; encrypts data
 npm run deploy
 ```
 
-- The `[[ratelimits]]` bindings in `wrangler.toml` (`PUBLISH_BURST`, `REPORT_BURST`, `PIN_GUESS`, `PIN_GUESS_PAGE`, `DEVICE_BURST`, `OAUTH_BURST`, `SIGNIN_BURST`, `FAVICON_BURST`, `CHECK_BURST`, `PDF_BURST`, `COLLECT_BURST`, `LIVE_BURST`, `SLIDE_BURST`) need no setup; give them your own `namespace_id`s if you run more than one deployment in an account.
+- The `[[ratelimits]]` bindings in `wrangler.toml` (`PUBLISH_BURST`, `REPORT_BURST`, `PIN_GUESS`, `PIN_GUESS_PAGE`, `DEVICE_BURST`, `OAUTH_BURST`, `SIGNIN_BURST`, `FAVICON_BURST`, `CHECK_BURST`, `PDF_BURST`, `COLLECT_BURST`, `LIVE_BURST`, `SLIDE_BURST`, `COMMENT_BURST`) need no setup; give them your own `namespace_id`s if you run more than one deployment in an account.
 - Set `SITE_ORIGIN` if you're not serving from aired.sh, and change the `[[routes]]` to your domain. Every link the Worker writes follows it (`src/lib/origin.ts`); the static pages in `apps/web/` still say aired.sh.
 - Optional, off until set: billing (`BILLING_ENABLED`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY`, `STRIPE_MANAGED_PAYMENTS`) and WorkOS sign-in (`WORKOS_CLIENT_ID`, `WORKOS_API_KEY`).
 - The `[browser]` binding (`BROWSER`, Cloudflare Browser Rendering) takes each page's link-preview screenshot, which `/og/:id` serves; it needs no setup. All browser work stops for the day after 40 minutes of browser time (Workers Paid includes 10 hours a month, then $0.09 an hour; Workers Free allows only 10 minutes a day, so set it lower there); set `OG_SHOT_DAILY_SECONDS` to change that, or `0` to keep the generated card for every page. The same binding runs `check_page` / `aired check`, which may use up to 10 of those minutes a day (`CHECK_DAILY_SECONDS`, `0` turns checks off), and PDF export (`export_pdf` / `aired pdf`), which may use up to 20 for new PDFs (`PDF_DAILY_SECONDS`, `0` stops new PDFs; ones already made still download), so neither takes the time link previews need.

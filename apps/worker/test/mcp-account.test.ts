@@ -72,7 +72,7 @@ test("wiring: only an API key or an MCP OAuth token signs MCP callers in, and th
   // Anonymous callers' API calls carry no credentials at all.
   assert.match(mcp, /if \(signedIn !== null && asKey\) headers\.set\("Authorization", authorization!\);/);
   assert.match(mcp, /signedIn !== null && asOAuth \? user!\.id : undefined/);
-  for (const tool of ["list_pages", "update_page", "delete_page", "get_account", "get_responses", "update_data"]) {
+  for (const tool of ["list_pages", "update_page", "delete_page", "duplicate_page", "get_account", "get_responses", "list_comments", "reply_comment", "resolve_comment", "delete_comment", "update_data", "set_db_rules", "query_page_data", "write_page_data", "export_page_data"]) {
     assert.match(mcp, new RegExp(`"${tool}",[\\s\\S]*?if \\(signedIn === null\\) return signInRequired\\(origin\\);`), tool);
   }
   const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
@@ -83,9 +83,10 @@ test("wiring: only an API key or an MCP OAuth token signs MCP callers in, and th
   assert.match(index, /if \(countMcpToolCalls\(body\) > 1\) \{/);
   assert.match(mcp, /if \(typeof update_token === "string" && typeof existingId !== "string"\) \{/);
   assert.match(mcp, /if \(isTokenUpdate\) return signedIn !== null \? publishUpdateResult\(res\.body, null\) : anonymousUpdateResult\(res\.body\);/);
-  // update_page, delete_page, get_page, check_page, export_pdf, get_responses, update_data, list_versions and restore_version check the id; set_options checks args.id.
-  assert.equal((mcp.match(/if \(!PAGE_ID\.test\(id\)\) return badId\(\);/g) ?? []).length, 9);
-  assert.match(mcp, /if \(!PAGE_ID\.test\(args\.id\)\) return badId\(\);/);
+  // update_page, delete_page, duplicate_page, get_page, check_page, export_pdf, get_responses, list_comments, update_data, list_versions, restore_version,
+  // set_db_rules, query_page_data and export_page_data check the id; set_options and write_page_data check args.id.
+  assert.equal((mcp.match(/if \(!PAGE_ID\.test\(id\)\) return badId\(\);/g) ?? []).length, 14);
+  assert.equal((mcp.match(/if \(!PAGE_ID\.test\(args\.id\)\) return badId\(\);/g) ?? []).length, 2);
   // Signed-in callers are screened for spam on anonymous pages (lib/pages-service.ts).
   const service = readFileSync(new URL("../src/lib/pages-service.ts", import.meta.url), "utf8");
   assert.match(service, /return c\.get\("user"\) === null \|\| pageOwnerId === null;/);

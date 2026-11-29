@@ -5,6 +5,7 @@ import { banner } from './lib/banner.js'
 import { makePublishCommand } from './commands/publish.js'
 import { makeUpdateCommand } from './commands/update.js'
 import { makeDeleteCommand } from './commands/delete.js'
+import { makeDuplicateCommand } from './commands/duplicate.js'
 import { makeInfoCommand } from './commands/info.js'
 import { makeTokensCommand } from './commands/tokens.js'
 import { makeDoctorCommand } from './commands/doctor.js'
@@ -17,13 +18,16 @@ import { makeFeedbackCommand } from './commands/feedback.js'
 import { makeCheckCommand } from './commands/check.js'
 import { makePdfCommand } from './commands/pdf.js'
 import { makeEmbedCommand } from './commands/embed.js'
+import { makeCommentsCommand } from './commands/comments.js'
 import { makeNewCommand } from './commands/new.js'
 import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
+import { makeDataCommand } from './commands/data.js'
 import { makeListCommand } from './commands/list.js'
 import { makePullCommand } from './commands/pull.js'
 import { makeWatchCommand } from './commands/watch.js'
+import { makeSetupCommand } from './commands/setup.js'
 import { makeSourceCommand } from './commands/source.js'
-import { makeDataCommand, makeScheduleCommand } from './commands/schedule.js'
+import { makePushCommand, makeScheduleCommand } from './commands/schedule.js'
 
 // Handle --mcp flag before Commander parses
 if (process.argv.includes('--mcp')) {
@@ -76,12 +80,14 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makePublishCommand(getGlobalOpts), { isDefault: true })
   program.addCommand(makeUpdateCommand(getGlobalOpts))
   program.addCommand(makeDeleteCommand(getGlobalOpts))
+  program.addCommand(makeDuplicateCommand(getGlobalOpts))
   program.addCommand(makeInfoCommand(getGlobalOpts))
   program.addCommand(makeListCommand(getGlobalOpts))
   program.addCommand(makePullCommand(getGlobalOpts))
   program.addCommand(makeWatchCommand(getGlobalOpts))
   program.addCommand(makeTokensCommand(getGlobalOpts))
   program.addCommand(makeDoctorCommand(getGlobalOpts))
+  program.addCommand(makeSetupCommand(getGlobalOpts))
   program.addCommand(makeLoginCommand(getGlobalOpts))
   program.addCommand(makeLogoutCommand(getGlobalOpts))
   program.addCommand(makeWhoamiCommand(getGlobalOpts))
@@ -90,12 +96,14 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeCheckCommand(getGlobalOpts))
   program.addCommand(makePdfCommand(getGlobalOpts))
   program.addCommand(makeEmbedCommand(getGlobalOpts))
+  program.addCommand(makeCommentsCommand(getGlobalOpts))
   program.addCommand(makeFeedbackCommand(getGlobalOpts))
   program.addCommand(makeNewCommand(getGlobalOpts))
   program.addCommand(makeVersionsCommand(getGlobalOpts))
   program.addCommand(makeRestoreCommand(getGlobalOpts))
-  program.addCommand(makeSourceCommand(getGlobalOpts))
   program.addCommand(makeDataCommand(getGlobalOpts))
+  program.addCommand(makeSourceCommand(getGlobalOpts))
+  program.addCommand(makePushCommand(getGlobalOpts))
   program.addCommand(makeScheduleCommand(getGlobalOpts))
 
   if (process.argv.length <= 2) {

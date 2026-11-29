@@ -24,6 +24,10 @@
  *                                            kept current (empty value: newest dataset)
  *   aired.sources.list()                     → Promise of the panel's datasets
  *
+ * It follows each dataset with the page's own aired.data.subscribe(name),
+ * so a source refresh pushed over the page's socket updates the open panel
+ * and the "Updated X ago" labels within about a second.
+ *
  * Downloads go through worker routes (an <a download> of a blob doesn't
  * work from the sandbox's opaque origin): a dataset's CSV/XLSX link, and a
  * table's cells posted once to get a one-use link.
@@ -170,7 +174,11 @@ return F(D.base+"/"+op,{method:"POST",headers:{"Content-Type":"text/plain"},body
 function ago(iso){if(!iso)return"not loaded yet";var s=Math.max(0,(Date.now()-Date.parse(iso))/1000);
 if(s<45)return"just now";if(s<90)return"1 min ago";if(s<3600)return Math.round(s/60)+" min ago";if(s<5400)return"1 hour ago";if(s<86400)return Math.round(s/3600)+" hours ago";var d=Math.round(s/86400);return d===1?"yesterday":d+" days ago"}
 function inT(iso){if(!iso)return"";var s=(Date.parse(iso)-Date.now())/1000;if(s<60)return"any minute";if(s<3600)return"in "+Math.round(s/60)+" min";if(s<86400)return"in "+Math.round(s/3600)+" h";return"in "+Math.round(s/86400)+" d"}
-function list(force){if(loading&&!force)return loading;loading=post("sources",{}).then(function(j){cur=j;stamp();return j},function(e){loading=null;throw e});return loading}
+var watched={},again=0;
+function changed(){clearTimeout(again);again=setTimeout(function(){list(true).then(function(){if(panel&&panel.classList.contains("on"))render()}).catch(function(){})},250)}
+function watch(){var A=window.aired,ds=cur&&cur.datasets||[];if(!A||!A.data||typeof A.data.subscribe!=="function")return;
+ds.forEach(function(d){if(watched[d.name])return;var first=true;watched[d.name]=1;try{A.data.subscribe(d.name,function(){if(first){first=false;return}changed()})}catch(e){}})}
+function list(force){if(loading&&!force)return loading;loading=post("sources",{}).then(function(j){cur=j;stamp();watch();return j},function(e){loading=null;throw e});return loading}
 function newest(){if(!cur)return null;var t=null;for(var i=0;i<cur.datasets.length;i++){var u=cur.datasets[i].updated_at;if(u&&(!t||u>t))t=u}return t}
 function stamp(){var els=doc.querySelectorAll("[data-aired-updated]");for(var i=0;i<els.length;i++){var n=els[i].getAttribute("data-aired-updated"),t=null;
 if(cur){if(!n)t=newest();else for(var k=0;k<cur.datasets.length;k++)if(cur.datasets[k].name===n)t=cur.datasets[k].updated_at}
@@ -241,7 +249,7 @@ function start(){build();marks();doc.addEventListener("click",onClick);
 if(doc.querySelector("[data-aired-updated]")){list().catch(function(){});setInterval(stamp,30000)}
 if(D.tables){doc.addEventListener("mouseover",function(e){var t=e.target&&e.target.closest&&e.target.closest("table");if(t&&!(host&&host.contains(t))&&t.rows&&t.rows.length>1)placeTdl(t);else if(hoverTable&&!(e.target&&tdl&&host.contains(e.target)))hideSoon()},true);
 addEventListener("scroll",function(){if(tdl)tdl.classList.remove("on")},true)}
-window.addEventListener("aired:data",function(){if(panel&&panel.classList.contains("on"))list(true).then(function(){render()}).catch(function(){});else if(cur)list(true).catch(function(){})})}
+if(D.panel&&window.aired&&window.aired.data)list().catch(function(){})}
 var a=window.aired&&typeof window.aired==="object"?window.aired:{};a.sources={list:function(){return list().then(function(j){return j.datasets})},open:function(name,field){open(name?{name:name,field:field}:null)}};window.aired=a;
 if(doc.readyState==="loading")doc.addEventListener("DOMContentLoaded",start);else start();
 })();</script>`;

@@ -14,12 +14,26 @@ export async function deleteAccountRows(
   alongside: D1PreparedStatement[] = [],
 ): Promise<D1Result[]> {
   // Children before the users row they reference.
+  // Rows this person wrote on other owners' pages keep their per-page id,
+  // but lose the name and email: as an aired viewer (by account), and as an
+  // "only these people" visitor (by their identity emails). Before the
+  // identities and users rows go, which the email match reads.
+  const theirEmails = `SELECT lower(email) FROM identities WHERE user_id = ? AND email IS NOT NULL
+                       UNION SELECT lower(email) FROM users WHERE id = ? AND email IS NOT NULL`;
   return db.batch([
     ...alongside,
+    db.prepare('UPDATE page_db_rows SET author_name = NULL, author_email = NULL, author_user_id = NULL WHERE author_user_id = ?').bind(uid),
+    db.prepare('UPDATE page_db_rows SET editor_name = NULL, editor_email = NULL, editor_user_id = NULL WHERE editor_user_id = ?').bind(uid),
+    db.prepare(`UPDATE page_db_rows SET author_name = NULL, author_email = NULL WHERE author_kind = 'email' AND lower(author_email) IN (${theirEmails})`).bind(uid, uid),
+    db.prepare(`UPDATE page_db_rows SET editor_name = NULL, editor_email = NULL WHERE editor_kind = 'email' AND lower(editor_email) IN (${theirEmails})`).bind(uid, uid),
     // What viewers saved on the account's pages, and their live data: the
     // pages become anonymous, and anonymous pages hold no responses.
     db.prepare('DELETE FROM responses WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM page_data WHERE owner_id = ?').bind(uid),
+    // aired.db rows and rules, and datasets, on the account's pages.
+    db.prepare('DELETE FROM page_db_rows WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM page_db WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM page_datasets WHERE owner_id = ?').bind(uid),
     // "Only these people" lists and who opened those pages: other people's
     // addresses go with the account. The pages keep access = 'people', so
     // with no list they open for nobody rather than for everyone.
@@ -30,6 +44,11 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM page_sources WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM source_runs WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM page_data_settings WHERE owner_id = ?').bind(uid),
+    // The account's dashboard pins (migrations/0023_dashboard_basics.sql).
+    db.prepare('DELETE FROM page_pins WHERE owner_id = ?').bind(uid),
+    // Comments on the account's pages: viewers' names and emails go with it.
+    db.prepare('DELETE FROM comment_replies WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM comment_threads WHERE owner_id = ?').bind(uid),
     // API keys stop working with the account.
     db.prepare('DELETE FROM api_keys WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM subscriptions WHERE user_id = ?').bind(uid),

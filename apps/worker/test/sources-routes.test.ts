@@ -17,7 +17,9 @@ const { gateMaterial } = await import("../src/lib/access-list.ts");
 const { mintPanelToken } = await import("../src/lib/data-panel.ts");
 const { runDueSources, runSource } = await import("../src/lib/source-runner.ts");
 const { SOURCE_LIMITS, PAUSE_AFTER_FAILURES, BACKOFF_BASE_MS } = await import("../src/lib/source-limits.ts");
-const { getLiveData, putLiveData } = await import("../src/lib/collect-store.ts");
+const { readPageDataset, writePageData } = await import("../src/lib/page-data-write.ts");
+/** A dataset's value on a page, or undefined. */
+const datasetOf = async (db: D1Database, page: string, name: string) => (await readPageDataset(db, page, name))?.value;
 const { pruneSources, dueSources } = await import("../src/lib/source-store.ts");
 const { pool } = await import("../src/lib/source-runner.ts");
 const { CRON_PER_OWNER, HOST_CONCURRENCY } = await import("../src/lib/source-limits.ts");
@@ -172,10 +174,12 @@ test("add a source: it runs, the rows reach the page's data, and the secret is n
   assert.equal(body.source.summary, "URL · crm.example.com");
   assert.equal(body.source.schedule, "daily@06:00");
   assert.deepEqual(body.source.columns, ["rep", "region", "amount"]);
-  // The page's data: the dataset under its name, pushed (version went up).
-  const live = await getLiveData(t.db, "board");
-  assert.deepEqual((live.data as Record<string, unknown>).sales, SALES);
-  assert.ok(live.version >= 1);
+  // The page's data: the dataset under its name, with the facts the page gets beside it.
+  const ds = await readPageDataset(t.db, "board", "sales");
+  assert.deepEqual(ds?.value, SALES);
+  assert.equal(ds?.version, 1);
+  assert.equal(ds?.meta?.summary, "URL · crm.example.com");
+  assert.deepEqual(ds?.meta?.columns, ["rep", "region", "amount"]);
   // Stored encrypted.
   const row = t.raw.prepare("SELECT secrets, config FROM page_sources WHERE page_id = 'board'").get() as { secrets: string; config: string };
   assert.ok(!row.secrets.includes(TOKEN) && !row.config.includes(TOKEN));
@@ -299,20 +303,22 @@ test("remove a source: its dataset leaves the page (or stays with keep_data)", a
   const b = await json(await t.owner("POST", "/api/pages/board/sources", 7, salesSource({ name: "regions" })));
   assert.equal((await t.owner("DELETE", `/api/pages/board/sources/${a.source.id}`, 7)).status, 200);
   assert.equal((await t.owner("DELETE", `/api/pages/board/sources/${b.source.id}?keep_data=1`, 7)).status, 200);
-  const live = (await getLiveData(t.db, "board")).data as Record<string, unknown>;
-  assert.equal(live.sales, undefined);
-  assert.ok(Array.isArray(live.regions));
+  assert.equal(await datasetOf(t.db, "board", "sales"), undefined);
+  assert.ok(Array.isArray(await datasetOf(t.db, "board", "regions")));
   assert.equal((t.raw.prepare("SELECT count(*) AS n FROM source_runs").get() as { n: number }).n, 0);
 });
 
-test("a page whose update_data isn't an object isn't overwritten", async () => {
+test("rows over the page's dataset limit fail the run with the reason, and the page keeps what it had", async () => {
   const t = await setup();
-  await putLiveData(t.db, "board", 7, "[1,2,3]", 7, NOW);
   apiAnswer = () => Response.json(SALES);
-  const body = await json(await t.owner("POST", "/api/pages/board/sources", 7, salesSource()));
-  assert.equal(body.run.status, "error");
-  assert.match(body.run.error, /isn't an object/);
-  assert.deepEqual((await getLiveData(t.db, "board")).data, [1, 2, 3]);
+  await t.owner("POST", "/api/pages/board/sources", 7, salesSource());
+  const big = Array.from({ length: 400 }, (_, i) => ({ rep: "x".repeat(800), region: "EU", amount: i }));
+  apiAnswer = () => Response.json(big);
+  const add = await json(await t.owner("GET", "/api/pages/board/sources", 7));
+  const r = await runSource(t.env as never, add.sources[0].id, "manual");
+  assert.equal(r.status, "error");
+  assert.match((r as { error: string }).error, /at most \d+ KB.*fewer rows/);
+  assert.deepEqual(await datasetOf(t.db, "board", "sales"), SALES);
 });
 
 // --- Runs, backoff and the cron ---------------------------------------------------------
@@ -333,7 +339,7 @@ test("failures back off, show the error (secrets out), keep the last good rows, 
   assert.ok(!String(row.last_error).includes(TOKEN));
   assert.ok(row.next_run_at >= start + BACKOFF_BASE_MS - 1000);
   // The page keeps its last good rows.
-  assert.deepEqual(((await getLiveData(t.db, "board")).data as Record<string, unknown>).sales, SALES);
+  assert.deepEqual(await datasetOf(t.db, "board", "sales"), SALES);
   const view = await json(await t.owner("GET", `/api/pages/board/sources/${id}`, 7));
   assert.equal(view.source.status, "error");
   assert.match(view.source.last_error, /Check the token/);
@@ -439,8 +445,7 @@ test("refresh on open: a stale source refreshes in the background when the page 
   apiAnswer = () => Response.json([{ rep: "New", region: "EU", amount: 1 }]);
   await t.open("board");
   await t.settle();
-  const live = (await getLiveData(t.db, "board")).data as Record<string, unknown>;
-  assert.deepEqual(live.sales, [{ rep: "New", region: "EU", amount: 1 }]);
+  assert.deepEqual(await datasetOf(t.db, "board", "sales"), [{ rep: "New", region: "EU", amount: 1 }]);
   const runs = await json(await t.owner("GET", `/api/pages/board/sources/${add.source.id}/runs`, 7));
   assert.equal(runs.runs[0].trigger, "open");
   // Fresh now: opening again doesn't fetch.
@@ -592,17 +597,18 @@ test("table downloads: off unless the owner allows them; a one-use link to CSV o
   assert.equal((await t.panel("tables", "table", { ...table, token: opened.panel!.token, rows: [[{ evil: 1 }]] })).status, 400);
 });
 
-test("datasets pushed with update_data show in the panel too", async () => {
+test("datasets the owner wrote without a source show in the panel too", async () => {
   const t = await setup();
   await t.add("pushed", { owner: 7, html: "<html><head></head><body><script>aired.data.get('leads')</script></body></html>" });
-  await putLiveData(t.db, "pushed", 7, JSON.stringify({ leads: [{ name: "A", score: 1 }], title: "x" }), 40, NOW);
+  assert.equal((await writePageData(t.env as never, "pushed", { dataset: "leads", rows: [{ name: "A", score: 1 }] })).ok, true);
   const { panel } = await t.open("pushed");
   assert.equal(panel!.panel, true);
   const body = await json(await t.panel("pushed", "sources", { token: panel!.token }));
   assert.deepEqual(body.datasets.map((d: { name: string }) => d.name), ["leads"]);
   assert.equal(body.datasets[0].kind, "pushed");
-  // A page whose update_data has no lists gets no button.
+  // A page with only update_data's blob (no named datasets, no sources) gets no button.
   await t.add("counter", { owner: 7, html: "<html><head></head><body><script>aired.data.get()</script></body></html>" });
+  const { putLiveData } = await import("../src/lib/collect-store.ts");
   await putLiveData(t.db, "counter", 7, JSON.stringify({ visitors: 41 }), 15, NOW);
   assert.equal((await t.open("counter")).panel, null);
 });
@@ -612,9 +618,11 @@ test("the page's runtime reads one dataset by name", async () => {
   apiAnswer = () => Response.json(SALES);
   await t.owner("POST", "/api/pages/board/sources", 7, salesSource());
   const { html } = await t.open("board");
-  assert.ok(html.includes("pick(d,name)"), "aired.data.get(name)");
-  assert.ok(html.includes("subscribe:function(name,fn)"), "aired.data.subscribe(name, fn)");
+  assert.ok(html.includes("subscribe:function(name,fn)"), "the live runtime's aired.data.subscribe(name, fn)");
   assert.ok(html.includes("a.sources={list:"), "aired.sources.list()");
+  // The panel follows each dataset through the page's own subscribe, so a refresh over the socket reaches it.
+  assert.ok(html.includes("A.data.subscribe(d.name"), "the panel subscribes per dataset");
+  assert.ok(html.indexOf("subscribe:function(name,fn)") < html.indexOf("A.data.subscribe(d.name"), "the runtime loads before the panel");
 });
 
 test("one slow source doesn't hold up the others in a cron run", async () => {
@@ -645,9 +653,8 @@ test("push one named dataset: the others stay; a name a source writes is refused
   const res = await t.fetch("/api/pages/board/datasets/summary", { method: "PUT", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [{ topic: "billing", tickets: 4 }] }) });
   assert.equal(res.status, 200);
   assert.equal((await json(res)).rows, 1);
-  const live = (await getLiveData(t.db, "board")).data as Record<string, unknown>;
-  assert.deepEqual(live.sales, SALES);
-  assert.deepEqual(live.summary, [{ topic: "billing", tickets: 4 }]);
+  assert.deepEqual(await datasetOf(t.db, "board", "sales"), SALES);
+  assert.deepEqual(await datasetOf(t.db, "board", "summary"), [{ topic: "billing", tickets: 4 }]);
   const clash = await t.fetch("/api/pages/board/datasets/sales", { method: "PUT", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [] }) });
   assert.equal(clash.status, 409);
   const bad = await t.fetch("/api/pages/board/datasets/summary", { method: "PUT", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [1, 2] }) });

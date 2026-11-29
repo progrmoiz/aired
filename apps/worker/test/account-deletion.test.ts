@@ -17,6 +17,9 @@ function d1() {
   db.exec(migration("0010_pages.sql"));
   db.exec(migration("0014_collect.sql"));
   db.exec(migration("0017_page_access.sql"));
+  db.exec(migration("0024_page_db.sql"));
+  db.exec(migration("0022_page_comments.sql"));
+  db.exec(migration("0023_dashboard_basics.sql"));
   db.exec(migration("0025_data_sources.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
@@ -47,13 +50,15 @@ function seed(raw: DatabaseSync, uid: number, cus: string) {
   raw.prepare("INSERT INTO page_access (page_id, entry, owner_id, created_at) VALUES (?, 'client@example.com', ?, 1)").run(`page${uid}`, uid);
   raw.prepare("INSERT INTO access_codes (page_id, email_key, code_hash, expires_at, attempts, created_at) VALUES (?, 'k', 'h', 9999999999999, 0, 1)").run(`page${uid}`);
   raw.prepare("INSERT INTO access_log (page_id, email, owner_id, first_at, last_at, views) VALUES (?, 'client@example.com', ?, 1, 1, 1)").run(`page${uid}`, uid);
+  // A dashboard pin.
+  raw.prepare("INSERT INTO page_pins (owner_id, page_id, pinned_at) VALUES (?, ?, 1)").run(uid, `page${uid}`);
   // A data source (with its encrypted token), a run and the page's data settings.
   raw.prepare("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, secrets, created_at, updated_at) VALUES (?, ?, ?, 'sales', 'airtable', '{}', 'v1.x.y', 1, 1)").run(`src_${uid}`, `page${uid}`, uid);
   raw.prepare("INSERT INTO source_runs (source_id, page_id, owner_id, trigger, started_at, duration_ms, status) VALUES (?, ?, ?, 'cron', 1, 1, 'ok')").run(`src_${uid}`, `page${uid}`, uid);
   raw.prepare("INSERT INTO page_data_settings (page_id, owner_id, updated_at) VALUES (?, ?, 1)").run(`page${uid}`, uid);
 }
 
-const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id", page_sources: "owner_id", source_runs: "owner_id", page_data_settings: "owner_id" };
+const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id", page_pins: "owner_id", page_sources: "owner_id", source_runs: "owner_id", page_data_settings: "owner_id" };
 const count = (raw: DatabaseSync, table: string, uid: number) =>
   (raw.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${OWNER_COLUMN[table] ?? "user_id"} = ?`).get(uid) as { n: number }).n;
 
@@ -62,7 +67,7 @@ test("account deletion removes the user's billing, sign-in and response rows, an
   seed(raw, 1, "cus_1");
   seed(raw, 2, "cus_2");
   await deleteAccountRows(db, 1);
-  for (const table of ["subscriptions", "billing_customers", "identities", "users", "api_keys", "responses", "page_data", "page_access", "access_log", "page_sources", "source_runs", "page_data_settings"]) {
+  for (const table of ["subscriptions", "billing_customers", "identities", "users", "api_keys", "responses", "page_data", "page_access", "access_log", "page_pins", "page_sources", "source_runs", "page_data_settings"]) {
     assert.equal(count(raw, table, 1), 0, table);
     assert.equal(count(raw, table, 2), 1, table);
   }
@@ -111,4 +116,26 @@ test("me.ts deletes the D1 rows before responding, refusing on failure, and asks
   const billing = readFileSync(new URL("../src/routes/billing.ts", import.meta.url), "utf8");
   assert.match(billing, /const candidate = dbUid \?\? metadataUid;/);
   assert.match(billing, /userRowExists\(c\.env\.DB, candidate\)/);
+});
+
+test("account deletion blanks the name and email on rows the person wrote on other owners' pages, and only theirs", async () => {
+  const { raw, d1: db } = d1();
+  seed(raw, 1, "cus_1");
+  seed(raw, 2, "cus_2");
+  const row = (doc: string, kind: string, name: string | null, email: string | null, userId: number | null) =>
+    raw.prepare(`INSERT INTO page_db_rows (page_id, collection, doc_id, owner_id, author, author_kind, author_name, author_email, author_user_id,
+      editor, editor_kind, editor_name, editor_email, editor_user_id, data, size, created_at, updated_at)
+      VALUES ('page2', 'tasks', ?, 2, 'sub', ?, ?, ?, ?, 'sub', ?, ?, ?, ?, '{}', 2, 1, 1)`).run(doc, kind, name, email, userId, kind, name, email, userId);
+  row("as-aired", "aired", "U One", "u1@example.com", 1);
+  row("as-email", "email", null, "U1@Example.com", null);
+  row("someone-else", "email", null, "client@example.com", null);
+  row("other-aired", "aired", "Two", "u2@example.com", 2);
+  await deleteAccountRows(db, 1);
+  const get = (doc: string) => ({ ...(raw.prepare("SELECT author_name, author_email, author_user_id, editor_name, editor_email FROM page_db_rows WHERE doc_id = ?").get(doc) as Record<string, unknown>) });
+  assert.deepEqual(get("as-aired"), { author_name: null, author_email: null, author_user_id: null, editor_name: null, editor_email: null });
+  assert.equal(get("as-email").author_email, null, "matched by their email, case aside");
+  assert.equal(get("as-email").editor_email, null);
+  assert.equal(get("someone-else").author_email, "client@example.com");
+  assert.equal(get("other-aired").author_email, "u2@example.com");
+  assert.equal((raw.prepare("SELECT count(*) AS n FROM page_db_rows").get() as { n: number }).n, 4, "the rows stay: they're on someone else's page");
 });

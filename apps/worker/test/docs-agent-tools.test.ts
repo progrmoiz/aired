@@ -50,10 +50,10 @@ test("the docs cover aired set, aired feedback and their endpoints", () => {
   assert.match(read("apps/web/llms.txt"), /10 an hour per caller/);
 });
 
-test("the CLI, its MCP server and the registry entry say 1.11.0", () => {
-  assert.equal(JSON.parse(read("apps/cli/package.json")).version, "1.11.0");
-  assert.equal(JSON.parse(read("server.json")).version, "1.11.0");
-  assert.match(read("apps/worker/src/routes/mcp.ts"), /name: "aired",\s*version: "1\.11\.0",/);
+test("the CLI, its MCP server and the registry entry say 1.12.0", () => {
+  assert.equal(JSON.parse(read("apps/cli/package.json")).version, "1.12.0");
+  assert.equal(JSON.parse(read("server.json")).version, "1.12.0");
+  assert.match(read("apps/worker/src/routes/mcp.ts"), /name: "aired",\s*version: "1\.12\.0",/);
 });
 
 test("the docs cover aired check, check_page, its endpoint, the prompts and the resources", async () => {
@@ -113,7 +113,7 @@ test("the docs cover live data sources: kinds, tools, commands, endpoints, the p
   const { SOURCE_LIMITS } = await import("../src/lib/source-limits.ts");
   for (const f of ["apps/web/docs.html", "apps/web/llms-full.txt"]) {
     const s = read(f);
-    for (const want of ["live-data-sources", "google_sheet", "airtable", "notion", "github", "postgres_http", "aired source add", "aired schedule", "aired data", "data-source=", "data-aired-updated", "allow_table_download", "data_panel", "stale_after"]) {
+    for (const want of ["live-data-sources", "google_sheet", "airtable", "notion", "github", "postgres_http", "aired source add", "aired schedule", "aired push", "data-source=", "data-aired-updated", "allow_table_download", "data_panel", "stale_after"]) {
       assert.ok(s.includes(want), `${f} misses ${want}`);
     }
   }

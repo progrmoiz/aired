@@ -3,9 +3,9 @@ import {
   type ColumnDef, type SortingState, flexRender, getCoreRowModel, getSortedRowModel, useReactTable,
 } from '@tanstack/react-table'
 import { toast } from 'sonner'
-import {
+import { DatabaseIcon,
   ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, ChartColumnIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, DownloadIcon, EllipsisIcon,
-  ExternalLinkIcon, EyeIcon, FileDownIcon, FileTextIcon, FileUpIcon, QrCodeIcon, SlidersHorizontalIcon, FlagIcon, FolderIcon, GlobeIcon, HistoryIcon, InboxIcon, LayoutGridIcon, ListIcon, LockIcon, SearchIcon, Share2Icon, Trash2Icon, UsersIcon,
+  ExternalLinkIcon, EyeIcon, FileDownIcon, FileTextIcon, FileUpIcon, PinIcon, QrCodeIcon, SlidersHorizontalIcon, FlagIcon, FolderIcon, GlobeIcon, HistoryIcon, InboxIcon, LayoutGridIcon, ListIcon, LockIcon, SearchIcon, Share2Icon, Trash2Icon, UsersIcon,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -30,6 +30,10 @@ import { PageThumb, forgetTile } from '@/components/page-thumb'
 import { PageCover } from '@/components/page-cover'
 import { PageTile } from '@/components/page-tile'
 import { PublishZone } from '@/components/publish-zone'
+import {
+  DATES, FilterMenu, LibraryMenuItems, LibraryProvider, ProjectChipMenu, SharedPages, TYPES, byName, byUpdated, usePinKey, useShared,
+  type DateFilter, type TypeFilter,
+} from '@/components/library'
 import { ViewsSummary } from '@/components/views-summary'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useClaim } from '@/hooks/use-claim'
@@ -50,9 +54,11 @@ const FILTERS: { key: Filter; label: string; test: (p: Page) => boolean }[] = [
   { key: 'expired', label: 'Expired', test: isExpired },
 ]
 
-type Sort = 'newest' | 'views' | 'expiring'
+type Sort = 'newest' | 'updated' | 'name' | 'views' | 'expiring'
 const SORTS: { key: Sort; label: string; cmp: (a: Page, b: Page) => number }[] = [
   { key: 'newest', label: 'Newest', cmp: (a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') },
+  { key: 'updated', label: 'Last updated', cmp: byUpdated },
+  { key: 'name', label: 'Name', cmp: byName },
   { key: 'views', label: 'Most viewed', cmp: (a, b) => viewsOf(b) - viewsOf(a) },
   { key: 'expiring', label: 'Expiring first', cmp: (a, b) => (expiresMs(a) ?? Number.MAX_SAFE_INTEGER) - (expiresMs(b) ?? Number.MAX_SAFE_INTEGER) },
 ]
@@ -61,11 +67,18 @@ const LAYOUT_KEY = 'aired-pages-layout'
 const host = typeof window !== 'undefined' ? window.location.host : 'aired.sh'
 const origin = typeof window !== 'undefined' ? window.location.origin : 'https://aired.sh'
 
-export function PagesView({ pages, reload, removePage, isPro = false }: {
-  pages: PagesState; reload: () => void; removePage: (id: string) => void; isPro?: boolean
+export function PagesView({ pages, reload, removePage, patchPage, email = null, isPro = false }: {
+  pages: PagesState; reload: () => void; removePage: (id: string) => void; patchPage: (id: string, patch: Partial<Page>) => void
+  /** The signed-in person's email, for the "Shared with you" empty state. */
+  email?: string | null
+  isPro?: boolean
 }) {
   const claim = useClaim(reload)
+  const [tab, setTab] = useState<'mine' | 'shared'>('mine')
+  const shared = useShared(tab === 'shared')
   const [filter, setFilter] = useState<Filter>('all')
+  const [type, setType] = useState<TypeFilter>('any')
+  const [date, setDate] = useState<DateFilter>('any')
   const [folder, setFolder] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<Sort>('newest')
@@ -80,14 +93,20 @@ export function PagesView({ pages, reload, removePage, isPro = false }: {
   const inFolder = useMemo(() => (folder === null ? all : all.filter((p) => p.group === folder)), [all, folder])
   const shown = useMemo(() => {
     const f = FILTERS.find((x) => x.key === filter) ?? FILTERS[0]
+    const t = TYPES.find((x) => x.key === type) ?? TYPES[0]
+    const d = DATES.find((x) => x.key === date) ?? DATES[0]
     const q = query.trim().toLowerCase()
     const cmp = (SORTS.find((x) => x.key === sort) ?? SORTS[0]).cmp
-    return inFolder.filter((p) => f.test(p) && (!q || `${p.title ?? ''} ${p.id} ${p.group === UNSORTED ? '' : p.group}`.toLowerCase().includes(q))).sort(cmp)
-  }, [inFolder, filter, query, sort])
+    return inFolder.filter((p) => f.test(p) && t.test(p) && d.test(p) && (!q || `${p.title ?? ''} ${p.id} ${p.group === UNSORTED ? '' : p.group}`.toLowerCase().includes(q))).sort(cmp)
+  }, [inFolder, filter, type, date, query, sort])
+  // Pinned pages first, in a row of their own, most recently pinned first.
+  const pinned = useMemo(() => shown.filter((p) => p.pinnedAt).sort((a, b) => (b.pinnedAt || '').localeCompare(a.pinnedAt || '')), [shown])
+  const rest = useMemo(() => (pinned.length ? shown.filter((p) => !p.pinnedAt) : shown), [shown, pinned])
 
-  const reset = () => { setFilter('all'); setQuery(''); setFolder(null) }
+  const reset = () => { setFilter('all'); setType('any'); setDate('any'); setQuery(''); setFolder(null) }
 
   return (
+    <LibraryProvider projects={ready?.projects ?? []} reload={reload} patchPage={patchPage}>
     <div className="grid min-w-0 gap-8">
       {claim.visible && <ClaimBanner claim={claim} />}
 
@@ -97,19 +116,38 @@ export function PagesView({ pages, reload, removePage, isPro = false }: {
         <LoadError what="your pages" onRetry={reload} />
       )}
 
-      {ready && all.length === 0 && <EmptyPages onPublished={reload} />}
+      {ready && (all.length > 0 || tab === 'shared') && (
+        <ListTabs tab={tab} onTab={setTab} mine={all.length} shared={shared.state.status === 'ready' ? shared.state.pages.length : null} />
+      )}
 
-      {ready && all.length > 0 && (
+      {ready && tab === 'shared' && (
+        <section id="pages-panel" role="tabpanel" aria-labelledby="tab-shared" className="grid min-w-0 gap-6">
+          <h1 tabIndex={-1} className="sr-only">Shared with you</h1>
+          {shared.state.status === 'ready' && shared.state.pages.length > 0 && (
+            <InputGroup className="h-9 min-w-0 rounded-full border-hairline-strong sm:w-64">
+              <InputGroupAddon><SearchIcon /></InputGroupAddon>
+              <InputGroupInput type="search" aria-label="Search pages shared with you" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </InputGroup>
+          )}
+          <SharedPages state={shared.state} reload={shared.reload} email={email} query={query} />
+        </section>
+      )}
+
+      {ready && tab === 'mine' && all.length === 0 && (
+        <>
+          <EmptyPages onPublished={reload} />
+          <p className="text-center text-sm text-subtle">Someone shared a page with you? <button type="button" className="text-foreground underline underline-offset-4" onClick={() => setTab('shared')}>See pages shared with you</button></p>
+        </>
+      )}
+
+      {ready && tab === 'mine' && all.length > 0 && (
         <>
           <PublishZone title="Drop a file or paste HTML" description="You get a link anyone can open, on any phone or laptop." onPublished={reload} />
           {isPro && <ViewsSummary />}
 
-          <section aria-labelledby="pages-title" className="grid min-w-0 gap-6">
+          <section id="pages-panel" role="tabpanel" aria-labelledby="tab-mine" className="grid min-w-0 gap-6">
+            <h1 id="pages-title" tabIndex={-1} className="sr-only">Your pages, {plural(all.length, 'page')}, {plural(totalViews, 'view')} in all</h1>
             <div className="flex min-w-0 flex-wrap items-center gap-3">
-              <h1 id="pages-title" tabIndex={-1} className="mr-2 text-subheading font-medium tracking-tight outline-none">
-                Your pages <span className="text-subtle">{all.length.toLocaleString()}</span>
-                <span className="sr-only">, {plural(totalViews, 'view')} in all</span>
-              </h1>
               <ToggleGroup aria-label="Show" variant="pill" spacing={1.5} value={[filter]} onValueChange={(v: unknown[]) => { if (v.length) setFilter(v[0] as Filter) }} className="max-w-full overflow-x-auto [scrollbar-width:none]">
                 {FILTERS.map((f) => {
                   const n = inFolder.filter(f.test).length
@@ -117,6 +155,10 @@ export function PagesView({ pages, reload, removePage, isPro = false }: {
                   return <ToggleGroupItem key={f.key} value={f.key}>{f.label}{f.key !== 'all' && <span className="ml-1.5 tabular-nums opacity-60">{n}</span>}</ToggleGroupItem>
                 })}
               </ToggleGroup>
+              <div className="flex items-center gap-2">
+                <FilterMenu label="Type" value={type} options={TYPES} onChange={setType} />
+                <FilterMenu label="Date" value={date} options={DATES} onChange={setDate} />
+              </div>
               <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
                 <InputGroup className="h-9 min-w-0 flex-1 rounded-full border-hairline-strong sm:w-52 sm:flex-none">
                   <InputGroupAddon><SearchIcon /></InputGroupAddon>
@@ -136,12 +178,15 @@ export function PagesView({ pages, reload, removePage, isPro = false }: {
                   const n = key === null ? all.length : all.filter((p) => p.group === key).length
                   if (n === 0) return null
                   const label = key === null ? 'All projects' : key === UNSORTED ? 'Not in a project' : key
+                  const named = key !== null && key !== UNSORTED
                   return (
-                    <button key={key ?? 'all'} type="button" aria-pressed={folder === key} onClick={() => setFolder(key)}
-                      className={cn('flex h-9 shrink-0 items-center gap-2 rounded-xl border border-hairline px-3 text-sm text-muted-foreground transition-colors hover:border-hairline-strong hover:text-foreground', folder === key && 'border-hairline-strong bg-tint text-foreground')}>
-                      {key === null ? <LayoutGridIcon className="size-4" /> : key === UNSORTED ? <FileTextIcon className="size-4" /> : <FolderIcon className="size-4" />}
-                      {label}<span className="tabular-nums text-subtle">{n}</span>
-                    </button>
+                    <div key={key ?? 'all'} className={cn('flex h-9 shrink-0 items-center rounded-xl border border-hairline text-sm text-muted-foreground transition-colors hover:border-hairline-strong hover:text-foreground', folder === key && 'border-hairline-strong bg-tint text-foreground', named ? 'pr-2.5' : '')}>
+                      <button type="button" aria-pressed={folder === key} onClick={() => setFolder(key)} className="flex h-full items-center gap-2 rounded-xl pl-3 pr-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+                        {key === null ? <LayoutGridIcon className="size-4" /> : key === UNSORTED ? <FileTextIcon className="size-4" /> : <FolderIcon className="size-4" />}
+                        <span className="max-w-48 truncate">{label}</span><span className="tabular-nums text-subtle">{n}</span>
+                      </button>
+                      {named && <ProjectChipMenu name={key} count={n} projects={ready.projects} onChanged={(to) => { if (folder === key) setFolder(to); reload() }} />}
+                    </div>
                   )
                 })}
               </nav>
@@ -153,18 +198,51 @@ export function PagesView({ pages, reload, removePage, isPro = false }: {
                 <Button variant="outline" onClick={reset}>Show all pages</Button>
               </Card>
             ) : layout === 'grid' ? (
-              <div className="grid grid-cols-1 gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
-                {shown.map((p) => <RealTile key={p.id} page={p} onDelete={setDeleting} />)}
-              </div>
+              <>
+                {pinned.length > 0 && (
+                  <section aria-label="Pinned" className="grid gap-4">
+                    <h2 className="flex items-center gap-1.5 text-sm font-medium text-subtle"><PinIcon className="size-3.5" />Pinned<span className="tabular-nums">{pinned.length}</span></h2>
+                    <div className="grid grid-cols-1 gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
+                      {pinned.map((p) => <RealTile key={p.id} page={p} onDelete={setDeleting} />)}
+                    </div>
+                  </section>
+                )}
+                {rest.length > 0 && (
+                  <section aria-label={pinned.length > 0 ? 'Other pages' : 'Pages'} className="grid gap-4">
+                    {pinned.length > 0 && <h2 className="text-sm font-medium text-subtle">Other pages</h2>}
+                    <div className="grid grid-cols-1 gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
+                      {rest.map((p) => <RealTile key={p.id} page={p} onDelete={setDeleting} />)}
+                    </div>
+                  </section>
+                )}
+              </>
             ) : (
               <PageList pages={shown} projects={folder === null ? ready.projects : []} onDelete={setDeleting} />
             )}
             {ready.truncated && <p className="text-center text-[13px] text-subtle">Showing your newest {PAGE_CAP.toLocaleString()} pages.</p>}
+            <p className="hidden text-center text-[13px] text-subtle sm:block">Tip: press <kbd className="rounded border border-hairline-strong px-1 font-mono text-[12px]">P</kbd> on a page to pin it to the top.</p>
           </section>
         </>
       )}
 
       <DeleteDialog page={deleting} onClose={() => setDeleting(null)} onDeleted={(p) => { forgetPreview(p.id); forgetTile(p.id); removePage(p.id); setDeleting(null) }} />
+    </div>
+    </LibraryProvider>
+  )
+}
+
+/** "Your pages" and "Shared with you": the two lists the Pages view shows. */
+function ListTabs({ tab, onTab, mine, shared }: { tab: 'mine' | 'shared'; onTab: (t: 'mine' | 'shared') => void; mine: number; shared: number | null }) {
+  const item = (key: 'mine' | 'shared', label: string, n: number | null) => (
+    <button key={key} type="button" role="tab" id={`tab-${key}`} aria-selected={tab === key} aria-controls="pages-panel" onClick={() => onTab(key)}
+      className={cn('-mb-px flex shrink-0 items-baseline gap-1.5 border-b-2 border-transparent pb-2 text-[17px] font-medium whitespace-nowrap sm:gap-2 sm:text-subheading tracking-tight text-subtle outline-none transition-colors hover:text-foreground focus-visible:text-foreground', tab === key && 'border-foreground text-foreground')}>
+      {label}{n !== null && <span className="text-subtle tabular-nums">{n.toLocaleString()}</span>}
+    </button>
+  )
+  return (
+    <div role="tablist" aria-label="Pages" className="flex gap-5 overflow-x-auto border-b border-hairline [scrollbar-width:none] sm:gap-6">
+      {item('mine', 'Your pages', mine)}
+      {item('shared', 'Shared with you', shared)}
     </div>
   )
 }
@@ -190,7 +268,9 @@ function RealTile({ page: p, onDelete }: { page: Page; onDelete: (p: Page) => vo
   const title = p.title || 'Untitled page'
   const e = expiryWords(p)
   const expired = isExpired(p)
+  const onKeyDown = usePinKey(p)
   return (
+    <div onKeyDown={onKeyDown} aria-keyshortcuts="P" className="min-w-0">
     <PageTile
       origin={origin}
       href={`/p/${p.id}`}
@@ -211,6 +291,7 @@ function RealTile({ page: p, onDelete }: { page: Page; onDelete: (p: Page) => vo
         <PageMenu page={p} onDelete={onDelete} />
       </>}
     />
+    </div>
   )
 }
 
@@ -225,10 +306,13 @@ function PageMenu({ page, onDelete }: { page: Page; onDelete: (p: Page) => void 
         <DropdownMenuItem render={<a href={`/p/${page.id}`} target="_blank" rel="noopener noreferrer" />}><ExternalLinkIcon /> Open in a new tab</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#page/${page.id}`} />}><SlidersHorizontalIcon /> Settings</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#share/${page.id}`} />}><Share2Icon /> Share</DropdownMenuItem>
+        <LibraryMenuItems page={page} />
+        <DropdownMenuSeparator />
         <DropdownMenuItem render={<a href={`#page/${page.id}/replace`} />}><FileUpIcon /> Update from a file</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#page/${page.id}/qr`} />}><QrCodeIcon /> QR code</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#views/${page.id}`} />}><ChartColumnIcon /> See views</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#responses/${page.id}`} />}><InboxIcon /> See responses</DropdownMenuItem>
+        <DropdownMenuItem render={<a href={`#data/${page.id}`} />}><DatabaseIcon /> Data</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#history/${page.id}`} />}><HistoryIcon /> See history</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`/p/${page.id}/pdf`} />}><FileDownIcon /> Download PDF</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`/abuse?id=${encodeURIComponent(page.id)}`} />}><FlagIcon /> Report a problem</DropdownMenuItem>
@@ -350,7 +434,10 @@ function useColumns(onDelete: (p: Page) => void): ColumnDef<Page>[] {
   ], [onDelete])
 }
 
+const PINNED = '__pinned__'
+
 function groupLabel(key: string, projects: string[]) {
+  if (key === PINNED) return 'Pinned'
   return key !== UNSORTED ? key : projects.length ? 'Not in a project' : 'All pages'
 }
 
@@ -362,7 +449,11 @@ function PageList({ pages, projects, onDelete }: { pages: Page[]; projects: stri
   const table = useReactTable({ data: pages, columns, state: { sorting }, onSortingChange: setSorting, getCoreRowModel: getCoreRowModel(), getSortedRowModel: getSortedRowModel() })
   const rows = table.getRowModel().rows
   const order = projects.length ? [...projects, UNSORTED] : [UNSORTED]
-  const groups = order.map((key) => ({ key, rows: rows.filter((r) => r.original.group === key) })).filter((g) => g.rows.length)
+  // Pinned pages first, in a group of their own.
+  const groups = [
+    { key: PINNED, rows: rows.filter((r) => r.original.pinnedAt) },
+    ...order.map((key) => ({ key, rows: rows.filter((r) => r.original.group === key && !r.original.pinnedAt) })),
+  ].filter((g) => g.rows.length)
   const toggle = (key: string) => setCollapsed((c) => ({ ...c, [key]: !c[key] }))
 
   if (isMobile) {
@@ -370,7 +461,7 @@ function PageList({ pages, projects, onDelete }: { pages: Page[]; projects: stri
       <div className="grid gap-3">
         {groups.map((g) => (
           <Card key={g.key} className="gap-0 overflow-visible py-0">
-            <GroupToggle label={groupLabel(g.key, projects)} count={g.rows.length} open={!collapsed[g.key]} onClick={() => toggle(g.key)} unsorted={g.key === UNSORTED} />
+            <GroupToggle label={groupLabel(g.key, projects)} count={g.rows.length} open={!collapsed[g.key]} onClick={() => toggle(g.key)} unsorted={g.key === UNSORTED} pinned={g.key === PINNED} />
             {!collapsed[g.key] && (
               <ul>
                 {g.rows.map(({ original: p }) => {
@@ -415,13 +506,13 @@ function PageList({ pages, projects, onDelete }: { pages: Page[]; projects: stri
         </TableHeader>
         <TableBody>
           {groups.map((g) => (
-            <GroupRows key={g.key} label={groupLabel(g.key, projects)} unsorted={g.key === UNSORTED} open={!collapsed[g.key]} onToggle={() => toggle(g.key)} count={g.rows.length}>
+            <GroupRows key={g.key} label={groupLabel(g.key, projects)} unsorted={g.key === UNSORTED} pinned={g.key === PINNED} open={!collapsed[g.key]} onToggle={() => toggle(g.key)} count={g.rows.length}>
               {g.rows.map((row) => (
-                <TableRow key={row.id} className="hover:bg-white/[0.02]">
+                <PinnableRow key={row.id} page={row.original}>
                   {row.getVisibleCells().map((cell) => (
                     <TableCell key={cell.id} className="px-4 py-3">{flexRender(cell.column.columnDef.cell, cell.getContext())}</TableCell>
                   ))}
-                </TableRow>
+                </PinnableRow>
               ))}
             </GroupRows>
           ))}
@@ -431,12 +522,18 @@ function PageList({ pages, projects, onDelete }: { pages: Page[]; projects: stri
   )
 }
 
+/** A table row where P pins or unpins the page while focus is inside it. */
+function PinnableRow({ page, children }: { page: Page; children: React.ReactNode }) {
+  const onKeyDown = usePinKey(page)
+  return <TableRow onKeyDown={onKeyDown} className="hover:bg-white/[0.02]">{children}</TableRow>
+}
+
 function Fact({ icon: Icon, children, className }: { icon: typeof EyeIcon; children: React.ReactNode; className?: string }) {
   return <span className={cn('inline-flex h-6 items-center gap-1.5 rounded-md border border-border bg-background px-2', className)}><Icon className="size-3 opacity-70" />{children}</span>
 }
 
-function GroupToggle({ label, count, open, onClick, unsorted }: { label: string; count: number; open: boolean; onClick: () => void; unsorted: boolean }) {
-  const Icon = unsorted ? FileTextIcon : FolderIcon
+function GroupToggle({ label, count, open, onClick, unsorted, pinned = false }: { label: string; count: number; open: boolean; onClick: () => void; unsorted: boolean; pinned?: boolean }) {
+  const Icon = pinned ? PinIcon : unsorted ? FileTextIcon : FolderIcon
   return (
     <button type="button" onClick={onClick} aria-expanded={open} className="flex w-full items-center gap-2.5 px-4 py-3 text-left text-[14px] font-medium hover:bg-white/[0.02]">
       <ChevronRightIcon className={cn('size-4 text-subtle transition-transform', open && 'rotate-90')} />
@@ -447,11 +544,11 @@ function GroupToggle({ label, count, open, onClick, unsorted }: { label: string;
   )
 }
 
-function GroupRows({ label, count, open, onToggle, unsorted, children }: { label: string; count: number; open: boolean; onToggle: () => void; unsorted: boolean; children: React.ReactNode }) {
+function GroupRows({ label, count, open, onToggle, unsorted, pinned, children }: { label: string; count: number; open: boolean; onToggle: () => void; unsorted: boolean; pinned?: boolean; children: React.ReactNode }) {
   return (
     <>
       <TableRow className="bg-white/[0.015] hover:bg-white/[0.03]">
-        <TableCell colSpan={6} className="p-0"><GroupToggle label={label} count={count} open={open} onClick={onToggle} unsorted={unsorted} /></TableCell>
+        <TableCell colSpan={6} className="p-0"><GroupToggle label={label} count={count} open={open} onClick={onToggle} unsorted={unsorted} pinned={pinned} /></TableCell>
       </TableRow>
       {open && children}
     </>

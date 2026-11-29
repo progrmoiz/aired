@@ -13,10 +13,10 @@ import { AGENTS, cronFor, scheduleSnippets, type ScheduleSnippets } from '../lib
 export { agentPrompt, cronFor, scheduleSnippets, shellQuote } from '../lib/schedule-snippets.js'
 
 /**
- * aired data: push live data to a page (PUT /api/pages/:id/data), the CLI's
- * update_data. aired schedule: print a ready-to-paste cron line, GitHub
+ * aired push: push live data to a page (PUT /api/pages/:id/data), the CLI's
+ * update_data; with --dataset, one named dataset. aired schedule: print a ready-to-paste cron line, GitHub
  * Actions workflow or Claude routine that runs an agent on a schedule and
- * then pushes what it made with aired data, for numbers an AI has to
+ * then pushes what it made with aired push, for numbers an AI has to
  * produce (data sources cover numbers an app already has).
  */
 
@@ -26,8 +26,8 @@ function readJson(file: string): unknown {
   return JSON.parse(text)
 }
 
-export function makeDataCommand(globalOpts: () => GlobalOpts): Command {
-  return new Command('data')
+export function makePushCommand(globalOpts: () => GlobalOpts): Command {
+  return new Command('push')
     .description("Push live data to your page (update_data): open tabs show it within about 15 seconds")
     .argument('<id>', 'Page ID')
     .argument('<file>', 'A JSON file, or - for stdin. The whole value replaces the page\'s data')
