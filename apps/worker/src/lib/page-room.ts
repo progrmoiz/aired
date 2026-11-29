@@ -150,11 +150,17 @@ export class PageRoom {
     const name = kind === "aired" && nameRaw ? decodeURIComponent(nameRaw).slice(0, 80) : null;
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
-    this.ctx.acceptWebSocket(server, sub !== null ? [`s:${sub}`] : []);
-    const att: Attachment = { sub, kind, name, peer: randomPeer(), subs: [], room: false, presence: null };
+    this.accept(server, { sub, kind, name });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Take a socket into the room as this viewer (or as a watch-only tab, sub null). */
+  accept(server: WebSocket, who: Pick<Attachment, "sub" | "kind" | "name">): Attachment {
+    this.ctx.acceptWebSocket(server, who.sub !== null ? [`s:${who.sub}`] : []);
+    const att: Attachment = { ...who, peer: randomPeer(), subs: [], room: false, presence: null };
     server.serializeAttachment(att);
     send(server, { t: "hello", peer: att.peer });
-    return new Response(null, { status: 101, webSocket: client });
+    return att;
   }
 
   /** Send a change to the tabs it's for. Returns how many got it. */
