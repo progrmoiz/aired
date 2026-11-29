@@ -17,6 +17,7 @@ function d1() {
   db.exec(migration("0010_pages.sql"));
   db.exec(migration("0014_collect.sql"));
   db.exec(migration("0017_page_access.sql"));
+  db.exec(migration("0024_page_db.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {

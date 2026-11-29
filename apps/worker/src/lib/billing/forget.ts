@@ -20,6 +20,10 @@ export async function deleteAccountRows(
     // pages become anonymous, and anonymous pages hold no responses.
     db.prepare('DELETE FROM responses WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM page_data WHERE owner_id = ?').bind(uid),
+    // aired.db rows and rules, and datasets, on the account's pages.
+    db.prepare('DELETE FROM page_db_rows WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM page_db WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM page_datasets WHERE owner_id = ?').bind(uid),
     // "Only these people" lists and who opened those pages: other people's
     // addresses go with the account. The pages keep access = 'people', so
     // with no list they open for nobody rather than for everyone.
