@@ -22,6 +22,9 @@ npx aired file.html
 # Publish a directory (bundles index.html + CSS + JS + images)
 npx aired ./my-project/
 
+# Build a Vite, React, Astro, SvelteKit or Next.js (static export) app and publish it
+npx aired ./my-app --build
+
 # With options
 npx aired file.html --ttl 1h --pin 1234
 
@@ -42,8 +45,11 @@ npx aired list
 npx aired pull <id>            # saves <id>.md or <id>.html
 npx aired update <id> <id>.md
 
-# Publish once, then update on every save
+# Publish once, then update on every save (a project folder is rebuilt each time)
 npx aired watch page.html
+
+# Add aired to Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex and Gemini CLI
+npx aired setup --dry-run      # shows the changes; drop --dry-run to make them
 
 # Page info
 npx aired info <id>
@@ -85,6 +91,8 @@ Connected to the MCP server? Nothing to install: each skill is a resource at `sk
 ### MCP
 
 Two transports: **Streamable HTTP** (remote, zero install) and **STDIO** (local, supports `file_path`).
+
+`npx aired setup` adds it to every AI tool it finds on your computer (keeping their other servers, with a `.bak` of each file it changes). Or add it by hand:
 
 #### Claude Code
 

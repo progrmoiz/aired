@@ -17,9 +17,11 @@ npx aired ./my-project/
 
 `aired notes.md` puts local images (`![](./chart.png)`, up to 1 MB each) into the page. Over MCP, use full `https://` image URLs or `data:` URLs instead.
 
-## Vite, React and other code-split builds
+## Vite, React and other app builds
 
-These builds load code later with `import()`, and those chunks aren't inlined, so `npx aired ./dist` gives a blank page. Instead:
+`npx aired ./my-app --build` runs the project's build and publishes the output folder (see `references/cli.md`). The CLI puts the build's root paths (`/assets/index-3f2a.js`, the CSS, fonts, images the app sets from code, a `/icons.svg#name` sprite) inside the page, so a build that is one script and one stylesheet works as it is. Run `aired check <id>` after.
+
+It warns when the build has code loaded later with `import()` (code splitting) or more than one HTML page. Those chunks can't be inlined, so parts of the app would be missing. For those apps:
 
 1. Build one file with `vite-plugin-singlefile`, with `build.assetsInlineLimit` set high, into `dist-single/`.
 2. Switch any router to hash routing: the page lives at `/p/<id>`, not `/`.

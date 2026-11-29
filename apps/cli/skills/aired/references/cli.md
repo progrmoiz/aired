@@ -6,12 +6,13 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 
 | Command | What it does |
 |---|---|
-| `aired [file]` | Publish an HTML or Markdown file, a folder with `index.html`, or stdin (the default command) |
+| `aired [file]` | Publish an HTML or Markdown file, a folder with `index.html`, or stdin (the default command). A project folder (package.json with a build script) is built first: see below |
+| `aired setup` | Add aired to the AI tools on this computer (Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex CLI, Gemini CLI) and the skills to Claude Code. `--dry-run` shows the changes |
 | `aired new [template]` | Write a starter to fill in: `deck`, `deck-html`, `report`, `one-pager` (no name lists them) |
 | `aired update <id> <file>` | Replace a page's content at the same link (`-m "note"` labels the version). Open tabs reload by themselves |
 | `aired list` | Your pages: id, title, link, last update, views (`--project`, `--limit`, `--json`; signed out: pages you have tokens for) |
 | `aired pull <id>` | Download a page's current source to edit: `<id>.md` for Markdown pages, else `<id>.html` (`-o file`, `-o -` prints it) |
-| `aired watch <path>` | Publish a file or folder, then update the page on every save (`--id` to update an existing page) |
+| `aired watch <path>` | Publish a file or folder, then update the page on every save (`--id` to update an existing page). A project folder is rebuilt on each save |
 | `aired versions <id>` | A page's history: every version kept, newest first |
 | `aired restore <id> <version>` | Put an earlier version back (it goes live as a new version) |
 | `aired set <id>` | Change who can open it, its expiry, view limit or title without uploading again |
@@ -41,8 +42,33 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `--project <name>` / `--no-project` | Group it on the dashboard (taken from the git repo or folder by default) |
 | `--deck` | Show as slides (Markdown split on `---`, or HTML `<section>` slides) |
 | `--markdown` | Treat the input as Markdown (automatic for `.md` files; use it for stdin) |
+| `--build` / `--no-build` | Project folder: build and publish the output without asking / never build (publish the last build, or the folder as it is) |
 
 `aired update` takes `-t`, `--deck`, `--markdown` and `-m, --message`.
+
+## Publish a built app
+
+```bash
+npx aired ./my-app --build      # runs the build script, publishes dist/ (or build/, out/)
+npx aired ./my-app --no-build   # publishes the last build
+npx aired watch ./my-app        # rebuilds and updates the page on every save
+```
+
+- A folder with a `package.json` that has a `build` script is a project. The package manager comes from the lockfile (npm, pnpm, yarn, bun). Dependencies must be installed.
+- Without `--build`, it asks in a terminal. With no terminal (an agent), it publishes the last build, or fails and says to add `--build` when there's none. Pass `--build` from an agent.
+- Works for Vite, Create React App, Next.js with `output: 'export'`, Astro static and SvelteKit with `adapter-static`. Server builds fail with what to change.
+- The page lives at `/p/<id>`: only `index.html` is published, a router needs hash routing, and chunks loaded later with `import()` can't come along. The CLI warns about extra pages and lazy chunks; for those apps build one file instead (`references/bundling.md`).
+- `--json` adds `build: { framework, built, output, warnings }`.
+
+## aired setup
+
+```bash
+npx aired setup --dry-run        # what it would change, writes nothing
+npx aired setup                  # asks, then adds the server to each tool it finds
+npx aired setup --yes --tool cursor,codex
+```
+
+Coding tools get the local server (`npx -y aired@latest --mcp`, signed in through `aired login`); Claude Desktop gets the link to add the https://aired.sh/mcp/account connector. `--transport local|hosted` picks one server for every tool, `--no-skills` skips copying the skills into `~/.claude/skills`, `--json` prints the plan or the result. It only adds: other servers stay, aired goes in once (a second run changes nothing), and each changed file is copied to `<file>.bak` first. Without `--yes` and with no terminal, it only prints the plan. Don't run it for the user without asking: it edits their app configs.
 
 ## Pick up where you left off
 
