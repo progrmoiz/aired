@@ -56,11 +56,11 @@ export function CommentsCard({ pageId }: { pageId: string }) {
     }
   }
 
-  /** A thread came back changed (a reply, resolved, reopened): swap it in and recount. */
-  function swap(t: Thread) {
+  /** A thread came back changed (a reply, resolved, reopened), or was deleted (null): swap it in and recount. */
+  function swap(t: Thread | null, id: string) {
     setList((l) => {
       if (!l) return l
-      const threads = l.threads.map((x) => (x.id === t.id ? t : x))
+      const threads = t === null ? l.threads.filter((x) => x.id !== id) : l.threads.map((x) => (x.id === id ? t : x))
       const open = threads.filter((x) => x.status === 'open').length
       return { ...l, threads, counts: { open, resolved: threads.length - open } }
     })
@@ -126,31 +126,37 @@ export function CommentsCard({ pageId }: { pageId: string }) {
   )
 }
 
+/** A mailto: link to exactly this address: encoded, so nothing in it can add a subject, body or recipient. */
+function mailto(email: string): string {
+  return `mailto:${encodeURIComponent(email).replace(/%40/g, '@')}`
+}
+
 function Who({ author, at }: { author: Author; at: string }) {
   return (
     <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
       <span className="truncate font-medium text-foreground">{author.name}</span>
-      {author.is_owner ? <span className="rounded bg-tint px-1.5 text-[11px] text-muted-foreground">You</span> : author.email && <a href={`mailto:${author.email}`} className="truncate text-subtle hover:text-foreground">{author.email}</a>}
+      {author.is_owner ? <span className="rounded bg-tint px-1.5 text-[11px] text-muted-foreground">You</span> : author.email && <a href={mailto(author.email)} className="truncate text-subtle hover:text-foreground">{author.email}</a>}
       <span className="ml-auto shrink-0 text-subtle" title={new Date(at).toLocaleString()}>{relativeAge(at)}</span>
     </p>
   )
 }
 
-function ThreadItem({ thread: t, onChange }: { thread: Thread; onChange: (t: Thread) => void }) {
+function ThreadItem({ thread: t, onChange }: { thread: Thread; onChange: (t: Thread | null, id: string) => void }) {
   const [replying, setReplying] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
 
-  async function send(path: string, body: unknown, done: string) {
+  async function send(path: string, body: unknown, done: string, method = 'POST') {
     setBusy(true)
     try {
-      const res = await mutate('POST', path, body)
+      const res = await mutate(method, path, body)
       const data = await readJson(res)
       if (!res.ok) {
         toast.error(String(data.error ?? 'Could not save. Try again.'))
         return false
       }
-      onChange(data as unknown as Thread)
+      onChange(method === 'DELETE' ? null : (data as unknown as Thread), t.id)
       toast.success(done)
       return true
     } catch {
@@ -196,6 +202,15 @@ function ThreadItem({ thread: t, onChange }: { thread: Thread; onChange: (t: Thr
           {t.status === 'open'
             ? <Button size="xs" variant="ghost" disabled={busy} onClick={() => send(`${base}/resolve`, {}, 'Resolved')}>Resolve</Button>
             : <Button size="xs" variant="ghost" disabled={busy} onClick={() => send(`${base}/reopen`, {}, 'Reopened')}>Reopen</Button>}
+          {confirming ? (
+            <span className="ml-auto flex items-center gap-1">
+              <span className="text-xs text-muted-foreground">Delete it and its replies for good?</span>
+              <Button size="xs" variant="ghost" onClick={() => setConfirming(false)}>Keep</Button>
+              <Button size="xs" variant="destructive" disabled={busy} onClick={() => send(base, undefined, 'Comment deleted', 'DELETE')}>Delete</Button>
+            </span>
+          ) : (
+            <Button size="xs" variant="ghost" className="ml-auto text-muted-foreground" onClick={() => setConfirming(true)}>Delete</Button>
+          )}
         </div>
       )}
     </div>
