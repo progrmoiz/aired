@@ -61,6 +61,26 @@ import {
   type SlideStatsInput,
 } from "../lib/mcp-shapes.ts";
 import { registerPrompts, registerResources } from "../lib/mcp-extras.ts";
+import {
+  EXPORT_PAGE_DATA_DESCRIPTION,
+  QUERY_PAGE_DATA_DESCRIPTION,
+  SET_DB_RULES_DESCRIPTION,
+  WRITE_PAGE_DATA_DESCRIPTION,
+  dbOutputShapes,
+  exportPageDataInput,
+  exportPageDataOut,
+  exportPageDataText,
+  queryPageDataInput,
+  queryPageDataOut,
+  queryPageDataText,
+  setDbRulesInput,
+  setDbRulesOut,
+  setDbRulesText,
+  writePageDataCall,
+  writePageDataInput,
+  writePageDataOut,
+  writePageDataText,
+} from "../lib/mcp-db-shapes.ts";
 import { carded, cardTitle, cardToolMeta, registerCard } from "../lib/mcp-card.ts";
 import { CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../lib/mcp-templates.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
@@ -487,6 +507,96 @@ export function createAiredMcpServer(
       if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
       const out = updateDataOut(res.body);
       return { content: [{ type: "text" as const, text: updateDataText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "set_db_rules",
+    {
+      title: "Set a page's database rules",
+      description: SET_DB_RULES_DESCRIPTION,
+      inputSchema: setDbRulesInput,
+      outputSchema: dbOutputShapes.set_db_rules,
+      annotations: { title: "Set a page's database rules", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ id, rules }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      const res = await callApi("PUT", `/api/pages/${encodeURIComponent(id)}/db/rules`, { rules });
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = setDbRulesOut(res.body);
+      return { content: [{ type: "text" as const, text: setDbRulesText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "query_page_data",
+    {
+      title: "Read a page's database",
+      description: QUERY_PAGE_DATA_DESCRIPTION,
+      inputSchema: queryPageDataInput,
+      outputSchema: dbOutputShapes.query_page_data,
+      annotations: { title: "Read a page's database", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, collection, limit, cursor }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      const overview = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/db`);
+      if (overview.status !== 200) return apiErrorResult(overview.status, overview.body, origin);
+      let rows: unknown = null;
+      if (collection !== undefined) {
+        const q = new URLSearchParams({ collection });
+        if (limit !== undefined) q.set("limit", String(limit));
+        if (cursor) q.set("cursor", cursor);
+        const res = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/db/rows?${q}`);
+        if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+        rows = res.body;
+      }
+      const out = queryPageDataOut(overview.body, rows);
+      return { content: [{ type: "text" as const, text: queryPageDataText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "write_page_data",
+    {
+      title: "Write a row to a page's database",
+      description: WRITE_PAGE_DATA_DESCRIPTION,
+      inputSchema: writePageDataInput,
+      outputSchema: dbOutputShapes.write_page_data,
+      annotations: { title: "Write a row to a page's database", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    async (args) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(args.id)) return badId();
+      const call = writePageDataCall(args);
+      if (!call.ok) return errorText(call.error);
+      const res = await callApi(call.method, call.path, call.body);
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = writePageDataOut(res.body, call.method === "DELETE");
+      return { content: [{ type: "text" as const, text: writePageDataText(out, call.method === "DELETE") }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "export_page_data",
+    {
+      title: "Export a page's database",
+      description: EXPORT_PAGE_DATA_DESCRIPTION,
+      inputSchema: exportPageDataInput,
+      outputSchema: dbOutputShapes.export_page_data,
+      annotations: { title: "Export a page's database", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, collection, format }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      if (format === "csv" && collection === undefined) return errorText("CSV is one collection at a time: add collection.");
+      const q = new URLSearchParams({ format: "json" });
+      if (collection !== undefined) q.set("collection", collection);
+      const res = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/db/export?${q}`);
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = exportPageDataOut(res.body, { collection: collection ?? null, csv: format === "csv" });
+      return { content: [{ type: "text" as const, text: exportPageDataText(out) }], structuredContent: out };
     },
   );
 

@@ -48,6 +48,26 @@ import {
   versionsText,
 } from "../../worker/src/lib/mcp-shapes.ts";
 import { registerPrompts, registerResources } from "../../worker/src/lib/mcp-extras.ts";
+import {
+  EXPORT_PAGE_DATA_DESCRIPTION,
+  QUERY_PAGE_DATA_DESCRIPTION,
+  SET_DB_RULES_DESCRIPTION,
+  WRITE_PAGE_DATA_DESCRIPTION,
+  dbOutputShapes,
+  exportPageDataInput,
+  exportPageDataOut,
+  exportPageDataText,
+  queryPageDataInput,
+  queryPageDataOut,
+  queryPageDataText,
+  setDbRulesInput,
+  setDbRulesOut,
+  setDbRulesText,
+  writePageDataCall,
+  writePageDataInput,
+  writePageDataOut,
+  writePageDataText,
+} from "../../worker/src/lib/mcp-db-shapes.ts";
 import { carded, cardTitle, cardToolMeta, registerCard, withCard } from "../../worker/src/lib/mcp-card.ts";
 import { CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../../worker/src/lib/mcp-templates.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
@@ -588,6 +608,105 @@ server.registerTool(
     try {
       const out = updateDataOut(await api<unknown>("PUT", `/api/pages/${encodeURIComponent(id)}/data`, { data }));
       return { content: [{ type: "text" as const, text: updateDataText(out) }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+const SIGN_IN_FIRST = "Sign in first: run `aired login`, or set AIRED_API_KEY.";
+
+server.registerTool(
+  "set_db_rules",
+  {
+    title: "Set a page's database rules",
+    description: SET_DB_RULES_DESCRIPTION,
+    inputSchema: setDbRulesInput,
+    outputSchema: dbOutputShapes.set_db_rules,
+    annotations: { title: "Set a page's database rules", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+  },
+  async ({ id, rules }) => {
+    if (!PAGE_ID.test(id)) return toolError("That isn't a page id.");
+    if (!signedIn()) return toolError(SIGN_IN_FIRST);
+    try {
+      const out = setDbRulesOut(await api<unknown>("PUT", `/api/pages/${encodeURIComponent(id)}/db/rules`, { rules }));
+      return { content: [{ type: "text" as const, text: setDbRulesText(out) }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "query_page_data",
+  {
+    title: "Read a page's database",
+    description: QUERY_PAGE_DATA_DESCRIPTION,
+    inputSchema: queryPageDataInput,
+    outputSchema: dbOutputShapes.query_page_data,
+    annotations: { title: "Read a page's database", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  async ({ id, collection, limit, cursor }) => {
+    if (!PAGE_ID.test(id)) return toolError("That isn't a page id.");
+    if (!signedIn()) return toolError(SIGN_IN_FIRST);
+    try {
+      const overview = await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/db`);
+      let rows: unknown = null;
+      if (collection !== undefined) {
+        const q = new URLSearchParams({ collection });
+        if (limit !== undefined) q.set("limit", String(limit));
+        if (cursor) q.set("cursor", cursor);
+        rows = await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/db/rows?${q}`);
+      }
+      const out = queryPageDataOut(overview, rows);
+      return { content: [{ type: "text" as const, text: queryPageDataText(out) }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "write_page_data",
+  {
+    title: "Write a row to a page's database",
+    description: WRITE_PAGE_DATA_DESCRIPTION,
+    inputSchema: writePageDataInput,
+    outputSchema: dbOutputShapes.write_page_data,
+    annotations: { title: "Write a row to a page's database", readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  },
+  async (args) => {
+    if (!PAGE_ID.test(args.id)) return toolError("That isn't a page id.");
+    if (!signedIn()) return toolError(SIGN_IN_FIRST);
+    const call = writePageDataCall(args);
+    if (!call.ok) return toolError(call.error);
+    try {
+      const out = writePageDataOut(await api<unknown>(call.method, call.path, call.body), call.method === "DELETE");
+      return { content: [{ type: "text" as const, text: writePageDataText(out, call.method === "DELETE") }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "export_page_data",
+  {
+    title: "Export a page's database",
+    description: EXPORT_PAGE_DATA_DESCRIPTION,
+    inputSchema: exportPageDataInput,
+    outputSchema: dbOutputShapes.export_page_data,
+    annotations: { title: "Export a page's database", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  async ({ id, collection, format }) => {
+    if (!PAGE_ID.test(id)) return toolError("That isn't a page id.");
+    if (!signedIn()) return toolError(SIGN_IN_FIRST);
+    if (format === "csv" && collection === undefined) return toolError("CSV is one collection at a time: add collection.");
+    const q = new URLSearchParams({ format: "json" });
+    if (collection !== undefined) q.set("collection", collection);
+    try {
+      const out = exportPageDataOut(await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/db/export?${q}`), { collection: collection ?? null, csv: format === "csv" });
+      return { content: [{ type: "text" as const, text: exportPageDataText(out) }], structuredContent: out };
     } catch (err) {
       return toolError(`Error: ${errorMessage(err)}`);
     }
