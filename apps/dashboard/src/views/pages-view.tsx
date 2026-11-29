@@ -3,7 +3,7 @@ import {
   type ColumnDef, type SortingState, flexRender, getCoreRowModel, getSortedRowModel, useReactTable,
 } from '@tanstack/react-table'
 import { toast } from 'sonner'
-import {
+import { DatabaseIcon,
   ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, ChartColumnIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, DownloadIcon, EllipsisIcon,
   ExternalLinkIcon, EyeIcon, FileDownIcon, FileTextIcon, FileUpIcon, QrCodeIcon, SlidersHorizontalIcon, FlagIcon, FolderIcon, GlobeIcon, HistoryIcon, InboxIcon, LayoutGridIcon, ListIcon, LockIcon, SearchIcon, Share2Icon, Trash2Icon, UsersIcon,
 } from 'lucide-react'
@@ -229,6 +229,7 @@ function PageMenu({ page, onDelete }: { page: Page; onDelete: (p: Page) => void 
         <DropdownMenuItem render={<a href={`#page/${page.id}/qr`} />}><QrCodeIcon /> QR code</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#views/${page.id}`} />}><ChartColumnIcon /> See views</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#responses/${page.id}`} />}><InboxIcon /> See responses</DropdownMenuItem>
+        <DropdownMenuItem render={<a href={`#data/${page.id}`} />}><DatabaseIcon /> Data</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#history/${page.id}`} />}><HistoryIcon /> See history</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`/p/${page.id}/pdf`} />}><FileDownIcon /> Download PDF</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`/abuse?id=${encodeURIComponent(page.id)}`} />}><FlagIcon /> Report a problem</DropdownMenuItem>

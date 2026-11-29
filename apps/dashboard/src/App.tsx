@@ -13,6 +13,7 @@ import { ConnectView } from '@/views/connect-view'
 import { BillingView } from '@/views/billing-view'
 import { AccountView } from '@/views/account-view'
 import { ResponsesView } from '@/views/responses-view'
+import { DataView } from '@/views/data-view'
 import { HistoryView } from '@/views/history-view'
 import { PageView } from '@/views/page-view'
 
@@ -101,6 +102,7 @@ export default function App() {
         {view === 'pages' && <PagesView pages={pages} reload={reloadPages} removePage={removePage} isPro={plan.loaded && plan.isPro} />}
         {view === 'views' && <Suspense fallback={<div aria-busy="true" className="min-h-[60vh]" />}><ViewsView pageId={sub} pages={pages} /></Suspense>}
         {view === 'responses' && <ResponsesView pageId={sub} pages={pages} />}
+        {view === 'data' && <DataView pageId={sub} pages={pages} />}
         {view === 'history' && <HistoryView pageId={sub} pages={pages} onRestored={reloadPages} />}
         {view === 'page' && <PageView sub={sub} pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
         {view === 'share' && <PageView sub={sub} section="access" pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
