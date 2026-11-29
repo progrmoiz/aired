@@ -74,7 +74,7 @@ const ERROR_TEXT: Record<number, string> = {
   403: "invalid_token, not_owner, owner_required, or forbidden (a signed-in browser without X-Aired-Request: 1).",
   404: "not_found: no such page, or it expired or was deleted.",
   405: "method_not_allowed: the path exists with other methods (see Allow).",
-  409: "A conflict, with a code: idempotency_in_progress, already_current, key_limit, already_pro.",
+  409: "A conflict, with a code: idempotency_in_progress, already_current, key_limit, already_pro, comments_full.",
   410: "The page or version is gone (view limit reached, version_gone).",
   413: "payload_too_large: the body is over 21 MB (publish, PUT) or 1 MB (everything else).",
   422: "spam_rejected, idempotency_key_reused (the same Idempotency-Key with a different body), or not_a_deck (per-slide numbers for a page that isn't a deck).",
@@ -139,6 +139,8 @@ const DETAILS = obj(
     allowEmbed: bool("The owner's switch: other sites may frame it while it's public. On by default."),
     embedUrl: nullable(str("/embed/<id> when it can be embedded now, else null.")),
     embedBlocked: nullable(str("Why it can't be embedded now, or null.")),
+    allowComments: bool("Viewers may leave comments from the page's comment panel. Off by default."),
+    comments: obj({ open: int(), resolved: int() }, ["open", "resolved"], { description: "Comment threads, for the signed-in owner only." }),
     allowed: obj({ emails: arr(str()), domains: arr(str()) }),
   },
   ["id", "url"],
@@ -146,8 +148,91 @@ const DETAILS = obj(
 
 const looseObject = (description: string): Schema => ({ type: "object", description, additionalProperties: true });
 
+
+const COMMENT_AUTHOR = obj(
+  {
+    name: str("The viewer's name, or the owner's account name (\"Page owner\" when it has none)."),
+    email: nullable(str("A viewer's email. null for the owner.")),
+    user_id: nullable(int("The signed-in author's account, or null for a viewer.")),
+    is_owner: bool(),
+  },
+  ["name", "email", "user_id", "is_owner"],
+);
+const COMMENT_REPLY = obj({ id: str("rp_…"), thread_id: str(), author: COMMENT_AUTHOR, body: str(), created_at: str() }, ["id", "thread_id", "author", "body", "created_at"]);
+const COMMENT_THREAD = obj(
+  {
+    id: str("cm_…"),
+    page_id: str(),
+    status: { type: "string", enum: ["open", "resolved"] },
+    anchor: nullable({ ...obj({ slide: nullable(int("The deck slide it was left on, 1-based.")), quote: nullable(str("The text the commenter selected.")) }), type: "object" }),
+    author: COMMENT_AUTHOR,
+    body: str(),
+    created_at: str(),
+    resolved_at: nullable(str()),
+    resolved_by: nullable(int("The account that resolved it.")),
+    reply_count: int(),
+    last_activity_at: str(),
+    replies: arr(COMMENT_REPLY),
+  },
+  ["id", "page_id", "status", "anchor", "author", "body", "created_at", "resolved_at", "resolved_by", "reply_count", "replies"],
+);
+const COMMENT_BODY = str("The comment, 1 to 2000 characters. Line breaks are kept.");
+
+const COMMENT_OPERATIONS: Record<string, Op> = {
+  "GET /api/pages/:id/comments": {
+    summary: "Read the comments on one of your pages",
+    description:
+      "Threads, newest first, each with its replies (oldest first) and viewers' emails. Signed-in owner only: an update token isn't enough. Someone else's page is a 404.",
+    tags: ["Comments"],
+    auth: ["apiKey", "cliSession", "session"],
+    query: [{ name: "status", schema: { type: "string", enum: ["open", "resolved", "all"] }, description: "Which threads (default open)." }],
+    ok: {
+      description: "The page's comments.",
+      schema: obj(
+        { id: str(), allow_comments: bool("Whether viewers can comment now."), status: str(), counts: obj({ open: int(), resolved: int() }, ["open", "resolved"]), threads: arr(COMMENT_THREAD) },
+        ["id", "allow_comments", "status", "counts", "threads"],
+      ),
+    },
+    errors: [400, 401, 404, 429, 503],
+  },
+  "POST /api/pages/:id/comments": {
+    summary: "Comment on one of your pages",
+    description: "A new thread, as the signed-in owner. anchor points it at a deck slide or a quote from the page. Refused (content_rejected) when it looks like gambling promotion.",
+    tags: ["Comments"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ body: COMMENT_BODY, anchor: obj({ slide: int("1 to 300."), quote: str("Up to 300 characters.") }) }, ["body"]),
+    ok: { status: 201, description: "The thread.", schema: COMMENT_THREAD },
+    errors: [400, 401, 404, 409, 429, 503],
+  },
+  "POST /api/comments/:thread/replies": {
+    summary: "Reply to a comment",
+    description: "As the signed-in owner of the page it's on. Answers the thread with its replies.",
+    tags: ["Comments"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ body: COMMENT_BODY }, ["body"]),
+    ok: { status: 201, description: "The thread.", schema: COMMENT_THREAD },
+    errors: [400, 401, 404, 409, 429, 503],
+  },
+  "POST /api/comments/:thread/resolve": {
+    summary: "Resolve a comment",
+    description: "Marks the thread resolved by you. Resolving it again keeps the first time. Owner of the page only; anyone else gets a 404.",
+    tags: ["Comments"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "The thread.", schema: COMMENT_THREAD },
+    errors: [401, 404, 429, 503],
+  },
+  "POST /api/comments/:thread/reopen": {
+    summary: "Reopen a resolved comment",
+    tags: ["Comments"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "The thread.", schema: COMMENT_THREAD },
+    errors: [401, 404, 429, 503],
+  },
+};
+
 /** Every public /api operation, by "METHOD /api/path" with Hono's :params. */
 const OPERATIONS: Record<string, Op> = {
+  ...COMMENT_OPERATIONS,
   "POST /api/publish": {
     summary: "Publish a page",
     description:
@@ -229,6 +314,7 @@ const OPERATIONS: Record<string, Op> = {
       reads: nullable(int()),
       allow_pdf: bool(),
       allow_embed: bool("Let other sites show it in a frame while it's public (on by default)."),
+      allow_comments: bool("Let anyone who can open it leave comments (off by default). Only pages in an account."),
       access: obj({ mode: { type: "string", enum: ["public", "pin", "people"] }, emails: arr(str()), domains: arr(str()) }),
       update_token: str(),
     }),
@@ -581,6 +667,7 @@ const toOpenApiPath = (path: string): string => path.replace(/:([A-Za-z_]+)/g, "
 const PARAM_TEXT: Record<string, string> = {
   id: ID.description,
   n: "The version number, from the page's history.",
+  thread: "The comment thread's id (cm_…), from GET /api/pages/:id/comments.",
 };
 
 function operation(key: string, op: Op): Schema {
@@ -661,7 +748,7 @@ export function openApiDocument(origin: string): Schema {
     },
     servers: [{ url: origin }],
     externalDocs: { url: `${origin}/docs#api` },
-    tags: ["Pages", "History", "Data", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
+    tags: ["Pages", "History", "Data", "Comments", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
     paths,
     components: {
       securitySchemes: {

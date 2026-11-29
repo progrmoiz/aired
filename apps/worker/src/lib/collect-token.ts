@@ -182,3 +182,35 @@ export async function verifySlideToken(secret: string, pageId: string, token: un
   if (Number(exp) <= nowSec) return { ok: false, reason: "expired" };
   return { ok: true, gate };
 }
+
+/**
+ * A comment token: what a page's comment panel (lib/comment-panel.ts) sends
+ * to POST /c/:id/comments/*. It names one page, its gate and an expiry, and
+ * the signed-in user it was minted for: the page's owner opening their own
+ * page, or 0 for everyone else (a visitor's account is never put in a page
+ * someone else wrote). Signed for its own purpose, so it can't save, watch
+ * or send slide beacons, and no other token can comment.
+ * Format: m1.<page>.<user>.<exp>.<gate>.<sig>.
+ */
+export async function mintCommentToken(secret: string, pageId: string, userId: number, expSec: number, gate: string): Promise<string> {
+  const body = `m1.${pageId}.${userId}.${expSec}.${gate}`;
+  return `${body}.${b64url(await mac(secret, "comments", body))}`;
+}
+
+export type CommentCheck = { ok: true; userId: number; gate: string } | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" };
+
+/** Check a comment token sent to /c/:pageId/comments/*: signed, for this page, not expired. */
+export async function verifyCommentToken(secret: string, pageId: string, token: unknown, nowSec: number): Promise<CommentCheck> {
+  if (typeof token !== "string" || token.length > 220) return { ok: false, reason: "malformed" };
+  const parts = token.split(".");
+  if (parts.length !== 6 || parts[0] !== "m1") return { ok: false, reason: "malformed" };
+  const [, tokenPage, user, exp, gate, sig] = parts as [string, string, string, string, string, string];
+  if (!PAGE_ID.test(tokenPage) || !/^\d{1,15}$/.test(user) || !/^\d{1,12}$/.test(exp) || !/^[A-Za-z0-9_-]{11}$/.test(gate)) return { ok: false, reason: "malformed" };
+  const given = fromB64url(sig);
+  if (given === null) return { ok: false, reason: "malformed" };
+  const want = await mac(secret, "comments", `m1.${tokenPage}.${user}.${exp}.${gate}`);
+  if (!sameBytes(given, want)) return { ok: false, reason: "bad_signature" };
+  if (tokenPage !== pageId) return { ok: false, reason: "wrong_page" };
+  if (Number(exp) <= nowSec) return { ok: false, reason: "expired" };
+  return { ok: true, userId: Number(user), gate };
+}

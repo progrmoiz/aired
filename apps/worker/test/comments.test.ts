@@ -1,0 +1,468 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { setupApi } from "./helpers/api-app.ts";
+
+const { collect } = await import("../src/routes/collect.ts");
+const { pageComments } = await import("../src/routes/comments.ts");
+const { viewer } = await import("../src/routes/viewer.ts");
+const { insertPageRow, rowFromMetadata } = await import("../src/lib/pages-store.ts");
+const { serializeMetadata, hashToken } = await import("@aired/core");
+const { mintCommentToken, verifyCommentToken, mintWatchToken, pageGate } = await import("../src/lib/collect-token.ts");
+const { pinCookieValue, hashPin } = await import("../src/lib/pin-hash.ts");
+const { gateMaterial } = await import("../src/lib/access-list.ts");
+const { deletePage, loadPage } = await import("../src/lib/page-write.ts");
+const { deleteAccountRows } = await import("../src/lib/billing/forget.ts");
+const { insertThread, pruneComments } = await import("../src/lib/comments-store.ts");
+const C = await import("../src/lib/comments.ts");
+const { parseOptions } = await import("../src/lib/page-options.ts");
+const { buildContent } = await import("../src/lib/page-content.ts");
+
+const OWNER = 7;
+const OTHER = 8;
+const SECRET = "x".repeat(32);
+const DECK = `<!doctype html><html><head><meta name="aired" content="deck"><title>Pitch</title></head><body>
+<section><h1>One</h1></section><section><h2>Two</h2></section><section><h2>Three</h2></section></body></html>`;
+
+type Json = Record<string, any>;
+
+/** R2 with etags, which the viewer reads. */
+function fakeR2() {
+  const objects = new Map<string, string>();
+  let n = 0;
+  const etags = new Map<string, string>();
+  return {
+    async get(key: string) {
+      const v = objects.get(key);
+      return v === undefined ? null : { etag: etags.get(key)!, async text() { return v; }, body: v, customMetadata: {} };
+    },
+    async head(key: string) { return objects.has(key) ? { key, etag: etags.get(key)! } : null; },
+    async put(key: string, v: string) { objects.set(key, String(v)); etags.set(key, `e${++n}`); return { key, etag: etags.get(key) }; },
+    async delete(keys: string | string[]) { for (const k of [keys].flat()) objects.delete(k); },
+    async list() { return { objects: [], truncated: false }; },
+  };
+}
+const json = async (r: Response) => (await r.json()) as Json;
+
+async function setup() {
+  const api = setupApi({
+    routes: (app) => {
+      app.route("/", collect as never);
+      app.route("/", pageComments as never);
+      app.route("/", viewer as never);
+    },
+  });
+  const env = api.env as Record<string, any>;
+  env.PAGES_BUCKET = fakeR2();
+  const add = async (id: string, ownerId: number | null, over: Record<string, unknown> = {}, source = "<html><head><title>T</title></head><body><p>Hello world, this is a page.</p></body></html>") => {
+    const content = buildContent({ html: source });
+    const meta = {
+      id, title: id, size: content.html.length, tokenHash: await hashToken("tok_update_secret"), pin: null, reads: null, readCount: 0, permanent: true,
+      createdAt: new Date(Date.now() - 1000).toISOString(), expiresAt: null, ownerId, project: null, ...over,
+    };
+    await insertPageRow(env.DB, rowFromMetadata(meta as never, null, Date.now()));
+    await env.PAGES_KV.put(`page:${id}`, serializeMetadata(meta as never));
+    await env.PAGES_BUCKET.put(`pages/${id}/index.html`, content.html);
+    if (content.sidecar !== null) await env.PAGES_BUCKET.put(`pages/${id}/doc.json`, JSON.stringify(content.sidecar));
+  };
+  const as = (user?: number) => (user === undefined ? {} : { "X-Test-User": String(user) });
+  /** Turn comments on (or off) as the owner. */
+  const setComments = (id: string, on: boolean, user = OWNER) => api.post(`/api/pages/${id}`, { allow_comments: on }, as(user), "PATCH");
+  /** Open a page the way a browser does; the panel's token, if it got one. */
+  const open = async (id: string, headers: Record<string, string> = {}) => {
+    const res = await api.call(`/p/${id}`, { headers });
+    const html = await res.text();
+    const m = /"token":"(m1\.[^"]+)"/.exec(html);
+    return { res, html, token: m ? m[1]! : null };
+  };
+  /** A panel call: text/plain JSON from the page's opaque origin, no cookies. */
+  const panel = (id: string, op: string, body: Record<string, unknown>, ip = "203.0.113.9") =>
+    api.call(`/c/${id}/comments/${op}`, { method: "POST", headers: { "Content-Type": "text/plain", Origin: "null", "CF-Connecting-IP": ip }, body: JSON.stringify(body) });
+  return { ...api, env, add, as, setComments, open, panel };
+}
+
+const VIEWER = { name: "Dana Viewer", email: "Dana@Example.com" };
+
+// --- The token --------------------------------------------------------------
+
+test("a comment token is for one page and one user, signed, and expires", async () => {
+  const gate = await pageGate(SECRET, "pg", null);
+  const exp = Math.floor(Date.now() / 1000) + 60;
+  const token = await mintCommentToken(SECRET, "pg", OWNER, exp, gate);
+  assert.match(token, /^m1\.pg\.7\.\d+\.[A-Za-z0-9_-]{11}\.[A-Za-z0-9_-]+$/);
+  assert.deepEqual(await verifyCommentToken(SECRET, "pg", token, exp - 1), { ok: true, userId: OWNER, gate });
+  assert.equal((await verifyCommentToken(SECRET, "other", token, exp - 1) as Json).reason, "wrong_page");
+  assert.equal((await verifyCommentToken(SECRET, "pg", token, exp) as Json).reason, "expired");
+  assert.equal((await verifyCommentToken(SECRET, "pg", token.replace(".7.", ".8."), exp - 1) as Json).reason, "bad_signature");
+  // Another kind of token can't comment.
+  const watch = await mintWatchToken(SECRET, "pg", exp, gate);
+  assert.equal((await verifyCommentToken(SECRET, "pg", watch, exp - 1) as Json).ok, false);
+});
+
+// --- Who can comment --------------------------------------------------------
+
+test("comments are off by default: no panel, and the panel's calls are refused", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  const page = await t.open("pg");
+  assert.equal(page.res.status, 200);
+  assert.equal(page.token, null);
+  assert.ok(!page.html.includes("__aired-comments"));
+  const details = await json(await t.call("/api/pages/pg/details", { headers: t.as(OWNER) }));
+  assert.equal(details.allowComments, false);
+  // A token minted some other way still gets nowhere while they're off.
+  const token = await mintCommentToken(SECRET, "pg", 0, Math.floor(Date.now() / 1000) + 60, await pageGate(SECRET, "pg", null));
+  const res = await t.panel("pg", "new", { token, body: "hi", ...VIEWER });
+  assert.equal(res.status, 403);
+  assert.equal((await json(res)).code, "comments_off");
+});
+
+test("allow_comments is a page option: parsed, saved, and only for pages in an account", async () => {
+  assert.deepEqual(parseOptions({ allow_comments: true }), { ok: true, change: { allowComments: true } });
+  assert.equal((parseOptions({ allow_comments: "yes" }) as Json).ok, false);
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.add("anon", null);
+  const on = await t.setComments("pg", true);
+  assert.equal(on.status, 200);
+  const body = await json(on);
+  assert.equal(body.allowComments, true);
+  assert.deepEqual(body.changed, ["allow_comments"]);
+  // The KV record the viewer reads follows.
+  assert.equal(JSON.parse((await t.env.PAGES_KV.get("page:pg"))!).allowComments, true);
+  // An anonymous page can't take comments, even with its token.
+  const anon = await t.post("/api/pages/anon", { allow_comments: true, update_token: "tok_update_secret" }, {}, "PATCH");
+  assert.equal(anon.status, 403);
+  assert.equal((await json(anon)).error.code, "owner_required");
+  // Someone else can't turn them on.
+  assert.equal((await t.setComments("pg", false, OTHER)).status, 403);
+});
+
+test("with comments on, a viewer comments with a name and email; viewers never see the email", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  const page = await t.open("pg");
+  assert.ok(page.token, "the page gets a comment token");
+  assert.ok(page.html.includes('id=\\"__aired-comments\\"') || page.html.includes("__aired-comments"));
+  assert.match(page.res.headers.get("Cache-Control") ?? "", /no-store/);
+  // The token names nobody: a visitor's account is never put in the page.
+  assert.match(page.token!, /^m1\.pg\.0\./);
+
+  const noName = await t.panel("pg", "new", { token: page.token, body: "Nice" });
+  assert.equal(noName.status, 400);
+  assert.equal((await json(noName)).field, "name");
+  const badEmail = await t.panel("pg", "new", { token: page.token, body: "Nice", name: "Dana", email: "nope" });
+  assert.equal((await json(badEmail)).field, "email");
+
+  const made = await t.panel("pg", "new", { token: page.token, body: "  Typo in the second line\r\nplease fix ", ...VIEWER });
+  assert.equal(made.status, 201);
+  assert.equal(made.headers.get("Access-Control-Allow-Origin"), "*");
+  const thread = (await json(made)).thread;
+  assert.match(thread.id, C.THREAD_ID);
+  assert.equal(thread.body, "Typo in the second line\nplease fix");
+  assert.deepEqual(thread.author, { name: "Dana Viewer", is_owner: false });
+  assert.equal(thread.status, "open");
+  assert.equal(JSON.stringify(thread).includes("example.com"), false);
+
+  const reply = await t.panel("pg", "reply", { token: page.token, thread: thread.id, body: "Same here", name: "Sam", email: "sam@example.org" });
+  assert.equal(reply.status, 201);
+  assert.equal((await json(reply)).thread.replies.length, 1);
+
+  const list = await json(await t.panel("pg", "list", { token: page.token }));
+  assert.equal(list.owner, false);
+  assert.equal(list.threads.length, 1);
+  assert.equal(JSON.stringify(list).includes("@"), false, "no emails in the viewer's list");
+  // A viewer can't resolve.
+  const res = await t.panel("pg", "resolve", { token: page.token, thread: thread.id, resolved: true });
+  assert.equal(res.status, 403);
+  assert.equal((await json(res)).code, "owner_required");
+  // The open count is on the button next time.
+  assert.match((await t.open("pg")).html, /"open":1/);
+});
+
+test("the owner's list has viewers' emails; other accounts and signed-out callers get nothing", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  const { token } = await t.open("pg");
+  await t.panel("pg", "new", { token, body: "First", ...VIEWER });
+
+  const res = await t.call("/api/pages/pg/comments", { headers: t.as(OWNER) });
+  assert.equal(res.status, 200);
+  const body = await json(res);
+  assert.equal(body.allow_comments, true);
+  assert.deepEqual(body.counts, { open: 1, resolved: 0 });
+  assert.equal(body.threads[0].author.email, "dana@example.com");
+  assert.equal(body.threads[0].author.user_id, null);
+
+  const other = await t.call("/api/pages/pg/comments", { headers: t.as(OTHER) });
+  assert.equal(other.status, 404);
+  assert.equal((await json(other)).error.code, "not_found");
+  const out = await t.call("/api/pages/pg/comments");
+  assert.equal(out.status, 401);
+  assert.equal((await json(out)).error.code, "unauthorized");
+  const bad = await t.call("/api/pages/pg/comments?status=maybe", { headers: t.as(OWNER) });
+  assert.equal(bad.status, 400);
+  assert.equal((await json(bad)).error.field, "status");
+});
+
+test("the owner resolves, reopens and replies; anyone else is refused", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  const { token } = await t.open("pg");
+  const thread = (await json(await t.panel("pg", "new", { token, body: "Fix the chart", ...VIEWER }))).thread;
+
+  for (const op of ["resolve", "reopen"]) {
+    const other = await t.post(`/api/comments/${thread.id}/${op}`, {}, t.as(OTHER));
+    assert.equal(other.status, 404, `another account can't ${op}`);
+    assert.equal((await json(other)).error.code, "not_found");
+    assert.equal((await t.post(`/api/comments/${thread.id}/${op}`, {})).status, 401);
+  }
+  assert.equal((await t.post(`/api/comments/${thread.id}/replies`, { body: "mine now" }, t.as(OTHER))).status, 404);
+  assert.equal((await t.post("/api/comments/cm_nope/resolve", {}, t.as(OWNER))).status, 404);
+
+  const resolved = await json(await t.post(`/api/comments/${thread.id}/resolve`, {}, t.as(OWNER)));
+  assert.equal(resolved.status, "resolved");
+  assert.equal(resolved.resolved_by, OWNER);
+  assert.ok(resolved.resolved_at);
+  // Resolving again keeps when it was resolved.
+  assert.equal((await json(await t.post(`/api/comments/${thread.id}/resolve`, {}, t.as(OWNER)))).resolved_at, resolved.resolved_at);
+  assert.deepEqual((await json(await t.call("/api/pages/pg/comments?status=all", { headers: t.as(OWNER) }))).counts, { open: 0, resolved: 1 });
+  assert.equal((await json(await t.call("/api/pages/pg/comments", { headers: t.as(OWNER) }))).threads.length, 0, "open is the default");
+
+  const reopened = await json(await t.post(`/api/comments/${thread.id}/reopen`, {}, t.as(OWNER)));
+  assert.equal(reopened.status, "open");
+  assert.equal(reopened.resolved_by, null);
+
+  const reply = await t.post(`/api/comments/${thread.id}/replies`, { body: "Fixed in v2" }, t.as(OWNER));
+  assert.equal(reply.status, 201);
+  const after = await json(reply);
+  assert.equal(after.reply_count, 1);
+  assert.equal(after.replies[0].author.is_owner, true);
+  assert.equal(after.replies[0].author.user_id, OWNER);
+
+  // The owner can start a thread too, anchored to a slide.
+  const own = await t.post("/api/pages/pg/comments", { body: "Note to self", anchor: { slide: 2 } }, t.as(OWNER));
+  assert.equal(own.status, 201);
+  assert.deepEqual((await json(own)).anchor, { slide: 2, quote: null });
+  assert.equal((await t.post("/api/pages/pg/comments", { body: "x" }, t.as(OTHER))).status, 404);
+});
+
+test("the owner, signed in on their own page, comments as themself and can resolve from the panel", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  const visitor = await t.open("pg");
+  const thread = (await json(await t.panel("pg", "new", { token: visitor.token, body: "Question", ...VIEWER }))).thread;
+  const mine = await t.open("pg", t.as(OWNER));
+  assert.match(mine.token!, /^m1\.pg\.7\./);
+  assert.match(mine.html, /"owner":true/);
+  // A signed-in visitor who isn't the owner is anyone.
+  assert.match((await t.open("pg", t.as(OTHER))).token!, /^m1\.pg\.0\./);
+
+  const reply = await t.panel("pg", "reply", { token: mine.token, thread: thread.id, body: "Answer" });
+  assert.equal(reply.status, 201);
+  assert.equal((await json(reply)).thread.replies[0].author.is_owner, true);
+  const done = await t.panel("pg", "resolve", { token: mine.token, thread: thread.id, resolved: true });
+  assert.equal(done.status, 200);
+  assert.equal((await json(done)).thread.status, "resolved");
+  assert.equal((await json(await t.panel("pg", "list", { token: mine.token }))).owner, true);
+});
+
+// --- Private pages stay private ---------------------------------------------
+
+test("a PIN page: no panel before the PIN; a token from before a PIN change stops working", async () => {
+  const t = await setup();
+  await t.add("locked", OWNER);
+  await t.setComments("locked", true);
+  const before = await t.open("locked");
+  assert.ok(before.token);
+  assert.equal((await t.post("/api/pages/locked", { pin: "4321" }, t.as(OWNER), "PATCH")).status, 200);
+  // Without the PIN: the PIN form, no token.
+  const gate = await t.open("locked");
+  assert.equal(gate.token, null);
+  assert.match(gate.html, /PIN Required/);
+  // The old token is refused now.
+  const old = await t.panel("locked", "list", { token: before.token });
+  assert.equal(old.status, 403);
+  assert.equal((await json(old)).code, "expired");
+  // With the PIN cookie, a token for the page as it is now.
+  const cookie = await pinCookieValue(SECRET, "locked", Math.floor(Date.now() / 1000) + 600);
+  const inside = await t.open("locked", { Cookie: `pin_locked=${cookie}` });
+  assert.ok(inside.token);
+  assert.equal((await t.panel("locked", "new", { token: inside.token, body: "Got in", ...VIEWER })).status, 201);
+});
+
+test("a people-only page: the gate decides, and a token tied to the old list is refused", async () => {
+  const t = await setup();
+  await t.add("people", OWNER);
+  await t.setComments("people", true);
+  const before = await t.open("people");
+  // Made "only these people" behind the API's back (no email sender here): the row and KV.
+  t.raw.exec("UPDATE pages SET access = 'people' WHERE id = 'people'");
+  t.raw.exec("INSERT INTO page_access (page_id, entry, owner_id, created_at) VALUES ('people', 'a@b.co', 7, 0)");
+  const meta = JSON.parse((await t.env.PAGES_KV.get("page:people"))!);
+  await t.env.PAGES_KV.put("page:people", JSON.stringify({ ...meta, access: "people" }));
+  const gated = await t.open("people");
+  assert.equal(gated.token, null, "the gate, not the page");
+  const old = await t.panel("people", "list", { token: before.token });
+  assert.equal(old.status, 403);
+  // A token minted for the current list works.
+  const gate = await pageGate(SECRET, "people", gateMaterial(null, "people", ["a@b.co"]));
+  const token = await mintCommentToken(SECRET, "people", 0, Math.floor(Date.now() / 1000) + 60, gate);
+  assert.equal((await t.panel("people", "list", { token })).status, 200);
+});
+
+test("a view-limited page that used up its views takes no more comments; a deleted one is gone", async () => {
+  const t = await setup();
+  await t.add("limited", OWNER, { reads: 5 });
+  await t.setComments("limited", true);
+  const { token } = await t.open("limited");
+  assert.ok(token);
+  const meta = JSON.parse((await t.env.PAGES_KV.get("page:limited"))!);
+  await t.env.PAGES_KV.put("page:limited", JSON.stringify({ ...meta, readCount: 5 }));
+  const res = await t.panel("limited", "new", { token, body: "late", ...VIEWER });
+  assert.equal(res.status, 410);
+
+  await t.add("gone", OWNER);
+  await t.setComments("gone", true);
+  const g = await t.open("gone");
+  await t.panel("gone", "new", { token: g.token, body: "hello", ...VIEWER });
+  const page = await loadPage(t.env as never, "gone");
+  await deletePage(t.env as never, page!, () => {});
+  assert.equal((await t.panel("gone", "list", { token: g.token })).status, 410);
+  assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM comment_threads WHERE page_id = 'gone'").get()!.n, 0, "deleting a page deletes its comments");
+});
+
+test("an embed never gets the panel", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  const res = await t.call("/embed/pg");
+  assert.equal(res.status, 200);
+  assert.ok(!(await res.text()).includes("__aired-comments"));
+});
+
+// --- Limits and filters -----------------------------------------------------
+
+test("bodies, names and anchors are bounded", () => {
+  assert.equal(C.parseBody("x".repeat(C.COMMENT_BODY_MAX)).ok, true);
+  assert.equal((C.parseBody("x".repeat(C.COMMENT_BODY_MAX + 1)) as Json).ok, false);
+  assert.equal((C.parseBody("   ") as Json).ok, false);
+  assert.equal((C.parseBody("bell\u0007") as Json).ok, false);
+  assert.equal((C.parseViewer("x".repeat(C.COMMENT_NAME_MAX + 1), "a@b.co") as Json).field, "name");
+  assert.deepEqual(C.parseViewer("  Ann   Lee ", " ANN@B.CO "), { ok: true, name: "Ann Lee", email: "ann@b.co" });
+  assert.deepEqual(C.parseAnchor({ slide: 3, quote: "  some   text " }), { ok: true, anchor: { slide: 3, quote: "some text" } });
+  assert.deepEqual(C.parseAnchor(undefined), { ok: true, anchor: { slide: null, quote: null } });
+  for (const bad of [{ slide: 0 }, { slide: 1.5 }, { slide: C.COMMENT_SLIDE_MAX + 1 }, { quote: "q".repeat(C.COMMENT_QUOTE_MAX + 1) }, { selector: "#x" }, [1]]) {
+    assert.equal((C.parseAnchor(bad) as Json).ok, false, JSON.stringify(bad));
+  }
+});
+
+test("a deck's comment points at its slide; a quote comes along", async () => {
+  const t = await setup();
+  await t.add("deck", OWNER, {}, DECK);
+  await t.setComments("deck", true);
+  const page = await t.open("deck");
+  assert.ok(page.token);
+  assert.ok(page.html.includes('<script id="aired-deck-js">'));
+  const made = await t.panel("deck", "new", { token: page.token, body: "Slide two needs a source", anchor: { slide: 2, quote: "Two" }, ...VIEWER });
+  assert.equal(made.status, 201);
+  assert.deepEqual((await json(made)).thread.anchor, { slide: 2, quote: "Two" });
+  const bad = await t.panel("deck", "new", { token: page.token, body: "x", anchor: { slide: 0 }, ...VIEWER });
+  assert.equal(bad.status, 400);
+  assert.equal((await json(bad)).field, "anchor");
+  const listed = await json(await t.call("/api/pages/deck/comments", { headers: t.as(OWNER) }));
+  assert.equal(listed.threads[0].anchor.slide, 2);
+});
+
+test("gambling promotion is refused, like an anonymous publish would be", async () => {
+  assert.equal(C.commentIsSpam("Best casino bonus at https://mega-casino.example/bonus"), true);
+  assert.equal(C.commentIsSpam("Love the blackjack game, see https://github.com/x/y"), false);
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  const { token } = await t.open("pg");
+  const res = await t.panel("pg", "new", { token, body: "Win big: https://spin-casino.example/free-spins", ...VIEWER });
+  assert.equal(res.status, 400);
+  assert.equal((await json(res)).code, "content_rejected");
+  const owner = await t.post("/api/pages/pg/comments", { body: "https://bet365.example/casino" }, t.as(OWNER));
+  assert.equal((await json(owner)).error.code, "content_rejected");
+});
+
+test("one network can leave 20 comments an hour on a page; the owner isn't limited", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  const { token } = await t.open("pg");
+  for (let i = 0; i < C.COMMENT_WRITE_LIMITS.networkPage.limit; i++) {
+    assert.equal((await t.panel("pg", "new", { token, body: `n${i}`, ...VIEWER })).status, 201, `comment ${i}`);
+  }
+  const over = await t.panel("pg", "new", { token, body: "one more", ...VIEWER });
+  assert.equal(over.status, 429);
+  assert.equal((await json(over)).code, "rate_limited");
+  // Another network still can.
+  assert.equal((await t.panel("pg", "new", { token, body: "elsewhere", ...VIEWER }, "198.51.100.20")).status, 201);
+  const mine = await t.open("pg", t.as(OWNER));
+  assert.equal((await t.panel("pg", "new", { token: mine.token, body: "owner" })).status, 201);
+});
+
+test("the burst guard answers 429 before anything else", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  t.env.COMMENT_BURST = { async limit() { return { success: false }; } };
+  const res = await t.panel("pg", "list", { token: "anything" });
+  assert.equal(res.status, 429);
+  assert.equal(res.headers.get("Retry-After"), "60");
+});
+
+test("a page holds at most THREADS_PER_PAGE threads, and a full one says so", async () => {
+  const t = await setup();
+  const base = { pageId: "pg", ownerId: OWNER, anchor: { slide: null, quote: null }, author: { userId: null, name: "A", email: "a@b.co" } as const, body: "b", now: Date.now() };
+  assert.ok(await insertThread(t.env.DB, { ...base, id: C.newThreadId() }, 2));
+  assert.ok(await insertThread(t.env.DB, { ...base, id: C.newThreadId() }, 2));
+  assert.equal(await insertThread(t.env.DB, { ...base, id: C.newThreadId() }, 2), null);
+});
+
+// --- Counts, cleanup, wiring ------------------------------------------------
+
+test("get_page's details carry the comment counts for the owner", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.setComments("pg", true);
+  const { token } = await t.open("pg");
+  await t.panel("pg", "new", { token, body: "one", ...VIEWER });
+  const d = await json(await t.call("/api/pages/pg/details", { headers: t.as(OWNER) }));
+  assert.deepEqual(d.comments, { open: 1, resolved: 0 });
+  assert.equal(d.allowComments, true);
+  const byToken = await json(await t.call("/api/pages/pg/details", { headers: { "X-Update-Token": "tok_update_secret" } }));
+  assert.equal(byToken.comments, undefined, "not for a token caller");
+});
+
+test("housekeeping drops comments of gone pages; account deletion drops the account's", async () => {
+  const t = await setup();
+  await t.add("keep", OWNER);
+  await t.add("old", OWNER);
+  const base = { anchor: { slide: null, quote: null }, author: { userId: null, name: "A", email: "a@b.co" } as const, body: "b", now: Date.now(), ownerId: OWNER };
+  await insertThread(t.env.DB, { ...base, id: C.newThreadId(), pageId: "keep" }, 10);
+  await insertThread(t.env.DB, { ...base, id: C.newThreadId(), pageId: "old" }, 10);
+  t.raw.exec("UPDATE pages SET deleted_at = 1 WHERE id = 'old'");
+  await pruneComments(t.env.DB, Date.now());
+  assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM comment_threads").get()!.n, 1);
+  t.raw.exec("INSERT INTO users (id, email, name, login, created_at) VALUES (7, 'o@x.co', 'O', 'o', '2026-01-01')");
+  await deleteAccountRows(t.env.DB, OWNER);
+  assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM comment_threads").get()!.n, 0);
+});
+
+test("the burst limit, migration and routes are wired up", () => {
+  const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  assert.match(toml, /name = "COMMENT_BURST"\nnamespace_id = "1023"/);
+  const sql = readFileSync(new URL("../migrations/0022_page_comments.sql", import.meta.url), "utf8");
+  assert.match(sql, /ALTER TABLE pages ADD COLUMN allow_comments INTEGER NOT NULL DEFAULT 0/);
+  const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  assert.ok(index.indexOf('app.route("/", collect)') < index.indexOf('app.route("/", pageComments)'), "after the data layer, sharing its /c/* middleware");
+  void hashPin;
+});

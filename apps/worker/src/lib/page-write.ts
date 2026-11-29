@@ -22,6 +22,7 @@ import { deletePageVersions, recordFirstVersion, saveVersion, trimVersions, UNKN
 import { VERSION_LIMITS } from "./version-limits.ts";
 import { getEntitlements } from "./entitlements.js";
 import { deletePageAccessData } from "./access-store.ts";
+import { deletePageComments } from "./comments-store.ts";
 
 /**
  * The one way every route creates, updates, deletes or looks up a page in
@@ -298,6 +299,12 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
     await deletePageAccessData(env.DB, row.id);
   } catch (err) {
     console.error("access data cleanup failed on delete", { id: row.id, err });
+  }
+  // Its comments. Housekeeping catches a failure here too (lib/comments-store.ts pruneComments).
+  try {
+    await deletePageComments(env.DB, row.id);
+  } catch (err) {
+    console.error("comment cleanup failed on delete", { id: row.id, err });
   }
 }
 

@@ -26,6 +26,9 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM access_codes WHERE page_id IN (SELECT page_id FROM page_access WHERE owner_id = ?)').bind(uid),
     db.prepare('DELETE FROM page_access WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM access_log WHERE owner_id = ?').bind(uid),
+    // Comments on the account's pages: viewers' names and emails go with it.
+    db.prepare('DELETE FROM comment_replies WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM comment_threads WHERE owner_id = ?').bind(uid),
     // API keys stop working with the account.
     db.prepare('DELETE FROM api_keys WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM subscriptions WHERE user_id = ?').bind(uid),
