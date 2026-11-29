@@ -224,6 +224,10 @@ pageDbOwner.post("/pages/:id/db/rows", requireCsrfHeader, rateLimit(TIERS.respon
   const ent = await getEntitlements(c.env, page.row.ownerId!);
   const data = body.data;
   if (merge && (typeof data !== "object" || data === null || Array.isArray(data))) return apiError(c, 400, "invalid_input", "merge takes an object of fields", { field: "data" });
+  // A private rule keeps contents from the owner: a merge would hand them back.
+  // (A replace answers only what the owner sent.)
+  const hidden = readScope(resolved, { kind: "owner" }) === "counts";
+  if (merge && hidden) return apiError(c, 403, "forbidden", "This collection is private: you can replace or delete its rows, not merge into them.", { field: "merge" });
   // Under me/, the owner writes into one viewer's rows (author), or their own.
   const author = resolved.mine && typeof body.author === "string" ? { ...OWNER_AUTHOR, sub: body.author } : OWNER_AUTHOR;
   const res = await writeRow(c.env.DB, {

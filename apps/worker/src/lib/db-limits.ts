@@ -87,6 +87,12 @@ export const DB_POLL_SECONDS = 5;
 
 /** How long the viewer token for aired.db lasts. A reload gets a new one. */
 export const DB_TOKEN_SECONDS = 7 * 24 * 3600;
+/**
+ * The same for a viewer the page knows by name or email (email and aired
+ * kinds): a day, so "Stop saving as me" or leaving the list ends an open
+ * tab's identity within a day rather than a week.
+ */
+export const DB_NAMED_TOKEN_SECONDS = 24 * 3600;
 
 /** How long "save as you" lasts on one page before the viewer is asked again. */
 export const SIGN_IN_CONSENT_SECONDS = 180 * 24 * 3600;

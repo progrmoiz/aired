@@ -312,7 +312,11 @@ pageDb.post("/c/:id/db/:op", async (c) => {
     return problem(c, status, code, res.error);
   }
   await pushRow(c, who.id, resolved, collection, "put", res.row.id, res.row.author, res.row, res.version);
-  return c.json({ row: viewerRow(res.row), created: res.created });
+  // A writer who may not read the row (write viewer, read owner/self/none)
+  // gets its id back, never its contents: update() merges the stored fields in.
+  const scope = readScope(resolved, actor);
+  const mayRead = scope === "all" || (scope === "own" && res.row.author === who.viewer.id);
+  return c.json({ row: mayRead ? viewerRow(res.row) : { ...viewerRow(res.row), data: null }, created: res.created });
 });
 
 // A named dataset (lib/page-data-write.ts), for aired.data.get(name).
@@ -423,7 +427,7 @@ main{max-width:420px;padding:28px}h1{font-size:19px;margin:0 0 10px}p{color:#aaa
 button,a.btn{font:inherit;padding:10px 16px;border-radius:8px;border:0;cursor:pointer;margin-right:8px;text-decoration:none;display:inline-block}
 .go{background:#fff;color:#0a0a0b}.no{background:#222;color:#eee}</style></head><body><main>
 <h1>${o.on ? "You're saving as yourself" : "Save as you"} on “${t}”?</h1>
-<p>The page and the people using it will see your name, <b>${escapeHtml(o.name)}</b>.${o.email ? ` The page's owner will also see your email, <b>${escapeHtml(o.email)}</b>.` : ""}</p>
+<p>This page will know you as <b>${escapeHtml(o.name)}</b>${o.email ? ` (<b>${escapeHtml(o.email)}</b>)` : ""}. People using it see your name next to what you save. The page's code, written by its owner, sees your email too and could show it or send it elsewhere.</p>
 <p>This is for this page only. Other pages still see you as an anonymous visitor.</p>
 <form method="post"><input type="hidden" name="nonce" value="${escapeHtml(o.nonce)}">
 ${o.on ? `<input type="hidden" name="action" value="stop"><button class="no" type="submit">Stop saving as me</button><a class="btn go" href="/p/${escapeHtml(o.id)}">Back to the page</a>`

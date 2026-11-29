@@ -9,7 +9,7 @@
  */
 
 import { VIEWER_COOKIE_SECONDS, VIEWER_TOKEN_SECONDS } from "./collect-limits.ts";
-import { DB_TOKEN_SECONDS } from "./db-limits.ts";
+import { DB_NAMED_TOKEN_SECONDS, DB_TOKEN_SECONDS } from "./db-limits.ts";
 import { collectRuntime, usesDataLayer } from "./collect-runtime.ts";
 import { mintViewerToken, newViewerCookie, pageGate, usableSecret, validViewerCookie, viewerCookieHeader, viewerKey } from "./collect-token.ts";
 import { airedViewerId, cleanName, emailViewerId, mintDbToken, type Viewer } from "./viewer-identity.ts";
@@ -56,7 +56,7 @@ export async function dataLayerFor(opts: {
   if (known?.kind === "email") viewer = { id: await emailViewerId(opts.secret, opts.id, known.email), kind: "email", email: known.email, name: null };
   else if (known?.kind === "aired") viewer = { id: await airedViewerId(opts.secret, opts.id, known.userId), kind: "aired", email: known.email, name: cleanName(known.name) };
   else viewer = { id: anon, kind: "anonymous", email: null, name: null };
-  const dbToken = await mintDbToken(opts.secret, opts.id, viewer, nowSec + DB_TOKEN_SECONDS, gate);
+  const dbToken = await mintDbToken(opts.secret, opts.id, viewer, nowSec + (viewer.kind === "anonymous" ? DB_TOKEN_SECONDS : DB_NAMED_TOKEN_SECONDS), gate);
   return {
     script: collectRuntime({ enabled: true, origin: opts.origin, id: opts.id, token, viewer: anon, db: { token: dbToken, viewer } }),
     setCookie: existing === null ? viewerCookieHeader(cookie, VIEWER_COOKIE_SECONDS) : null,

@@ -249,12 +249,13 @@ export function queryPageDataText(q: QueryPageDataOut): string {
     lines.push(q.on ? `The database on ${q.url ?? q.id} is on: ${q.usage?.rows ?? 0} rows.` : `The database on ${q.url ?? q.id} is off (no rules). Turn it on with set_db_rules.`);
     const rules = Object.entries(q.rules);
     if (rules.length) lines.push("Rules:", ...rules.map(([k, r]) => `- ${k}: read ${r.read}, write ${r.write}${r.private ? ", private" : ""}`));
-    if (q.collections.length) lines.push("Collections:", ...q.collections.map((c) => `- ${c.collection}: ${c.rows} rows${c.private ? " (private: counts only)" : ""}${c.rule === null ? " (no rule: closed)" : ""}`));
+    // Visitors can name me/ collections themselves: the names go in the fence too.
+    if (q.collections.length) lines.push("Collections:", FENCE_OPEN, ...q.collections.map((c) => `- ${untrusted(c.collection)}: ${c.rows} rows${c.private ? " (private: counts only)" : ""}${c.rule === null ? " (no rule: closed)" : ""}`), FENCE_CLOSE);
     if (q.datasets.length) lines.push("Datasets (aired.data.get(name)):", ...q.datasets.map((d) => `- ${d.name}: version ${d.version}, ${d.size} bytes${d.rows !== null ? `, ${d.rows} rows` : ""}`));
     if (q.collections.length) lines.push("", "Call query_page_data with a collection for its rows.");
     return lines.join("\n");
   }
-  lines.push(`${q.total ?? q.rows.length} rows in ${q.collection}${q.private ? " (private: you see counts, not contents)" : ""}.`);
+  lines.push(`${q.total ?? q.rows.length} rows in ${untrusted(q.collection)}${q.private ? " (private: you see counts, not contents)" : ""}.`);
   if (q.rows.length > 0 && !q.private) lines.push("", ...rowLines(q.rows));
   if (q.cursor) lines.push("", `More: call query_page_data with cursor "${q.cursor}".`);
   return lines.join("\n");
@@ -268,7 +269,7 @@ export function writePageDataOut(body: unknown, deleted: boolean): WritePageData
 
 export function writePageDataText(w: WritePageDataOut, wasDelete: boolean): string {
   if (wasDelete) return w.deleted ? `Deleted the row from ${w.collection}. Open tabs drop it within a second.` : `There was no such row in ${w.collection}.`;
-  return `${w.created ? "Added" : "Saved"} row ${w.row?.id ?? ""} in ${w.collection}. Open tabs show it within a second.`;
+  return `${w.created ? "Added" : "Saved"} row ${untrusted(w.row?.id ?? "")} in ${untrusted(w.collection)}. Open tabs show it within a second.`;
 }
 
 /** GET /api/pages/:id/db/export?format=json, and the CSV made from it. */
@@ -297,7 +298,7 @@ export function rowsCsv(rows: RowOut[]): string {
 }
 
 export function exportPageDataText(e: ExportPageDataOut): string {
-  const lines = [`Exported ${e.count} rows${e.collection ? ` from ${e.collection}` : ""} of ${e.id}.`];
+  const lines = [`Exported ${e.count} rows${e.collection ? ` from ${untrusted(e.collection)}` : ""} of ${e.id}.`];
   if (e.count > 0) lines.push("", ...rowLines(e.rows.slice(0, 50)));
   if (e.csv !== null) lines.push("", "The CSV is in structuredContent.csv.");
   return lines.join("\n");

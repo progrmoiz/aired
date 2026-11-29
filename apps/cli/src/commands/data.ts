@@ -23,6 +23,12 @@ import { renderTable } from '../lib/table.js'
  */
 
 /** Visitor text on a terminal: no control characters (escape sequences), one line. */
+/** Many lines of visitor text (an export) on a terminal: control characters out, line breaks kept. */
+export function terminalSafeLines(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
+}
+
 export function terminalSafe(s: string): string {
   // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ')
@@ -145,7 +151,11 @@ export function makeDataCommand(globalOpts: () => GlobalOpts): Command {
           if (cmd.output !== undefined) {
             writeFileSync(String(cmd.output), text)
             process.stderr.write(pc.green(`Saved ${cmd.output}`) + '\n')
-          } else process.stdout.write(text.endsWith('\n') ? text : text + '\n')
+          } else {
+            // Rows are what visitors typed: no escape sequences on a terminal.
+            const shown = process.stdout.isTTY ? terminalSafeLines(text) : text
+            process.stdout.write(shown.endsWith('\n') ? shown : shown + '\n')
+          }
           return
         }
         if (action === 'clear') {
