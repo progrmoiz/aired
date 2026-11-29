@@ -23,6 +23,7 @@ import type { PagesState } from '@/App'
 import type { Page } from '@/lib/api'
 import { expiryWords, isExpired, kindOf, limitReached, plural, relativeAge, sizeWords, viewsOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { DatabaseIcon } from 'lucide-react'
 
 export function PageView({ sub, pages, isPro, reload, section: forced }: {
   sub: string; pages: PagesState; isPro: boolean; reload: () => void; section?: string
@@ -102,6 +103,7 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
             <MoreLink href={`#history/${page.id}`} icon={HistoryIcon}>History and undo</MoreLink>
             <MoreLink href={`#views/${page.id}`} icon={ChartColumnIcon}>Views</MoreLink>
             <MoreLink href={`#responses/${page.id}`} icon={InboxIcon}>Responses{page.responses ? <span className="ml-auto tabular-nums text-subtle">{page.responses.toLocaleString()}</span> : null}</MoreLink>
+            <MoreLink href={`#sources/${page.id}`} icon={DatabaseIcon}>Data sources</MoreLink>
           </nav>
         </aside>
       </div>
