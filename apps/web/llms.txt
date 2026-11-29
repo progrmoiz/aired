@@ -86,6 +86,8 @@ A page published from an aired account can save what viewers enter and show live
 
 `aired.collect.save(record, { key })`, `aired.collect.mine()`, `aired.collect.all()` (when the owner sets `public_results`), `aired.collect.remove(idOrKey)`, `aired.data.subscribe(fn)`. Read entries with the `get_responses` MCP tool; push dashboard numbers with `update_data`. Free: 300 new entries per page a month, kept 90 days. Pro: 10,000, kept while the page lives. Passwords and card numbers are refused. Full reference: https://aired.sh/docs#data
 
+Multi-user pages: `aired.db.collection(path)` (`add`, `set`, `update`, `delete`, `get`, `list`, `where`, `orderBy`, `limit`, `onSnapshot`) under rules the owner sets with `set_db_rules` (read and write: owner, viewer, self or none; paths like `tasks`, `votes/{viewer}`, `me/*`). `aired.viewer` is `{ id, kind, email?, name? }`; `aired.room` does presence and live events. Changes are pushed within a second. Read rows with `query_page_data`, write with `write_page_data`, export with `export_page_data` or `aired data <id> export`. Full reference: https://aired.sh/docs#page-data
+
 ## Pricing and limits
 - Free, no account needed. Signing in adds a dashboard of your pages; Pro ($12/month or $108/year) removes the aired badge and raises the limits.
 - Max page size: 2 MB on Free, 10 MB on Pro.
