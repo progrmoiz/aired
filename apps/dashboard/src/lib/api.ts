@@ -138,10 +138,12 @@ export type SharedPage = {
   url: string
   title: string | null
   kind: 'page' | 'doc' | 'deck'
-  owner: { name: string | null; email: string | null; login: string | null }
+  /** Their name or login (never their email), or "Someone". */
+  owner: { name: string }
   sharedAt: string
+  /** When you last opened it. */
+  openedAt: string
   updatedAt: string
-  tile: TileInfo | null
 }
 
 export async function loadShared(): Promise<SharedPage[]> {
@@ -149,8 +151,8 @@ export async function loadShared(): Promise<SharedPage[]> {
   return pages
 }
 
-/** Who shared it, in a few words: their name, else their email, else their login. */
-export const ownerName = (p: SharedPage) => p.owner.name || p.owner.email || (p.owner.login ? '@' + p.owner.login : 'Someone')
+/** Who shared it: their name or login, as the server gives it. */
+export const ownerName = (p: SharedPage) => p.owner?.name || 'Someone'
 
 /** A failed library call's message, for a toast. */
 export async function failure(res: Response, fallback: string): Promise<{ message: string; upgradeUrl: string | null }> {

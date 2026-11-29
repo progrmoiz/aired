@@ -17,7 +17,7 @@ import { apiKeyConfigured } from '../lib/api-key-env.js'
  */
 export function makeDuplicateCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('duplicate')
-    .description('Copy one of your pages to a new link: same content, "Copy of …", same project, public, no PIN, no expiry')
+    .description('Copy one of your pages to a new link: same content, "Copy of …", same project, same PIN or people list (no view limit or expiry)')
     .argument('<id>', 'Page ID')
     .action(async (id: string) => {
       const opts = globalOpts()
@@ -38,7 +38,8 @@ export function makeDuplicateCommand(globalOpts: () => GlobalOpts): Command {
         } else {
           process.stdout.write(pc.green('Duplicated ') + pc.bold(id) + ' as ' + pc.bold(copy.id) + '\n')
           process.stdout.write(copy.url + '\n')
-          process.stdout.write(pc.dim(`${copy.title ?? 'Untitled'}${copy.project ? ` · ${copy.project}` : ''} · public, never expires`) + '\n')
+          process.stdout.write(pc.dim(`${copy.title ?? 'Untitled'}${copy.project ? ` · ${copy.project}` : ''}`) + '\n')
+          if (copy.sharing) process.stdout.write(copy.sharing.message + '\n')
         }
       } catch (err) {
         const error = err as NodeJS.ErrnoException & Error

@@ -26,7 +26,6 @@ export const INTERNAL_ROUTES: Record<string, string> = {
   "POST /api/me/pages/shots": "The dashboard asking for missing tile screenshots.",
   "GET /api/me/pages/:id/tile": "The dashboard's tile image for a page.",
   "GET /api/me/pages/:id/preview": "The dashboard's preview of a page's HTML.",
-  "GET /api/me/shared/:id/tile": "The dashboard's tile image for a page shared with you.",
   "GET /api/pages/:id/check.jpg": "A page check's screenshot; its signed URL comes in the check's answer.",
   "GET /api/favicon/:host": "Icons for an analytics report; their signed URLs come in the report.",
 };
@@ -349,12 +348,12 @@ const OPERATIONS: Record<string, Op> = {
   },
   "POST /api/pages/:id/duplicate": {
     summary: "Duplicate a page",
-    description: "A new page with the page's current HTML (or Markdown), titled \"Copy of …\", in the same project, in your account, with default settings: public, no PIN, no view limit, permanent. Views, responses, comments, live data, history and the people list aren't copied. Your own pages only; counts as a publish (rate limit, plan size limit, content filter).",
+    description: "A new page with the page's current HTML (or Markdown), titled \"Copy of …\", in the same project, in your account. It keeps who can open the original: the same \"only these people\" list, or the same PIN. The view limit and expiry aren't copied (the copy has no limit and is permanent); `sharing` says what was kept. Views, responses, comments, live data and history aren't copied, and comments start off. Your own pages only; counts as a publish (rate limit, plan size limit, content filter).",
     tags: ["Pages"],
     auth: ["apiKey", "cliSession", "session"],
     ok: {
       description: "The new page: the publish answer, plus what it was copied from.",
-      schema: { ...PUBLISH_ANSWER, properties: { ...(PUBLISH_ANSWER.properties as object), duplicated_from: str("The page it was copied from."), title: nullable(str()), project: nullable(str()) } },
+      schema: { ...PUBLISH_ANSWER, properties: { ...(PUBLISH_ANSWER.properties as object), duplicated_from: str("The page it was copied from."), title: nullable(str()), project: nullable(str()), sharing: obj({ access: { type: "string", enum: ["public", "pin", "people"] }, view_limit_copied: { const: false }, expiry_copied: { const: false }, message: str("What was kept and what wasn't, in a sentence for people.") }) } },
     },
     errors: [401, 402, 403, 404, 422, 429, 503],
   },
@@ -542,25 +541,25 @@ const OPERATIONS: Record<string, Op> = {
   },
   "GET /api/me/shared": {
     summary: "Pages shared with you",
-    description: "Other people's \"only these people\" pages whose list has your verified email, or its domain. Never the list itself.",
+    description: "Other people's \"only these people\" pages you have opened with the emailed code, at a verified email of yours that (or whose domain) is still on the list. New shares show up after your first visit. Never the list itself, and no screenshots.",
     tags: ["Account"],
     auth: ["apiKey", "cliSession", "session"],
     ok: {
-      description: "Most recently shared first.",
+      description: "Most recently opened first.",
       schema: obj({
         pages: arr(obj({
           id: str(),
           url: str(),
           title: nullable(str()),
           kind: str("page, doc or deck."),
-          owner: obj({ name: nullable(str()), email: nullable(str("Only when the owner has no name.")), login: nullable(str()) }),
+          owner: obj({ name: str("Their name, else their login, else \"Someone\". Never their email.") }),
           sharedAt: str("When you were added to its list."),
+          openedAt: str("When you last opened it."),
           updatedAt: str(),
-          tile: nullable(obj({ v: str(), lqip: str() })),
         })),
       }, ["pages"]),
     },
-    errors: [401, 503],
+    errors: [401, 429, 503],
   },
   "POST /api/me/claim": {
     summary: "Keep an anonymous page in your account",

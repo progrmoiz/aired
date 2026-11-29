@@ -23,7 +23,6 @@ import {
 import { LoadError } from '@/components/common'
 import { CopyLinkAction } from '@/components/icon-action'
 import { PageCover } from '@/components/page-cover'
-import { PageThumb } from '@/components/page-thumb'
 import { PageTile } from '@/components/page-tile'
 import { type Page, type SharedPage, failure, getJson, loadShared, mutate, ownerName } from '@/lib/api'
 import { formatDate, plural, relativeAge, type Kind } from '@/lib/format'
@@ -132,8 +131,12 @@ export function LibraryProvider({ projects, reload, patchPage, children }: {
         toast.error(f.message, { id, ...(f.upgradeUrl ? { action: { label: 'Go Pro', onClick: () => { window.location.href = f.upgradeUrl! } } } : {}) })
         return
       }
-      const copy = (await res.json()) as { id: string; title?: string | null }
-      toast.success(`Made “${copy.title || 'a copy'}”`, { id, action: { label: 'Settings', onClick: () => { window.location.hash = `page/${copy.id}` } } })
+      const copy = (await res.json()) as { id: string; title?: string | null; sharing?: { message?: string } }
+      toast.success(`Made “${copy.title || 'a copy'}”`, {
+        id,
+        description: copy.sharing?.message,
+        action: { label: 'Settings', onClick: () => { window.location.hash = `page/${copy.id}` } },
+      })
       reload()
     } catch {
       toast.error('That didn’t copy. Check your connection and try again.', { id })
@@ -363,7 +366,7 @@ export function SharedPages({ state, reload, email, query }: { state: SharedStat
         <span className="grid size-10 place-items-center rounded-lg border border-input bg-background"><UsersIcon className="size-[18px]" /></span>
         <h2 className="text-[15px] font-medium">Nothing shared with you yet</h2>
         <p className="max-w-prose text-sm text-muted-foreground">
-          When someone shares a page with {email ? <span className="text-foreground">{email}</span> : 'your email'} (or everyone at your company’s domain) using “Only these people”, it shows up here.
+          When someone shares a page with {email ? <span className="text-foreground">{email}</span> : 'your email'} (or everyone at your company’s domain) using “Only these people”, open it once with the code they email you. After that it shows up here.
         </p>
       </Card>
     )
@@ -381,10 +384,10 @@ export function SharedPages({ state, reload, email, query }: { state: SharedStat
             origin={origin}
             href={p.url}
             page={{ id: p.id, title, expires: '', pin: false, private: true, views: 0, published: relativeAge(p.sharedAt) }}
-            cover={<PageThumb id={p.id} title={title} tile={p.tile} shared fallback={<PageCover kind={coverKind(p.kind)} title={title} link={`${host}/p/${p.id}`} />} />}
+            cover={<PageCover kind={coverKind(p.kind)} title={title} link={`${host}/p/${p.id}`} />}
             meta={<>
-              <p className="mt-0.5 truncate text-sm text-subtle" title={p.owner.email ?? undefined}>Shared by {ownerName(p)}</p>
-              <p className="mt-0.5 truncate text-sm text-subtle" title={sharedWhen(p.sharedAt)}>{formatDate(p.sharedAt)} · {relativeAge(p.sharedAt)}</p>
+              <p className="mt-0.5 truncate text-sm text-subtle" title={`Shared ${sharedWhen(p.sharedAt)}`}>Shared by {ownerName(p)} · {formatDate(p.sharedAt)}</p>
+              <p className="mt-0.5 truncate text-sm text-subtle" title={sharedWhen(p.openedAt)}>You opened it {relativeAge(p.openedAt)}</p>
             </>}
             actions={<CopyLinkAction url={p.url} name={title} />}
           />

@@ -11,7 +11,7 @@ import { LivePreview } from '@/components/live-preview'
 import { mutate, type TileInfo } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
-const tileSrc = (id: string, v: string, shared = false) => `/api/me/${shared ? 'shared' : 'pages'}/${encodeURIComponent(id)}/tile?v=${encodeURIComponent(v)}`
+const tileSrc = (id: string, v: string) => `/api/me/pages/${encodeURIComponent(id)}/tile?v=${encodeURIComponent(v)}`
 
 /** Tile images that have loaded once this session: shown sharp at once after a re-mount. */
 const loaded = new Set<string>()
@@ -94,20 +94,17 @@ function TileImage({ src, lqip, onError }: { src: string; lqip: string; onError:
   )
 }
 
-export function PageThumb({ id, title, tile, enabled = true, fallback, shared = false }: {
+export function PageThumb({ id, title, tile, enabled = true, fallback }: {
   id: string; title: string; tile: TileInfo | null | undefined; enabled?: boolean; fallback: ReactNode
-  /** Someone else's page shared with you: its tile comes from /api/me/shared, and there's no live preview to fall back on. */
-  shared?: boolean
 }) {
   const later = useDrawnLater(id)
-  const info = (shared ? null : later) ?? tile ?? null
-  const src = info ? tileSrc(id, info.v, shared) : null
+  const info = later ?? tile ?? null
+  const src = info ? tileSrc(id, info.v) : null
   const [, rerender] = useState(0)
   const onError = useCallback(() => { if (src) { broken.add(src); rerender((n) => n + 1) } }, [src])
   const ask = useCallback(() => requestTile(id), [id])
 
   if (!enabled) return <>{fallback}</>
   if (info && src && !broken.has(src)) return <TileImage src={src} lqip={info.lqip} onError={onError} />
-  if (shared) return <>{fallback}</>
   return <LivePreview id={id} title={title} fallback={fallback} onVisible={info ? undefined : ask} />
 }

@@ -97,68 +97,58 @@ export async function moveProject(db: D1Database, ownerId: number, from: string,
 
 // --- Shared with you --------------------------------------------------------------
 
-export type SharedRow = { pageId: string; ownerId: number; title: string | null; sharedAt: number; updatedAt: number };
+export type SharedRow = { pageId: string; ownerId: number; title: string | null; sharedAt: number; openedAt: number; updatedAt: number };
 
 /**
- * The live "only these people" pages whose list names one of `entries`
- * (the caller's verified emails and `@domain`s, as stored: lowercased), most
- * recently shared first. A list row only counts while its page still has
- * that owner and is still "only these people", so a list left behind by a
- * mode change or a new owner shows nothing. The caller's own pages are left
- * out. Only page facts come back, never anyone's list.
+ * "Shared with you": the live "only these people" pages this person has
+ * opened through the emailed code (access_log has a row for one of
+ * `emails`), and whose list still names that same address or its domain.
+ * A verified sign-in email alone isn't enough, because the page itself asks
+ * for a fresh code each time: someone who left a company and can't get a
+ * code at the old address any more sees nothing new, and a page drops off
+ * as soon as they're taken off its list. New shares show up after the first
+ * visit. A list or log row only counts while the page still has that owner
+ * and is still "only these people". The caller's own pages are left out.
+ * Only page facts come back, never anyone's list. Most recently opened first.
  */
-export async function sharedWith(db: D1Database, entries: readonly string[], userId: number, now: number, limit = 200): Promise<SharedRow[]> {
-  if (entries.length === 0) return [];
+export async function sharedWith(db: D1Database, emails: readonly string[], userId: number, now: number, limit = 200): Promise<SharedRow[]> {
+  if (emails.length === 0) return [];
   const { results } = await db
     .prepare(
-      `SELECT p.id AS page_id, p.owner_id, p.title, p.updated_at, MIN(a.created_at) AS shared_at
-       FROM page_access a JOIN pages p ON p.id = a.page_id
-       WHERE a.entry IN (SELECT value FROM json_each(?))
-         AND p.access = 'people' AND p.owner_id = a.owner_id AND p.owner_id <> ?
+      `SELECT p.id AS page_id, p.owner_id, p.title, p.updated_at, MIN(a.created_at) AS shared_at, MAX(l.last_at) AS opened_at
+       FROM access_log l
+       JOIN pages p ON p.id = l.page_id
+       JOIN page_access a ON a.page_id = p.id AND a.owner_id = p.owner_id
+         AND (a.entry = l.email OR a.entry = '@' || substr(l.email, instr(l.email, '@') + 1))
+       WHERE l.email IN (SELECT value FROM json_each(?))
+         AND l.owner_id = p.owner_id
+         AND p.access = 'people' AND p.owner_id <> ?
          AND p.deleted_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > ?)
-       GROUP BY p.id ORDER BY shared_at DESC, p.id DESC LIMIT ?`,
+       GROUP BY p.id ORDER BY opened_at DESC, p.id DESC LIMIT ?`,
     )
-    .bind(JSON.stringify(entries), userId, now, limit)
-    .all<{ page_id: string; owner_id: number; title: string | null; updated_at: number; shared_at: number }>();
-  return (results ?? []).map((r) => ({ pageId: r.page_id, ownerId: r.owner_id, title: r.title, sharedAt: Number(r.shared_at), updatedAt: Number(r.updated_at) }));
-}
-
-/** Whether this one page is shared with one of `entries` (sharedWith's rules). */
-export async function isSharedWith(db: D1Database, pageId: string, entries: readonly string[], userId: number, now: number): Promise<boolean> {
-  if (entries.length === 0) return false;
-  const row = await db
-    .prepare(
-      `SELECT 1 AS x FROM page_access a JOIN pages p ON p.id = a.page_id
-       WHERE a.page_id = ? AND a.entry IN (SELECT value FROM json_each(?))
-         AND p.access = 'people' AND p.owner_id = a.owner_id AND p.owner_id <> ?
-         AND p.deleted_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > ?)
-       LIMIT 1`,
-    )
-    .bind(pageId, JSON.stringify(entries), userId, now)
-    .first<{ x: number }>();
-  return row !== null;
+    .bind(JSON.stringify(emails), userId, now, limit)
+    .all<{ page_id: string; owner_id: number; title: string | null; updated_at: number; shared_at: number; opened_at: number }>();
+  return (results ?? []).map((r) => ({
+    pageId: r.page_id,
+    ownerId: r.owner_id,
+    title: r.title,
+    sharedAt: Number(r.shared_at),
+    openedAt: Number(r.opened_at),
+    updatedAt: Number(r.updated_at),
+  }));
 }
 
 /**
- * The list entries a signed-in person matches: each verified email of
- * theirs, and its `@domain`. Unverified emails don't count: nobody gets to
- * see a private page's title by adding someone else's address to their
- * account.
+ * A signed-in person's verified sign-in emails, lowercased. Unverified ones
+ * don't count: nobody gets to see a private page's title by adding someone
+ * else's address to their account.
  */
-export async function verifiedEntries(db: D1Database, userId: number): Promise<string[]> {
+export async function verifiedEmails(db: D1Database, userId: number): Promise<string[]> {
   const { results } = await db
     .prepare("SELECT DISTINCT lower(email) AS email FROM identities WHERE user_id = ? AND email_verified = 1 AND email IS NOT NULL")
     .bind(userId)
     .all<{ email: string }>();
-  const out = new Set<string>();
-  for (const { email } of results ?? []) {
-    const e = email.trim();
-    const at = e.lastIndexOf("@");
-    if (at <= 0 || at === e.length - 1) continue;
-    out.add(e);
-    out.add(e.slice(at));
-  }
-  return [...out];
+  return [...new Set((results ?? []).map((r) => r.email.trim()).filter((e) => e.lastIndexOf("@") > 0 && !e.endsWith("@")))];
 }
 
 // --- Cleanup ----------------------------------------------------------------------

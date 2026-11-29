@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 // "Shared with you", on the real API routes and the hosted MCP (D1 is real
 // SQLite with the real migrations).
 import { setup } from "./helpers/hosted-mcp.ts";
-const { pruneLibraryData, sharedWith, verifiedEntries } = await import("../src/lib/library-store.ts");
-const { copyTitle, duplicateContent } = await import("../src/routes/library.ts");
+const { pruneLibraryData, sharedWith, verifiedEmails } = await import("../src/lib/library-store.ts");
+const { copyTitle, duplicateContent, sharingNote } = await import("../src/routes/library.ts");
+const { TIERS } = await import("../src/lib/rate-limit-tiers.ts");
 
 const kim = { "X-Test-User": "7" };
 const ana = { "X-Test-User": "8" };
@@ -44,7 +45,7 @@ function share(s: S, id: string, ownerId: number, entries: string[], at = Date.n
 
 // --- Duplicate ---------------------------------------------------------------------
 
-test("duplicate: same content, 'Copy of …', same project, yours, default settings", async () => {
+test("duplicate: same content, 'Copy of …', same project, yours, the same PIN, no view limit", async () => {
   const s = setup();
   const id = await publish(s, kim, { html: page("Q3 report"), project: "Acme", pin: "4821", reads: 50 });
   // Things that belong to the original: views, a response, live data.
@@ -63,13 +64,20 @@ test("duplicate: same content, 'Copy of …', same project, yours, default setti
   assert.equal(dup.body.project, "Acme");
   assert.equal(dup.body.expiresAt, null, "permanent, like any signed-in publish");
   assert.equal(s.r2.get(`pages/${copy}/index.html`), page("Q3 report"));
+  // Sharing: the PIN is kept; the view limit isn't, and the answer says so.
+  assert.equal(dup.body.sharing.access, "pin");
+  assert.equal(dup.body.sharing.view_limit_copied, false);
+  assert.match(dup.body.sharing.message, /^Copied with the same sharing: it needs the same PIN\. The view limit wasn't copied/);
+  const pinOf = (pid: string) => (s.d1.raw.prepare("SELECT pin FROM pages WHERE id = ?").get(pid) as { pin: string | null }).pin;
+  assert.ok(pinOf(copy) !== null && pinOf(copy) === pinOf(id), "the same stored PIN");
+  assert.notEqual(JSON.parse((await s.env.PAGES_KV.get(`page:${copy}`)) as string).pin, null, "the viewer's cached record asks for it too");
 
   const details = await s.get(`/api/pages/${copy}/details`, kim);
   assert.equal(details.status, 200);
   assert.equal(details.body.title, "Copy of Q3 report");
   assert.equal(details.body.project, "Acme");
-  assert.equal(details.body.access, "public");
-  assert.equal(details.body.hasPin, false);
+  assert.equal(details.body.access, "pin");
+  assert.equal(details.body.hasPin, true);
   assert.equal(details.body.reads, null);
   assert.equal(details.body.permanent, true);
   assert.equal(details.body.readCount, 0);
@@ -85,7 +93,7 @@ test("duplicate: same content, 'Copy of …', same project, yours, default setti
   assert.equal(orig.body.hasPin, true);
 });
 
-test("duplicate keeps Markdown and a deck's notes as published, and never copies the people list", async () => {
+test("duplicate keeps Markdown, a deck's notes and the people list, so a private page stays private", async () => {
   const s = setup();
   const md = "# Plan\n\nSome **bold** text.";
   const doc = await publish(s, kim, { markdown: md });
@@ -100,16 +108,28 @@ test("duplicate keeps Markdown and a deck's notes as published, and never copies
   assert.equal(src1.body.format, "markdown");
   assert.equal(src1.body.source, md);
   const det1 = await s.get(`/api/pages/${d1.body.id}/details`, kim);
-  assert.equal(det1.body.access, "public", "the copy is public");
-  assert.equal(det1.body.allowed, undefined);
-  assert.equal((s.d1.raw.prepare("SELECT count(*) AS n FROM page_access WHERE page_id = ?").get(String(d1.body.id)) as { n: number }).n, 0);
+  assert.equal(det1.body.access, "people", "still only these people");
+  assert.deepEqual(det1.body.allowed, { emails: ["ana@client.com"], domains: ["agency.io"] });
+  assert.equal(d1.body.sharing.access, "people");
+  assert.equal(d1.body.sharing.message, "Copied with the same sharing: only the same people can open it.");
+  assert.equal(JSON.parse((await s.env.PAGES_KV.get(`page:${d1.body.id}`)) as string).access, "people", "the viewer's cached record is private");
+  assert.equal(d1.body.embed_url, undefined, "a private copy can't be embedded");
+  // The deck was public, so its copy is public.
 
   const d2 = await s.send("POST", `/api/pages/${deck}/duplicate`, {}, kim);
   assert.equal(d2.status, 200);
   assert.equal(d2.body.kind, "deck");
+  assert.equal(d2.body.sharing.access, "public");
   const src2 = await s.get(`/api/pages/${d2.body.id}/source`, kim);
   assert.equal(src2.body.source, deckSrc);
   assert.deepEqual(src2.body.notes, (await s.get(`/api/pages/${deck}/source`, kim)).body.notes);
+
+  // An expiring original: the copy is permanent, and the answer says so.
+  const temp = await publish(s, kim, { html: page("Temp"), ttl: 3600 });
+  const d3 = await s.send("POST", `/api/pages/${temp}/duplicate`, {}, kim);
+  assert.equal(d3.body.expiresAt, null);
+  assert.equal(d3.body.sharing.message, "Anyone with the link can open it, like the original. The expiry wasn't copied: the copy never expires.");
+  assert.match(sharingNote("people", { viewLimit: false, expiry: false }, false), /only you can open it/);
 
   // The helpers: what's published, and the title cap.
   assert.deepEqual(duplicateContent("<p>x</p>", null), { html: "<p>x</p>" });
@@ -286,6 +306,9 @@ test("rename and delete a project: only your pages move, and no page is deleted"
   assert.equal(await projectOf(kim, a), "Acme 2026");
   assert.equal(await projectOf(kim, b), "Acme 2026");
   assert.equal(await projectOf(ana, hers), "Acme/2026", "someone else's project of the same name stays");
+  assert.deepEqual((await s.get("/api/me/projects", ana)).body.projects, [{ name: "Acme/2026", count: 1 }]);
+  const anaRow = () => s.d1.raw.prepare("SELECT project, updated_at FROM pages WHERE id = ?").get(hers) as { project: string; updated_at: number };
+  const anaBefore = anaRow();
 
   // Onto a name in use: the two merge.
   const merged = await s.send("PATCH", `/api/me/projects/${encodeURIComponent("Acme 2026")}`, { name: "Other" }, kim);
@@ -311,6 +334,11 @@ test("rename and delete a project: only your pages move, and no page is deleted"
   assert.deepEqual((await s.get("/api/me/projects", kim)).body.projects, []);
   assert.equal((await s.send("DELETE", "/api/me/projects/Other", {}, kim)).status, 404);
   assert.equal(await projectOf(ana, hers), "Acme/2026");
+  // Kim deleting a project Ana also has (by name) leaves Ana's untouched, row and all.
+  await publish(s, kim, { html: page("K2"), project: "Acme/2026" });
+  assert.equal((await s.send("DELETE", path, {}, kim)).body.moved, 1);
+  assert.deepEqual(anaRow(), anaBefore, "not even updated_at moved");
+  assert.deepEqual((await s.get("/api/me/projects", ana)).body.projects, [{ name: "Acme/2026", count: 1 }]);
   assert.equal(pages.find((p) => p.id === c)!.project, null);
 });
 
@@ -339,7 +367,14 @@ test("the page list says each page's kind, whether it has a form, and its pin", 
 
 // --- Shared with you -------------------------------------------------------------------------
 
-test("shared with you: your verified email or its domain, and nothing else", async () => {
+/** Someone opened the page through the emailed code, as routes/access.ts logs it. */
+function opened(s: S, id: string, ownerId: number, address: string, at = Date.now()) {
+  s.d1.raw
+    .prepare("INSERT INTO access_log (page_id, email, owner_id, first_at, last_at, views) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT (page_id, email) DO UPDATE SET last_at = excluded.last_at")
+    .run(id, address, ownerId, at, at);
+}
+
+test("shared with you: only pages you opened with the code, at a verified email still on the list", async () => {
   const s = setup();
   await s.env.PAGES_KV.put("user:7", JSON.stringify({ login: "kim", name: "Kim Lee", email: "kim@studio.com" }));
   const toAna = await publish(s, kim, { html: page("For Ana") });
@@ -349,66 +384,101 @@ test("shared with you: your verified email or its domain, and nothing else", asy
   share(s, toAgency, 7, ["@agency.io", "someone@else.com"], 2000);
   email(s, 8, "Ana@Client.com");
   email(s, 9, "bob@agency.io");
-  email(s, 10, "ana@client.com", false); // unverified: doesn't count
-  email(s, 10, "eve@sub.agency.io"); // a subdomain isn't the domain
 
+  // On the list but never opened: nothing yet. New shares show up after the first visit.
+  assert.deepEqual((await s.get("/api/me/shared", ana)).body.pages, []);
+  opened(s, toAna, 7, "ana@client.com", 5000);
   const forAna = await s.get("/api/me/shared", ana);
   assert.equal(forAna.status, 200);
   assert.deepEqual(forAna.body.pages.map((p: any) => p.id), [toAna]);
   const item = forAna.body.pages[0];
   assert.equal(item.title, "For Ana");
   assert.equal(item.url, `https://aired.sh/p/${toAna}`);
-  assert.deepEqual(item.owner, { name: "Kim Lee", email: null, login: "kim" }, "the email only when there's no name");
+  assert.deepEqual(item.owner, { name: "Kim Lee" });
   assert.equal(item.sharedAt, new Date(1000).toISOString());
-  // Never the list: no other person's address anywhere in the answer.
-  assert.doesNotMatch(JSON.stringify(forAna.body), /someone@else|agency\.io|ana@client/);
+  assert.equal(item.openedAt, new Date(5000).toISOString());
+  assert.equal("tile" in item, false, "no screenshots");
+  // Never the list, and never the owner's email.
+  assert.doesNotMatch(JSON.stringify(forAna.body), /someone@else|agency\.io|ana@client|kim@studio/);
 
+  // Through the domain, once Bob has opened it.
+  assert.deepEqual((await s.get("/api/me/shared", bob)).body.pages, []);
+  opened(s, toAgency, 7, "bob@agency.io");
   assert.deepEqual((await s.get("/api/me/shared", bob)).body.pages.map((p: any) => p.id), [toAgency]);
-  await s.env.PAGES_KV.put("user:7", JSON.stringify({ login: "kim", name: null, email: "kim@studio.com" }));
-  assert.deepEqual((await s.get("/api/me/shared", ana)).body.pages[0].owner, { name: null, email: "kim@studio.com", login: "kim" });
-  assert.deepEqual((await s.get("/api/me/shared", eve)).body.pages, []);
-  // The owner's own pages aren't "shared with you", and the public page is nobody's.
+  // The owner's own pages aren't "shared with you"; a public page is nobody's; signed out is 401.
   assert.deepEqual((await s.get("/api/me/shared", kim)).body.pages, []);
-  assert.equal((await s.get("/api/me/shared")).status, 401);
   assert.ok(!JSON.stringify((await s.get("/api/me/shared", bob)).body).includes(publicPage));
+  assert.equal((await s.get("/api/me/shared")).status, 401);
 
-  // The tile: only for someone on the list.
-  assert.equal((await s.call(`/api/me/shared/${toAna}/tile`, { headers: bob })).status, 404);
-  assert.equal((await s.call(`/api/me/shared/${toAna}/tile`, { headers: ana })).status, 404, "no tile drawn yet");
-  s.r2.set(`pages/${toAna}/tile.jpg`, "jpeg");
-  assert.equal((await s.call(`/api/me/shared/${toAna}/tile`, { headers: ana })).status, 200);
-  assert.equal((await s.call(`/api/me/shared/${toAna}/tile`, { headers: bob })).status, 404);
-  assert.equal((await s.call(`/api/me/shared/${toAna}/tile`, { headers: eve })).status, 404);
+  // The owner's name, else their login, else "Someone".
+  await s.env.PAGES_KV.put("user:7", JSON.stringify({ login: "kim", name: null, email: "kim@studio.com" }));
+  assert.deepEqual((await s.get("/api/me/shared", ana)).body.pages[0].owner, { name: "kim" });
+  await s.env.PAGES_KV.delete("user:7");
+  assert.deepEqual((await s.get("/api/me/shared", ana)).body.pages[0].owner, { name: "Someone" });
+
+  // There is no shared tile route any more: screenshots stay behind the page's own gate.
+  assert.equal((await s.call(`/api/me/shared/${toAna}/tile`, { headers: ana })).status, 404);
 });
 
-test("shared with you follows the page: public again, deleted, expired or a new owner and it's gone", async () => {
+test("shared with you: an unverified email, another address of yours, or a subdomain gets nothing", async () => {
   const s = setup();
-  email(s, 8, "ana@client.com");
-  const ids = await Promise.all(["One", "Two", "Three", "Four"].map((t) => publish(s, kim, { html: page(t) })));
-  for (const id of ids) share(s, id, 7, ["ana@client.com"]);
-  assert.equal((await s.get("/api/me/shared", ana)).body.pages.length, 4);
-  const [one, two, three, four] = ids as [string, string, string, string];
-  // Back to public (a list left behind doesn't count).
-  s.d1.raw.prepare("UPDATE pages SET access = NULL WHERE id = ?").run(one);
-  // Deleted.
-  assert.equal((await s.send("DELETE", `/api/pages/${two}`, {}, kim)).status, 200);
-  // Expired.
-  s.d1.raw.prepare("UPDATE pages SET expires_at = 1, permanent = 0 WHERE id = ?").run(three);
-  // A new owner: the old owner's list doesn't vouch for the page any more.
-  s.d1.raw.prepare("UPDATE pages SET owner_id = 11 WHERE id = ?").run(four);
+  const id = await publish(s, kim, { html: page("Private") });
+  share(s, id, 7, ["ana@client.com", "@agency.io"]);
+  // Eve added Ana's address to her account without verifying it; the page was opened at it (by Ana).
+  email(s, 10, "ana@client.com", false);
+  opened(s, id, 7, "ana@client.com");
+  assert.deepEqual((await s.get("/api/me/shared", eve)).body.pages, []);
+  // A subdomain isn't the domain, even with a log row.
+  email(s, 9, "bob@eu.agency.io");
+  opened(s, id, 7, "bob@eu.agency.io");
+  assert.deepEqual((await s.get("/api/me/shared", bob)).body.pages, []);
+  // Opened at one address, on the list at none of Ana's others: the log row has to match the list itself.
+  email(s, 8, "ana@personal.org");
+  opened(s, id, 7, "ana@personal.org");
   assert.deepEqual((await s.get("/api/me/shared", ana)).body.pages, []);
 });
 
-test("shared lookups go by the entry index and never read another account's lists", async () => {
+test("shared with you follows the page: off the list, public, PIN, new owner, deleted or expired and it's gone", async () => {
+  const s = setup();
+  email(s, 8, "ana@client.com");
+  const titles = ["Removed", "Public", "Pin", "New owner", "Deleted", "Expired", "Still shared"];
+  const ids = await Promise.all(titles.map((t) => publish(s, kim, { html: page(t) })));
+  for (const id of ids) { share(s, id, 7, ["ana@client.com"]); opened(s, id, 7, "ana@client.com"); }
+  assert.equal((await s.get("/api/me/shared", ana)).body.pages.length, 7);
+  const [removed, pub, pin, owner, deleted, expired, still] = ids as [string, string, string, string, string, string, string];
+  // Taken off the list (the visit log stays for the owner, but no longer counts).
+  s.d1.raw.prepare("DELETE FROM page_access WHERE page_id = ?").run(removed);
+  s.d1.raw.prepare("INSERT INTO page_access (page_id, entry, owner_id, created_at) VALUES (?, 'other@client.com', 7, 1)").run(removed);
+  // Back to public, with the list left behind.
+  s.d1.raw.prepare("UPDATE pages SET access = NULL WHERE id = ?").run(pub);
+  // Switched to a PIN.
+  s.d1.raw.prepare("UPDATE pages SET access = NULL, pin = 'hash' WHERE id = ?").run(pin);
+  // A new owner: the old owner's list and log don't vouch for it.
+  s.d1.raw.prepare("UPDATE pages SET owner_id = 11 WHERE id = ?").run(owner);
+  assert.equal((await s.send("DELETE", `/api/pages/${deleted}`, {}, kim)).status, 200);
+  s.d1.raw.prepare("UPDATE pages SET expires_at = 1, permanent = 0 WHERE id = ?").run(expired);
+  assert.deepEqual((await s.get("/api/me/shared", ana)).body.pages.map((p: any) => p.id), [still]);
+  for (const id of [removed, pub, pin, owner, deleted, expired]) {
+    assert.equal((await s.call(`/api/me/shared/${id}/tile`, { headers: ana })).status, 404, id);
+  }
+});
+
+test("shared lookups use the email indexes, and the list has a rate limit", async () => {
   const s = setup();
   email(s, 8, "ana@client.com");
   email(s, 8, "ana@personal.org");
-  assert.deepEqual((await verifiedEntries(s.d1.db, 8)).sort(), ["@client.com", "@personal.org", "ana@client.com", "ana@personal.org"]);
-  const plan = s.d1.raw
-    .prepare("EXPLAIN QUERY PLAN SELECT page_id FROM page_access WHERE entry IN (SELECT value FROM json_each(?))")
-    .all(JSON.stringify(["ana@client.com"])) as Array<{ detail: string }>;
-  assert.ok(plan.some((r) => /page_access_entry/.test(r.detail)), JSON.stringify(plan));
+  email(s, 8, "old@former.com", false);
+  assert.deepEqual((await verifiedEmails(s.d1.db, 8)).sort(), ["ana@client.com", "ana@personal.org"]);
+  const plan = (sql: string) => JSON.stringify(s.d1.raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(JSON.stringify(["ana@client.com"])));
+  assert.match(plan("SELECT page_id FROM access_log WHERE email IN (SELECT value FROM json_each(?))"), /access_log_email/);
+  assert.match(plan("SELECT page_id FROM page_access WHERE entry IN (SELECT value FROM json_each(?))"), /page_access_entry/);
   assert.deepEqual(await sharedWith(s.d1.db, [], 8, Date.now()), []);
+  // A light limit per caller.
+  assert.equal(TIERS.shared_list.limit, 120);
+  const fresh = { "X-Test-User": "21" }; // a caller no other test used, so the in-memory count starts at 0
+  for (let i = 0; i < 120; i++) assert.equal((await s.get("/api/me/shared", fresh)).status, 200, `call ${i + 1}`);
+  const over = await s.get("/api/me/shared", fresh);
+  assert.equal(over.status, 429);
 });
 
 // --- The CLI ------------------------------------------------------------------------------

@@ -179,7 +179,9 @@ export const outputShapes = {
     duplicated_from: z.string().describe("The page it was copied from"),
     title: nullableString,
     project: nullableString,
-    expires_at: nullableString.describe("null: permanent, as new pages in your account are"),
+    expires_at: nullableString.describe("null: permanent (an expiry isn't copied)"),
+    access: z.enum(["public", "pin", "people"]).describe("Who can open the copy: the same as the original (the same PIN, or the same people list)"),
+    sharing: z.string().describe("What was kept and what wasn't (a view limit and expiry aren't copied), to tell the user"),
     upgrade_url: nullableString.describe("A person can open this to upgrade; agents can't pay"),
     ...versionField,
     ...contentShape,
@@ -554,12 +556,14 @@ export const duplicateInput = {
 
 export const DUPLICATE_DESCRIPTION =
   "Copy one of your pages to a new link (needs sign-in): the same current HTML or Markdown, titled \"Copy of …\", in the same project, " +
-  "public with no PIN, no view limit and no expiry. Views, responses, comments, live data, history and the people list stay with the original. " +
+  "with the same sharing (the same PIN, or the same \"only these people\" list). A view limit and expiry aren't copied: the copy has none and never expires. " +
+  "Views, responses, comments, live data and history stay with the original. " +
   "Use it to start a variant (a new client, next month's report) without touching the page people already have. Counts as a publish.";
 
 /** POST /api/pages/:id/duplicate. */
 export function duplicateOut(body: unknown): DuplicateOut {
   const b = obj(body);
+  const sharing = obj(b.sharing);
   return {
     ...contentOut(b),
     ...versionOf(b),
@@ -569,6 +573,8 @@ export function duplicateOut(body: unknown): DuplicateOut {
     title: str(b.title),
     project: str(b.project),
     expires_at: str(b.expiresAt),
+    access: sharing.access === "pin" || sharing.access === "people" ? sharing.access : "public",
+    sharing: str(sharing.message) ?? "Anyone with the link can open it.",
     upgrade_url: str(obj(b.upgrade).url),
   };
 }
@@ -578,7 +584,8 @@ export function duplicateText(d: DuplicateOut): string {
     `Duplicated ${d.duplicated_from} as ${d.url}`,
     `Title: ${d.title ?? "(untitled)"}`,
     ...(d.project !== null ? [`Project: ${d.project}`] : []),
-    "Anyone with the link can open it; it never expires. Change that with set_options.",
+    d.sharing,
+    "Change that with set_options.",
   ].join("\n");
 }
 

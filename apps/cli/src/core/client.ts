@@ -543,7 +543,13 @@ export async function setPageOptions(
 }
 
 /** What a duplicate answers: the new page, and what it was copied from. */
-export type DuplicateResult = PublishResponse & { duplicated_from: string; title: string | null; project: string | null }
+export type DuplicateResult = PublishResponse & {
+  duplicated_from: string
+  title: string | null
+  project: string | null
+  /** Who can open the copy (the same as the original) and, in words, what wasn't copied. */
+  sharing?: { access: 'public' | 'pin' | 'people'; message: string }
+}
 
 /** Copy one of your pages to a new link (POST /api/pages/:id/duplicate). Needs sign-in or AIRED_API_KEY. */
 export async function duplicatePage(baseUrl: string, id: string, jwt?: string): Promise<DuplicateResult> {

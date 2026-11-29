@@ -199,7 +199,14 @@ function upgradeHint(c: C, ent: Entitlements | null): { upgrade: { reason: "badg
  * opts back into expiring), PIN hash and view limit, then storage. Answers
  * the publish response.
  */
-export async function createFromPublish(c: C, data: PublishBody, prepared: PreparedContent, route: string): Promise<Response> {
+export async function createFromPublish(
+  c: C,
+  data: PublishBody,
+  prepared: PreparedContent,
+  route: string,
+  /** Who may open it, carried over as stored (a duplicate keeps its original's PIN hash or "only these people"). */
+  carry: { pinHash?: string | null; access?: "people" | null } = {},
+): Promise<Response> {
   const spam = spamRefusal(c, prepared.html, prepared.title, route);
   if (spam !== null) return spam;
   const { ttl, pin, reads, permanent, project, message } = data;
@@ -222,6 +229,8 @@ export async function createFromPublish(c: C, data: PublishBody, prepared: Prepa
     tokenHash,
     // Stored as a salted PBKDF2 hash (lib/pin-hash.ts), never as typed.
     pin: typeof pin === "string" && pin.length > 0 ? await hashPin(pin) : null,
+    // A duplicate keeps its original's PIN, already hashed.
+    ...(carry.pinHash !== undefined ? { pin: carry.pinHash } : {}),
     reads: typeof reads === "number" && reads > 0 ? Math.floor(reads) : null,
     readCount: 0,
     permanent: isPermanent,
@@ -229,6 +238,7 @@ export async function createFromPublish(c: C, data: PublishBody, prepared: Prepa
     expiresAt,
     ownerId: user !== null ? user.id : null,
     project: normalizeProject(project),
+    ...(carry.access === "people" ? { access: "people" as const } : {}),
   };
 
   // D1 row, R2 HTML and KV cache record, or nothing (lib/page-write.ts).

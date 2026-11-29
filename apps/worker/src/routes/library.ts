@@ -9,10 +9,10 @@ import { siteOrigin } from "../lib/origin.ts";
 import { createFromPublish, pageFor, prepareContent, readJson } from "../lib/pages-service.ts";
 import { readSidecar, type DocSidecar } from "../lib/page-content.ts";
 import { TITLE_MAX, parseProject } from "../lib/page-options.ts";
-import { loadUserRecord, signedInUser } from "../lib/user-record.ts";
-import { readShotRows } from "../lib/og-render.js";
-import { tileCacheControl, tileInfo, tileKey, versionFromEtag, SHOT_CONTENT_TYPE } from "../lib/og-shot.js";
-import { isSharedWith, kindsFor, moveProject, pinPage, sharedWith, unpinPage, verifiedEntries } from "../lib/library-store.ts";
+import { loadUserRecord } from "../lib/user-record.ts";
+import { getAccessEntries, replaceAccessList } from "../lib/access-store.ts";
+import { hashPin, isPinHash } from "../lib/pin-hash.js";
+import { kindsFor, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
 
 /**
  * The dashboard's library features, beside the page routes in api.ts and
@@ -22,9 +22,8 @@ import { isSharedWith, kindsFor, moveProject, pinPage, sharedWith, unpinPage, ve
  * - PUT and DELETE /api/me/pins/:id: pin a page to the top of the dashboard.
  * - PATCH and DELETE /api/me/projects/:name: rename a project, or take
  *   every page out of it (pages are never deleted).
- * - GET /api/me/shared and /api/me/shared/:id/tile: "Shared with you", the
- *   pages whose "only these people" list names the caller's verified email
- *   or its domain.
+ * - GET /api/me/shared: "Shared with you", the "only these people" pages the
+ *   caller opened with the emailed code and is still on the list of.
  * All of them are for a signed-in caller (session, API key or OAuth).
  */
 const library = new Hono<AppBindings>();
@@ -56,12 +55,30 @@ export function copyTitle(title: string | null): string {
   return `Copy of ${title ?? "Untitled page"}`.slice(0, TITLE_MAX);
 }
 
+/** Who may open the copy, in the words the API answer and the dashboard's toast use. */
+export function sharingNote(access: "public" | "pin" | "people", dropped: { viewLimit: boolean; expiry: boolean }, listCopied = true): string {
+  const parts = [
+    access === "people"
+      ? listCopied
+        ? "Copied with the same sharing: only the same people can open it."
+        : "Copied as private, but its list of people couldn't be copied, so for now only you can open it. Add people under Share."
+      : access === "pin"
+        ? "Copied with the same sharing: it needs the same PIN."
+        : "Anyone with the link can open it, like the original.",
+  ];
+  if (dropped.viewLimit) parts.push("The view limit wasn't copied: the copy has none.");
+  if (dropped.expiry) parts.push("The expiry wasn't copied: the copy never expires.");
+  return parts.join(" ");
+}
+
 // POST /api/pages/:id/duplicate — a new page with the page's current content,
-// titled "Copy of …", in the same project, owned by the caller, with default
-// settings (public, no PIN, no view limit, permanent). Views, responses,
-// comments, live data, history and the people list stay with the original.
-// The caller's own pages only. Counts as a publish: the publish rate limit,
-// the plan's size limit and the content filter apply as to any publish.
+// titled "Copy of …", in the same project, owned by the caller. It keeps who
+// may open the original: the same "only these people" list, or the same PIN,
+// so a private page never becomes a public copy. The view limit and expiry
+// aren't copied (the copy is permanent with no limit), and `sharing` says so.
+// Views, responses, comments, live data and history stay with the original;
+// comments start off. The caller's own pages only. Counts as a publish: the
+// publish rate limit, the plan's size limit and the content filter apply.
 library.post("/pages/:id/duplicate", requireCsrfHeader, signedIn, publishRateLimit, async (c) => {
   const user = c.get("user")!;
   const id = c.req.param("id") ?? "";
@@ -71,6 +88,16 @@ library.post("/pages/:id/duplicate", requireCsrfHeader, signedIn, publishRateLim
   if (page.row.ownerId !== user.id) {
     return apiError(c, 403, "not_owner", "You can only duplicate pages in your own account.");
   }
+  const people = page.row.access === "people";
+  let entries: string[] = [];
+  try {
+    if (people) entries = await getAccessEntries(c.env.DB, id);
+  } catch (err) {
+    console.error("access list read failed before duplicate", { id, err });
+    return apiError(c, 503, "unavailable", "Could not read who can open this page. Please try again.");
+  }
+  const storedPin = !people ? page.row.pin : null;
+  const pinHash = storedPin === null ? null : isPinHash(storedPin) ? storedPin : await hashPin(storedPin);
   const [obj, sidecar] = await Promise.all([c.env.PAGES_BUCKET.get(`pages/${id}/index.html`), readSidecar(c.env.PAGES_BUCKET, id).catch(() => null)]);
   if (obj === null) return notFound(c);
   const data = {
@@ -82,10 +109,34 @@ library.post("/pages/:id/duplicate", requireCsrfHeader, signedIn, publishRateLim
   } as PublishBody;
   const prepared = await prepareContent(c, data);
   if (prepared instanceof Response) return prepared;
-  const res = await createFromPublish(c, data, prepared, "api_duplicate");
+  // A people page is made "only these people" from the start, so it opens
+  // for nobody but its owner until the list is in: never public, even briefly.
+  const res = await createFromPublish(c, data, prepared, "api_duplicate", { pinHash, access: people ? "people" : null });
   if (res.status !== 200) return res;
-  // The publish answer, plus what the copy is.
-  return c.json({ ...((await res.json()) as object), duplicated_from: id, title: prepared.title, project: page.row.project });
+  const body = (await res.json()) as { id: string } & Record<string, unknown>;
+  let listCopied = true;
+  if (people && entries.length > 0) {
+    try {
+      await replaceAccessList(c.env.DB, body.id, user.id, entries, Date.now());
+    } catch (err) {
+      listCopied = false;
+      console.error("access list copy failed on duplicate", { id, copy: body.id, err });
+    }
+  }
+  const access = people ? "people" : pinHash !== null ? "pin" : "public";
+  const dropped = { viewLimit: page.row.reads !== null, expiry: !page.row.permanent && page.row.expiresAt !== null };
+  return c.json({
+    ...body,
+    duplicated_from: id,
+    title: prepared.title,
+    project: page.row.project,
+    sharing: {
+      access,
+      view_limit_copied: false,
+      expiry_copied: false,
+      message: sharingNote(access, dropped, listCopied),
+    },
+  });
 });
 
 // --- Pins -----------------------------------------------------------------------
@@ -174,22 +225,24 @@ library.delete("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIER
 
 // --- Shared with you --------------------------------------------------------------
 
-// GET /api/me/shared — pages other people shared with you by name ("only
-// these people" with your verified email, or its domain, on the list): title,
-// who shared it, when, and its tile. Never anyone's list.
-library.get("/me/shared", signedIn, async (c) => {
+// GET /api/me/shared — pages other people shared with you by name that you
+// have opened with the emailed code ("only these people", your verified
+// email or its domain still on the list): title, who shared it (name or
+// login, never their email), when. No screenshots: a page's own gate asks
+// for a fresh code each time, and an access cookie isn't sent here. Never
+// anyone's list.
+library.get("/me/shared", signedIn, rateLimit(TIERS.shared_list), async (c) => {
   const user = c.get("user")!;
   const now = Date.now();
   let rows: Awaited<ReturnType<typeof sharedWith>>;
   try {
-    rows = await sharedWith(c.env.DB, await verifiedEntries(c.env.DB, user.id), user.id, now);
+    rows = await sharedWith(c.env.DB, await verifiedEmails(c.env.DB, user.id), user.id, now);
   } catch (err) {
     console.error("shared list failed", { err });
     return apiError(c, 503, "unavailable", "Could not load the pages shared with you. Please try again.");
   }
   const ids = rows.map((r) => r.pageId);
-  const [shots, kinds, owners] = await Promise.all([
-    readShotRows(c.env.DB, ids).catch(() => new Map()),
+  const [kinds, owners] = await Promise.all([
     kindsFor(c.env.DB, ids).catch(() => new Map<string, string>()),
     Promise.all([...new Set(rows.map((r) => r.ownerId))].map(async (id) => [id, await loadUserRecord(c.env.PAGES_KV, id).catch(() => null)] as const)),
   ]);
@@ -198,45 +251,17 @@ library.get("/me/shared", signedIn, async (c) => {
   return c.json({
     pages: rows.map((r) => {
       const rec = ownerOf.get(r.ownerId) ?? null;
-      const who = rec === null ? null : signedInUser(rec);
       return {
         id: r.pageId,
         url: `${origin}/p/${r.pageId}`,
         title: r.title,
         kind: kinds.get(r.pageId) ?? "page",
-        // Their name; their email only when they have no name, so it isn't shown more widely than needed.
-        owner: { name: who?.name ?? null, email: who?.name ? null : (who?.email ?? null), login: who?.login ?? null },
+        owner: { name: rec?.name || rec?.login || "Someone" },
         sharedAt: new Date(r.sharedAt).toISOString(),
+        openedAt: new Date(r.openedAt).toISOString(),
         updatedAt: new Date(r.updatedAt).toISOString(),
-        tile: tileInfo(shots.get(r.pageId)),
       };
     }),
-  });
-});
-
-// GET /api/me/shared/:id/tile — the tile of a page shared with you, for the
-// "Shared with you" list. 404 unless your verified email or domain is on it.
-library.get("/me/shared/:id/tile", signedIn, async (c) => {
-  const user = c.get("user")!;
-  const id = c.req.param("id") ?? "";
-  if (!PAGE_ID.test(id)) return notFound(c);
-  try {
-    if (!(await isSharedWith(c.env.DB, id, await verifiedEntries(c.env.DB, user.id), user.id, Date.now()))) return notFound(c);
-  } catch (err) {
-    console.error("shared tile check failed", { id, err });
-    return notFound(c);
-  }
-  const obj = await c.env.PAGES_BUCKET.get(tileKey(id));
-  if (obj === null) return notFound(c);
-  const version = obj.customMetadata?.html ? versionFromEtag(obj.customMetadata.html) : null;
-  const asked = c.req.query("v");
-  return new Response(obj.body, {
-    headers: {
-      "Content-Type": SHOT_CONTENT_TYPE,
-      "Cache-Control": tileCacheControl(asked !== undefined && asked === version),
-      "X-Content-Type-Options": "nosniff",
-      "Cross-Origin-Resource-Policy": "same-origin",
-    },
   });
 });
 
