@@ -248,6 +248,7 @@ export type PageOptionsColumns = {
   access?: 'people' | null;
   allowPdf?: boolean;
   allowEmbed?: boolean;
+  project?: string | null;
 };
 
 /**
@@ -276,6 +277,7 @@ export async function updatePageOptions(
   if (change.access !== undefined) col('access', change.access);
   if (change.allowPdf !== undefined) col('allow_pdf', change.allowPdf ? 1 : 0);
   if (change.allowEmbed !== undefined) col('allow_embed', change.allowEmbed ? 1 : 0);
+  if (change.project !== undefined) col('project', change.project);
   col('updated_at', now);
   const result = await db
     .prepare(`UPDATE pages SET ${sets.join(', ')} WHERE id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`)

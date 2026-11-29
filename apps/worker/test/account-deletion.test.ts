@@ -17,6 +17,7 @@ function d1() {
   db.exec(migration("0010_pages.sql"));
   db.exec(migration("0014_collect.sql"));
   db.exec(migration("0017_page_access.sql"));
+  db.exec(migration("0023_dashboard_basics.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {
@@ -46,9 +47,11 @@ function seed(raw: DatabaseSync, uid: number, cus: string) {
   raw.prepare("INSERT INTO page_access (page_id, entry, owner_id, created_at) VALUES (?, 'client@example.com', ?, 1)").run(`page${uid}`, uid);
   raw.prepare("INSERT INTO access_codes (page_id, email_key, code_hash, expires_at, attempts, created_at) VALUES (?, 'k', 'h', 9999999999999, 0, 1)").run(`page${uid}`);
   raw.prepare("INSERT INTO access_log (page_id, email, owner_id, first_at, last_at, views) VALUES (?, 'client@example.com', ?, 1, 1, 1)").run(`page${uid}`, uid);
+  // A dashboard pin.
+  raw.prepare("INSERT INTO page_pins (owner_id, page_id, pinned_at) VALUES (?, ?, 1)").run(uid, `page${uid}`);
 }
 
-const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id" };
+const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id", page_pins: "owner_id" };
 const count = (raw: DatabaseSync, table: string, uid: number) =>
   (raw.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${OWNER_COLUMN[table] ?? "user_id"} = ?`).get(uid) as { n: number }).n;
 
@@ -57,7 +60,7 @@ test("account deletion removes the user's billing, sign-in and response rows, an
   seed(raw, 1, "cus_1");
   seed(raw, 2, "cus_2");
   await deleteAccountRows(db, 1);
-  for (const table of ["subscriptions", "billing_customers", "identities", "users", "api_keys", "responses", "page_data", "page_access", "access_log"]) {
+  for (const table of ["subscriptions", "billing_customers", "identities", "users", "api_keys", "responses", "page_data", "page_access", "access_log", "page_pins"]) {
     assert.equal(count(raw, table, 1), 0, table);
     assert.equal(count(raw, table, 2), 1, table);
   }

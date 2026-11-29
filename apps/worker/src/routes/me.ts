@@ -54,6 +54,7 @@ import { pageViewCounts, viewCountOf } from '../lib/view-counts.ts';
 import { responseCounts } from '../lib/collect-store.ts';
 import { apiError } from '../lib/errors.ts';
 import { isOnboardingChoice, readOnboarding, saveOnboarding, type Onboarding } from '../lib/onboarding.ts';
+import { formsFor, kindsFor, pinsFor } from '../lib/library-store.ts';
 
 const me = new Hono<AppBindings>();
 
@@ -232,6 +233,12 @@ me.get('/pages', async (c) => {
     tile: { v: string; lqip: string } | null;
     /** Stored responses (aired.collect), for the dashboard's "Has responses" filter. */
     responses: number;
+    /** page, doc or deck, from its live version (lib/library-store.ts). */
+    kind: string;
+    /** Whether its HTML uses the data layer; null for pages published before this was recorded. */
+    hasForm: boolean | null;
+    /** When the owner pinned it to the top of the dashboard, or null. */
+    pinnedAt: string | null;
   }> = listed.rows.map((r) => {
     const m = metadataFromRow(r, readCounts.get(r.id) ?? 0);
     return {
@@ -250,6 +257,9 @@ me.get('/pages', async (c) => {
       project: m.project,
       tile: null,
       responses: 0,
+      kind: 'page',
+      hasForm: null,
+      pinnedAt: null,
     };
   });
 
@@ -268,6 +278,19 @@ me.get('/pages', async (c) => {
       for (const p of pages) p.responses = counts.get(p.id) ?? 0;
     } catch (err) {
       console.error('responses lookup failed while listing pages', { ownerId, err });
+    }
+    // Kind, form marker and pins for the dashboard's filters and Pinned row: one D1 read each. Best-effort.
+    const ids = pages.map((p) => p.id);
+    const [kinds, forms, pins] = await Promise.all([
+      kindsFor(c.env.DB, ids).catch((err) => { console.error('kinds lookup failed while listing pages', { ownerId, err }); return new Map<string, string>(); }),
+      formsFor(c.env.DB, ids).catch((err) => { console.error('forms lookup failed while listing pages', { ownerId, err }); return new Map<string, boolean>(); }),
+      pinsFor(c.env.DB, ownerId, ids).catch((err) => { console.error('pins lookup failed while listing pages', { ownerId, err }); return new Map<string, number>(); }),
+    ]);
+    for (const p of pages) {
+      p.kind = kinds.get(p.id) ?? 'page';
+      p.hasForm = forms.get(p.id) ?? null;
+      const at = pins.get(p.id);
+      p.pinnedAt = at === undefined ? null : new Date(at).toISOString();
     }
   }
 

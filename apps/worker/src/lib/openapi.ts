@@ -26,6 +26,7 @@ export const INTERNAL_ROUTES: Record<string, string> = {
   "POST /api/me/pages/shots": "The dashboard asking for missing tile screenshots.",
   "GET /api/me/pages/:id/tile": "The dashboard's tile image for a page.",
   "GET /api/me/pages/:id/preview": "The dashboard's preview of a page's HTML.",
+  "GET /api/me/shared/:id/tile": "The dashboard's tile image for a page shared with you.",
   "GET /api/pages/:id/check.jpg": "A page check's screenshot; its signed URL comes in the check's answer.",
   "GET /api/favicon/:host": "Icons for an analytics report; their signed URLs come in the report.",
 };
@@ -218,7 +219,7 @@ const OPERATIONS: Record<string, Op> = {
   },
   "PATCH /api/pages/:id": {
     summary: "Change a page's settings",
-    description: "Title, PIN, expiry, view limit, PDF downloads, embedding and who can open it, without the HTML. Send only what changes; unknown fields are refused.",
+    description: "Title, PIN, expiry, view limit, PDF downloads, embedding, project and who can open it, without the HTML. Send only what changes; unknown fields are refused.",
     tags: ["Pages"],
     auth: ["updateToken", "apiKey", "cliSession", "session"],
     body: obj({
@@ -230,6 +231,7 @@ const OPERATIONS: Record<string, Op> = {
       allow_pdf: bool(),
       allow_embed: bool("Let other sites show it in a frame while it's public (on by default)."),
       access: obj({ mode: { type: "string", enum: ["public", "pin", "people"] }, emails: arr(str()), domains: arr(str()) }),
+      project: nullable(str("Move it to this project (up to 64 characters); null takes it out of its project.")),
       update_token: str(),
     }),
     ok: { description: "The details, plus what changed.", schema: { ...DETAILS, properties: { ...(DETAILS.properties as object), changed: arr(str()) } } },
@@ -250,6 +252,17 @@ const OPERATIONS: Record<string, Op> = {
     auth: ["updateToken", "apiKey", "cliSession", "session"],
     ok: { description: "The owner's view.", schema: DETAILS },
     errors: [401, 403, 404, 429, 503],
+  },
+  "POST /api/pages/:id/duplicate": {
+    summary: "Duplicate a page",
+    description: "A new page with the page's current HTML (or Markdown), titled \"Copy of …\", in the same project, in your account, with default settings: public, no PIN, no view limit, permanent. Views, responses, comments, live data, history and the people list aren't copied. Your own pages only; counts as a publish (rate limit, plan size limit, content filter).",
+    tags: ["Pages"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: {
+      description: "The new page: the publish answer, plus what it was copied from.",
+      schema: { ...PUBLISH_ANSWER, properties: { ...(PUBLISH_ANSWER.properties as object), duplicated_from: str("The page it was copied from."), title: nullable(str()), project: nullable(str()) } },
+    },
+    errors: [401, 402, 403, 404, 422, 429, 503],
   },
   "GET /api/pages/:id/source": {
     summary: "A page's source, for its owner",
@@ -399,6 +412,60 @@ const OPERATIONS: Record<string, Op> = {
     tags: ["Account"],
     auth: ["apiKey", "cliSession", "session"],
     ok: { description: "Projects.", schema: obj({ projects: arr(obj({ name: str(), count: int() })) }) },
+    errors: [401, 503],
+  },
+  "PATCH /api/me/projects/:name": {
+    summary: "Rename a project",
+    description: "Every one of your pages in it moves to the new name. A name you already use merges the two.",
+    tags: ["Account"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ name: str("The new name, up to 64 characters.") }, ["name"]),
+    ok: { description: "Renamed.", schema: obj({ from: str(), name: str(), moved: int("Pages that moved.") }, ["from", "name", "moved"]) },
+    errors: [400, 401, 403, 404, 429, 503],
+  },
+  "DELETE /api/me/projects/:name": {
+    summary: "Delete a project",
+    description: "Takes every one of your pages out of the project. The pages stay, with no project.",
+    tags: ["Account"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Deleted.", schema: obj({ name: str(), moved: int("Pages taken out of it.") }, ["name", "moved"]) },
+    errors: [401, 403, 404, 429, 503],
+  },
+  "PUT /api/me/pins/:id": {
+    summary: "Pin a page",
+    description: "Pinned pages show first on your dashboard. Your own pages only.",
+    tags: ["Account"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Pinned.", schema: obj({ id: str(), pinned: { const: true } }, ["id", "pinned"]) },
+    errors: [401, 403, 404, 429, 503],
+  },
+  "DELETE /api/me/pins/:id": {
+    summary: "Unpin a page",
+    tags: ["Account"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Unpinned (also when it wasn't pinned).", schema: obj({ id: str(), pinned: { const: false } }, ["id", "pinned"]) },
+    errors: [401, 403, 404, 429, 503],
+  },
+  "GET /api/me/shared": {
+    summary: "Pages shared with you",
+    description: "Other people's \"only these people\" pages whose list has your verified email, or its domain. Never the list itself.",
+    tags: ["Account"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: {
+      description: "Most recently shared first.",
+      schema: obj({
+        pages: arr(obj({
+          id: str(),
+          url: str(),
+          title: nullable(str()),
+          kind: str("page, doc or deck."),
+          owner: obj({ name: nullable(str()), email: nullable(str()), login: nullable(str()) }),
+          sharedAt: str("When you were added to its list."),
+          updatedAt: str(),
+          tile: nullable(obj({ v: str(), lqip: str() })),
+        })),
+      }, ["pages"]),
+    },
     errors: [401, 503],
   },
   "POST /api/me/claim": {
@@ -581,6 +648,7 @@ const toOpenApiPath = (path: string): string => path.replace(/:([A-Za-z_]+)/g, "
 const PARAM_TEXT: Record<string, string> = {
   id: ID.description,
   n: "The version number, from the page's history.",
+  name: "The project's name, URL-encoded.",
 };
 
 function operation(key: string, op: Op): Schema {

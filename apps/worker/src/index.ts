@@ -7,6 +7,7 @@ import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { presenter } from "./routes/presenter.ts";
 import { pruneAccessData } from "./lib/access-store.ts";
+import { pruneLibraryData } from "./lib/library-store.ts";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -305,7 +306,9 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const versions = await pruneVersions(env, now);
   // Spent "only these people" codes, and lists and visit logs of pages that are gone.
   const access = await pruneAccessData(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions });
+  // Dashboard pins and "Has form" markers of pages that are gone or changed owner.
+  const library = await pruneLibraryData(env.DB, now);
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, library });
 }
 
 /**
