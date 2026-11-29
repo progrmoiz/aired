@@ -96,6 +96,7 @@ const PUBLISH_BODY = obj(
     reads: int("Stop opening after this many views, at most 1000000."),
     project: str("Group it under a project in your account."),
     message: str("A label for this version in the page's history, up to 200 characters."),
+    db_rules: { type: "object", additionalProperties: true, description: 'aired.db rules for a new page: { "<path>": { "read": ..., "write": ... } }. Signed in only.' },
     id: str("With update_token: replace this page instead of making a new one."),
     update_token: str("With id: the page's update token."),
   },
@@ -114,6 +115,7 @@ const PUBLISH_ANSWER = obj(
     slides: int("A deck's slide count."),
     presenter_url: str("A deck's speaker view, for its owner."),
     claim_url: str("Anonymous publishes only: open it signed in to keep the page in an account."),
+    db: obj({ on: bool(), rules: { type: "object", additionalProperties: true, description: "The aired.db rules set with db_rules." } }),
     embed_url: str("Where other sites can frame it (/embed/<id>). Absent when the page has a PIN or a view limit."),
     upgrade: obj({ reason: str(), url: str() }),
   },
@@ -145,6 +147,14 @@ const DETAILS = obj(
 );
 
 const looseObject = (description: string): Schema => ({ type: "object", description, additionalProperties: true });
+
+const DB_RULES = looseObject('{ "<path>": { "read": "owner|viewer|self|none", "write": "owner|viewer|self|none", "private"?: true } }');
+const DB_ROW = obj({
+  collection: str(), id: str(), data: {},
+  author: obj({ id: str("Per-page viewer id, or owner."), kind: str("anonymous, email, aired or owner."), name: nullable(str()), email: nullable(str()) }),
+  created_at: str(), updated_at: str(),
+});
+const DATASET = obj({ name: str(), version: int(), size: int(), rows: nullable(int()), meta: nullable(looseObject("Free-form.")), updated_at: str() });
 
 /** Every public /api operation, by "METHOD /api/path" with Hono's :params. */
 const OPERATIONS: Record<string, Op> = {
@@ -357,6 +367,118 @@ const OPERATIONS: Record<string, Op> = {
     body: obj({ data: { description: "Any JSON." } }, ["data"]),
     ok: { description: "The new data's version.", schema: obj({ version: int(), updated_at: str() }) },
     errors: [400, 401, 402, 404, 413, 429],
+  },
+  "GET /api/pages/:id/db": {
+    summary: "A page's database",
+    description: "aired.db: whether it's on, its rules, usage, plan limits, each collection's row count, and the page's datasets. Signed in as the owner only.",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: {
+      description: "The database.",
+      schema: obj({
+        id: str(), url: str(), on: bool(), rules: DB_RULES, usage: obj({ rows: int(), bytes: int(), version: int() }), limits: looseObject("rows, row_bytes, stored_bytes, rules, viewer_writes_per_minute, page_writes_per_minute, connections, datasets, dataset_bytes."),
+        collections: arr(obj({ collection: str(), rule: nullable(str()), private: bool(), rows: int(), bytes: int(), updated_at: str() })),
+        datasets: arr(DATASET),
+      }),
+    },
+    errors: [401, 404, 429],
+  },
+  "GET /api/pages/:id/db/rules": {
+    summary: "A page's database rules",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "The rules.", schema: obj({ id: str(), on: bool(), rules: DB_RULES }) },
+    errors: [401, 404, 429],
+  },
+  "PUT /api/pages/:id/db/rules": {
+    summary: "Set a page's database rules",
+    description: 'Replace the rules. Paths: "tasks", "votes/{viewer}" (one row per viewer), "me/checklist" or "me/*" (per-viewer private rows). read and write: owner, viewer, self or none; private: true (with read self) hides contents from the owner too. {} turns the database off; rows stay until cleared.',
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ rules: DB_RULES }, ["rules"]),
+    ok: { description: "The rules now.", schema: obj({ id: str(), on: bool(), rules: DB_RULES }) },
+    errors: [400, 401, 404, 429],
+  },
+  "PATCH /api/pages/:id/db/rules": {
+    summary: "Change some of a page's database rules",
+    description: "Set the paths given; null removes a path.",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ rules: looseObject("{ path: rule | null }") }, ["rules"]),
+    ok: { description: "The rules now.", schema: obj({ id: str(), on: bool(), rules: DB_RULES }) },
+    errors: [400, 401, 404, 429],
+  },
+  "GET /api/pages/:id/db/rows": {
+    summary: "Rows of one collection",
+    description: "Newest first, with each author's id, kind, and name and email when the page knows them. Rows under a private rule come without contents.",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    query: [
+      { name: "collection", schema: str(), description: 'Like "tasks" or "me/checklist".' },
+      { name: "limit", schema: { type: "integer", maximum: 500 }, description: "Up to 500 (default 50)." },
+      { name: "cursor", schema: str(), description: "From the previous answer." },
+    ],
+    ok: { description: "Rows.", schema: obj({ id: str(), collection: str(), private: bool(), total: int(), rows: arr(DB_ROW), cursor: nullable(str()) }) },
+    errors: [400, 401, 404, 429],
+  },
+  "POST /api/pages/:id/db/rows": {
+    summary: "Write a row as the owner",
+    description: "Create or replace a row (merge: true changes only the fields given). The collection needs a rule; write: none refuses even the owner. Open tabs get it pushed.",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ collection: str(), id: str("Omit to make a new row."), data: looseObject("The row: a JSON object."), merge: bool(), author: str("Under me/: the viewer id whose rows to write into.") }, ["collection", "data"]),
+    ok: { description: "The row.", schema: obj({ id: str(), collection: str(), row: DB_ROW, created: bool() }) },
+    errors: [400, 401, 403, 404, 409, 413, 429],
+  },
+  "DELETE /api/pages/:id/db/rows": {
+    summary: "Delete one row",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ collection: str(), id: str(), author: str("Under me/: whose row.") }, ["collection", "id"]),
+    ok: { description: "Whether it was there.", schema: obj({ id: str(), collection: str(), deleted: bool() }) },
+    errors: [400, 401, 404, 429],
+  },
+  "GET /api/pages/:id/db/export": {
+    summary: "Export rows as JSON or CSV",
+    description: "JSON: one collection or all of them. CSV: one collection, a column per field. Up to 50,000 rows.",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    query: [
+      { name: "collection", schema: str(), description: "One collection (required for CSV)." },
+      { name: "format", schema: { type: "string", enum: ["json", "csv"] }, description: "json (default) or csv." },
+    ],
+    ok: { description: "The file.", type: "text/csv" },
+    errors: [400, 401, 404, 429],
+  },
+  "DELETE /api/pages/:id/db": {
+    summary: "Clear a collection, or every collection",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ collection: str(), all: bool() }),
+    ok: { description: "How many rows went.", schema: obj({ id: str(), collection: nullable(str()), deleted: int() }) },
+    errors: [400, 401, 404, 429],
+  },
+  "GET /api/pages/:id/datasets": {
+    summary: "A page's datasets",
+    description: "Named datasets written by server-side data sources, read in the page with aired.data.get(name). Without their data.",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Datasets.", schema: obj({ id: str(), datasets: arr(DATASET) }) },
+    errors: [401, 404, 429],
+  },
+  "GET /api/pages/:id/datasets/:name": {
+    summary: "One dataset with its data",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "The dataset.", schema: obj({ id: str(), name: str(), version: int(), size: int(), rows: nullable(int()), meta: nullable(looseObject("Free-form.")), updated_at: str(), value: {} }) },
+    errors: [401, 404, 429],
+  },
+  "DELETE /api/pages/:id/datasets/:name": {
+    summary: "Delete a dataset",
+    tags: ["Data"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Whether it was there.", schema: obj({ id: str(), deleted: bool() }) },
+    errors: [401, 404, 429],
   },
   "GET /api/me": {
     summary: "Your account",

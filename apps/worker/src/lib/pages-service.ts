@@ -1,5 +1,7 @@
 import type { Context } from "hono";
 import type { AppBindings } from "../types.js";
+import { parseRules, rulesOut, type Rules } from "./db-rules.ts";
+import { setRules } from "./db-store.ts";
 import {
   capTitle,
   extractTitle,
@@ -207,6 +209,17 @@ export async function createFromPublish(c: C, data: PublishBody, prepared: Prepa
   const user = c.get("user");
   const origin = new URL(c.req.url).origin;
 
+  // aired.db rules at publish time (lib/db-rules.ts): checked before
+  // anything is written; only a signed-in owner's page has a database.
+  const dbRulesRaw = (data as Record<string, unknown>).db_rules;
+  let dbRules: Rules | null = null;
+  if (dbRulesRaw !== undefined && dbRulesRaw !== null) {
+    if (user === null) return apiError(c, 400, "invalid_input", "db_rules need a signed-in owner: only pages published from an aired account have a database.", { field: "db_rules" });
+    const parsed = parseRules(dbRulesRaw, (ent ?? (await getEntitlements(c.env, user.id))).db.rules);
+    if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: "db_rules" });
+    dbRules = parsed.rules;
+  }
+
   const id = generateId();
   const token = generateToken();
   const tokenHash = await hashToken(token);
@@ -243,6 +256,15 @@ export async function createFromPublish(c: C, data: PublishBody, prepared: Prepa
     throw err;
   }
 
+  if (dbRules !== null && user !== null && Object.keys(dbRules).length > 0) {
+    try {
+      await setRules(c.env.DB, id, user.id, dbRules, now.getTime());
+    } catch (err) {
+      console.error("db rules write failed on publish", { id, err: String(err) });
+      return apiError(c, 503, "storage_unavailable", "The page was published, but its database rules couldn't be saved. Set them with PUT /api/pages/" + id + "/db/rules.");
+    }
+  }
+
   // The publish counter and the link-preview screenshot, after the response (lib/og-render.ts).
   c.executionCtx.waitUntil(
     (async () => {
@@ -261,6 +283,7 @@ export async function createFromPublish(c: C, data: PublishBody, prepared: Prepa
     version: 1,
     ...contentFields(origin, id, content.sidecar),
     ...embedField(origin, id, metadata),
+    ...(dbRules !== null && Object.keys(dbRules).length > 0 ? { db: { on: true, rules: rulesOut(dbRules) } } : {}),
     // Anonymous creates get a link to attach the page to an account later.
     ...(user === null ? { claim_url: claimUrl(siteOrigin(c.env), id, token) } : {}),
     ...upgradeHint(c, ent),
