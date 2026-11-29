@@ -22,6 +22,7 @@ import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
 import { makeListCommand } from './commands/list.js'
 import { makePullCommand } from './commands/pull.js'
 import { makeWatchCommand } from './commands/watch.js'
+import { makeSetupCommand } from './commands/setup.js'
 
 // Handle --mcp flag before Commander parses
 if (process.argv.includes('--mcp')) {
@@ -80,6 +81,7 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeWatchCommand(getGlobalOpts))
   program.addCommand(makeTokensCommand(getGlobalOpts))
   program.addCommand(makeDoctorCommand(getGlobalOpts))
+  program.addCommand(makeSetupCommand(getGlobalOpts))
   program.addCommand(makeLoginCommand(getGlobalOpts))
   program.addCommand(makeLogoutCommand(getGlobalOpts))
   program.addCommand(makeWhoamiCommand(getGlobalOpts))
