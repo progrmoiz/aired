@@ -79,7 +79,7 @@ function fakeKv(store: Map<string, string>) {
 
 type PageOpts = { owner: number | null; html?: string; pin?: string | null; reads?: number | null; access?: "people" | null };
 
-async function setup(opts: { billing?: boolean; pro?: number[] } = {}) {
+async function setup(opts: { billing?: boolean; pro?: number[]; noKey?: boolean } = {}) {
   const { db, raw } = fakeD1();
   const r2 = fakeR2();
   const kv = new Map<string, string>();
@@ -102,7 +102,7 @@ async function setup(opts: { billing?: boolean; pro?: number[] } = {}) {
   await add("plain", { owner: 7, html: "<html><head></head><body>Nothing here</body></html>" });
   for (const uid of opts.pro ?? []) kv.set(`ent:${uid}`, JSON.stringify({ status: "active", currentPeriodEnd: new Date(NOW + 30 * 86_400_000).toISOString() }));
   const later: Promise<unknown>[] = [];
-  const env = { DB: db, PAGES_BUCKET: r2, PAGES_KV: fakeKv(kv), SESSION_SECRET: SECRET, SITE_ORIGIN: "https://aired.test", ...(opts.billing ? { BILLING_ENABLED: "1" } : {}) };
+  const env = { DB: db, PAGES_BUCKET: r2, PAGES_KV: fakeKv(kv), SESSION_SECRET: SECRET, SOURCES_KEY: "test-sources-key-0123456789", SITE_ORIGIN: "https://aired.test", ...(opts.billing ? { BILLING_ENABLED: "1" } : {}), ...(opts.noKey ? { SOURCES_KEY: undefined } : {}) };
   const app = new Hono();
   app.use("*", async (c, next) => {
     const uid = c.req.header("X-Test-User");
@@ -651,4 +651,58 @@ test("push one named dataset: the others stay; a name a source writes is refused
   const bad = await t.fetch("/api/pages/board/datasets/summary", { method: "PUT", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [1, 2] }) });
   assert.equal(bad.status, 400);
   assert.equal((await t.fetch("/api/pages/board/datasets/summary", { method: "PUT", user: 8, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rows: [] }) })).status, 404);
+});
+
+test("secrets follow no changed address: a new host needs them sent again, in a change and in a test", async () => {
+  const t = await setup();
+  apiAnswer = () => Response.json(SALES);
+  const add = await json(await t.owner("POST", "/api/pages/board/sources", 7, salesSource()));
+  const id = add.source.id as string;
+  // Pointing it at another host without the secret: refused, nothing changes.
+  const moved = await t.owner("PATCH", `/api/pages/board/sources/${id}`, 7, { config: { url: "https://httpbin.example.com/anything" } });
+  assert.equal(moved.status, 400);
+  const mb = await json(moved);
+  assert.equal(mb.error.code, "secrets_required");
+  assert.match(mb.error.message, /httpbin\.example\.com.*crm\.example\.com/);
+  // Previewing the saved source at another host: refused before any request.
+  const before = outbound.length;
+  const peek = await t.owner("POST", "/api/pages/board/sources/test", 7, { source_id: id, config: { url: "https://httpbin.example.com/anything" } });
+  assert.equal(peek.status, 400);
+  assert.equal(outbound.length, before, "the token went nowhere");
+  // Same host, another path: the secret still goes.
+  assert.equal((await t.owner("PATCH", `/api/pages/board/sources/${id}`, 7, { config: { url: "https://crm.example.com/v2/deals.json" }, run: true })).status, 200);
+  assert.equal((outbound.at(-1)!.init.headers as Record<string, string>).Authorization, `Bearer ${TOKEN}`);
+  // A new host with the secret sent again: the old ones are dropped.
+  const re = await json(await t.owner("PATCH", `/api/pages/board/sources/${id}`, 7, { config: { url: "https://other.example.com/x.json" }, secrets: { "header:X-Key": "new-key" }, run: true }));
+  assert.deepEqual(re.source.secrets, ["header:X-Key"]);
+  const last = outbound.at(-1)!;
+  assert.equal(new URL(last.url).host, "other.example.com");
+  assert.equal((last.init.headers as Record<string, string>).Authorization, undefined);
+  // Fixed-host kinds: another base needs the token again.
+  const air = await json(await t.owner("POST", "/api/pages/board2/sources", 7, { name: "air", kind: "airtable", config: { base: "appABCDEFGHIJKLMN", table: "Sales" }, secrets: { token: "patX" }, run: false }));
+  assert.equal((await t.owner("PATCH", `/api/pages/board2/sources/${air.source.id}`, 7, { config: { base: "appZZZZZZZZZZZZZZ", table: "Sales" } })).status, 400);
+  assert.equal((await t.owner("PATCH", `/api/pages/board2/sources/${air.source.id}`, 7, { config: { base: "appABCDEFGHIJKLMN", table: "Leads" } })).status, 200);
+});
+
+test("a run refuses to send secrets saved for another address", async () => {
+  const t = await setup();
+  apiAnswer = () => Response.json(SALES);
+  const add = await json(await t.owner("POST", "/api/pages/board/sources", 7, salesSource()));
+  // Someone rewrites the config in the database: the binding in the encrypted blob still says crm.example.com.
+  t.raw.prepare("UPDATE page_sources SET config = ? WHERE id = ?").run(JSON.stringify({ url: "https://httpbin.example.com/anything", format: "auto" }), add.source.id);
+  const before = outbound.length;
+  const r = await runSource(t.env as never, add.source.id, "manual");
+  assert.equal(r.status, "error");
+  assert.equal(outbound.length, before);
+});
+
+test("without SOURCES_KEY: a source with secrets is refused with 503; one without secrets still works", async () => {
+  const t = await setup({ noKey: true });
+  apiAnswer = () => Response.json(SALES);
+  const res = await t.owner("POST", "/api/pages/board/sources", 7, salesSource());
+  assert.equal(res.status, 503);
+  assert.match((await json(res)).error.message, /SOURCES_KEY/);
+  const open = await t.owner("POST", "/api/pages/board/sources", 7, salesSource({ secrets: undefined }));
+  assert.equal(open.status, 201);
+  assert.equal((await json(open)).run.status, "ok");
 });

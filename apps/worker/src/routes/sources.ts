@@ -21,10 +21,10 @@ import {
   sourceLimits,
   type SourcePlanLimits,
 } from "../lib/source-limits.ts";
-import { parseKind, SOURCE_KINDS, sourceSummary, missingSecret } from "../lib/source-kinds.ts";
+import { bindingLabel, parseKind, secretBinding, SOURCE_KINDS, sourceSummary, missingSecret } from "../lib/source-kinds.ts";
 import { parseTransform, type Row, type Transform } from "../lib/source-transform.ts";
 import { describeSchedule, nextRunAt, parseSchedule, utcDay } from "../lib/source-schedule.ts";
-import { decryptSecrets, encryptSecrets, redact, secretNames, type Secrets } from "../lib/source-secrets.ts";
+import { decryptSecrets, encryptSecrets, openSecrets, redact, secretNames, sourcesKeySet, type Secrets } from "../lib/source-secrets.ts";
 import {
   DATA_PANELS,
   deleteSource,
@@ -198,7 +198,7 @@ function parseFields(
   kind: string,
   limits: SourcePlanLimits,
   plan: string,
-  current: { config: Record<string, unknown>; secrets: Secrets } | null,
+  current: { config: Record<string, unknown>; secrets: Secrets; bound: string | null } | null,
 ): Parsed | Response {
   const out: Parsed = {};
   if (body.description !== undefined) {
@@ -220,6 +220,19 @@ function parseFields(
         }
       }
       mergedSecrets = next;
+    }
+    // Saved secrets go only where they were saved for: pointing the source
+    // somewhere else (another host, base, database or repo) needs them sent again.
+    if (current !== null && Object.keys(current.secrets).length > 0 && body.config !== undefined) {
+      const configOnly = parseKind(kind, body.config, {}, { requireSecrets: false });
+      const wasFor = current.bound ?? secretBinding(kind, current.config);
+      if (configOnly.ok && secretBinding(kind, configOnly.config) !== wasFor) {
+        const resent = body.secrets !== undefined && body.secrets !== null && typeof body.secrets === "object" ? Object.fromEntries(Object.entries(body.secrets as Record<string, unknown>).filter(([, v]) => v !== null && v !== "")) : {};
+        if (Object.keys(resent).length === 0) {
+          return apiError(c, 400, "secrets_required", `This source now points at ${bindingLabel(secretBinding(kind, configOnly.config))}. Its saved secrets only go to ${bindingLabel(wasFor)}: send them again for the new address.`, { field: "secrets" });
+        }
+        mergedSecrets = resent;
+      }
     }
     const parsed = parseKind(kind, body.config ?? current?.config, mergedSecrets, { requireSecrets: true });
     if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: parsed.field ?? "config" });
@@ -248,6 +261,22 @@ function parseFields(
     } else out.staleAfter = body.stale_after;
   }
   return out;
+}
+
+/** The 503 when secrets can't be stored or read here (no SOURCES_KEY). */
+function keyMissing(c: C): Response {
+  log("error", "sources_key_missing", {});
+  return apiError(c, 503, "unavailable", "Data sources with secrets aren't set up on this server (SOURCES_KEY is missing).");
+}
+
+/** A saved source's secrets and binding; null when they can't be read. */
+async function savedSecrets(c: C, s: SourceRow): Promise<{ secrets: Secrets; bound: string | null } | null> {
+  if (s.secrets === null) return { secrets: {}, bound: null };
+  try {
+    return await openSecrets(c.env, s.id, s.secrets);
+  } catch {
+    return null;
+  }
 }
 
 async function manualSlot(c: C, userId: number): Promise<Response | null> {
@@ -312,7 +341,8 @@ sources.post("/pages/:id/sources", requireCsrfHeader, rateLimit(TIERS.responses)
   const id = newSourceId();
   const now = Date.now();
   const secrets = fields.secrets ?? {};
-  const stored = Object.keys(secrets).length > 0 ? await encryptSecrets(c.env, id, secrets) : null;
+  if (Object.keys(secrets).length > 0 && !sourcesKeySet(c.env)) return keyMissing(c);
+  const stored = Object.keys(secrets).length > 0 ? await encryptSecrets(c.env, id, secrets, secretBinding(body.kind, fields.config ?? {})) : null;
   const added = await insertSource(
     c.env.DB,
     {
@@ -357,15 +387,14 @@ sources.post("/pages/:id/sources/test", requireCsrfHeader, rateLimit(TIERS.respo
   }
   const kind = current?.kind ?? body.kind;
   if (typeof kind !== "string" || !(SOURCE_KINDS as readonly string[]).includes(kind)) return apiError(c, 400, "invalid_input", `kind is one of ${SOURCE_KINDS.join(", ")}`, { field: "kind" });
-  let currentSecrets: Secrets = {};
+  let saved: { secrets: Secrets; bound: string | null } = { secrets: {}, bound: null };
   if (current !== null) {
-    try {
-      currentSecrets = await decryptSecrets(c.env, current.id, current.secrets);
-    } catch {
-      currentSecrets = {};
-    }
+    const opened = await savedSecrets(c, current);
+    if (opened === null) return sourcesKeySet(c.env) ? apiError(c, 409, "secrets_unreadable", "This source's secrets can't be read. Send them again.", { field: "secrets" }) : keyMissing(c);
+    saved = opened;
   }
-  const fields = parseFields(c, { ...body, schedule: undefined, at: undefined, day: undefined, stale_after: undefined }, kind, limits, ent.plan, current ? { config: current.config, secrets: currentSecrets } : null);
+  const currentSecrets = saved.secrets;
+  const fields = parseFields(c, { ...body, schedule: undefined, at: undefined, day: undefined, stale_after: undefined }, kind, limits, ent.plan, current ? { config: current.config, secrets: currentSecrets, bound: saved.bound } : null);
   if (fields instanceof Response) return fields;
   const limited = await manualSlot(c, user.id);
   if (limited !== null) return limited;
@@ -439,14 +468,11 @@ sources.patch("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.resp
   if (body.kind !== undefined && body.kind !== s.kind) return apiError(c, 400, "invalid_input", "A source's kind can't change. Remove it and add a new one.", { field: "kind" });
   const ent = await getEntitlements(c.env, c.get("user")!.id);
   const limits = sourceLimits(ent.plan);
-  let current: Secrets = {};
-  try {
-    current = await decryptSecrets(c.env, s.id, s.secrets);
-  } catch {
-    current = {};
-  }
-  const fields = parseFields(c, body, s.kind, limits, ent.plan, { config: s.config, secrets: current });
+  const saved = await savedSecrets(c, s);
+  if (saved === null && !sourcesKeySet(c.env)) return keyMissing(c);
+  const fields = parseFields(c, body, s.kind, limits, ent.plan, { config: s.config, secrets: saved?.secrets ?? {}, bound: saved?.bound ?? null });
   if (fields instanceof Response) return fields;
+  if (fields.secrets !== undefined && Object.keys(fields.secrets).length > 0 && !sourcesKeySet(c.env)) return keyMissing(c);
   const now = Date.now();
   const settingsChanged = fields.config !== undefined || fields.transform !== undefined || fields.schedule !== undefined;
   const schedule = fields.schedule ?? s.schedule;
@@ -457,7 +483,7 @@ sources.patch("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.resp
     {
       ...(fields.description !== undefined ? { description: fields.description } : {}),
       ...(fields.config !== undefined ? { config: fields.config } : {}),
-      ...(fields.secrets !== undefined ? { secrets: Object.keys(fields.secrets).length > 0 ? await encryptSecrets(c.env, s.id, fields.secrets) : null } : {}),
+      ...(fields.secrets !== undefined ? { secrets: Object.keys(fields.secrets).length > 0 ? await encryptSecrets(c.env, s.id, fields.secrets, secretBinding(s.kind, fields.config ?? s.config)) : null } : {}),
       ...(fields.transform !== undefined ? { transform: fields.transform } : {}),
       ...(fields.schedule !== undefined ? { schedule } : {}),
       ...(fields.staleAfter !== undefined ? { staleAfter: fields.staleAfter } : {}),

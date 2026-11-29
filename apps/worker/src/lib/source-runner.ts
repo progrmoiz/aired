@@ -18,9 +18,9 @@
 import { getEntitlements } from "./entitlements.ts";
 import { siteOrigin, PRODUCTION_ORIGIN } from "./origin.ts";
 import { log } from "./log.ts";
-import { decryptSecrets, redact, type Secrets, type SecretsEnv } from "./source-secrets.ts";
+import { openSecrets, redact, SourcesKeyMissing, type Secrets, type SecretsEnv } from "./source-secrets.ts";
 import { dohResolver, SourceFetchError, type Resolver } from "./source-net.ts";
-import { fetchSource, missingSecret, sourceSummary, type KindConfig } from "./source-kinds.ts";
+import { fetchSource, missingSecret, secretBinding, sourceSummary, type KindConfig } from "./source-kinds.ts";
 import { applyTransform, columnsOf, type Row, type Transform } from "./source-transform.ts";
 import { backoffMs, nextRunAt } from "./source-schedule.ts";
 import { claimSource, dueSources, finishRun, releaseSource, staleSources, type SourceRow } from "./source-store.ts";
@@ -132,9 +132,15 @@ export async function runSource(env: RunnerEnv, sourceId: string, trigger: "cron
   const source = claim.source;
   let secrets: Secrets = {};
   try {
-    secrets = await decryptSecrets(env, source.id, source.secrets);
-  } catch {
-    return finish(env, source, trigger, started, now, { error: "The source's secrets couldn't be read. Save them again.", code: "secrets" }, {});
+    const opened = await openSecrets(env, source.id, source.secrets);
+    // Secrets saved for another address are never sent here.
+    if (opened.bound !== null && opened.bound !== secretBinding(source.kind, source.config)) {
+      return finish(env, source, trigger, started, now, { error: "The source's secrets were saved for another address. Save them again.", code: "secrets" }, {});
+    }
+    secrets = opened.secrets;
+  } catch (err) {
+    if (err instanceof SourcesKeyMissing) log("error", "sources_key_missing", { source: source.id });
+    return finish(env, source, trigger, started, now, { error: err instanceof SourcesKeyMissing ? "This server can't read source secrets right now (its SOURCES_KEY isn't set)." : "The source's secrets couldn't be read. Save them again.", code: "secrets" }, {});
   }
   const missing = missingSecret(source.kind, source.config, secrets);
   if (missing !== null) return finish(env, source, trigger, started, now, { error: `The source needs its ${missing}.`, code: "secrets" }, secrets);

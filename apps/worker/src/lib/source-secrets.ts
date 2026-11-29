@@ -3,11 +3,19 @@
  * encrypted, never handed back, and kept out of logs and error messages.
  *
  * Encryption is AES-256-GCM with a key derived (HKDF-SHA-256) from the
- * worker secret SOURCES_KEY, or from SESSION_SECRET when that isn't set
- * (local dev; set SOURCES_KEY in production so rotating sessions doesn't
- * lose every source's secrets). The source id is the additional data, so
- * a ciphertext copied onto another source doesn't decrypt.
- * Stored as `v1.<iv>.<ciphertext>`, base64url.
+ * worker secret SOURCES_KEY (16+ characters; `wrangler secret put
+ * SOURCES_KEY`). Without it, saving or using secrets fails with
+ * SourcesKeyMissing: never a quiet fallback to another secret. The source
+ * id is the additional data, so a ciphertext copied onto another source
+ * doesn't decrypt.
+ *
+ * The blob also holds where the secrets may go (`bound`: the origin of a
+ * url source, the base, database or repo of the others; lib/source-kinds.ts
+ * secretBinding). Pointing a source somewhere else doesn't carry the
+ * secrets along: the API asks for them again, and a run refuses to send
+ * them anywhere but where they were saved for.
+ * Stored as `v1.<iv>.<ciphertext>`, base64url; the plaintext is
+ * { bound, secrets }.
  *
  * No runtime imports, so tests load it directly.
  */
@@ -28,11 +36,23 @@ function fromB64url(s: string): Uint8Array {
   return Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
 }
 
-export type SecretsEnv = { SOURCES_KEY?: string; SESSION_SECRET: string };
+export type SecretsEnv = { SOURCES_KEY?: string };
+
+export class SourcesKeyMissing extends Error {
+  constructor() {
+    super("SOURCES_KEY is missing or shorter than 16 characters: set it with wrangler secret put SOURCES_KEY");
+    this.name = "SourcesKeyMissing";
+  }
+}
+
+/** Whether secrets can be saved and read on this server. */
+export function sourcesKeySet(env: SecretsEnv): boolean {
+  return typeof env.SOURCES_KEY === "string" && env.SOURCES_KEY.length >= 16;
+}
 
 async function keyFor(env: SecretsEnv): Promise<CryptoKey> {
-  const material = env.SOURCES_KEY && env.SOURCES_KEY.length >= 16 ? env.SOURCES_KEY : env.SESSION_SECRET;
-  if (typeof material !== "string" || material.length < 16) throw new Error("SOURCES_KEY (or SESSION_SECRET) is missing or too short");
+  if (!sourcesKeySet(env)) throw new SourcesKeyMissing();
+  const material = env.SOURCES_KEY!;
   const base = await crypto.subtle.importKey("raw", enc.encode(material), "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
     { name: "HKDF", hash: "SHA-256", salt: enc.encode("aired-sources"), info: enc.encode("secrets:v1") },
@@ -43,22 +63,34 @@ async function keyFor(env: SecretsEnv): Promise<CryptoKey> {
   );
 }
 
-export async function encryptSecrets(env: SecretsEnv, sourceId: string, secrets: Secrets): Promise<string> {
+/** Encrypt a source's secrets with where they may be sent (`bound`). */
+export async function encryptSecrets(env: SecretsEnv, sourceId: string, secrets: Secrets, bound: string): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(sourceId) }, await keyFor(env), enc.encode(JSON.stringify(secrets)));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(sourceId) }, await keyFor(env), enc.encode(JSON.stringify({ bound, secrets })));
   return `v1.${b64url(iv)}.${b64url(new Uint8Array(ct))}`;
 }
 
-export async function decryptSecrets(env: SecretsEnv, sourceId: string, stored: string | null): Promise<Secrets> {
-  if (stored === null || stored === "") return {};
+export type OpenedSecrets = { secrets: Secrets; bound: string | null };
+
+/** The secrets and where they may go; none (bound null) for a source without secrets. */
+export async function openSecrets(env: SecretsEnv, sourceId: string, stored: string | null): Promise<OpenedSecrets> {
+  if (stored === null || stored === "") return { secrets: {}, bound: null };
   const [v, iv, ct] = stored.split(".");
   if (v !== "v1" || !iv || !ct) throw new Error("unknown secrets format");
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(iv), additionalData: enc.encode(sourceId) }, await keyFor(env), fromB64url(ct));
   const parsed: unknown = JSON.parse(dec.decode(plain));
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { secrets: {}, bound: null };
+  const p = parsed as { bound?: unknown; secrets?: unknown };
   const out: Secrets = {};
-  for (const [k, val] of Object.entries(parsed)) if (typeof val === "string") out[k] = val;
-  return out;
+  if (typeof p.secrets === "object" && p.secrets !== null && !Array.isArray(p.secrets)) {
+    for (const [k, val] of Object.entries(p.secrets)) if (typeof val === "string") out[k] = val;
+  }
+  // A blob without a binding can be sent nowhere.
+  return { secrets: out, bound: typeof p.bound === "string" ? p.bound : "" };
+}
+
+export async function decryptSecrets(env: SecretsEnv, sourceId: string, stored: string | null): Promise<Secrets> {
+  return (await openSecrets(env, sourceId, stored)).secrets;
 }
 
 /** Which secrets are set, by name, for the API to show ("token: set"). Never the values. */

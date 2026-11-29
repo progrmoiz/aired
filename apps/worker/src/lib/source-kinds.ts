@@ -185,6 +185,19 @@ function neonHost(conn: string): string | null {
   }
 }
 
+/** A Supabase key that bypasses row level security: a service_role JWT or an sb_secret_ key. */
+export function supabaseServiceKey(key: string): boolean {
+  if (key.startsWith("sb_secret_")) return true;
+  const parts = key.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(atob(parts[1]!.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (parts[1]!.length % 4)) % 4))) as { role?: unknown };
+    return payload.role === "service_role";
+  } catch {
+    return false;
+  }
+}
+
 const SUPABASE_URL = /^https:\/\/([a-z0-9]{20})\.supabase\.co\/?$/;
 const PG_IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
@@ -272,6 +285,7 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
         const s = sec(["key"]);
         if (typeof s === "string") return { ok: false, error: s, field: "secrets" };
         if (opts.requireSecrets && !s.key) return { ok: false, error: "supabase needs secrets.key: the anon key or a read-only role's key (row level security applies)", field: "secrets.key" };
+        if (s.key && supabaseServiceKey(s.key)) return { ok: false, error: "That's a Supabase service_role (secret) key: it skips row level security and can read everything. Use the anon (publishable) key or a read-only role's key.", field: "secrets.key" };
         return { ok: true, config: { provider, url: url.replace(/\/$/, ""), table, select, ...(query ? { query } : {}) }, secrets: s };
       }
       return { ok: false, error: "postgres_http needs config.provider: neon or supabase", field: "config.provider" };
@@ -279,6 +293,43 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
     default:
       return { ok: false, error: `kind must be one of ${SOURCE_KINDS.join(", ")}`, field: "kind" };
   }
+}
+
+/**
+ * Where a source's secrets may go: the origin of a url (or Supabase)
+ * source, the Airtable base, Notion database or GitHub repo. A change of
+ * binding means the saved secrets don't follow (lib/source-secrets.ts).
+ * Neon's host is part of the secret itself.
+ */
+export function secretBinding(kind: string, config: KindConfig): string {
+  const origin = (raw: unknown) => {
+    try {
+      return new URL(String(raw)).origin;
+    } catch {
+      return String(raw);
+    }
+  };
+  switch (kind) {
+    case "url":
+      return origin(config.url);
+    case "airtable":
+      return `airtable:${config.base}`;
+    case "notion":
+      return `notion:${config.database_id}`;
+    case "github":
+      return `github:${String(config.repo).toLowerCase()}`;
+    case "postgres_http":
+      return config.provider === "supabase" ? `supabase:${origin(config.url)}` : "neon";
+    default:
+      return kind;
+  }
+}
+
+/** A binding in words, for "send its secrets again for …". */
+export function bindingLabel(binding: string): string {
+  const m = /^(?:https?:\/\/)(.+)$/.exec(binding);
+  if (m) return m[1]!;
+  return binding.replace(/^(\w+):/, "$1 ");
 }
 
 /** Which secrets a kind can't run without (beyond what's optional). */

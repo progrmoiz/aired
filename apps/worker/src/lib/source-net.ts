@@ -15,7 +15,9 @@
  * - a name must resolve (DNS over HTTPS) only to public addresses, so a
  *   name pointed at 127.0.0.1 or 169.254.169.254 is refused too.
  * Redirects are followed by hand (at most MAX_REDIRECTS), each new URL
- * checked as above; only GETs follow them. The answer is read with a byte
+ * checked as above; only GETs follow them, and a redirect to another origin
+ * carries none of the request's credentials (only Accept, User-Agent and
+ * API version headers). The answer is read with a byte
  * cap and the whole thing has a deadline.
  *
  * No runtime imports beyond the limits, so tests load it directly.
@@ -184,6 +186,21 @@ export type SafeFetchOptions = {
   fetcher?: typeof fetch;
 };
 
+/**
+ * Headers that may follow a redirect to another origin. Everything else
+ * (Authorization, a url source's secret headers, apikey,
+ * Neon-Connection-String, cookies) is dropped there.
+ */
+const REDIRECT_SAFE_HEADERS = new Set(["accept", "user-agent", "x-github-api-version", "notion-version", "range-unit"]);
+
+function redirectHeaders(headers: HeadersInit | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  new Headers(headers ?? {}).forEach((v, k) => {
+    if (REDIRECT_SAFE_HEADERS.has(k.toLowerCase())) out[k] = v;
+  });
+  return out;
+}
+
 export type SafeResponse = { status: number; headers: Headers; text: string; bytes: number; url: string };
 
 async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; bytes: number }> {
@@ -220,6 +237,7 @@ export async function safeFetch(rawUrl: string, init: RequestInit, opts: SafeFet
   const fetcher = opts.fetcher ?? fetch;
   const method = (init.method ?? "GET").toUpperCase();
   let current = rawUrl;
+  let sent: RequestInit = init;
   for (let hop = 0; ; hop++) {
     const check = checkSourceUrl(current, opts.ownHosts);
     if (!check.ok) throw new SourceFetchError("blocked_url", check.error);
@@ -228,7 +246,7 @@ export async function safeFetch(rawUrl: string, init: RequestInit, opts: SafeFet
     if (left <= 0) throw new SourceFetchError("timeout", "The source took too long to answer.");
     let res: Response;
     try {
-      res = await fetcher(check.url.toString(), { ...init, redirect: "manual", signal: AbortSignal.timeout(left) });
+      res = await fetcher(check.url.toString(), { ...sent, redirect: "manual", signal: AbortSignal.timeout(left) });
     } catch (err) {
       const name = (err as { name?: string })?.name;
       if (name === "TimeoutError" || name === "AbortError") throw new SourceFetchError("timeout", "The source took too long to answer.");
@@ -238,7 +256,10 @@ export async function safeFetch(rawUrl: string, init: RequestInit, opts: SafeFet
       await res.body?.cancel().catch(() => {});
       if (method !== "GET" && method !== "HEAD") throw new SourceFetchError("http_error", "The source answered with a redirect.", res.status);
       if (hop >= MAX_REDIRECTS) throw new SourceFetchError("http_error", "The source redirected too many times.", res.status);
-      current = new URL(res.headers.get("Location")!, check.url).toString();
+      const next = new URL(res.headers.get("Location")!, check.url);
+      // Another origin gets none of the secrets the first request carried.
+      if (next.origin !== check.url.origin) sent = { ...sent, headers: redirectHeaders(sent.headers) };
+      current = next.toString();
       continue;
     }
     if (res.status < 200 || res.status >= 300) {

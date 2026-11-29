@@ -5,8 +5,8 @@ import "./helpers/worker-loader.ts";
 
 const { applyTransform, parseTransform, toRows, getPath } = await import("../src/lib/source-transform.ts");
 const { checkSourceUrl, publicIpv4, publicIpv6, safeFetch, assertPublicHost, SourceFetchError } = await import("../src/lib/source-net.ts");
-const { encryptSecrets, decryptSecrets, redact, secretNames } = await import("../src/lib/source-secrets.ts");
-const { parseKind, fetchSource, sheetCsvUrl, notionId, readOnlySql, sourceSummary } = await import("../src/lib/source-kinds.ts");
+const { encryptSecrets, decryptSecrets, openSecrets, redact, secretNames, SourcesKeyMissing, sourcesKeySet } = await import("../src/lib/source-secrets.ts");
+const { parseKind, fetchSource, sheetCsvUrl, notionId, readOnlySql, sourceSummary, secretBinding } = await import("../src/lib/source-kinds.ts");
 const { parseSchedule, nextRunAt, backoffMs, describeSchedule } = await import("../src/lib/source-schedule.ts");
 const { parseCsv, csvToRows, tableToCsv, tableToXlsx, crc32 } = await import("../src/lib/table-file.ts");
 const { SOURCE_LIMITS, BACKOFF_BASE_MS, BACKOFF_MAX_MS } = await import("../src/lib/source-limits.ts");
@@ -184,20 +184,54 @@ test("SSRF: answers over the byte cap and slow answers fail", async () => {
 
 // --- Secrets ---------------------------------------------------------------------------
 
-const ENV = { SESSION_SECRET: "test-session-secret-0123456789abcdef" };
+const ENV = { SOURCES_KEY: "test-sources-key-0123456789" };
 
-test("secrets: encrypted, bound to their source, and only decrypted with the right key", async () => {
-  const stored = await encryptSecrets(ENV, "src_aaaaaaaaaaaa", { token: "patSECRET123456.abcdefghijklmnopqrst" });
+test("secrets: encrypted, bound to their source and address, and only decrypted with the right key", async () => {
+  const stored = await encryptSecrets(ENV, "src_aaaaaaaaaaaa", { token: "patSECRET123456.abcdefghijklmnopqrst" }, "airtable:appABCDEFGHIJKLMN");
   assert.match(stored, /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   assert.ok(!stored.includes("SECRET"));
   assert.deepEqual(await decryptSecrets(ENV, "src_aaaaaaaaaaaa", stored), { token: "patSECRET123456.abcdefghijklmnopqrst" });
+  assert.deepEqual(await openSecrets(ENV, "src_aaaaaaaaaaaa", stored), { secrets: { token: "patSECRET123456.abcdefghijklmnopqrst" }, bound: "airtable:appABCDEFGHIJKLMN" });
   await assert.rejects(decryptSecrets(ENV, "src_bbbbbbbbbbbb", stored));
-  await assert.rejects(decryptSecrets({ SESSION_SECRET: "another-secret-0123456789abcdef" }, "src_aaaaaaaaaaaa", stored));
-  // SOURCES_KEY wins over SESSION_SECRET when set.
-  const withKey = { ...ENV, SOURCES_KEY: "sources-key-0123456789abcdef" };
-  const s2 = await encryptSecrets(withKey, "src_aaaaaaaaaaaa", { token: "x" });
-  await assert.rejects(decryptSecrets(ENV, "src_aaaaaaaaaaaa", s2));
+  await assert.rejects(decryptSecrets({ SOURCES_KEY: "another-sources-key-0123456789" }, "src_aaaaaaaaaaaa", stored));
   assert.deepEqual(secretNames({ token: "x", key: "" }), ["token"]);
+});
+
+test("secrets: no SOURCES_KEY (or a short one) fails loudly, never falling back to another secret", async () => {
+  for (const env of [{}, { SOURCES_KEY: "short" }, { SESSION_SECRET: "test-session-secret-0123456789abcdef" }]) {
+    await assert.rejects(encryptSecrets(env as never, "src_aaaaaaaaaaaa", { token: "x" }, "github:a/b"), (e: Error) => e instanceof SourcesKeyMissing && /wrangler secret put SOURCES_KEY/.test(e.message));
+  }
+  assert.equal(sourcesKeySet({ SOURCES_KEY: "0123456789abcdef" }), true);
+});
+
+test("secret bindings: the address a source's secrets may go to", () => {
+  assert.equal(secretBinding("url", { url: "https://api.example.com/v1/x?a=1" }), "https://api.example.com");
+  assert.equal(secretBinding("airtable", { base: "appABCDEFGHIJKLMN", table: "Other" }), "airtable:appABCDEFGHIJKLMN");
+  assert.equal(secretBinding("github", { repo: "Acme/App" }), "github:acme/app");
+  assert.equal(secretBinding("postgres_http", { provider: "supabase", url: "https://abcdefghijklmnopqrst.supabase.co" }), "supabase:https://abcdefghijklmnopqrst.supabase.co");
+});
+
+test("supabase: a service_role or sb_secret_ key is refused", () => {
+  const jwt = (role: string) => `x.${btoa(JSON.stringify({ role })).replace(/=+$/, "")}.y`;
+  const cfg = { provider: "supabase", url: "https://abcdefghijklmnopqrst.supabase.co", table: "orders" };
+  assert.equal(parseKind("postgres_http", cfg, { key: jwt("service_role") }, { requireSecrets: true }).ok, false);
+  assert.equal(parseKind("postgres_http", cfg, { key: "sb_secret_abc123" }, { requireSecrets: true }).ok, false);
+  assert.equal(parseKind("postgres_http", cfg, { key: jwt("anon") }, { requireSecrets: true }).ok, true);
+  assert.equal(parseKind("postgres_http", cfg, { key: "sb_publishable_abc" }, { requireSecrets: true }).ok, true);
+});
+
+test("SSRF: a redirect to another origin carries none of the request's secrets", async () => {
+  const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+  const fetcher = (async (url: string, init: RequestInit) => {
+    seen.push({ url, headers: Object.fromEntries(new Headers(init.headers).entries()) });
+    if (url.startsWith("https://api.example.com/start")) return new Response(null, { status: 302, headers: { Location: "/same" } });
+    if (url.startsWith("https://api.example.com/same")) return new Response(null, { status: 302, headers: { Location: "https://elsewhere.example.com/x" } });
+    return new Response("[]");
+  }) as unknown as typeof fetch;
+  const opts = { deadline: Date.now() + 5000, maxBytes: 1000, ownHosts: [], resolve: async () => ["93.184.216.34"], fetcher };
+  await safeFetch("https://api.example.com/start", { headers: { Authorization: "Bearer T", "X-Api-Key": "K", apikey: "S", "Neon-Connection-String": "pg://u:p@h", Accept: "application/json", "User-Agent": "aired-data-sources" } }, opts);
+  assert.equal(seen[1]!.headers.authorization, "Bearer T", "the same origin keeps them");
+  assert.deepEqual(seen[2]!.headers, { accept: "application/json", "user-agent": "aired-data-sources" });
 });
 
 test("redact: secret values, their encodings, and anything shaped like a token come out", () => {
