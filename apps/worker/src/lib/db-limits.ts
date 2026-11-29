@@ -75,6 +75,10 @@ export const DB_ROW_MAX_DEPTH = 8;
 export const PRESENCE_MAX_BYTES = 1024;
 /** Bytes of JSON one aired.room.emit payload can be. */
 export const EMIT_MAX_BYTES = 4 * 1024;
+/** Open sockets one viewer (all their tabs) and one network can hold in one page's room. */
+export const ROOM_SOCKETS_PER_VIEWER = 10;
+export const ROOM_SOCKETS_PER_NETWORK = 50;
+
 /** Messages one tab can send its room in ROOM_MESSAGE_WINDOW_MS (presence and emits together). */
 export const ROOM_MESSAGES_PER_WINDOW = 40;
 export const ROOM_MESSAGE_WINDOW_MS = 10_000;

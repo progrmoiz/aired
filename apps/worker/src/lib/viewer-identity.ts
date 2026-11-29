@@ -93,7 +93,7 @@ export async function mintDbToken(secret: string, pageId: string, viewer: Viewer
 }
 
 export type DbTokenCheck =
-  | { ok: true; viewer: Viewer; gate: string }
+  | { ok: true; viewer: Viewer; gate: string; exp: number }
   | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" };
 
 /** Check a db token sent to /c/:pageId/db/* or the socket: signed, for this page, not expired. */
@@ -122,7 +122,7 @@ export async function verifyDbToken(secret: string, pageId: string, token: unkno
       return { ok: false, reason: "malformed" };
     }
   }
-  return { ok: true, viewer: { id: sub, kind, email, name }, gate };
+  return { ok: true, viewer: { id: sub, kind, email, name }, gate, exp: Number(exp) };
 }
 
 /**

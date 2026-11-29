@@ -137,7 +137,7 @@ export async function mintWatchToken(secret: string, pageId: string, expSec: num
   return `${body}.${b64url(await mac(secret, "watch", body))}`;
 }
 
-export type WatchCheck = { ok: true; gate: string } | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" };
+export type WatchCheck = { ok: true; gate: string; exp: number } | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" };
 
 /** Check a watch token sent to /c/:pageId/live: signed, for this page, not expired. */
 export async function verifyWatchToken(secret: string, pageId: string, token: unknown, nowSec: number): Promise<WatchCheck> {
@@ -152,7 +152,7 @@ export async function verifyWatchToken(secret: string, pageId: string, token: un
   if (!sameBytes(given, want)) return { ok: false, reason: "bad_signature" };
   if (tokenPage !== pageId) return { ok: false, reason: "wrong_page" };
   if (Number(exp) <= nowSec) return { ok: false, reason: "expired" };
-  return { ok: true, gate };
+  return { ok: true, gate, exp: Number(exp) };
 }
 
 /**
@@ -180,5 +180,5 @@ export async function verifySlideToken(secret: string, pageId: string, token: un
   if (!sameBytes(given, want)) return { ok: false, reason: "bad_signature" };
   if (tokenPage !== pageId) return { ok: false, reason: "wrong_page" };
   if (Number(exp) <= nowSec) return { ok: false, reason: "expired" };
-  return { ok: true, gate };
+  return { ok: true, gate, exp: Number(exp) };
 }

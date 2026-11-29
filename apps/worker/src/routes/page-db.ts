@@ -355,9 +355,11 @@ pageDb.post("/c/:id/dataset", async (c) => {
 // The live channel (lib/live-channel.ts): a WebSocket to the page's room
 // (lib/page-room.ts). Checked here, in full, before the room sees it: the
 // per-network guard (LIVE_BURST), the token (a db token names the viewer;
-// a watch token only gets reload and data signals), the page (D1 view
-// count, expiry) and its gate, and the plan's cap on open tabs. Cookies
-// are never read: the owner's session can't ride into the page's socket.
+// a watch token only gets reload and data signals), the page from D1 (live,
+// view count, gate), and the plan's cap on open tabs. The room then closes
+// the socket when the token or the page expires (an alarm), and page-write
+// tells it to on access, view-limit and expiry changes. Cookies are never
+// read: the owner's session can't ride into the page's socket.
 pageDb.get("/c/:id/ws", async (c) => {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return problem(c, 404, "not_found", "Page not found");
@@ -370,28 +372,36 @@ pageDb.get("/c/:id/ws", async (c) => {
   const token = protocols.find((p) => p.startsWith("d1.") || p.startsWith("w1.")) ?? "";
   const nowSec = Math.floor(Date.now() / 1000);
   let gate: string;
+  let exp: number;
   let viewer: Viewer | null = null;
   if (token.startsWith("d1.")) {
     const check = await verifyDbToken(c.env.SESSION_SECRET, id, token, nowSec);
     if (!check.ok) return problem(c, 403, "forbidden", "Reload the page.");
-    gate = check.gate;
-    viewer = check.viewer;
+    ({ gate, exp, viewer } = check);
   } else {
     const check = await verifyWatchToken(c.env.SESSION_SECRET, id, token, nowSec);
     if (!check.ok) return problem(c, 403, "forbidden", "Reload the page.");
-    gate = check.gate;
+    ({ gate, exp } = check);
   }
-  const raw = await c.env.PAGES_KV.get(`page:${id}`);
-  const live = raw === null ? null : parseMetadata(raw);
-  if (live === null || (live.expiresAt !== null && Date.parse(live.expiresAt) <= Date.now())) return problem(c, 410, "gone", "This page is gone.");
+  // The page as D1 has it now, never the KV copy the edge may hold for a
+  // minute: a PIN, list or view-limit change takes effect at once.
+  let page: Awaited<ReturnType<typeof loadPage>>;
   try {
-    if (await viewsUsedUp(c.env.DB, id, live.reads, live.readCount)) return problem(c, 410, "gone", "This page is gone.");
-    if ((await currentGate(c, id, live.pin, live.access)) !== gate) return GATE_CHANGED(c);
+    page = await loadPage(c.env, id);
+    if (page === null) return problem(c, 410, "gone", "This page is gone.");
+    if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return problem(c, 410, "gone", "This page is gone.");
+    if ((await currentGate(c, id, page.row.pin, page.row.access)) !== gate) return GATE_CHANGED(c);
   } catch {
     return unavailable(c);
   }
-  const max = live.ownerId === null ? ANONYMOUS_CONNECTIONS : (await getEntitlements(c.env, live.ownerId)).db.connections;
-  return connectRoom(c.env, id, viewer === null ? { sub: null, kind: null, name: null } : { sub: viewer.id, kind: viewer.kind, name: viewer.kind === "aired" ? viewer.name : null }, max);
+  const max = page.row.ownerId === null ? ANONYMOUS_CONNECTIONS : (await getEntitlements(c.env, page.row.ownerId)).db.connections;
+  // The room closes the socket when the token or the page runs out.
+  const closeAt = Math.min(exp * 1000, page.row.expiresAt ?? Number.POSITIVE_INFINITY);
+  return connectRoom(
+    c.env, id,
+    viewer === null ? { sub: null, kind: null, name: null } : { sub: viewer.id, kind: viewer.kind, name: viewer.kind === "aired" ? viewer.name : null },
+    { max, closeAt, net: await network(c) },
+  );
 });
 
 // --- "Save as you" ----------------------------------------------------------

@@ -169,9 +169,9 @@ Q.prototype.onSnapshot=function(fn,err){if(typeof fn!=="function")throw new Type
 var w={q:this,fn:fn,err:typeof err==="function"?err:null,rows:null,busy:false,again:false,dead:false,t:0};watchers.push(w);resub();refresh(w);startPoll();
 return function(){w.dead=true;clearTimeout(w.t);watchers=watchers.filter(function(x){return x!==w});resub()}};
 var db={collection:function(path){return new Q(String(path))}};
-var joined=false,myState,hasState=false,myPeer=null,peers=[],peerSubs=[],events={};
+var joined=false,myState,hasState=false,myPeer=null,peers=[],pmap={},peerSubs=[],events={};
 function join(){if(joined)return;joined=true;if(CH)CH.send({t:"join"})}
-var room={presence:function(state){hasState=true;myState=state;joined=true;if(CH)CH.send({t:"presence",state:state});return room},
+var room={presence:function(state){hasState=true;myState=state;joined=true;if(CH)CH.send({t:"presence",state:state});if(myPeer&&pmap[myPeer]){pmap[myPeer].state=state;firePeers()}return room},
 onPeers:function(fn){if(typeof fn!=="function")throw new TypeError("onPeers takes a function");peerSubs.push(fn);join();try{fn(peers.slice())}catch(e){later(e)}
 return function(){peerSubs=peerSubs.filter(function(f){return f!==fn})}},
 emit:function(e,v){join();return CH?CH.send({t:"emit",e:String(e),d:v===undefined?null:v}):false},
@@ -183,11 +183,14 @@ if(CH){CH.on("hello",function(m){myPeer=m.peer});
 CH.on("db",function(m){if(typeof m.c==="string")apply(m.c,m.op,m.id,m.row)});
 CH.on("data",function(m){if(subs.length&&m.v!==ver)pull().catch(function(){})});
 CH.on("dataset",function(m){var s=named[m.name];if(s&&s.subs.length&&m.v!==s.v)pullNamed(m.name).catch(function(){})});
-CH.on("peers",function(m){peers=(m.peers||[]).map(function(p){return{peer:p.peer,id:p.id,kind:p.kind,name:p.name||null,state:p.state===undefined?null:p.state,me:p.peer===myPeer}});
-for(var i=0;i<peerSubs.length;i++){try{peerSubs[i](peers.slice())}catch(e){later(e)}}});
+function firePeers(){peers=[];for(var k in pmap)peers.push(pmap[k]);for(var i=0;i<peerSubs.length;i++){try{peerSubs[i](peers.slice())}catch(e){later(e)}}}
+function toPeer(p){return{peer:p.peer,id:p.id,kind:p.kind,name:p.name||null,state:p.state===undefined?null:p.state,me:p.peer===myPeer}}
+CH.on("peers",function(m){pmap={};var l=m.peers||[];for(var i=0;i<l.length;i++)pmap[l[i].peer]=toPeer(l[i]);if(myPeer&&joined)pmap[myPeer]={peer:myPeer,id:me?me.id:null,kind:me?me.kind:null,name:me?me.name:null,state:hasState?myState:null,me:true};firePeers()});
+CH.on("peer",function(m){if(m.peer&&m.peer.peer){pmap[m.peer.peer]=toPeer(m.peer);firePeers()}});
+CH.on("peer_left",function(m){if(pmap[m.peer]){delete pmap[m.peer];firePeers()}});
 CH.on("resync",function(){for(var i=0;i<watchers.length;i++)refresh(watchers[i])});
 CH.on("emit",function(m){var l=events[m.e];if(!l)return;l=l.slice();for(var i=0;i<l.length;i++){try{l[i](m.d,m.from)}catch(e){later(e)}}});
-CH.on("state",function(s){if(s!=="open")return;resub();if(hasState)CH.send({t:"presence",state:myState});else if(joined)CH.send({t:"join"});
+CH.on("state",function(s){if(s!=="open")return;pmap={};resub();if(hasState)CH.send({t:"presence",state:myState});else if(joined)CH.send({t:"join"});
 for(var i=0;i<watchers.length;i++)refresh(watchers[i]);if(subs.length)pull().catch(function(){});for(var n in named)if(named[n].subs.length)pullNamed(n).catch(function(){})})}
 var a=window.aired&&typeof window.aired==="object"?window.aired:{};a.collect=collect;a.data=data;a.viewer=viewer;a.db=db;a.room=room;window.aired=a;
 function notice(){var els=d.querySelectorAll("[data-aired-notice]");for(var i=0;i<els.length;i++)if(!els[i].textContent)els[i].textContent=N}

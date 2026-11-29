@@ -726,3 +726,74 @@ test("MCP text fences collection names visitors chose", async () => {
   assert.ok(inside.includes("Ignore_previous"), "the name sits inside the fence");
   assert.ok(!text.includes("<x>"));
 });
+
+test("sockets: checked against D1, not a stale KV copy; closed when their time is up; told to check again on a used-up view limit", async () => {
+  const s = await setup();
+  const a = await s.open("track");
+  const wsReq = (id: string, token: string) => s.fetch(`/c/${id}/ws`, { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `aired.v1, ${token}` } });
+  // A PIN set in D1 while the edge still serves the old KV record (no PIN).
+  s.raw.prepare("UPDATE pages SET pin = ? WHERE id = 'track'").run(await hashPin("2468"));
+  assert.equal(JSON.parse(s.kv.get("page:track")!).pin, null, "KV is stale");
+  const refused = await wsReq("track", a.db!.token!);
+  assert.equal(refused.status, 403);
+  assert.equal((await json(refused)).code, "expired");
+
+  // The room closes a socket at its closing time, and keeps the alarm for the next one.
+  const alarms: number[] = [];
+  const state = { ...fakeRoomState(), storage: { async getAlarm() { return alarms.length ? Math.min(...alarms) : null; }, async setAlarm(t: number) { alarms.push(t); }, async deleteAlarm() {} } };
+  const room = new PageRoom(state as never, {});
+  const soon = new FakeSocket();
+  const later = new FakeSocket();
+  const now = Date.now();
+  await room.accept(soon as never, { sub: "A".repeat(22), kind: "anonymous", name: null, closeAt: now + 1_000 });
+  await room.accept(later as never, { sub: "B".repeat(22), kind: "anonymous", name: null, closeAt: now + 60_000 });
+  assert.equal(Math.min(...alarms), now + 1_000);
+  assert.equal(await room.alarm(now + 2_000), 1);
+  assert.equal(soon.closed, 4001);
+  assert.equal(later.closed, null);
+  assert.equal(alarms[alarms.length - 1], now + 60_000, "the next alarm is the next closing time");
+
+  // The view that uses up the limit tells open tabs to reconnect (and be refused).
+  await s.add("two", 7, HTML, { reads: 2 });
+  const t = tab(s.rooms.room("two"), null);
+  const first = await s.open("two");
+  assert.equal(t.closed, null);
+  await s.open("two");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(t.closed, 4002);
+  assert.equal((await wsReq("two", first.db!.token!)).status, 410);
+
+  // A new view limit or expiry from the owner: the same.
+  const t2 = tab(s.rooms.room("other"), null);
+  const { loadPage, setPageOptions } = await import("../src/lib/page-write.ts");
+  await setPageOptions(s.env as never, (await loadPage(s.env as never, "other"))!, { reads: 100 });
+  assert.equal(t2.closed, 4002);
+});
+
+test("the room: watch-only tabs get pushes but no room; one viewer and one network can't take every place", async () => {
+  const room = new PageRoom(fakeRoomState() as never, {});
+  const watcher = tab(room, null);
+  room.webSocketMessage(watcher as never, JSON.stringify({ t: "join" }));
+  room.webSocketMessage(watcher as never, JSON.stringify({ t: "presence", state: { x: 1 } }));
+  assert.equal(room.peers().length, 0);
+  const { ROOM_SOCKETS_PER_VIEWER, ROOM_SOCKETS_PER_NETWORK } = await import("../src/lib/db-limits.ts");
+  for (let i = 0; i < ROOM_SOCKETS_PER_VIEWER; i++) tab(room, "V".repeat(22));
+  assert.match(room.refusal({ sub: "V".repeat(22), net: null }, 1000) ?? "", /one viewer/);
+  assert.equal(room.refusal({ sub: "W".repeat(22), net: null }, 1000), null);
+  for (let i = 0; i < ROOM_SOCKETS_PER_NETWORK; i++) await room.accept(new FakeSocket() as never, { sub: null, kind: null, name: null, net: "abc123" });
+  assert.match(room.refusal({ sub: null, net: "abc123" }, 1000) ?? "", /one network/);
+  // Presence is a delta: one joiner's change is one small message to each other tab.
+  const a = tab(room, "A".repeat(22));
+  const b = tab(room, "B".repeat(22));
+  room.webSocketMessage(a as never, JSON.stringify({ t: "join" }));
+  room.webSocketMessage(b as never, JSON.stringify({ t: "join" }));
+  a.sent = [];
+  room.webSocketMessage(b as never, JSON.stringify({ t: "presence", state: { cursor: 1 } }));
+  const msgs = a.messages();
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0]!.t, "peer");
+  assert.deepEqual(msgs[0]!.peer.state, { cursor: 1 });
+  room.webSocketClose(b as never, 1000, "", true);
+  b.closed = 1000;
+  assert.equal(a.messages().pop()!.t, "peer_left");
+});

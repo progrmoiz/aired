@@ -10,7 +10,8 @@
  * When it can't open (no WebSocket, a proxy that blocks it, a room that's
  * full) or keeps dropping, they poll as before. It reconnects with backoff
  * (1 s doubling to 30 s), gives up for good after 5 failures in a row that
- * never opened, or when the room closes it for an access change (4001),
+ * never opened, or when the room closes it for an access change or its
+ * time is up (4001), reconnects at once when asked to check again (4002),
  * and lets go of the socket after a tab has been hidden 5 minutes
  * (reconnecting when it shows again), so background tabs don't hold a
  * room's places. A "ping" every 25 s keeps proxies from dropping it; the
@@ -48,6 +49,7 @@ s.onopen=function(){was=true;up=true;fails=0;clearInterval(pt);pt=setInterval(fu
 s.onmessage=function(ev){if(typeof ev.data!=="string"||ev.data==="pong")return;var m;try{m=JSON.parse(ev.data)}catch(e){return}if(m&&typeof m.t==="string")fire(m.t,m)};
 s.onclose=function(ev){if(ws===s)ws=null;clearInterval(pt);var wasUp=up;up=false;if(wasUp)state("closed");
 if(ev&&(ev.code===4001||ev.code===4008)){stop();return}
+if(ev&&ev.code===4002){fails=0;clearTimeout(rt);rt=setTimeout(go,200+Math.random()*800);return}
 if(!was){fails++;if(fails>=5){stop();return}}else fails=1;later()};
 s.onerror=function(){}}
 d.addEventListener("visibilitychange",function(){if(d.visibilityState==="hidden"){clearTimeout(ht);ht=setTimeout(function(){if(ws){var s=ws;ws=null;try{s.close(1000,"hidden")}catch(e){}}},3e5)}

@@ -243,6 +243,9 @@ export async function setPageOptions(
   // A new PIN or a change of who may open it ends every open tab's socket
   // (their tokens no longer match the gate). Never throws.
   if (change.pin !== undefined || change.access !== undefined) await pushToRoom(env, row.id, { t: "gate" });
+  // A new view limit or expiry: open tabs reconnect, and the socket route
+  // checks the page again (and gives them the new closing time).
+  else if (change.reads !== undefined || change.expiresAt !== undefined || change.permanent !== undefined) await pushToRoom(env, row.id, { t: "recheck" });
   return { row: after, metadata };
 }
 

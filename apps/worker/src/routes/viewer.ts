@@ -25,6 +25,7 @@ import { gateMaterial } from "../lib/access-list.ts";
 import { viewerPdfHref } from "../lib/pdf-export.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
 import { liveChannelFor } from "../lib/live-channel.ts";
+import { pushToRoom } from "../lib/room-push.ts";
 import { consentCookieName, verifyConsentCookie } from "../lib/viewer-identity.ts";
 import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
@@ -141,6 +142,11 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     return viewLimitReached();
   }
   const newReadCount = counted !== null ? counted.count : metadata.readCount + 1;
+  // That was the last view the page allows: open tabs reconnect and are
+  // refused (the socket route checks the D1 count), as their db calls are.
+  if (counted !== null && metadata.reads !== null && counted.count >= metadata.reads) {
+    c.executionCtx.waitUntil(pushToRoom(c.env, id, { t: "recheck" }));
+  }
 
   const html = await obj.text();
 

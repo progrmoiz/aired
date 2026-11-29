@@ -32,11 +32,12 @@ export async function pushToRoom(env: RoomEnv, pageId: string, msg: PushMessage)
 
 export type RoomViewer = { sub: string | null; kind: "anonymous" | "email" | "aired" | null; name: string | null };
 
-/** Forward a checked upgrade to the page's room, saying who the viewer is. */
-export async function connectRoom(env: RoomEnv, pageId: string, viewer: RoomViewer, max: number): Promise<Response> {
+/** Forward a checked upgrade to the page's room, saying who the viewer is and when the socket must close. */
+export async function connectRoom(env: RoomEnv, pageId: string, viewer: RoomViewer, opts: { max: number; closeAt: number; net: string }): Promise<Response> {
   const room = stub(env, pageId);
   if (room === null) return new Response("live updates aren't set up on this server", { status: 503 });
-  const headers = new Headers({ Upgrade: "websocket", "x-room-max": String(max) });
+  const headers = new Headers({ Upgrade: "websocket", "x-room-max": String(opts.max), "x-room-net": opts.net });
+  if (Number.isFinite(opts.closeAt)) headers.set("x-room-close-at", String(Math.floor(opts.closeAt)));
   if (viewer.sub !== null) headers.set("x-room-sub", viewer.sub);
   if (viewer.kind !== null) headers.set("x-room-kind", viewer.kind);
   if (viewer.name !== null) headers.set("x-room-name", encodeURIComponent(viewer.name));
