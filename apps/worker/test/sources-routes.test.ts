@@ -479,8 +479,8 @@ test("the panel lists datasets with freshness, a preview and download links, nev
   assert.match(csv.headers.get("Content-Disposition") ?? "", /^attachment; filename="sales-board-sales-\d{4}-\d{2}-\d{2}\.csv"$/);
   assert.equal(csv.headers.get("Content-Type"), "text/csv; charset=utf-8");
   const csvText = await csv.text();
-  assert.equal(csvText.split("\r\n")[0], "rep,region,amount");
-  assert.ok(csvText.includes("\r\n'=cmd|' /C calc'!A0,US,5\r\n"), "formula cell neutralised");
+  assert.equal(csvText.split("\r\n")[0], '"rep","region","amount"');
+  assert.ok(csvText.includes('\r\n"\'=cmd|\' /C calc\'!A0","US",5\r\n'), "formula cell neutralised and quoted");
   // XLSX: a zip.
   const xlsx = await t.fetch(new URL(ds.xlsx_url).pathname + new URL(ds.xlsx_url).search);
   assert.equal(xlsx.status, 200);
@@ -581,7 +581,7 @@ test("table downloads: off unless the owner allows them; a one-use link to CSV o
   const file = await t.fetch(new URL(url).pathname);
   assert.equal(file.status, 200);
   assert.match(file.headers.get("Content-Disposition") ?? "", /filename="tables-q4-numbers-\d{4}-\d{2}-\d{2}\.csv"/);
-  assert.equal(await file.text(), "Region,Total\r\nEU,120\r\n'=2+2,'-5\r\n");
+  assert.equal(await file.text(), '"Region","Total"\r\n"EU","120"\r\n"\'=2+2","\'-5"\r\n');
   await t.settle();
   assert.equal((await t.fetch(new URL(url).pathname)).status, 410, "one use");
   // XLSX, and bad tables.

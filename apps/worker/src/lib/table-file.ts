@@ -13,7 +13,6 @@
  * No runtime imports beyond collect-csv's cell, so tests load it directly.
  */
 
-import { csvCell } from "./collect-csv.ts";
 
 export type Cell = string | number | boolean | null;
 
@@ -94,9 +93,19 @@ function textOf(v: unknown): string {
   return JSON.stringify(v);
 }
 
-/** A header and rows as CSV, CRLF line ends, formula-safe. */
+/**
+ * A text cell for a download: always quoted, so no separator (a comma, or
+ * the semicolon some locales split on) inside it starts a new cell, with a
+ * leading ' when it starts like a formula after any spaces.
+ */
+export function csvTextCell(value: string): string {
+  const safe = /^\s*[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+/** A header and rows as CSV, CRLF line ends, formula-safe: numbers bare, every text cell quoted. */
 export function tableToCsv(columns: string[], rows: unknown[][]): string {
-  const line = (cells: unknown[]) => cells.map((c) => (typeof c === "number" || typeof c === "boolean" ? String(c) : csvCell(textOf(c)))).join(",");
+  const line = (cells: unknown[]) => cells.map((c) => (typeof c === "number" || typeof c === "boolean" ? String(c) : c === null || c === undefined ? "" : csvTextCell(textOf(c)))).join(",");
   return [line(columns), ...rows.map(line)].join("\r\n") + "\r\n";
 }
 

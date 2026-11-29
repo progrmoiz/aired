@@ -458,11 +458,19 @@ test("limits: Free refreshes daily or by hand with few sources; Pro every 5 minu
 
 // --- Files -----------------------------------------------------------------------------
 
-test("CSV: parsed with quotes and CRLF; written formula-safe", () => {
+test("CSV: parsed with quotes and CRLF; written formula-safe", async () => {
   assert.deepEqual(parseCsv('a,b\r\n"x, y","say ""hi"""\r\n'), [["a", "b"], ["x, y", 'say "hi"']]);
   assert.deepEqual(parseCsv("a;b\n1;2\n"), [["a", "b"], ["1", "2"]]);
   assert.deepEqual(csvToRows("﻿n,n,\n1,2,3\n"), [{ n: 1, n_2: 2, column_3: 3 }]);
-  assert.equal(tableToCsv(["a", "b"], [["=HYPERLINK(\"x\")", -5], [null, "ok"]]), "a,b\r\n\"'=HYPERLINK(\"\"x\"\")\",-5\r\n,ok\r\n");
+  assert.equal(tableToCsv(["a", "b"], [["=HYPERLINK(\"x\")", -5], [null, "ok"]]), '"a","b"\r\n"\'=HYPERLINK(""x"")",-5\r\n,"ok"\r\n');
+  // Semicolon locales: a ; inside a cell can't start a new cell, and a formula after spaces or a separator stays text.
+  assert.equal(tableToCsv(["note"], [["x;=1+1"], ["  =cmd()"], ["a\t@SUM(A1)"]]), '"note"\r\n"x;=1+1"\r\n"\'  =cmd()"\r\n"a\t@SUM(A1)"\r\n');
+  // The shared cell writer (also the responses export) quotes ; and tabs and catches formulas after spaces.
+  const { csvCell } = await import("../src/lib/collect-csv.ts");
+  assert.equal(csvCell("a;b"), '"a;b"');
+  assert.equal(csvCell("a\tb"), '"a\tb"');
+  assert.equal(csvCell("  =1+1"), "'  =1+1");
+  assert.equal(csvCell("plain"), "plain");
 });
 
 /** The files in a zip, by name (stored or deflated). */

@@ -25,10 +25,15 @@ export type Entry = {
 
 const FIXED = ["id", "viewer", "key", "created_at", "updated_at"] as const;
 
-/** One CSV cell from a string. */
+/**
+ * One CSV cell from a string. A cell that starts like a formula (after any
+ * leading spaces) gets a leading '. A cell with a comma, semicolon, tab,
+ * quote or line break is quoted, so a spreadsheet that splits on ; (many
+ * European locales) doesn't start a new cell, and a formula, mid-value.
+ */
 export function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  const safe = /^\s*[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /[",;\t\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
 function cellOf(v: unknown): string {
