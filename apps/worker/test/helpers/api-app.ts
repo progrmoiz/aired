@@ -7,7 +7,8 @@ import { fakeD1 } from "./d1.ts";
  * stand-in for authMiddleware. D1 is real SQLite with the real migrations.
  * index.ts itself needs the Workers runtime. Import this before any Worker module.
  *
- * X-Test-User signs a request in as that id (as an API key caller), and
+ * X-Test-User signs a request in as that id (as an API key caller, or as
+ * X-Test-Via says: "cookie" for the website's session), and
  * X-Test-Bad-Key answers 401 the way a revoked API key does.
  */
 const { Hono } = await import("hono");
@@ -53,7 +54,7 @@ export function setupApi(extra: { routes?: (app: InstanceType<typeof Hono>) => v
     if (c.req.header("X-Test-Bad-Key") !== undefined) return c.json({ error: "Invalid or revoked API key" }, 401);
     const id = c.req.header("X-Test-User");
     c.set("user", id === undefined ? null : { id: Number(id), login: `u${id}`, email: null, name: null });
-    c.set("via", id === undefined ? null : "key");
+    c.set("via", id === undefined ? null : (c.req.header("X-Test-Via") ?? "key"));
     c.set("jti", null);
     c.set("requestId", "test");
     await next();

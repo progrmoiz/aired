@@ -151,7 +151,35 @@
     <p>Only what your AI sends it to publish. aired can't read your chats or your other files.</p>
   </section>
 
-  <p class="viewers gsec-docs">Using Claude Code, Cursor or Codex? <a href="/docs#mcp">Set up aired in your editor →</a></p>
+  <section class="cx-agent" id="coding-agent" aria-labelledby="coding-agent-title">
+    <h2 id="coding-agent-title">Using Claude Code, Cursor or Codex?</h2>
+    <p>Paste this into your coding agent. It installs aired, signs you in (you click Approve once) and publishes a test page. Also at <a href="/setup.txt">aired.sh/setup.txt</a>.</p>
+    <div class="cx-prompt">
+<pre class="setup-prompt" id="setup-prompt"><code>Set up aired (https://aired.sh) so you can publish web pages for me as links anyone can open. Do these steps in order and tell me in plain words what you're doing.
+
+1. Check that Node.js 20 or newer is installed: run `node --version`. If it's missing or older, stop and ask me to install it from https://nodejs.org.
+
+2. Install the aired skills, so you know how to publish pages later:
+   npx -y skills add progrmoiz/aired -g -a &lt;agent&gt;
+   For &lt;agent&gt; use the one that is you: claude-code, cursor, codex, github-copilot (VS Code), windsurf or gemini-cli.
+
+3. Sign me in, so the pages go to my aired account:
+   npx -y aired@latest login --device
+   (@latest makes sure you get the current version, even if an older one is installed.) It opens a page in my browser and prints a link and a short code, then waits up to 15 minutes for me to approve. If your terminal only shows output when a command finishes, run it in the background and read its output. Show me the link and the code, and ask me to check the code matches and click Approve. If I don't have an aired account yet, that page lets me make one with my email.
+
+4. Check it worked: run `npx -y aired@latest whoami`. It should say who I'm signed in as.
+
+5. Publish a test page: write a small hello.html that says "Hello from aired" with today's date, then run:
+   npx -y aired@latest hello.html --ttl 24h
+   It prints the page's link. The test page deletes itself after a day.
+
+6. Give me the link, and tell me that from now on I can ask you to "publish this as a link" for any page you make. My pages are listed at https://aired.sh/dashboard.
+
+If a step fails, show me the error and try once more. More help: https://aired.sh/docs</code></pre>
+      <button type="button" class="btn sm" data-copy-from="#setup-prompt"><span>Copy prompt</span></button>
+    </div>
+    <p class="cx-note">Rather set it up by hand? <a href="/docs#install">Commands for each editor →</a></p>
+  </section>
 </main>
 
 <footer><div class="wrap">
@@ -161,9 +189,11 @@
 <script src="/app.js"></script>
 <script>
   // Copy buttons for aired's MCP address
-  document.querySelectorAll("[data-copy-text]").forEach(function (btn) {
+  document.querySelectorAll("[data-copy-text], [data-copy-from]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var text = btn.getAttribute("data-copy-text");
+      var from = btn.getAttribute("data-copy-from");
+      if (from) text = (document.querySelector(from) || {}).textContent || "";
       var label = btn.querySelector("span") || btn;
       var orig = label.textContent;
       function done(msg, ok) {
@@ -178,7 +208,7 @@
         var ok = false;
         try { ok = document.execCommand("copy"); } catch (e) {}
         document.body.removeChild(ta);
-        done(ok ? "Copied" : text, ok);
+        done(ok ? "Copied" : (from ? "Select it and copy" : text), ok);
       }
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done("Copied", true); }, fallback);
       else fallback();

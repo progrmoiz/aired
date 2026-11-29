@@ -2,7 +2,7 @@
 // or paste code, pick how long it lasts and an optional PIN, then publish
 // with the same POST /api/publish the homepage uses. Signed in, the page
 // lands in this account.
-import { useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { toast } from 'sonner'
 import { FileCodeIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { DropZone } from '@/components/drop-zone'
+import { PASTE_EVENT } from '@/components/onboarding'
 import { copyText, mutate, readJson } from '@/lib/api'
 import { sizeWords } from '@/lib/format'
 
@@ -42,6 +43,13 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
   const start = (code: string, from: { name: string; size: number } | null) => {
     setHtml(code); setFile(from); setPin(''); setError(''); setNeedsPro(false); setLasts('Never'); setOpen(true)
   }
+
+  // The first-run step's "I'll paste the HTML myself" opens the paste dialog.
+  useEffect(() => {
+    const paste = () => start('', null)
+    window.addEventListener(PASTE_EVENT, paste)
+    return () => window.removeEventListener(PASTE_EVENT, paste)
+  }, [])
 
   const takeFile = async (f: File | undefined) => {
     if (!f) return

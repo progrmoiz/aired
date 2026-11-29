@@ -22,6 +22,8 @@ aired is the wrong tool when:
 
 ## Installation paths
 
+Quickest for a person with a coding agent: paste the prompt at https://aired.sh/setup.txt into the agent. It checks Node.js, installs the skills, signs in with `aired login --device` (the person clicks Approve) and publishes a test page.
+
 ### 1. Skill (recommended for agentic IDEs)
 
 ```
@@ -342,6 +344,7 @@ Pro ($12/month or $108/year) removes the aired badge and raises the limits. aire
 
 - `/llms.txt` — concise agent context
 - `/llms-full.txt` — this file
+- `/setup.txt` — a prompt that sets aired up from inside a coding agent
 - `/index.md` — markdown homepage fallback
 - `/.well-known/agent.json` — agent discovery manifest
 - `/.well-known/ai-plugin.json` — OpenAI plugin manifest pointing at the API

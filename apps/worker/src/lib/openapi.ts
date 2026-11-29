@@ -362,8 +362,17 @@ const OPERATIONS: Record<string, Op> = {
     summary: "Your account",
     tags: ["Account"],
     auth: ["apiKey", "cliSession", "session"],
-    ok: { description: "Profile, plan and limits.", schema: looseObject("id, login, email, name, plan, limits, billing.") },
+    ok: { description: "Profile, plan and limits.", schema: looseObject("id, login, email, name, plan, limits, billing, onboarding.") },
     errors: [401],
+  },
+  "PUT /api/me/onboarding": {
+    summary: "Answer the dashboard's first-run question",
+    description: "How you make pages: chat (a chat app), agent (a coding agent), paste (paste HTML yourself) or skip. The dashboard asks once and shows the answer's next step. The website's session only.",
+    tags: ["Account"],
+    auth: ["session"],
+    body: obj({ choice: { type: "string", enum: ["chat", "agent", "paste", "skip"] } }, ["choice"]),
+    ok: { description: "Saved.", schema: obj({ onboarding: obj({ choice: str(), at: int("Unix ms.") }) }) },
+    errors: [400, 401, 403, 503],
   },
   "DELETE /api/me": {
     summary: "Delete your account",

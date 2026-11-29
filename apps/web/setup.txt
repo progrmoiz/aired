@@ -1,0 +1,21 @@
+Set up aired (https://aired.sh) so you can publish web pages for me as links anyone can open. Do these steps in order and tell me in plain words what you're doing.
+
+1. Check that Node.js 20 or newer is installed: run `node --version`. If it's missing or older, stop and ask me to install it from https://nodejs.org.
+
+2. Install the aired skills, so you know how to publish pages later:
+   npx -y skills add progrmoiz/aired -g -a <agent>
+   For <agent> use the one that is you: claude-code, cursor, codex, github-copilot (VS Code), windsurf or gemini-cli.
+
+3. Sign me in, so the pages go to my aired account:
+   npx -y aired@latest login --device
+   (@latest makes sure you get the current version, even if an older one is installed.) It opens a page in my browser and prints a link and a short code, then waits up to 15 minutes for me to approve. If your terminal only shows output when a command finishes, run it in the background and read its output. Show me the link and the code, and ask me to check the code matches and click Approve. If I don't have an aired account yet, that page lets me make one with my email.
+
+4. Check it worked: run `npx -y aired@latest whoami`. It should say who I'm signed in as.
+
+5. Publish a test page: write a small hello.html that says "Hello from aired" with today's date, then run:
+   npx -y aired@latest hello.html --ttl 24h
+   It prints the page's link. The test page deletes itself after a day.
+
+6. Give me the link, and tell me that from now on I can ask you to "publish this as a link" for any page you make. My pages are listed at https://aired.sh/dashboard.
+
+If a step fails, show me the error and try once more. More help: https://aired.sh/docs

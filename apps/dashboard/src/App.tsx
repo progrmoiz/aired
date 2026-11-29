@@ -1,8 +1,9 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { AccountMenu } from '@/components/account-menu'
 import { SiteFooter } from '@/components/site-chrome'
 import { TopBar } from '@/components/top-bar'
+import { Onboarding } from '@/components/onboarding'
 import { type Page, type User, SIGN_IN, initialOf, loadAllPages, signOut } from '@/lib/api'
 import { useTheme } from '@/lib/theme'
 import { useHashSub, useHashView } from '@/hooks/use-hash-view'
@@ -47,6 +48,22 @@ export default function App() {
       .catch(() => setPages({ status: 'error' }))
   }, [reloadPages])
 
+  // The first-run "How do you make pages?" step: once, for an account that
+  // was never asked and has no pages yet, on the Pages view. Accounts that
+  // already publish aren't interrupted; anyone can reopen it.
+  const [setupOpen, setSetupOpen] = useState(false)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (asked.current || user === null || user.onboarding !== null || view !== 'pages') return
+    if (pages.status !== 'ready' || pages.pages.length > 0) return
+    asked.current = true
+    setSetupOpen(true)
+  }, [user, pages, view])
+  const openSetup = useCallback(() => { asked.current = true; setSetupOpen(true) }, [])
+  const onboardingSaved = useCallback((choice: NonNullable<User['onboarding']>['choice']) => {
+    setUser((u) => (u ? { ...u, onboarding: { choice, at: Date.now() } } : u))
+  }, [])
+
   const removePage = useCallback((id: string) => {
     setPages((p) => (p.status === 'ready' ? { ...p, pages: p.pages.filter((x) => x.id !== id) } : p))
   }, [])
@@ -76,6 +93,7 @@ export default function App() {
             theme={theme}
             onTheme={setTheme}
             onSignOut={signOut}
+            onSetup={openSetup}
           />
         </>}
       />
@@ -86,11 +104,12 @@ export default function App() {
         {view === 'history' && <HistoryView pageId={sub} pages={pages} onRestored={reloadPages} />}
         {view === 'page' && <PageView sub={sub} pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
         {view === 'share' && <PageView sub={sub} section="access" pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
-        {view === 'connect' && <ConnectView />}
+        {view === 'connect' && <ConnectView onSetup={openSetup} />}
         {view === 'billing' && <BillingView {...planApi} />}
         {view === 'account' && <AccountView user={user} />}
       </main>
       <SiteFooter />
+      <Onboarding open={setupOpen} onOpenChange={setSetupOpen} current={user?.onboarding?.choice ?? null} onSaved={onboardingSaved} />
     </div>
   )
 }

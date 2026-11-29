@@ -52,6 +52,8 @@ import {
 import { loadPage, refreshCache, type LoadedPage } from '../lib/page-write.ts';
 import { pageViewCounts, viewCountOf } from '../lib/view-counts.ts';
 import { responseCounts } from '../lib/collect-store.ts';
+import { apiError } from '../lib/errors.ts';
+import { isOnboardingChoice, readOnboarding, saveOnboarding, type Onboarding } from '../lib/onboarding.ts';
 
 const me = new Hono<AppBindings>();
 
@@ -82,9 +84,10 @@ me.get('/', async (c) => {
   }
 
   // Plan from KV (getEntitlements); billing details from D1, read only when billing is on.
-  const [ent, sub] = await Promise.all([
+  const [ent, sub, onboarding] = await Promise.all([
     getEntitlements(c.env, user.id),
     billingEnabled(c.env) ? readSubscription(c.env.DB, user.id) : Promise.resolve(null),
+    readOnboardingSafe(c.env.DB, user.id),
   ]);
 
   return c.json({
@@ -103,7 +106,41 @@ me.get('/', async (c) => {
           cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
         }
       : null,
+    // null: never asked, so the dashboard asks once. Left out when D1 can't
+    // be read, so an outage never puts the question in front of everyone.
+    ...(onboarding === undefined ? {} : { onboarding }),
   });
+});
+
+async function readOnboardingSafe(db: D1Database, uid: number): Promise<Onboarding | null | undefined> {
+  try {
+    return await readOnboarding(db, uid);
+  } catch (err) {
+    console.error({ event: 'me_onboarding_read_failed', uid, error: err instanceof Error ? err.message : String(err) });
+    return undefined;
+  }
+}
+
+// PUT /api/me/onboarding {choice} — remember the answer to the dashboard's
+// "How do you make pages?" question, so it shows once. The website only.
+me.put('/onboarding', requireWebSession, requireCsrfHeader, async (c) => {
+  const user = c.get('user')!;
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return apiError(c, 400, 'invalid_json', 'Invalid JSON body');
+  }
+  const choice = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).choice : undefined;
+  if (!isOnboardingChoice(choice)) {
+    return apiError(c, 400, 'invalid_input', 'choice must be "chat", "agent", "paste" or "skip"', { field: 'choice' });
+  }
+  try {
+    return c.json({ onboarding: await saveOnboarding(c.env.DB, user, choice, Date.now()) });
+  } catch (err) {
+    console.error({ event: 'me_onboarding_save_failed', uid: user.id, error: err instanceof Error ? err.message : String(err) });
+    return apiError(c, 503, 'unavailable', 'Could not save that. Please try again.');
+  }
 });
 
 // Best-effort: a D1 failure shows billing as null instead of failing /api/me,

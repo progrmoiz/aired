@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { CheckIcon, ChevronDownIcon, KeyRoundIcon, PlusIcon, TerminalIcon, XIcon } from 'lucide-react'
+import { CheckIcon, ChevronDownIcon, CompassIcon, KeyRoundIcon, PlusIcon, TerminalIcon, XIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -47,10 +47,11 @@ const TOOLS: Tool[] = [
   },
 ]
 
-export function ConnectView() {
+export function ConnectView({ onSetup }: { onSetup?: () => void }) {
   return (
     <div className="grid min-w-0 gap-5">
-      <ViewHeader title="Connect your AI tools" description="Let Claude, ChatGPT or Cursor publish for you. Ask for a link and the page lands here, in your account." />
+      <ViewHeader title="Connect your AI tools" description="Let Claude, ChatGPT or Cursor publish for you. Ask for a link and the page lands here, in your account."
+        action={onSetup && <Button variant="outline" onClick={onSetup}><CompassIcon />Help me choose</Button>} />
 
       <Card className="gap-0 py-0">
         <Tabs defaultValue="claude" className="gap-0">
