@@ -17,7 +17,7 @@
  * Every request goes through safeFetch (lib/source-net.ts).
  */
 
-import { safeFetch, SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
+import { checkSourceUrl, safeFetch, SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
 import { csvToRows } from "./table-file.ts";
 import { getPath, type Row } from "./source-transform.ts";
 import { MAX_API_PAGES, SQL_MAX } from "./source-limits.ts";
@@ -199,12 +199,9 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
       if (url === null) return { ok: false, error: "url needs config.url", field: "config.url" };
       const format = c.format ?? "auto";
       if (format !== "auto" && format !== "json" && format !== "csv") return { ok: false, error: "config.format is auto, json or csv", field: "config.format" };
-      let parsed: URL | null = null;
-      try {
-        parsed = new URL(url);
-      } catch {
-        return { ok: false, error: "config.url isn't a URL", field: "config.url" };
-      }
+      const checked = checkSourceUrl(url);
+      if (!checked.ok) return { ok: false, error: checked.error, field: "config.url" };
+      const parsed = checked.url;
       // A key in the URL would be shown back to the owner and kept in plain text: it goes in secrets.
       for (const name of parsed.searchParams.keys()) {
         if (SECRET_PARAM.test(name)) return { ok: false, error: `Put the ${name} parameter in secrets as "query:${name}", not in the URL, so it's stored encrypted.`, field: "config.url" };

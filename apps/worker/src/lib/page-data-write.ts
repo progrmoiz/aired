@@ -60,12 +60,12 @@ export async function writePageData(env: PageDataEnv, pageId: string, input: Wri
     env.DB.prepare("INSERT OR IGNORE INTO page_data (page_id, owner_id, updated_at) VALUES (?, ?, ?)").bind(pageId, owner.owner_id, now),
     env.DB
       .prepare(
-        `UPDATE page_data SET data = json_set(COALESCE(data, '{}'), ?1, json(?2)), data_size = length(json_set(COALESCE(data, '{}'), ?1, json(?2))),
-           data_version = data_version + 1, updated_at = ?3
-         WHERE page_id = ?4 AND (data IS NULL OR json_type(data) = 'object') AND length(json_set(COALESCE(data, '{}'), ?1, json(?2))) <= ?5
+        `UPDATE page_data SET data = json_set(COALESCE(data, '{}'), ?, json(?)), data_size = length(json_set(COALESCE(data, '{}'), ?, json(?))),
+           data_version = data_version + 1, updated_at = ?
+         WHERE page_id = ? AND (data IS NULL OR json_type(data) = 'object') AND length(json_set(COALESCE(data, '{}'), ?, json(?))) <= ?
          RETURNING data_version, data_size`,
       )
-      .bind(path, value, now, pageId, limit),
+      .bind(path, value, path, value, now, pageId, path, value, limit),
   ]);
   const row = ((updated as D1Result<{ data_version: number; data_size: number }> | undefined)?.results ?? [])[0];
   if (row) return { version: row.data_version, size: row.data_size };
@@ -98,9 +98,9 @@ export async function removePageDataset(env: { DB: D1Database }, pageId: string,
   if (!DATASET.test(dataset)) return;
   await env.DB
     .prepare(
-      `UPDATE page_data SET data = json_remove(data, ?1), data_size = length(json_remove(data, ?1)), data_version = data_version + 1, updated_at = ?2
-       WHERE page_id = ?3 AND json_type(data) = 'object' AND json_type(data, ?1) IS NOT NULL`,
+      `UPDATE page_data SET data = json_remove(data, ?), data_size = length(json_remove(data, ?)), data_version = data_version + 1, updated_at = ?
+       WHERE page_id = ? AND json_type(data) = 'object' AND json_type(data, ?) IS NOT NULL`,
     )
-    .bind(`$."${dataset}"`, Date.now(), pageId)
+    .bind(`$."${dataset}"`, `$."${dataset}"`, Date.now(), pageId, `$."${dataset}"`)
     .run();
 }

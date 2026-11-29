@@ -221,11 +221,11 @@ export async function claimSource(db: D1Database, id: string, perDay: number, no
   const day = utcDay(now);
   const r = await db
     .prepare(
-      `UPDATE page_sources SET lease_until = ?1, day_runs = CASE WHEN day = ?2 THEN day_runs + 1 ELSE 1 END, day = ?2
-       WHERE id = ?3 AND (lease_until IS NULL OR lease_until < ?4) AND (day != ?2 OR day_runs < ?5)
+      `UPDATE page_sources SET lease_until = ?, day_runs = CASE WHEN day = ? THEN day_runs + 1 ELSE 1 END, day = ?
+       WHERE id = ? AND (lease_until IS NULL OR lease_until < ?) AND (day != ? OR day_runs < ?)
        RETURNING *`,
     )
-    .bind(now + LEASE_MS, day, id, now, perDay)
+    .bind(now + LEASE_MS, day, day, id, now, day, perDay)
     .first<DbRow>();
   if (r !== null) return { ok: true, source: fromDb(r) };
   const cur = await db.prepare("SELECT lease_until, day, day_runs FROM page_sources WHERE id = ?").bind(id).first<{ lease_until: number | null; day: string; day_runs: number }>();
@@ -286,9 +286,9 @@ export async function finishRun(db: D1Database, s: SourceRow, out: RunOutcome): 
       .bind(s.id, s.pageId, s.ownerId, out.trigger, out.startedAt, out.durationMs, out.status, out.rows, out.bytes, out.error),
     db
       .prepare(
-        `DELETE FROM source_runs WHERE source_id = ?1 AND id <= (SELECT id FROM source_runs WHERE source_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)`,
+        `DELETE FROM source_runs WHERE source_id = ? AND id <= (SELECT id FROM source_runs WHERE source_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
       )
-      .bind(s.id, RUNS_KEPT),
+      .bind(s.id, s.id, RUNS_KEPT),
   ]);
 }
 
@@ -366,13 +366,13 @@ export async function setDataSettings(db: D1Database, pageId: string, ownerId: n
 export async function pageDataFlags(db: D1Database, pageId: string): Promise<DataSettings & { sources: number; hasData: boolean }> {
   const r = await db
     .prepare(
-      `SELECT (SELECT data_panel FROM page_data_settings WHERE page_id = ?1) AS data_panel,
-              (SELECT allow_tables FROM page_data_settings WHERE page_id = ?1) AS allow_tables,
-              (SELECT COUNT(*) FROM page_sources WHERE page_id = ?1) AS sources,
+      `SELECT (SELECT data_panel FROM page_data_settings WHERE page_id = ?) AS data_panel,
+              (SELECT allow_tables FROM page_data_settings WHERE page_id = ?) AS allow_tables,
+              (SELECT COUNT(*) FROM page_sources WHERE page_id = ?) AS sources,
               (SELECT EXISTS (SELECT 1 FROM json_each(d.data) j WHERE j.type = 'array' AND j.key GLOB '[a-z]*')
-                 FROM page_data d WHERE d.page_id = ?1 AND d.data IS NOT NULL AND json_type(d.data) = 'object') AS has_data`,
+                 FROM page_data d WHERE d.page_id = ? AND d.data IS NOT NULL AND json_type(d.data) = 'object') AS has_data`,
     )
-    .bind(pageId)
+    .bind(pageId, pageId, pageId, pageId)
     .first<{ data_panel: string | null; allow_tables: number | null; sources: number; has_data: number | null }>();
   const panel = r?.data_panel && (DATA_PANELS as readonly string[]).includes(r.data_panel) ? (r.data_panel as DataPanel) : "everyone";
   return { dataPanel: panel, allowTables: r?.allow_tables === 1, sources: r?.sources ?? 0, hasData: r?.has_data === 1 };
@@ -396,7 +396,7 @@ export async function deletePageSources(db: D1Database, pageId: string): Promise
  */
 export async function pruneSources(db: D1Database, now: number, max = 500): Promise<number> {
   const stale = (table: string) => `SELECT x.${table === "page_sources" ? "id" : "page_id"} FROM ${table} x LEFT JOIN pages p ON p.id = x.page_id
-     WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR (p.expires_at IS NOT NULL AND p.expires_at <= ?1) OR p.owner_id IS NULL OR p.owner_id != x.owner_id LIMIT ?2`;
+     WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR (p.expires_at IS NOT NULL AND p.expires_at <= ?) OR p.owner_id IS NULL OR p.owner_id != x.owner_id LIMIT ?`;
   const sources = await db.prepare(`DELETE FROM page_sources WHERE id IN (${stale("page_sources")})`).bind(now, max).run();
   await db.prepare(`DELETE FROM page_data_settings WHERE page_id IN (${stale("page_data_settings")})`).bind(now, max).run();
   await db.prepare("DELETE FROM source_runs WHERE source_id NOT IN (SELECT id FROM page_sources)").run();
