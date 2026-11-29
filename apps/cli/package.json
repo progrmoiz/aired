@@ -15,7 +15,8 @@
   "scripts": {
     "build": "node build.mjs",
     "dev": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node build.mjs && node --import tsx --test test/*.test.cts"
   },
   "engines": {
     "node": ">=20"

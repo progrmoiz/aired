@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { Command } from 'commander'
 import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
@@ -15,6 +15,7 @@ import { detectProject } from '../core/project.js'
 import { parseTtl } from '../lib/duration.js'
 import { inlineLocalImages, isMarkdownPath, type PageContent } from '../core/markdown.js'
 import { contentLines } from '../lib/content-lines.js'
+import { outputWarnings, resolveFolder, type FolderSource } from '../lib/build-flow.js'
 
 async function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -45,11 +46,15 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
     .option('--no-project', 'Do not tag this publish with a project')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
     .option('--markdown', 'Treat the input as Markdown (automatic for .md files)')
+    .option('--build', 'For a project folder (package.json with a build script): build it and publish the output, without asking')
+    .option('--no-build', "For a project folder: don't build; publish the last build output, or the folder as it is")
     .action(async (file, cmdOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
 
       let html: string
+      let source: FolderSource | null = null
+      let warnings: string[] = []
       let markdown = cmdOpts.markdown === true
       if (file === undefined || file === '-') {
         if (process.stdin.isTTY) {
@@ -61,7 +66,11 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
         const resolved = resolve(file)
         if (await isDirectory(resolved)) {
           try {
-            html = await withSpinner('Bundling directory...', () => bundleDirectory(resolved), opts)
+            // A project folder (package.json with a build script) is built first; see resolveFolder.
+            const folder = await resolveFolder(resolved, cmdOpts.build as boolean | undefined, opts)
+            source = folder
+            html = await withSpinner('Bundling directory...', () => bundleDirectory(folder.dir), opts)
+            if (folder.build !== null && folder.dir !== resolved) warnings = await outputWarnings(folder.dir)
           } catch (err) {
             outputError({ code: 'VALIDATION', message: (err as Error).message }, opts)
             process.exit(ExitCode.VALIDATION_ERROR)
@@ -161,8 +170,17 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
           url: result.url,
         })
 
+        const build =
+          source !== null && source.build !== null
+            ? {
+                framework: source.build.framework,
+                built: source.built,
+                output: relative(resolve(file ?? '.'), source.dir) || '.',
+                ...(warnings.length > 0 ? { warnings } : {}),
+              }
+            : null
         if (shouldOutputJson(opts)) {
-          process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+          process.stdout.write(JSON.stringify(build !== null ? { ...result, build } : result, null, 2) + '\n')
         } else {
           process.stdout.write('\n')
           const asLogin = usingKey ? ' (via AIRED_API_KEY)' : jwt !== undefined && session !== null ? ` as @${session.user.login}` : ''
@@ -179,9 +197,17 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
           if (resolvedProject !== null) {
             process.stdout.write(pc.dim('Project: ') + resolvedProject + '\n')
           }
+          if (build !== null) {
+            process.stdout.write(pc.dim('Built:   ') + `${source!.build!.frameworkName}, ${build.output}/${build.built ? '' : ' (existing build)'}\n`)
+          }
           for (const line of contentLines(result)) process.stdout.write(line + '\n')
+          for (const w of warnings) process.stderr.write(pc.yellow(`Warning: ${w}`) + '\n')
           process.stdout.write('\n')
-          process.stdout.write(pc.dim('Update:  ') + `npx aired update ${result.id} ${markdown ? 'new-file.md' : 'new-file.html'}\n`)
+          if (build !== null) {
+            process.stdout.write(pc.dim('Rebuild on save: ') + `npx aired watch ${file} --id ${result.id}\n`)
+          } else {
+            process.stdout.write(pc.dim('Update:  ') + `npx aired update ${result.id} ${markdown ? 'new-file.md' : 'new-file.html'}\n`)
+          }
           process.stdout.write(pc.dim('Delete:  ') + `npx aired delete ${result.id}\n`)
         }
       } catch (err) {
