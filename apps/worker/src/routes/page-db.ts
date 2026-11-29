@@ -16,7 +16,7 @@ import { getEntitlements } from "../lib/entitlements.js";
 import { loadPage } from "../lib/page-write.ts";
 import { visitorNetwork } from "../lib/pin-guess.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
-import { pageViewCounts, viewCountOf } from "../lib/view-counts.ts";
+import { viewsUsedUp } from "../lib/view-counts.ts";
 import { pushToRoom, connectRoom, WS_PROTOCOL } from "../lib/room-push.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { verifyPinCookie } from "../lib/pin-hash.js";
@@ -91,11 +91,6 @@ async function currentGate(c: Context<AppBindings>, id: string, pin: string | nu
   return pageGate(c.env.SESSION_SECRET, id, gateMaterial(pin, access, entries));
 }
 
-/** Whether a view-limited page has used up its views, by the D1 count (else the KV record's). Throws on a D1 error. */
-export async function viewsUsedUp(db: D1Database, id: string, reads: number | null, kvCount: number): Promise<boolean> {
-  if (reads === null) return false;
-  return viewCountOf(await pageViewCounts(db, [id]), id, kvCount) >= reads;
-}
 
 const GATE_CHANGED = (c: Context<AppBindings>) => problem(c, 403, "expired", "This page's access changed. Reload it to keep going.");
 
