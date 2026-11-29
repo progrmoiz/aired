@@ -773,3 +773,25 @@ test("claiming a run moves the next run ahead, so a run that dies doesn't head e
   assert.ok(row.next_run_at >= now + BACKOFF_BASE_MS);
   assert.equal((await dueSources(t.db, now + 60_000, 30, 5)).length, 0);
 });
+
+test("run limits: the first run takes a refresh slot, refresh-all takes one per source, and the account has a daily cap", async () => {
+  const t = await setup();
+  apiAnswer = () => Response.json(SALES);
+  const { MANUAL_RUNS_PER_HOUR, SOURCE_LIMITS: L } = await import("../src/lib/source-limits.ts");
+  const slots = () => (t.raw.prepare("SELECT count FROM rate_limits WHERE bucket = 'sources:manual:7'").get() as { count: number } | undefined)?.count ?? 0;
+  await t.owner("POST", "/api/pages/board/sources", 7, salesSource());
+  assert.equal(slots(), 1, "the create-time run counted");
+  await t.owner("POST", "/api/pages/board/sources", 7, salesSource({ name: "b", run: false }));
+  assert.equal(slots(), 1, "no run, no slot");
+  await t.owner("POST", "/api/pages/board/sources/refresh", 7);
+  assert.equal(slots(), 3, "one per source");
+  // Out of slots: creating with a run is refused before anything is saved.
+  t.raw.prepare("UPDATE rate_limits SET count = ? WHERE bucket = 'sources:manual:7'").run(MANUAL_RUNS_PER_HOUR.limit);
+  assert.equal((await t.owner("POST", "/api/pages/board2/sources", 7, salesSource({ name: "c" }))).status, 429);
+  assert.equal((t.raw.prepare("SELECT count(*) AS n FROM page_sources WHERE name = 'c'").get() as { n: number }).n, 0);
+  // The account's daily cap holds even for a brand-new source row.
+  const fresh = await json(await t.owner("POST", "/api/pages/board2/sources", 7, salesSource({ name: "d", run: false })));
+  const { utcDay } = await import("../src/lib/source-schedule.ts");
+  t.raw.prepare("INSERT OR REPLACE INTO rate_limits (bucket, window_start, count, expires_at) VALUES (?, ?, ?, ?)").run(`sources:day:7:${utcDay(Date.now())}`, Date.now(), L.free.runsPerDayPerAccount, Date.now() + 86_400_000);
+  assert.deepEqual(await runSource(t.env as never, fresh.source.id, "cron"), { status: "skipped", reason: "daily_limit" });
+});

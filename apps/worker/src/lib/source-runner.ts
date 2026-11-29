@@ -22,8 +22,9 @@ import { openSecrets, redact, SourcesKeyMissing, type Secrets, type SecretsEnv }
 import { dohResolver, SourceFetchError, type Resolver } from "./source-net.ts";
 import { fetchSource, missingSecret, secretBinding, sourceHost, sourceSummary, type KindConfig } from "./source-kinds.ts";
 import { applyTransform, columnsOf, getPath, type Row, type Transform } from "./source-transform.ts";
-import { backoffMs, nextRunAt } from "./source-schedule.ts";
+import { backoffMs, nextRunAt, utcDay } from "./source-schedule.ts";
 import { claimSource, dueSources, finishRun, releaseSource, staleSources, type SourceRow } from "./source-store.ts";
+import { takeDurableSlot } from "./durable-limit.ts";
 import { CRON_BATCH, CRON_BUDGET_MS, CRON_CONCURRENCY, CRON_PER_OWNER, HOST_CONCURRENCY, INPUT_MAX_ROWS, MAX_COLUMNS, OPEN_REFRESH_MAX, PAUSE_AFTER_FAILURES, sourceLimits, type SourcePlanLimits } from "./source-limits.ts";
 import { PageDataError, writePageData, type PageDataEnv } from "./page-data-write.ts";
 
@@ -140,6 +141,17 @@ export async function runSource(env: RunnerEnv, sourceId: string, trigger: "cron
   const claim = await claimSource(env.DB, sourceId, limits.refreshesPerDay, started);
   if (!claim.ok) return { status: "skipped", reason: claim.reason };
   const source = claim.source;
+  // The account's runs today, all sources together: removing and re-adding a source doesn't reset this.
+  let underDaily = true;
+  try {
+    underDaily = await takeDurableSlot(env.DB, `sources:day:${owner.owner}:${utcDay(started)}`, { limit: limits.runsPerDayPerAccount, windowSeconds: 86_400 }, started);
+  } catch {
+    underDaily = true; // a D1 hiccup here shouldn't stop refreshes; the per-source count still holds
+  }
+  if (!underDaily) {
+    await releaseSource(env.DB, source.id).catch(() => {});
+    return { status: "skipped", reason: "daily_limit" };
+  }
   let secrets: Secrets = {};
   try {
     const opened = await openSecrets(env, source.id, source.secrets);

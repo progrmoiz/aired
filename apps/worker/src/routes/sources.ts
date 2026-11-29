@@ -341,6 +341,11 @@ sources.post("/pages/:id/sources", requireCsrfHeader, rateLimit(TIERS.responses)
   const counts = await sourceCounts(c.env.DB, page.row.id, user.id);
   if (counts.page >= limits.sourcesPerPage) return planRefusal(c, ent.plan, `A page can have ${limits.sourcesPerPage} sources on your plan.`);
   if (counts.account >= limits.sourcesPerAccount) return planRefusal(c, ent.plan, `Your plan has room for ${limits.sourcesPerAccount} sources across all pages.`);
+  // The first run counts like a refresh by hand, so adding and removing sources can't fetch without limit.
+  if (body.run !== false) {
+    const limited = await manualSlot(c, user.id);
+    if (limited !== null) return limited;
+  }
   if (fields.schedule === "5m" && (await fastSourceCount(c.env.DB, user.id, null)) >= limits.fastSourcesPerAccount) {
     return planRefusal(c, ent.plan, `Your plan has room for ${limits.fastSourcesPerAccount} sources refreshing every 5 minutes. Use 15m or hourly for the rest.`);
   }
@@ -448,9 +453,25 @@ sources.post("/pages/:id/sources/refresh", requireCsrfHeader, rateLimit(TIERS.re
   const user = c.get("user")!;
   const list = await listSources(c.env.DB, page.row.id);
   if (list.length === 0) return c.json({ id: page.row.id, results: [], sources: [] });
-  const limited = await manualSlot(c, user.id);
-  if (limited !== null) return limited;
-  const results = await Promise.all(list.map(async (s) => ({ id: s.id, name: s.name, run: resultView(await runSource(c.env, s.id, "manual").catch((): RunResult => ({ status: "error", error: "The run failed.", code: "failed", durationMs: 0 }))) })));
+  // One slot per source: refreshing a page of ten sources is ten refreshes.
+  const allowed: SourceRow[] = [];
+  for (const s of list) {
+    if ((await manualSlot(c, user.id)) !== null) break;
+    allowed.push(s);
+  }
+  if (allowed.length === 0) {
+    c.header("Retry-After", "60");
+    return apiError(c, 429, "rate_limited", `Up to ${MANUAL_RUNS_PER_HOUR.limit} refreshes and tests an hour, across all your sources.`);
+  }
+  const results = await Promise.all(
+    list.map(async (s) => ({
+      id: s.id,
+      name: s.name,
+      run: allowed.includes(s)
+        ? resultView(await runSource(c.env, s.id, "manual").catch((): RunResult => ({ status: "error", error: "The run failed.", code: "failed", durationMs: 0 })))
+        : { status: "skipped" as const, reason: "rate_limited" },
+    })),
+  );
   const fresh = await listSources(c.env.DB, page.row.id);
   return c.json({ id: page.row.id, results, sources: await Promise.all(fresh.map((s) => sourceView(c, s))) });
 });
