@@ -210,6 +210,20 @@ name = "SLIDE_BURST"
 namespace_id = "1022"
 simple = { limit = 300, period = 60 }
 
+# Live pages (lib/page-room.ts): one Durable Object per page holds its open
+# tabs' WebSockets and pushes aired.db changes, aired.data updates,
+# datasets and republish reloads to them, and runs aired.room presence.
+# SQLite-backed (the cheaper storage backend; it stores nothing itself),
+# hibernating sockets, so an idle room costs nothing. Open tabs per page
+# are capped per plan (lib/db-limits.ts connections); past it they poll.
+[[durable_objects.bindings]]
+name = "PAGE_ROOM"
+class_name = "PageRoom"
+
+[[migrations]]
+tag = "v1-page-room"
+new_sqlite_classes = ["PageRoom"]
+
 # Email for "only these people" codes (lib/email-sender.ts): Cloudflare Email
 # Service. Off until the sending domain is onboarded (Compute > Email Service >
 # Email Sending > Onboard Domain, then the DNS records it adds). Then uncomment

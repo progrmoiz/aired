@@ -3,6 +3,8 @@ import { HTTPException } from "hono/http-exception";
 import type { AppBindings } from "./types.js";
 import { pruneVersions } from "./lib/page-versions.ts";
 import { collect } from "./routes/collect.ts";
+import { pageDb } from "./routes/page-db.ts";
+import { prunePageDb } from "./lib/db-store.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { presenter } from "./routes/presenter.ts";
@@ -190,6 +192,9 @@ app.route("/", presenter);
 // PDF export: GET /p/:id/pdf and POST /api/pages/:id/pdf (routes/pdf.ts);
 // "only these people": the gate's two steps and the owner's list (routes/access.ts).
 mountMixed(app);
+// aired.db, datasets, the live channel's socket and "save as you"
+// (routes/page-db.ts), before collect's catch-all for /c/:id/:op.
+app.route("/", pageDb);
 // The data layer's calls from published pages (POST /c/:id/*)
 app.route("/", collect);
 
@@ -305,7 +310,9 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const versions = await pruneVersions(env, now);
   // Spent "only these people" codes, and lists and visit logs of pages that are gone.
   const access = await pruneAccessData(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions });
+  // aired.db rows, rules and datasets of pages that are gone or changed hands.
+  const pageDbRows = await prunePageDb(env.DB, now);
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, pageDbRows });
 }
 
 /**
@@ -333,6 +340,9 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
   }
   if (failure !== null) throw failure;
 }
+
+// The per-page room for pushed updates (lib/page-room.ts, wrangler.toml durable_objects).
+export { PageRoom } from "./lib/page-room.ts";
 
 export default {
   fetch: app.fetch,

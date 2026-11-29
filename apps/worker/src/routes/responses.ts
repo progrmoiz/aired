@@ -24,6 +24,7 @@ import { validateLiveData } from "../lib/collect-validate.ts";
 import { CSV_MAX_ROWS, LIVE_DATA_PUSH_LIMIT, READ_PAGE_MAX } from "../lib/collect-limits.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import type { LoadedPage } from "../lib/page-write.ts";
+import { pushToRoom } from "../lib/room-push.ts";
 
 /**
  * The owner's side of the data layer, beside the page routes in api.ts:
@@ -227,6 +228,8 @@ responses.put("/pages/:id/data", requireCsrfHeader, rateLimit(TIERS.responses), 
     return apiError(c, 429, "rate_limited", `A page's data can change ${LIVE_DATA_PUSH_LIMIT.limit} times an hour.`);
   }
   const version = await putLiveData(c.env.DB, page.row.id, page.row.ownerId!, valid.json, valid.size, now);
+  // Open tabs fetch it now instead of on their next poll (lib/page-room.ts). Never throws.
+  await pushToRoom(c.env, page.row.id, { t: "data", v: version });
   return c.json({ id: page.row.id, url: `${siteOrigin(c.env)}/p/${page.row.id}`, version, size: valid.size, updated_at: new Date(now).toISOString() });
 });
 

@@ -1,0 +1,41 @@
+/**
+ * The Worker's side of PageRoom (lib/page-room.ts): push a change to a
+ * page's open tabs, or hand a checked WebSocket upgrade to its room.
+ * Pushes are best effort: an error is logged and swallowed, because the
+ * write they follow already counted and tabs catch up on reconnect or
+ * their next poll.
+ */
+
+import type { PushMessage } from "./page-room.ts";
+
+export type RoomEnv = { PAGE_ROOM?: DurableObjectNamespace };
+
+function stub(env: RoomEnv, pageId: string): DurableObjectStub | null {
+  if (!env.PAGE_ROOM) return null;
+  return env.PAGE_ROOM.get(env.PAGE_ROOM.idFromName(pageId));
+}
+
+/** Send one change to the page's room. Never throws. */
+export async function pushToRoom(env: RoomEnv, pageId: string, msg: PushMessage): Promise<void> {
+  const room = stub(env, pageId);
+  if (room === null) return;
+  try {
+    const res = await room.fetch("https://room/push", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(msg) });
+    await res.body?.cancel();
+  } catch (err) {
+    console.error({ event: "room_push_failed", pageId, t: msg.t, error: String(err) });
+  }
+}
+
+export type RoomViewer = { sub: string | null; kind: "anonymous" | "email" | "aired" | null; name: string | null };
+
+/** Forward a checked upgrade to the page's room, saying who the viewer is. */
+export async function connectRoom(env: RoomEnv, pageId: string, viewer: RoomViewer, max: number): Promise<Response> {
+  const room = stub(env, pageId);
+  if (room === null) return new Response("live updates aren't set up on this server", { status: 503 });
+  const headers = new Headers({ Upgrade: "websocket", "x-room-max": String(max) });
+  if (viewer.sub !== null) headers.set("x-room-sub", viewer.sub);
+  if (viewer.kind !== null) headers.set("x-room-kind", viewer.kind);
+  if (viewer.name !== null) headers.set("x-room-name", encodeURIComponent(viewer.name));
+  return room.fetch("https://room/connect", { headers });
+}

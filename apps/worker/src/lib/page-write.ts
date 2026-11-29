@@ -22,6 +22,8 @@ import { deletePageVersions, recordFirstVersion, saveVersion, trimVersions, UNKN
 import { VERSION_LIMITS } from "./version-limits.ts";
 import { getEntitlements } from "./entitlements.js";
 import { deletePageAccessData } from "./access-store.ts";
+import { deletePageDb } from "./db-store.ts";
+import { pushToRoom } from "./room-push.ts";
 
 /**
  * The one way every route creates, updates, deletes or looks up a page in
@@ -36,7 +38,7 @@ import { deletePageAccessData } from "./access-store.ts";
  * (docs/pages-in-d1.md, "Retiring the old copies").
  */
 
-type PageEnv = { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string };
+type PageEnv = { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string; PAGE_ROOM?: DurableObjectNamespace };
 
 export const HTML_TYPE = { httpMetadata: { contentType: "text/html; charset=utf-8" } };
 
@@ -193,6 +195,8 @@ export async function updatePage(
   } catch (err) {
     console.error({ event: "version_trim_failed", id: row.id, error: String(err) });
   }
+  // Open tabs reload now, through the page's room (lib/live-reload.ts); never throws.
+  if (htmlObj?.etag) await pushToRoom(env, row.id, { t: "reload", etag: htmlObj.etag });
   return { metadata, expiresAt: metadata.expiresAt, htmlEtag: htmlObj?.etag ?? null, version };
 }
 
@@ -236,6 +240,9 @@ export async function setPageOptions(
   if (after.updatedAt !== written.updatedAt && isLive(after, now)) {
     await env.PAGES_KV.put(kvKeys.page(row.id), serializeMetadata(record(after)), kvOptions(after.expiresAt, now));
   }
+  // A new PIN or a change of who may open it ends every open tab's socket
+  // (their tokens no longer match the gate). Never throws.
+  if (change.pin !== undefined || change.access !== undefined) await pushToRoom(env, row.id, { t: "gate" });
   return { row: after, metadata };
 }
 
@@ -299,6 +306,14 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
   } catch (err) {
     console.error("access data cleanup failed on delete", { id: row.id, err });
   }
+  // Its aired.db rows, rules and datasets (lib/db-store.ts prunePageDb catches a failure).
+  try {
+    await deletePageDb(env.DB, row.id);
+  } catch (err) {
+    console.error("page db cleanup failed on delete", { id: row.id, err });
+  }
+  // Open tabs let go of the room.
+  await pushToRoom(env, row.id, { t: "gate" });
 }
 
 /**
