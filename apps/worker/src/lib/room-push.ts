@@ -37,5 +37,9 @@ export async function connectRoom(env: RoomEnv, pageId: string, viewer: RoomView
   if (viewer.sub !== null) headers.set("x-room-sub", viewer.sub);
   if (viewer.kind !== null) headers.set("x-room-kind", viewer.kind);
   if (viewer.name !== null) headers.set("x-room-name", encodeURIComponent(viewer.name));
-  return room.fetch("https://room/connect", { headers });
+  const res = await room.fetch("https://room/connect", { headers });
+  // The room's 101 has immutable headers; the app's middleware (CORS, the
+  // request id) adds its own, so hand back a copy that takes them.
+  if (res.status === 101 && res.webSocket) return new Response(null, { status: 101, webSocket: res.webSocket, headers: new Headers(res.headers) });
+  return res;
 }
