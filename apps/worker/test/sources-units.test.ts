@@ -515,3 +515,17 @@ test("a run: a grouping transform counts every row of the source, not just the r
   assert.equal(plain.rows.length, SOURCE_LIMITS.free.maxRows);
   assert.match(plain.note ?? "", /first 500 rows; the file has more/);
 });
+
+test("a run: a huge JSON list is cut right after its root, before rows are built", async () => {
+  const big = { data: { items: Array.from({ length: 60_000 }, (_, i) => ({ i, kind: i % 2 ? "odd" : "even" })) } };
+  const m = mockFetch([[/big\.json/, () => Response.json(big)]]);
+  const deps = { fetcher: m.fetcher, resolve: async () => ["1.1.1.1"] };
+  const plain = await fetchRows({}, { kind: "url", config: { url: "https://x.example.com/big.json", format: "json" }, secrets: {}, transform: { root: "data.items" } }, SOURCE_LIMITS.free, deps);
+  assert.equal(plain.rows.length, SOURCE_LIMITS.free.maxRows);
+  assert.match(plain.note ?? "", /first 500 of 60000 rows/);
+  const t = parseTransform({ root: "data.items", group: { by: ["kind"], aggregates: [{ op: "count", as: "n" }] } });
+  assert.ok(t.ok);
+  const grouped = await fetchRows({}, { kind: "url", config: { url: "https://x.example.com/big.json", format: "json" }, secrets: {}, transform: t.ok ? t.transform : null }, SOURCE_LIMITS.pro, deps);
+  assert.deepEqual(grouped.rows, [{ kind: "even", n: 25_000 }, { kind: "odd", n: 25_000 }]);
+  assert.match(grouped.note ?? "", /first 50000 of 60000 rows/);
+});

@@ -21,7 +21,7 @@ import { log } from "./log.ts";
 import { openSecrets, redact, SourcesKeyMissing, type Secrets, type SecretsEnv } from "./source-secrets.ts";
 import { dohResolver, SourceFetchError, type Resolver } from "./source-net.ts";
 import { fetchSource, missingSecret, secretBinding, sourceHost, sourceSummary, type KindConfig } from "./source-kinds.ts";
-import { applyTransform, columnsOf, type Row, type Transform } from "./source-transform.ts";
+import { applyTransform, columnsOf, getPath, type Row, type Transform } from "./source-transform.ts";
 import { backoffMs, nextRunAt } from "./source-schedule.ts";
 import { claimSource, dueSources, finishRun, releaseSource, staleSources, type SourceRow } from "./source-store.ts";
 import { CRON_BATCH, CRON_BUDGET_MS, CRON_CONCURRENCY, CRON_PER_OWNER, HOST_CONCURRENCY, INPUT_MAX_ROWS, MAX_COLUMNS, OPEN_REFRESH_MAX, PAUSE_AFTER_FAILURES, sourceLimits, type SourcePlanLimits } from "./source-limits.ts";
@@ -78,6 +78,7 @@ export async function fetchRows(
   const fetcher = deps.fetcher ?? fetch;
   // A transform that filters or groups needs the whole answer for its counts and sums.
   const reduces = input.transform !== null && (input.transform.filter !== undefined || input.transform.group !== undefined);
+  const readRows = reduces ? INPUT_MAX_ROWS : limits.maxRows;
   const fetched = await fetchSource(input.kind, input.config, input.secrets, {
     deadline: now() + limits.timeoutMs,
     maxBytes: limits.maxResponseBytes,
@@ -85,10 +86,19 @@ export async function fetchRows(
     ownHosts: ownHosts(env),
     resolve: deps.resolve ?? dohResolver(fetcher),
     fetcher,
-    maxRows: reduces ? INPUT_MAX_ROWS : limits.maxRows,
+    maxRows: readRows,
   });
-  const shaped = shape(applyTransform(fetched.data, input.transform), limits);
-  const note = [fetched.note, shaped.note].filter(Boolean).join(" ");
+  // A JSON answer's list is cut right after its root, before any row is
+  // built, so a huge array can't fill the isolate's memory.
+  let rows: unknown = input.transform?.root ? getPath(fetched.data, input.transform.root) : fetched.data;
+  let cut: string | undefined;
+  if (Array.isArray(rows) && rows.length > readRows) {
+    cut = `Read the first ${readRows} of ${rows.length} rows.`;
+    rows = rows.slice(0, readRows);
+  }
+  const rest = input.transform === null ? null : { ...input.transform, root: undefined };
+  const shaped = shape(applyTransform(rows, rest), limits);
+  const note = [fetched.note, cut, shaped.note].filter(Boolean).join(" ");
   return { rows: shaped.rows, columns: shaped.columns, bytes: fetched.bytes, ...(note ? { note } : {}) };
 }
 

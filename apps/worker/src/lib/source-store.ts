@@ -11,7 +11,7 @@
  * tests run the real SQL over node:sqlite.
  */
 
-import { LEASE_MS, RUNS_KEPT } from "./source-limits.ts";
+import { BACKOFF_BASE_MS, LEASE_MS, RUNS_KEPT } from "./source-limits.ts";
 import { utcDay } from "./source-schedule.ts";
 import type { KindConfig } from "./source-kinds.ts";
 import type { Transform } from "./source-transform.ts";
@@ -214,18 +214,21 @@ export type Claim = { ok: true; source: SourceRow } | { ok: false; reason: "busy
 
 /**
  * Take a source for a run: only when no other run holds it and the day's
- * runs are under `perDay`. Counts this run. One statement, so two callers
- * can't both win.
+ * runs are under `perDay`. Counts this run, and moves a scheduled source's
+ * next run BACKOFF_BASE_MS ahead, so a run that never finishes (the isolate
+ * died) backs off instead of heading every cron batch; finishing sets the
+ * real next run. One statement, so two callers can't both win.
  */
 export async function claimSource(db: D1Database, id: string, perDay: number, now: number): Promise<Claim> {
   const day = utcDay(now);
   const r = await db
     .prepare(
-      `UPDATE page_sources SET lease_until = ?, day_runs = CASE WHEN day = ? THEN day_runs + 1 ELSE 1 END, day = ?
+      `UPDATE page_sources SET lease_until = ?, day_runs = CASE WHEN day = ? THEN day_runs + 1 ELSE 1 END, day = ?,
+         next_run_at = CASE WHEN next_run_at IS NULL THEN NULL ELSE ? END
        WHERE id = ? AND (lease_until IS NULL OR lease_until < ?) AND (day != ? OR day_runs < ?)
        RETURNING *`,
     )
-    .bind(now + LEASE_MS, day, day, id, now, day, perDay)
+    .bind(now + LEASE_MS, day, day, now + BACKOFF_BASE_MS, id, now, day, perDay)
     .first<DbRow>();
   if (r !== null) return { ok: true, source: fromDb(r) };
   const cur = await db.prepare("SELECT lease_until, day, day_runs FROM page_sources WHERE id = ?").bind(id).first<{ lease_until: number | null; day: string; day_runs: number }>();

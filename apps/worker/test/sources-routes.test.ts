@@ -758,3 +758,18 @@ test("Pro: a cap on sources refreshing every 5 minutes per account", async () =>
   const ok = await json(await t.owner("POST", "/api/pages/other/sources", 8, salesSource({ schedule: "15m", run: false })));
   assert.equal((await t.owner("PATCH", `/api/pages/other/sources/${ok.source.id}`, 8, { schedule: "5m" })).status, 403);
 });
+
+test("claiming a run moves the next run ahead, so a run that dies doesn't head every batch", async () => {
+  const t = await setup();
+  apiAnswer = () => Response.json(SALES);
+  const add = await json(await t.owner("POST", "/api/pages/board/sources", 7, salesSource({ run: false })));
+  t.raw.prepare("UPDATE page_sources SET next_run_at = 1 WHERE id = ?").run(add.source.id);
+  const { claimSource } = await import("../src/lib/source-store.ts");
+  const now = Date.now();
+  const claim = await claimSource(t.db, add.source.id, 100, now);
+  assert.ok(claim.ok);
+  // The run "dies" here: never finished.
+  const row = t.raw.prepare("SELECT next_run_at, lease_until FROM page_sources WHERE id = ?").get(add.source.id) as { next_run_at: number; lease_until: number };
+  assert.ok(row.next_run_at >= now + BACKOFF_BASE_MS);
+  assert.equal((await dueSources(t.db, now + 60_000, 30, 5)).length, 0);
+});
