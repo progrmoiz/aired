@@ -151,6 +151,17 @@ export const outputShapes = {
     id: z.string(),
     deleted: z.boolean(),
   },
+  duplicate_page: {
+    id: z.string().describe("The new page's id"),
+    url: z.string().describe("The new page's link"),
+    duplicated_from: z.string().describe("The page it was copied from"),
+    title: nullableString,
+    project: nullableString,
+    expires_at: nullableString.describe("null: permanent, as new pages in your account are"),
+    upgrade_url: nullableString.describe("A person can open this to upgrade; agents can't pay"),
+    ...versionField,
+    ...contentShape,
+  },
   get_account: {
     login: z.string(),
     plan: z.string().describe("free or pro"),
@@ -255,6 +266,7 @@ export type UpdateDataOut = Shape<typeof outputShapes.update_data>;
 export type ExportPdfOut = Shape<typeof outputShapes.export_pdf>;
 export type ListVersionsOut = Shape<typeof outputShapes.list_versions>;
 export type RestoreVersionOut = Shape<typeof outputShapes.restore_version>;
+export type DuplicateOut = Shape<typeof outputShapes.duplicate_page>;
 
 type Obj = Record<string, unknown>;
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -482,9 +494,45 @@ export const setOptionsInput = {
     ),
   allow_pdf: z.boolean().optional().describe("true puts a Download PDF button on the page for viewers (not on pages with a view limit); false (the default) leaves PDFs to you, with export_pdf"),
   allow_embed: z.boolean().optional().describe("false stops other sites showing the page in an iframe (/embed/<id>, oEmbed); true (the default) allows it while the page is public"),
+  project: z.string().nullable().optional().describe("Move it to this project in your dashboard (up to 64 characters; a new name makes a new project), or null to take it out of its project"),
   public_results: z.boolean().optional().describe("Data layer: true lets every viewer read all entries with aired.collect.all(), as for a poll. Needs sign-in"),
   accept_responses: z.boolean().optional().describe("Data layer: false stops new entries (close a form or poll), true opens it again. Needs sign-in"),
 };
+
+/** Input for duplicate_page, the same on both servers. */
+export const duplicateInput = {
+  id: z.string().describe("The page to copy: one of yours, from publish_html or list_pages"),
+};
+
+export const DUPLICATE_DESCRIPTION =
+  "Copy one of your pages to a new link (needs sign-in): the same current HTML or Markdown, titled \"Copy of …\", in the same project, " +
+  "public with no PIN, no view limit and no expiry. Views, responses, comments, live data, history and the people list stay with the original. " +
+  "Use it to start a variant (a new client, next month's report) without touching the page people already have. Counts as a publish.";
+
+/** POST /api/pages/:id/duplicate. */
+export function duplicateOut(body: unknown): DuplicateOut {
+  const b = obj(body);
+  return {
+    ...contentOut(b),
+    ...versionOf(b),
+    id: String(b.id ?? ""),
+    url: String(b.url ?? ""),
+    duplicated_from: String(b.duplicated_from ?? ""),
+    title: str(b.title),
+    project: str(b.project),
+    expires_at: str(b.expiresAt),
+    upgrade_url: str(obj(b.upgrade).url),
+  };
+}
+
+export function duplicateText(d: DuplicateOut): string {
+  return [
+    `Duplicated ${d.duplicated_from} as ${d.url}`,
+    `Title: ${d.title ?? "(untitled)"}`,
+    ...(d.project !== null ? [`Project: ${d.project}`] : []),
+    "Anyone with the link can open it; it never expires. Change that with set_options.",
+  ].join("\n");
+}
 
 /** Input for get_responses, the same on both servers. */
 export const responsesInput = {
@@ -602,7 +650,7 @@ export function collectPatchBody(args: { public_results?: boolean; accept_respon
 
 /** Whether set_options changes any page setting (not just the data-layer ones). */
 export function changesPageSettings(args: Record<string, unknown>): boolean {
-  return ["title", "pin", "ttl_seconds", "permanent", "view_limit", "access", "allow_pdf", "allow_embed"].some((k) => args[k] !== undefined);
+  return ["title", "pin", "ttl_seconds", "permanent", "view_limit", "access", "allow_pdf", "allow_embed", "project"].some((k) => args[k] !== undefined);
 }
 
 /** set_options arguments as a PATCH /api/pages/:id body. */
@@ -615,6 +663,7 @@ export function patchBody(args: {
   access?: { mode: "public" | "pin" | "people"; emails?: string[]; domains?: string[] };
   allow_pdf?: boolean;
   allow_embed?: boolean;
+  project?: string | null;
   update_token?: string;
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {};
@@ -626,6 +675,7 @@ export function patchBody(args: {
   if (args.access !== undefined) body.access = args.access;
   if (args.allow_pdf !== undefined) body.allow_pdf = args.allow_pdf;
   if (args.allow_embed !== undefined) body.allow_embed = args.allow_embed;
+  if (args.project !== undefined) body.project = args.project;
   if (args.update_token !== undefined) body.update_token = args.update_token;
   return body;
 }

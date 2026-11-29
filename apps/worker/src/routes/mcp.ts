@@ -52,6 +52,10 @@ import {
   LIST_VERSIONS_DESCRIPTION,
   MESSAGE_INPUT,
   RESTORE_VERSION_DESCRIPTION,
+  DUPLICATE_DESCRIPTION,
+  duplicateInput,
+  duplicateOut,
+  duplicateText,
   listVersionsInput,
   restoreOut,
   restoreText,
@@ -230,7 +234,7 @@ export function createAiredMcpServer(
     {
       title: "Change page settings",
       description:
-        "Change who can open a page (anyone, a PIN, or only named people who confirm their email with a code), its expiry (a TTL, or permanent), view limit or title after publishing, without sending its HTML again. Send only what should change. For your own pages, or any page whose update_token you pass; sharing with named people needs sign-in.",
+        "Change who can open a page (anyone, a PIN, or only named people who confirm their email with a code), its expiry (a TTL, or permanent), view limit, title or project after publishing, without sending its HTML again. Send only what should change. For your own pages, or any page whose update_token you pass; sharing with named people needs sign-in.",
       inputSchema: setOptionsInput,
       outputSchema: outputShapes.set_options,
       annotations: { title: "Change page settings", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -446,6 +450,25 @@ export function createAiredMcpServer(
       if (!PAGE_ID.test(id)) return badId();
       const res = await callApi("DELETE", `/api/pages/${encodeURIComponent(id)}`);
       return res.status === 200 ? deleteResult(id) : apiErrorResult(res.status, res.body, origin);
+    },
+  );
+
+  server.registerTool(
+    "duplicate_page",
+    {
+      title: "Duplicate a page",
+      description: DUPLICATE_DESCRIPTION,
+      inputSchema: duplicateInput,
+      outputSchema: outputShapes.duplicate_page,
+      annotations: { title: "Duplicate a page", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ id }) => {
+      if (signedIn === null) return signInRequired(origin);
+      if (!PAGE_ID.test(id)) return badId();
+      const res = await callApi("POST", `/api/pages/${encodeURIComponent(id)}/duplicate`, {});
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = duplicateOut(res.body);
+      return { content: [{ type: "text" as const, text: duplicateText(out) }], structuredContent: out };
     },
   );
 

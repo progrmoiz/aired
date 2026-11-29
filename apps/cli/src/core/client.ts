@@ -542,6 +542,19 @@ export async function setPageOptions(
   return handleResponse<PageDetails>(resp, 'Set')
 }
 
+/** What a duplicate answers: the new page, and what it was copied from. */
+export type DuplicateResult = PublishResponse & { duplicated_from: string; title: string | null; project: string | null }
+
+/** Copy one of your pages to a new link (POST /api/pages/:id/duplicate). Needs sign-in or AIRED_API_KEY. */
+export async function duplicatePage(baseUrl: string, id: string, jwt?: string): Promise<DuplicateResult> {
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/duplicate`, {
+    method: 'POST',
+    headers: { ...callerHeaders(jwt), 'Content-Type': 'application/json' },
+    body: '{}',
+  })
+  return handleResponse<DuplicateResult>(resp, 'Duplicate')
+}
+
 /** The owner's view of a page (GET /api/pages/:id/details). */
 export async function getPageDetails(baseUrl: string, id: string, token: string, jwt?: string): Promise<PageDetails> {
   const headers = callerHeaders(jwt)
