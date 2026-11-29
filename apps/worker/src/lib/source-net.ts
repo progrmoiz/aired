@@ -137,6 +137,8 @@ export function checkSourceUrl(raw: string, ownHosts: readonly string[] = []): U
     return { ok: false, error: "That host is only reachable inside a network, so it can't be fetched." };
   }
   if (ownHosts.some((h) => host === h || host.endsWith(`.${h}`))) return { ok: false, error: "A source can't fetch aired itself." };
+  // The worker's own workers.dev address (and its preview versions).
+  if (/(^|[.-])aired\.[a-z0-9-]+\.workers\.dev$/.test(host)) return { ok: false, error: "A source can't fetch aired itself." };
   return { ok: true, url, ip: false };
 }
 

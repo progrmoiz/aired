@@ -43,7 +43,15 @@ export type FetchContext = SafeFetchOptions & {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 500): string | null => (typeof v === "string" && v.trim() !== "" && v.length <= max ? v.trim() : null);
 
-const SECRET_PARAM = /^(api[_-]?key|apikey|key|token|access[_-]?token|auth|secret|client[_-]?secret|password|pass|pwd|sig|signature|private[_-]?key)$/i;
+const SECRET_PARTS = new Set(["key", "apikey", "token", "secret", "sig", "signature", "credential", "credentials", "password", "passwd", "pass", "pwd", "session", "sessionid", "auth", "authorization", "jwt", "bearer", "otp"]);
+
+/** A query parameter whose value is likely a credential: any name part like key, token, secret, sig, or an X-Amz-/X-Goog- signing parameter. */
+export function secretParam(name: string): boolean {
+  if (/^x-(amz|goog)-/i.test(name)) return true;
+  return name
+    .split(/[-_.\s]|(?<=[a-z])(?=[A-Z])/)
+    .some((part) => SECRET_PARTS.has(part.toLowerCase()));
+}
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
 const FORBIDDEN_HEADERS = new Set(["host", "content-length", "connection", "transfer-encoding", "cookie", "upgrade", "te", "trailer", "keep-alive", "proxy-authorization", "cf-connecting-ip", "x-forwarded-for", "x-real-ip"]);
 
@@ -165,6 +173,8 @@ export function readOnlySql(sql: string): { ok: true; sql: string } | { ok: fals
   const skel = sqlSkeleton(trimmed);
   if (skel === null) return { ok: false, error: "The SQL has an unclosed quote or comment, or dollar quoting." };
   if (skel.includes(";")) return { ok: false, error: "Send one statement (no ;)." };
+  // "pg_sleep"(1): a quoted name hides a function from the checks below.
+  if (/""\s*\(/.test(skel)) return { ok: false, error: "Call functions by their plain name, not a quoted one." };
   if (!/^\s*(select|with|values|table|explain|show)\b/i.test(skel)) return { ok: false, error: "Only read-only SQL: start with SELECT, WITH, VALUES, TABLE, EXPLAIN or SHOW." };
   if (/^\s*explain\b[^]*\banalyze\b/i.test(skel)) return { ok: false, error: "EXPLAIN ANALYZE runs the statement; use EXPLAIN." };
   if (/\bfor\s+(update|share|no\s+key\s+update|key\s+share)\b/i.test(skel)) return { ok: false, error: "Row locks (FOR UPDATE / FOR SHARE) aren't read-only." };
@@ -217,7 +227,7 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
       const parsed = checked.url;
       // A key in the URL would be shown back to the owner and kept in plain text: it goes in secrets.
       for (const name of parsed.searchParams.keys()) {
-        if (SECRET_PARAM.test(name)) return { ok: false, error: `Put the ${name} parameter in secrets as "query:${name}", not in the URL, so it's stored encrypted.`, field: "config.url" };
+        if (secretParam(name)) return { ok: false, error: `Put the ${name} parameter in secrets as "query:${name}", not in the URL, so it's stored encrypted.`, field: "config.url" };
       }
       const s = sec(["header:*", "query:*"]);
       if (typeof s === "string") return { ok: false, error: s, field: "secrets" };
@@ -252,7 +262,7 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
     }
     case "github": {
       const repo = str(c.repo, 201);
-      if (repo === null || !REPO.test(repo)) return { ok: false, error: "github needs config.repo: owner/name", field: "config.repo" };
+      if (repo === null || !REPO.test(repo) || repo.split("/").some((part) => part.startsWith("."))) return { ok: false, error: "github needs config.repo: owner/name", field: "config.repo" };
       const resource = c.resource ?? "stats";
       if (resource !== "stats" && resource !== "issues" && resource !== "releases") return { ok: false, error: "config.resource is stats, issues or releases", field: "config.resource" };
       const state = c.state ?? "open";

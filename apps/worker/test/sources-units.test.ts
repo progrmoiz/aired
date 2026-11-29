@@ -537,3 +537,16 @@ test("a run: a huge JSON list is cut right after its root, before rows are built
   assert.deepEqual(grouped.rows, [{ kind: "even", n: 25_000 }, { kind: "odd", n: 25_000 }]);
   assert.match(grouped.note ?? "", /first 50000 of 60000 rows/);
 });
+
+test("review fixes: quoted SQL functions, the workers.dev self host, dotted repo parts, credential-looking URL parameters", async () => {
+  for (const bad of ['select "pg_sleep"(30)', 'select "pg_catalog"."pg_sleep" (1)', 'select "set_config"(\'a\', \'b\', false)']) assert.equal(readOnlySql(bad).ok, false, bad);
+  assert.ok(readOnlySql('select "Total" from "Sales"').ok, "quoted column and table names are fine");
+  for (const bad of ["https://aired.someone.workers.dev/api/me", "https://abc123-aired.someone.workers.dev/x"]) assert.equal(checkSourceUrl(bad).ok, false, bad);
+  assert.ok(checkSourceUrl("https://my-json.someone.workers.dev/x").ok, "other workers are fine");
+  for (const repo of ["../x", "a/..", "./b", "a/.github", ".x/y"]) assert.equal(parseKind("github", { repo }, {}, { requireSecrets: true }).ok, false, repo);
+  assert.ok(parseKind("github", { repo: "vercel/next.js" }, {}, { requireSecrets: true }).ok);
+  const { secretParam } = await import("../src/lib/source-kinds.ts");
+  for (const name of ["api_key", "access_token", "X-Amz-Signature", "x-goog-credential", "client_secret", "sessionId", "authToken", "sig", "my-password"]) assert.equal(secretParam(name), true, name);
+  for (const name of ["page", "limit", "format", "sort", "region"]) assert.equal(secretParam(name), false, name);
+  assert.equal(parseKind("url", { url: "https://s3.example.com/f.csv?X-Amz-Signature=abc" }, {}, { requireSecrets: true }).ok, false);
+});
