@@ -896,3 +896,327 @@ test("writePageData is rate limited per page", async () => {
     (DATASET_WRITES as { limit: number }).limit = saved;
   }
 });
+
+// --- Round trips: every read side by side, then one batch ---------------------
+
+/**
+ * D1 as seen from far away: each call (or batch) waits a moment, and is one
+ * round trip deeper than the deepest that ended before it began. Calls sent
+ * side by side share a depth. `deepest` is how many trips a request waited
+ * for, one after another.
+ */
+function roundTrips(inner: D1Database) {
+  let ended = 0;
+  let deepest = 0;
+  const trip = async <T>(f: () => Promise<T>): Promise<T> => {
+    const depth = ended + 1;
+    deepest = Math.max(deepest, depth);
+    await new Promise((r) => setTimeout(r, 3));
+    try {
+      return await f();
+    } finally {
+      ended = Math.max(ended, depth);
+    }
+  };
+  const prepare = (q: string) => {
+    const stmt = inner.prepare(q) as unknown as Record<string, (...a: unknown[]) => unknown>;
+    const w = {
+      bind(...a: unknown[]) { stmt.bind!(...a); return w; },
+      first: () => trip(() => stmt.first!() as Promise<unknown>),
+      run: () => trip(() => stmt.run!() as Promise<unknown>),
+      all: () => trip(() => stmt.all!() as Promise<unknown>),
+      _all: () => stmt._all!(),
+    };
+    return w;
+  };
+  const db = { prepare, batch: (stmts: unknown[]) => trip(() => inner.batch(stmts as never)) } as unknown as D1Database;
+  return { db, reset() { ended = 0; deepest = 0; }, get deepest() { return deepest; } };
+}
+
+/** Hold the first `n` batches until all of them have come: every racer has read before anyone writes. */
+function raceBatches(inner: D1Database, n: number) {
+  const waiting: Array<() => void> = [];
+  return {
+    prepare: (q: string) => inner.prepare(q),
+    async batch(stmts: unknown[]) {
+      if (waiting.length < n) {
+        await new Promise<void>((go) => {
+          waiting.push(go);
+          if (waiting.length === n) for (const w of waiting) w();
+        });
+      }
+      return inner.batch(stmts as never);
+    },
+  } as unknown as D1Database;
+}
+
+/** D1 whose batches fail as a whole, as D1 rolls one back. */
+const failingBatches = (inner: D1Database) =>
+  ({ prepare: (q: string) => inner.prepare(q), batch: async () => { throw new Error("D1_ERROR: injected failure"); } }) as unknown as D1Database;
+
+const counters = (s: Awaited<ReturnType<typeof setup>>, id: string) => {
+  const info = s.raw.prepare("SELECT rows, bytes, version FROM page_db WHERE page_id = ?").get(id) as { rows: number; bytes: number; version: number };
+  const real = s.raw.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM page_db_rows WHERE page_id = ?").get(id) as { n: number; b: number };
+  return { ...info, realRows: Number(real.n), realBytes: Number(real.b) };
+};
+
+const useDb = (s: Awaited<ReturnType<typeof setup>>, db: D1Database) => { (s.env as { DB: D1Database }).DB = db; };
+
+test("round trips: a write is one read trip and one batch; a get is one trip; lists and polls two", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "self" } });
+  await s.add("limited", 7, HTML, { reads: 50 });
+  await s.setRulesAs("limited", { tasks: { read: "viewer", write: "viewer" } });
+  const a = await s.open("track");
+  const l = await s.open("limited");
+  const trips = roundTrips(s.db);
+  useDb(s, trips.db);
+  const count = async (id: string, token: string, op: string, body: Record<string, unknown>) => {
+    trips.reset();
+    const res = await s.call(id, op, token, body);
+    assert.equal(res.status, 200, `${op}: ${JSON.stringify(await res.clone().json())}`);
+    return { trips: trips.deepest, body: await json(res) };
+  };
+  const added = await count("track", a.db!.token!, "add", { c: "tasks", data: { t: 1 } });
+  assert.equal(added.trips, 2, "add");
+  const id = added.body.row.id;
+  assert.equal((await count("track", a.db!.token!, "set", { c: "tasks", id: "fresh", data: { t: 2 } })).trips, 2, "set, a new row");
+  assert.equal((await count("track", a.db!.token!, "set", { c: "tasks", id, data: { t: 3 } })).trips, 2, "set over a row");
+  assert.equal((await count("track", a.db!.token!, "update", { c: "tasks", id, data: { u: 1 } })).trips, 2, "update");
+  assert.equal((await count("track", a.db!.token!, "get", { c: "tasks", id })).trips, 1, "get");
+  assert.equal((await count("track", a.db!.token!, "list", { c: "tasks" })).trips, 2, "list");
+  assert.equal((await count("track", a.db!.token!, "version", { c: ["tasks", "x", "y"] })).trips, 2, "version, however many collections");
+  assert.equal((await count("track", a.db!.token!, "delete", { c: "tasks", id })).trips, 2, "delete");
+  assert.equal((await count("limited", l.db!.token!, "add", { c: "tasks", data: { t: 1 } })).trips, 2, "a view-limited page reads its count alongside");
+  const c = counters(s, "track");
+  assert.deepEqual([c.rows, c.bytes], [c.realRows, c.realBytes], "the counters move with the rows");
+});
+
+test("races: two adds for the last row of a quota or of the page; one wins, the counters stay true", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "viewer" } });
+  const saved = { ...DB_LIMITS.free };
+  try {
+    // The viewer's quota: one row left, two adds at once.
+    DB_LIMITS.free.rowsPerViewer = 1;
+    const a = await s.open("track");
+    useDb(s, raceBatches(s.db, 2));
+    const both = await Promise.all([1, 2].map((n) => s.call("track", "add", a.db!.token, { c: "tasks", data: { n } })));
+    const answers = await Promise.all(both.map(async (r) => [r.status, (await json(r)).code ?? "ok"] as const));
+    assert.deepEqual(answers.map(([st]) => st).sort(), [200, 409]);
+    assert.ok(answers.some(([, code]) => code === "limit"), "the loser hears the quota is full");
+    let c = counters(s, "track");
+    assert.deepEqual([c.rows, c.realRows, c.bytes], [1, 1, c.realBytes]);
+
+    // The page's cap: one row left, two viewers at once.
+    DB_LIMITS.free.rowsPerViewer = 100;
+    DB_LIMITS.free.rows = 2;
+    const b = await s.open("track");
+    const d = await s.open("track");
+    useDb(s, raceBatches(s.db, 2));
+    const two = await Promise.all([b, d].map((v) => s.call("track", "add", v.db!.token, { c: "tasks", data: { v: 1 } })));
+    assert.deepEqual(two.map((r) => r.status).sort(), [200, 409]);
+    c = counters(s, "track");
+    assert.deepEqual([c.rows, c.realRows, c.bytes], [2, 2, c.realBytes]);
+  } finally {
+    Object.assign(DB_LIMITS.free, saved);
+  }
+});
+
+test("races: set on an id someone else owns, or takes at the same moment, is not_yours; updates at once both land", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "self" } });
+  const a = await s.open("track");
+  const b = await s.open("track");
+  // Someone else's row, plainly.
+  assert.equal((await s.call("track", "set", a.db!.token, { c: "tasks", id: "mine", data: { by: "a" } })).status, 200);
+  const taken = await s.call("track", "set", b.db!.token, { c: "tasks", id: "mine", data: { by: "b" } });
+  assert.equal(taken.status, 403);
+  assert.equal((await json(taken)).code, "not_yours");
+  assert.deepEqual((await json(await s.call("track", "get", a.db!.token, { c: "tasks", id: "mine" }))).row.data, { by: "a" });
+
+  // Both read "no row yet", both try to create it.
+  useDb(s, raceBatches(s.db, 2));
+  const race = await Promise.all([a, b].map((v, i) => s.call("track", "set", v.db!.token, { c: "tasks", id: "spot", data: { i } })));
+  const out = await Promise.all(race.map(async (r) => ({ status: r.status, body: await json(r) })));
+  assert.deepEqual(out.map((o) => o.status).sort(), [200, 403]);
+  const winner = out.find((o) => o.status === 200)!;
+  assert.equal(winner.body.created, true);
+  assert.equal(out.find((o) => o.status === 403)!.body.code, "not_yours");
+  const stored = s.raw.prepare("SELECT author, data FROM page_db_rows WHERE page_id = 'track' AND doc_id = 'spot'").get() as { author: string; data: string };
+  assert.equal(stored.author, winner.body.row.author.id, "the row is the winner's");
+  assert.deepEqual(JSON.parse(stored.data), winner.body.row.data);
+
+  // The author updates one row twice at once: the second sees the first's change and merges onto it.
+  const before = counters(s, "track");
+  useDb(s, raceBatches(s.db, 2));
+  const ups = await Promise.all([{ x: 1 }, { y: 2 }].map((data) => s.call("track", "update", a.db!.token, { c: "tasks", id: "mine", data })));
+  assert.deepEqual(ups.map((r) => r.status), [200, 200]);
+  useDb(s, s.db);
+  assert.deepEqual((await json(await s.call("track", "get", a.db!.token, { c: "tasks", id: "mine" }))).row.data, { by: "a", x: 1, y: 2 });
+  const after = counters(s, "track");
+  assert.equal(after.version, before.version + 2);
+  assert.deepEqual([after.rows, after.bytes], [after.realRows, after.realBytes]);
+
+  // Two deletes at once: one deletes, the other finds nothing.
+  useDb(s, raceBatches(s.db, 2));
+  const dels = await Promise.all([1, 2].map(() => s.call("track", "delete", a.db!.token, { c: "tasks", id: "mine" })));
+  assert.deepEqual((await Promise.all(dels.map(json))).map((r) => r.deleted).sort(), [false, true]);
+  const gone = counters(s, "track");
+  assert.deepEqual([gone.rows, gone.bytes], [gone.realRows, gone.realBytes]);
+});
+
+test("write slots: a refused slot takes none after it; a refused write still counts; storage errors write nothing", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "self" } });
+  const slots = () => Object.fromEntries((s.raw.prepare("SELECT bucket, count FROM rate_limits WHERE bucket LIKE 'db:%'").all() as Array<{ bucket: string; count: number }>).map((r) => [r.bucket.split(":")[1]!, r.count]));
+  const saved = { ...DB_LIMITS.free };
+  try {
+    DB_LIMITS.free.viewerWritesPerMinute = 2;
+    const a = await s.open("track");
+    const ip = "203.0.113.20";
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push((await s.call("track", "add", a.db!.token, { c: "tasks", data: { i } }, ip)).status);
+    assert.deepEqual(codes, [200, 200, 429, 429]);
+    assert.deepEqual(slots(), { v: 2, n: 2, p: 2 }, "the viewer's refusals take no network or page slot");
+    // Someone else's row: refused by the rules, but it counted.
+    const b = await s.open("track");
+    const row = (await json(await s.call("track", "list", a.db!.token, { c: "tasks" }))).rows[0];
+    assert.equal((await json(await s.call("track", "set", b.db!.token, { c: "tasks", id: row.id, data: {} }, "203.0.113.21"))).code, "not_yours");
+    const page = s.raw.prepare("SELECT count FROM rate_limits WHERE bucket = 'db:p:track'").get() as { count: number };
+    assert.equal(page.count, 3);
+    // A storage error: 503, and no row, no counter.
+    DB_LIMITS.free.viewerWritesPerMinute = 30;
+    const before = counters(s, "track");
+    useDb(s, failingBatches(s.db));
+    const failed = await s.call("track", "add", b.db!.token, { c: "tasks", data: { z: 1 } }, "203.0.113.22");
+    useDb(s, s.db);
+    assert.equal(failed.status, 503);
+    assert.deepEqual(counters(s, "track"), before);
+  } finally {
+    Object.assign(DB_LIMITS.free, saved);
+  }
+});
+
+test("D1 decides, not the KV copy: a view limit only D1 has still closes the database", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "viewer" } });
+  const a = await s.open("track");
+  assert.equal((await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 1 } })).status, 200);
+  // The limit is set in D1 and the KV copy hasn't caught up.
+  s.raw.prepare("UPDATE pages SET reads = 1 WHERE id = 'track'").run();
+  s.raw.prepare("INSERT INTO page_views (page_id, count) VALUES ('track', 1) ON CONFLICT (page_id) DO UPDATE SET count = MAX(count, 1)").run();
+  assert.equal(JSON.parse(s.kv.get("page:track")!).reads, null);
+  assert.equal((await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 2 } })).status, 410);
+  assert.equal((await s.call("track", "list", a.db!.token, { c: "tasks" })).status, 410);
+});
+
+test("db calls say where the time went in Server-Timing, not exposed to the page's scripts", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "viewer" } });
+  const a = await s.open("track");
+  const res = await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 1 } });
+  assert.equal(res.status, 200);
+  const timing = res.headers.get("Server-Timing") ?? "";
+  for (const step of ["read", "write", "push", "total"]) assert.match(timing, new RegExp(`(^|, )${step};dur=\\d+`), step);
+  assert.equal(res.headers.get("Access-Control-Expose-Headers"), null);
+  assert.equal(res.headers.get("Timing-Allow-Origin"), null);
+  const list = await s.call("track", "list", a.db!.token, { c: "tasks" });
+  assert.match(list.headers.get("Server-Timing") ?? "", /read;dur=\d+, rows;dur=\d+, total;dur=\d+/);
+});
+
+/** D1 whose batches fail when any statement in them matches `re`; other batches and single calls go through. */
+function failBatchesWith(inner: D1Database, re: RegExp) {
+  const sql = new WeakMap<object, string>();
+  return {
+    prepare(q: string) { const st = inner.prepare(q); sql.set(st, q); return st; },
+    async batch(stmts: D1PreparedStatement[]) {
+      if (stmts.some((st) => re.test(sql.get(st) ?? ""))) throw new Error("D1_ERROR: injected failure");
+      return inner.batch(stmts);
+    },
+  } as unknown as D1Database;
+}
+
+/** Run `during` before the first batch goes: whatever it does lands between a call's reads and its write. */
+function beforeFirstBatch(inner: D1Database, during: () => Promise<void>) {
+  let first = true;
+  return {
+    prepare: (q: string) => inner.prepare(q),
+    async batch(stmts: D1PreparedStatement[]) {
+      if (first) { first = false; await during(); }
+      return inner.batch(stmts);
+    },
+  } as unknown as D1Database;
+}
+
+test("a write whose batch fails still takes its slots, as it did when they came first", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "viewer" } });
+  const slotCounts = () => Object.fromEntries((s.raw.prepare("SELECT bucket, count FROM rate_limits WHERE bucket LIKE 'db:%'").all() as Array<{ bucket: string; count: number }>).map((r) => [r.bucket.split(":")[1]!, r.count]));
+  const a = await s.open("track");
+  const ip = "203.0.113.40";
+  // The add's batch (slots, insert, count) fails as a whole; the slots are then taken on their own.
+  useDb(s, failBatchesWith(s.db, /INSERT INTO page_db_rows/));
+  const failed = await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 1 } }, ip);
+  assert.equal(failed.status, 503);
+  assert.deepEqual(slotCounts(), { v: 1, n: 1, p: 1 });
+  assert.equal(counters(s, "track").realRows, 0, "no row");
+  // A delete's batch the same.
+  useDb(s, s.db);
+  const id = (await json(await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 2 } }, ip))).row.id;
+  useDb(s, failBatchesWith(s.db, /DELETE FROM page_db_rows/));
+  assert.equal((await s.call("track", "delete", a.db!.token, { c: "tasks", id }, ip)).status, 503);
+  useDb(s, s.db);
+  assert.deepEqual(slotCounts(), { v: 3, n: 3, p: 3 });
+  const c = counters(s, "track");
+  assert.deepEqual([c.realRows, c.rows, c.bytes], [1, 1, c.realBytes], "the row is still there, counted");
+});
+
+test("a delete whose row went and came back as someone else's between the read and the write is not_yours", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "self" } });
+  const a = await s.open("track");
+  const b = await s.open("track");
+  assert.equal((await s.call("track", "set", a.db!.token, { c: "tasks", id: "x", data: { by: "a" } })).status, 200);
+  useDb(s, beforeFirstBatch(s.db, async () => {
+    // A's other tab deletes it, then B makes "x" their own.
+    useDb(s, s.db);
+    assert.equal((await json(await s.call("track", "delete", a.db!.token, { c: "tasks", id: "x" }))).deleted, true);
+    assert.equal((await s.call("track", "set", b.db!.token, { c: "tasks", id: "x", data: { by: "b" } })).status, 200);
+  }));
+  const res = await s.call("track", "delete", a.db!.token, { c: "tasks", id: "x" });
+  assert.equal(res.status, 403);
+  assert.equal((await json(res)).code, "not_yours");
+  useDb(s, s.db);
+  assert.deepEqual((await json(await s.call("track", "get", b.db!.token, { c: "tasks", id: "x" }))).row.data, { by: "b" });
+  const c = counters(s, "track");
+  assert.deepEqual([c.rows, c.realRows, c.bytes], [1, 1, c.realBytes]);
+});
+
+test("a people list changed after the token was minted ends it for writes, whether or not the KV copy knows the page is people-only", async () => {
+  const s = await setup();
+  await s.add("team", 7, HTML, { access: "people" });
+  await replaceAccessList(s.db, "team", 7, ["kim@client.com"], NOW);
+  await s.setRulesAs("team", { tasks: { read: "viewer", write: "viewer" } });
+  const acc = `acc_team=${await accessCookieValue(SECRET, "team", "kim@client.com", Math.floor(Date.now() / 1000) + 3600)}`;
+  const kim = await s.open("team", { cookie: acc });
+  assert.equal((await s.call("team", "add", kim.db!.token, { c: "tasks", data: { n: 1 } })).status, 200);
+  // Someone joins the list: the page's gate moves, Kim's token is from before.
+  await replaceAccessList(s.db, "team", 7, ["kim@client.com", "lee@client.com"], NOW);
+  for (const op of ["add", "set"]) {
+    const res = await s.call("team", op, kim.db!.token, { c: "tasks", id: "r1", data: { n: 2 } });
+    assert.equal(res.status, 403, op);
+    assert.equal((await json(res)).code, "expired", op);
+  }
+  // A public page made people-only in D1, the KV copy not caught up (so the list isn't read early).
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "viewer" } });
+  const a = await s.open("track");
+  assert.equal((await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 1 } })).status, 200);
+  s.raw.prepare("UPDATE pages SET access = 'people' WHERE id = 'track'").run();
+  await replaceAccessList(s.db, "track", 7, ["kim@client.com"], NOW);
+  assert.equal(JSON.parse(s.kv.get("page:track")!).access, undefined);
+  const res = await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 2 } });
+  assert.equal(res.status, 403);
+  assert.equal((await json(res)).code, "expired");
+  assert.equal(counters(s, "track").realRows, 1, "nothing written");
+});

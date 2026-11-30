@@ -48,6 +48,36 @@ export async function takeDurableSlot(
   return row !== null;
 }
 
+// The same check and count, for the second slot on in a batch: it only
+// proposes a row while the statement before it changed one (took its
+// slot), so a refused slot stops every slot after it, as taking them one
+// at a time does. INSERT ... SELECT needs its WHERE before ON CONFLICT.
+const CHECK_AND_COUNT_AFTER = CHECK_AND_COUNT.replace("VALUES (?, ?, 1, ?)", "SELECT ?, ?, 1, ? WHERE changes() = 1");
+
+export type DurableSlot = readonly [bucket: string, rule: DurableLimit];
+
+/**
+ * Slots as statements for one D1 batch (one round trip), each counted only
+ * if every slot before it was: the batch takes exactly what calling
+ * takeDurableSlot on each in turn, stopping at the first refusal, takes.
+ * A statement that took its slot returns a row. Put nothing between them;
+ * a statement after them can go on `changes() = 1` to run only when all
+ * were taken.
+ */
+export function durableSlotStatements(db: D1Database, slots: readonly DurableSlot[], nowMs: number): D1PreparedStatement[] {
+  const now = Math.floor(nowMs);
+  return slots.map(([bucket, { limit, windowSeconds }], i) =>
+    db.prepare(i === 0 ? CHECK_AND_COUNT : CHECK_AND_COUNT_AFTER).bind(bucket, now, now + windowSeconds * 1000, limit));
+}
+
+/** Take slots in one round trip; the index of the first refused, or null when all were taken. Throws on a D1 error. */
+export async function takeDurableSlots(db: D1Database, slots: readonly DurableSlot[], nowMs: number): Promise<number | null> {
+  if (slots.length === 0) return null;
+  const results = await db.batch(durableSlotStatements(db, slots, nowMs));
+  for (let i = 0; i < slots.length; i++) if ((results[i]?.results?.length ?? 0) === 0) return i;
+  return null;
+}
+
 /** Delete rows whose window has ended: the next request starts afresh either way. Returns how many went. */
 export async function pruneRateLimits(db: D1Database, nowMs: number): Promise<number> {
   const res = await db

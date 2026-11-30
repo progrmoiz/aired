@@ -312,6 +312,185 @@ export async function deleteRow(
   return { ok: true, deleted: true, version: v?.version ?? null };
 }
 
+// --- One round trip for a viewer's write ---------------------------------
+//
+// writeRow and deleteRow above take a D1 round trip per step (read the row,
+// count the quotas, reserve room, write). Far from the primary each one is
+// ~200 ms, so a published page's write reads the row alongside the page
+// (storedRow), decides in JS what writeRow would (decideWrite), and sends
+// the rest as one batch: `gates` first (the rate-limit slots, from
+// lib/durable-limit.ts), then the write. A batch is one transaction, and
+// each statement in it runs only while the one before it changed a row
+// (`changes() = 1`), so a refused slot writes nothing, and the counters
+// move only with the row. The batched write holds only if the row is still
+// as storedRow read it; when it isn't (a race), or a cap or quota stops it,
+// nothing but the slots was written, and writeRow or deleteRow runs from
+// the start to give the exact answer, as it would have after the slots.
+
+/** A row as a write sees it before deciding: who wrote it, what it holds, and the fields that say it hasn't changed since. */
+export type StoredRow = { author: string; data: string; size: number; updatedAt: number };
+
+/** The row a write would touch, read alongside the page. */
+export async function storedRow(db: D1Database, pageId: string, collection: string, id: string, author: string): Promise<StoredRow | null> {
+  const r = await db
+    .prepare("SELECT author, data, size, updated_at FROM page_db_rows WHERE page_id = ? AND collection = ? AND doc_id = ?")
+    .bind(pageId, collection, storedId(collection, author, id))
+    .first<{ author: string; data: string; size: number; updated_at: number }>();
+  return r === null ? null : { author: r.author, data: r.data, size: r.size, updatedAt: r.updated_at };
+}
+
+export type Refusal = { ok: false; code: string; error: string };
+
+/** What writeRow decides before it touches anything, given the row as `stored`: a refusal, or the document to write. */
+export function decideWrite(input: WriteInput, stored: StoredRow | null): { ok: true; doc: { json: string; size: number } } | Refusal {
+  if (stored === null) {
+    if (input.mode === "merge") return { ok: false, code: "not_found", error: "There's no row with that id to update." };
+    const allowed = input.check(null);
+    if (!allowed.ok) return allowed;
+    const doc = input.prepare(null);
+    return doc.ok ? { ok: true, doc } : doc;
+  }
+  if (input.mode === "create") return { ok: false, code: "exists", error: "A row with that id already exists." };
+  const allowed = input.check(stored.author);
+  if (!allowed.ok) return allowed;
+  const doc = input.prepare(parse(stored.data));
+  return doc.ok ? { ok: true, doc } : doc;
+}
+
+/**
+ * The batch itself failed: D1 rolled all of it back, the gates (slots)
+ * included. Thrown only for that, never for an error after a batch that
+ * went through, so a caller can take the slots again on their own.
+ */
+export class BatchFailed extends Error {}
+
+async function sendBatch(db: D1Database, statements: D1PreparedStatement[]): Promise<D1Result[]> {
+  try {
+    return await db.batch(statements);
+  } catch (err) {
+    throw new BatchFailed(err instanceof Error ? err.message : String(err), { cause: err });
+  }
+}
+
+/** A gate (a rate-limit slot) refused: nothing was written. `held` is its index. */
+export type Held = { held: number };
+
+const heldAt = (results: readonly D1Result[], gates: number): Held | null => {
+  for (let i = 0; i < gates; i++) if ((results[i]?.results?.length ?? 0) === 0) return { held: i };
+  return null;
+};
+const firstOf = <T>(r: D1Result | undefined): T | undefined => (r?.results as T[] | undefined)?.[0];
+
+/**
+ * The write decideWrite allowed, after `gates`, in one batch. Falls back
+ * to writeRow (more round trips, the same answer) when the row changed
+ * since `stored` was read, or a cap or quota is in the way.
+ */
+export async function writeRowBatched(
+  db: D1Database, input: WriteInput, stored: StoredRow | null, doc: { json: string; size: number }, gates: readonly D1PreparedStatement[],
+): Promise<WriteResult | Held> {
+  const { pageId, ownerId, collection, id, author, limits, now } = input;
+  const key = storedId(collection, author.sub, id);
+  const after = gates.length > 0 ? " AND changes() = 1" : "";
+  if (stored === null) {
+    // writeRow's quotas, cap and insert as one statement, and the counters only if it went in.
+    const quota: string[] = [];
+    const quotaArgs: unknown[] = [];
+    if (limits.perAuthor !== undefined) {
+      quota.push(" AND (SELECT COUNT(*) FROM page_db_rows WHERE page_id = ? AND author = ?) < ?");
+      quotaArgs.push(pageId, author.sub, limits.perAuthor);
+    }
+    if (limits.perNetwork !== undefined && author.net) {
+      quota.push(" AND (SELECT COUNT(*) FROM page_db_rows WHERE page_id = ? AND net = ?) < ?");
+      quotaArgs.push(pageId, author.net, limits.perNetwork);
+    }
+    const insert = db
+      .prepare(
+        `INSERT INTO page_db_rows (page_id, collection, doc_id, owner_id, author, author_kind, author_name, author_email, author_user_id,
+           editor, editor_kind, editor_name, editor_email, editor_user_id, net, private, data, size, created_at, updated_at)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         WHERE EXISTS (SELECT 1 FROM page_db WHERE page_id = ? AND owner_id = ? AND rows < ? AND bytes + ? <= ?)${quota.join("")}${after}
+         ON CONFLICT (page_id, collection, doc_id) DO NOTHING RETURNING ${COLUMNS}`,
+      )
+      .bind(
+        pageId, collection, key, ownerId, author.sub, author.kind, author.name, author.email, author.userId ?? null,
+        author.sub, author.kind, author.name, author.email, author.userId ?? null, author.net ?? null, input.private ? 1 : 0, doc.json, doc.size, now, now,
+        pageId, ownerId, limits.rows, doc.size, limits.storedBytes, ...quotaArgs,
+      );
+    const count = db
+      .prepare("UPDATE page_db SET rows = rows + 1, bytes = bytes + ?, version = version + 1, updated_at = ? WHERE page_id = ? AND changes() = 1 RETURNING version")
+      .bind(doc.size, now, pageId);
+    const results = await sendBatch(db, [...gates, insert, count]);
+    const held = heldAt(results, gates.length);
+    if (held !== null) return held;
+    const inserted = firstOf<Raw>(results[gates.length]);
+    const counted = firstOf<{ version: number }>(results[gates.length + 1]);
+    if (inserted !== undefined && counted !== undefined) return { ok: true, row: toRow(inserted), created: true, version: counted.version };
+    // The insert and the count ran in one transaction: one without the other can't happen.
+    if (inserted !== undefined) throw new Error("page_db count missing after an insert");
+    return writeRow(db, input);
+  }
+  // writeRow's reserve and update, both only while the row is as `stored` read it.
+  const delta = doc.size - stored.size;
+  const unchanged = "page_id = ? AND collection = ? AND doc_id = ? AND updated_at = ? AND size = ? AND author = ?";
+  const unchangedArgs = [pageId, collection, key, stored.updatedAt, stored.size, stored.author];
+  const reserve = db
+    .prepare(
+      `UPDATE page_db SET bytes = MAX(bytes + ?, 0), version = version + 1, updated_at = ?
+       WHERE page_id = ? AND owner_id = ? AND bytes + ? <= ?${after} AND EXISTS (SELECT 1 FROM page_db_rows WHERE ${unchanged}) RETURNING version`,
+    )
+    .bind(delta, now, pageId, ownerId, delta, limits.storedBytes, ...unchangedArgs);
+  const update = db
+    .prepare(
+      `UPDATE page_db_rows SET data = ?, size = ?, updated_at = ?,
+         editor = ?, editor_kind = ?, editor_name = ?, editor_email = ?, editor_user_id = ?, private = MAX(private, ?)
+       WHERE ${unchanged} AND changes() = 1 RETURNING ${COLUMNS}`,
+    )
+    .bind(
+      doc.json, doc.size, Math.max(now, stored.updatedAt + 1),
+      author.sub, author.kind, author.name, author.email, author.userId ?? null, input.private ? 1 : 0,
+      ...unchangedArgs,
+    );
+  const results = await sendBatch(db, [...gates, reserve, update]);
+  const held = heldAt(results, gates.length);
+  if (held !== null) return held;
+  const reserved = firstOf<{ version: number }>(results[gates.length]);
+  const updated = firstOf<Raw>(results[gates.length + 1]);
+  if (reserved !== undefined && updated !== undefined) return { ok: true, row: toRow(updated), created: false, version: reserved.version };
+  // Same transaction, same condition: a reserve without its update can't happen; give it back if it ever does.
+  if (reserved !== undefined) await db.prepare("UPDATE page_db SET bytes = MAX(bytes - ?, 0) WHERE page_id = ?").bind(delta, pageId).run();
+  return writeRow(db, input);
+}
+
+type DeleteInput = Parameters<typeof deleteRow>[1];
+
+/**
+ * A delete the rules allow (the caller checked `storedAuthor`), after
+ * `gates`, in one batch: the counters come down by the row's own size,
+ * then the row goes. Falls back to deleteRow when the row went or changed
+ * hands in between.
+ */
+export async function deleteRowBatched(db: D1Database, input: DeleteInput, storedAuthor: string, gates: readonly D1PreparedStatement[]): Promise<DeleteResult | Held> {
+  const key = storedId(input.collection, input.author, input.id);
+  const after = gates.length > 0 ? " AND changes() = 1" : "";
+  const row = "page_id = ? AND collection = ? AND doc_id = ? AND author = ?";
+  const rowArgs = [input.pageId, input.collection, key, storedAuthor];
+  const uncount = db
+    .prepare(
+      `UPDATE page_db SET rows = MAX(rows - 1, 0), bytes = MAX(bytes - (SELECT size FROM page_db_rows WHERE ${row}), 0), version = version + 1, updated_at = ?
+       WHERE page_id = ?${after} AND EXISTS (SELECT 1 FROM page_db_rows WHERE ${row}) RETURNING version`,
+    )
+    .bind(...rowArgs, input.now, input.pageId, ...rowArgs);
+  const remove = db.prepare(`DELETE FROM page_db_rows WHERE ${row} AND changes() = 1 RETURNING size`).bind(...rowArgs);
+  const results = await sendBatch(db, [...gates, uncount, remove]);
+  const held = heldAt(results, gates.length);
+  if (held !== null) return held;
+  const counted = firstOf<{ version: number }>(results[gates.length]);
+  if (counted !== undefined && firstOf(results[gates.length + 1]) !== undefined) return { ok: true, deleted: true, version: counted.version };
+  if (counted !== undefined) throw new Error("page_db row missing after its count came down");
+  return deleteRow(db, input);
+}
+
 /** One row by the id the page names; `author` picks the viewer's own under me/. */
 export async function getRow(db: D1Database, pageId: string, collection: string, id: string, author: string): Promise<DbRow | null> {
   const r = await db
