@@ -19,10 +19,15 @@ const { hashToHex } = await import("@aired/core");
 
 // A test clock: each page served moves time on 2.5 s, as a person reading it would, so
 // the open beacon that follows is past the threshold since the page was served.
+// `freeze` stops real time for one test, so a check measured from when the page
+// was served sees only the time the test moves on, however slow the machine is.
 const realNow = Date.now.bind(Date);
 let skew = 0;
-Date.now = () => realNow() + skew;
+let frozenAt: number | null = null;
+Date.now = () => (frozenAt ?? realNow()) + skew;
 const read = (ms = 2500) => { skew += ms; };
+/** Stop the clock at the start of a whole second (open tokens count seconds) until the returned function is called. */
+const freeze = () => { frozenAt = Math.ceil(realNow() / 1000) * 1000; return () => { skew += frozenAt! - realNow(); frozenAt = null; }; };
 
 const OWNER = 7;
 const OTHER = 8;
@@ -740,16 +745,27 @@ test("an owner with more due pages than one run reads can't crowd out another ow
 test("a beacon can't claim more time than has passed since the page was served", async () => {
   const t = await setup();
   await t.add("deck", OWNER, {}, DECK);
-  // An open sent at once, before the threshold could have passed.
-  const res = await t.call("/p/deck", { headers: { "User-Agent": CHROME } });
-  const token = /"token":"(o1\.[^"]+)"/.exec(await res.text())![1]!;
-  assert.equal((await t.beacon("deck", { token, phase: "open", ms: 2000 })).status, 422);
-  // 2.5 s later it may open, but claiming 4 hours and every slide is cut to what's possible.
-  read();
-  assert.equal((await t.beacon("deck", { token, phase: "open", ms: 4 * 3_600_000, slides: { "1": 4 * 3_600_000, "2": 3_000_000 } })).status, 204);
-  const row = t.rows()[0]!;
-  assert.ok((row.ms as number) <= 2500 + 10_000 + 2000, String(row.ms)); // the time since serving, plus slack (and a little real time)
-  for (const v of Object.values(JSON.parse(row.slides as string) as Record<string, number>)) assert.ok(v <= (row.ms as number));
+  // The clock only moves when the test says: on a busy machine real time between
+  // serving and the beacon (or the token's whole-second rounding) used to let
+  // "sent at once" count as more than a second later.
+  const thaw = freeze();
+  try {
+    // An open sent at once, before the threshold could have passed.
+    const res = await t.call("/p/deck", { headers: { "User-Agent": CHROME } });
+    const token = /"token":"(o1\.[^"]+)"/.exec(await res.text())![1]!;
+    assert.equal((await t.beacon("deck", { token, phase: "open", ms: 2000 })).status, 422);
+    // Just under the threshold (less the half second of leeway) is still too early.
+    read(900);
+    assert.equal((await t.beacon("deck", { token, phase: "open", ms: 2000 })).status, 422);
+    // 2.5 s after serving it may open, but claiming 4 hours and every slide is cut to what's possible.
+    read(1600);
+    assert.equal((await t.beacon("deck", { token, phase: "open", ms: 4 * 3_600_000, slides: { "1": 4 * 3_600_000, "2": 3_000_000 } })).status, 204);
+    const row = t.rows()[0]!;
+    assert.equal(row.ms, 2500 + 10_000, "the time since serving, plus the clock slack");
+    for (const v of Object.values(JSON.parse(row.slides as string) as Record<string, number>)) assert.ok(v <= (row.ms as number));
+  } finally {
+    thaw();
+  }
 });
 
 test("rate-limit buckets name the network by a keyed hash, never a plain hash of the address", async () => {

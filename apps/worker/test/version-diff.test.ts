@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setup } from "./helpers/hosted-mcp.ts";
+import { assertLinear } from "./helpers/growth.ts";
 
 const { diffVersions, diffAsText, escapeMarks, summarizeChange, readPage, DIFF_LIMITS, SUMMARY_MAX_CHARS, TOO_LARGE_SUMMARY } = await import("../src/lib/version-diff.ts");
 const { cleanMessage } = await import("../src/lib/page-versions.ts");
@@ -91,10 +92,9 @@ test("the source view diffs the HTML line by line, and a doc's Markdown when bot
   assert.equal(m.source?.status === "ok" && m.source.added, 1);
 });
 
-test("past the limits a view says too large instead of guessing, and stays quick", () => {
+test("past the limits a view says too large instead of guessing, and stays quick", async () => {
   // Every other paragraph changed across thousands: past maxEdits.
-  const many = (alt: boolean) => Array.from({ length: 6000 }, (_, i) => `<p>p${i}${alt && i % 2 === 0 ? " changed" : ""}</p>`).join("\n");
-  const t = Date.now();
+  const many = (alt: boolean, n = 6000) => Array.from({ length: n }, (_, i) => `<p>p${i}${alt && i % 2 === 0 ? " changed" : ""}</p>`).join("\n");
   const d = diffVersions(side(many(false)), side(many(true)));
   assert.equal(d.text?.status, "too_large");
   assert.equal(d.source?.status, "too_large");
@@ -103,7 +103,8 @@ test("past the limits a view says too large instead of guessing, and stays quick
   // Too many bytes on one side.
   const huge = `<p>${"word ".repeat(DIFF_LIMITS.maxBytes / 5 + 10)}</p>`;
   assert.equal(diffVersions(side(huge), side("<p>x</p>")).text?.status, "too_large");
-  assert.ok(Date.now() - t < 5_000, `took ${Date.now() - t} ms`);
+  // Quick: the edit budget stops the work, so 4x the paragraphs take about 4x the time, not 16x.
+  await assertLinear("many changed paragraphs", (n) => [side(many(false, n)), side(many(true, n))] as const, ([a, b]) => diffVersions(a, b), { sizes: [1500, 6000] });
 });
 
 test("an answer stays small: long lines are cut and each view stops at its character limit", () => {
@@ -126,13 +127,13 @@ test("an answer stays small: long lines are cut and each view stops at its chara
   assert.ok(JSON.stringify(one).length < 20_000);
 });
 
-test("hostile HTML stays linear: unclosed comments, scripts and tags", () => {
-  const t = Date.now();
-  for (const evil of ["<!--".repeat(500_000), "<script".repeat(300_000), "<a ".repeat(600_000), "<img src=".repeat(200_000), "&#x".repeat(500_000)]) {
-    summarizeChange(evil, `${evil}x`);
-    diffVersions(side(evil), side("<p>x</p>"));
+test("hostile HTML stays linear: unclosed comments, scripts and tags", async () => {
+  // By how the time grows from 32 KB to 128 KB (helpers/growth.ts), not a wall-clock budget.
+  for (const unit of ["<!--", "<script", "<a ", "<img src=", "&#x"]) {
+    const make = (n: number) => unit.repeat(Math.ceil(n / unit.length));
+    await assertLinear(`summarizeChange ${unit}`, make, (evil) => summarizeChange(evil, `${evil}x`));
+    await assertLinear(`diffVersions ${unit}`, make, (evil) => diffVersions(side(evil), side("<p>x</p>")));
   }
-  assert.ok(Date.now() - t < 5_000, `took ${Date.now() - t} ms`);
 });
 
 test("long data: images are compared by a short stand-in, not their bytes", () => {
@@ -411,15 +412,14 @@ test("diff marks inside page text are escaped, so an addition can't read as a re
 });
 
 test("a tag-heavy 3 MB page stays within budget, and pages over 1 MB get no summary when updated", async () => {
-  const dense = (k: string) => `<b>x</b><i>${k}</i><span>y</span>`.repeat(Math.floor(2_900_000 / 36));
-  const imgs = (k: string) => `<img src="a${k}.png" alt="z">`.repeat(Math.floor(2_900_000 / 26));
-  const t = Date.now();
+  const dense = (k: string, size = 2_900_000) => `<b>x</b><i>${k}</i><span>y</span>`.repeat(Math.floor(size / 36));
+  const imgs = (k: string, size = 2_900_000) => `<img src="a${k}.png" alt="z">`.repeat(Math.floor(size / 26));
   for (const f of [dense, imgs]) {
     const d = diffVersions(side(f("a")), side(f("b")));
     assert.equal(d.text?.status, "too_large");
-    summarizeChange(f("a"), f("b"));
+    // Within budget: the work stops at a fixed amount, so the time grows no faster than the page.
+    await assertLinear(`3 MB ${f === dense ? "dense" : "imgs"}`, (n) => [f("a", n), f("b", n)] as const, ([a, b]) => { diffVersions(side(a), side(b)); summarizeChange(a, b); }, { sizes: [725_000, 2_900_000], reps: 2 });
   }
-  assert.ok(Date.now() - t < 2_000, `took ${Date.now() - t} ms`);
   const s = setup();
   const big = (k: string) => `<!doctype html><title>Big</title><p>${k}</p>${`<p>${"filler ".repeat(200)}</p>`.repeat(Math.ceil(SUMMARY_MAX_CHARS / 1407))}`;
   const id = String((await s.send("POST", "/api/publish", { html: big("one") }, kim)).body.id);

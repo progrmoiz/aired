@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./helpers/worker-loader.ts";
 import { fakeD1 } from "./helpers/d1.ts";
+import { waitFor } from "./helpers/wait.ts";
 
 // The real sources, data panel, data layer and viewer routes, on fake bindings,
 // with fetch mocked (DNS over HTTPS answers a public address).
@@ -636,7 +637,15 @@ test("one slow source doesn't hold up the others in a cron run", async () => {
   const finished: string[] = [];
   apiAnswer = (url) => {
     if (url.includes("slow")) {
-      return new Response(new ReadableStream({ start(c) { setTimeout(() => { c.enqueue(new TextEncoder().encode("[]")); c.close(); finished.push("slow"); }, 150); } }));
+      // Answers once both fast ones have finished, so the order doesn't depend on
+      // how quickly a busy machine runs them. A runner that made the fast ones
+      // wait for this one would stall; after 3 s it answers anyway and fails below.
+      return new Response(new ReadableStream({
+        start(c) {
+          const end = () => { c.enqueue(new TextEncoder().encode("[]")); c.close(); finished.push("slow"); };
+          waitFor(() => finished.includes("fast1") && finished.includes("fast2"), "the fast sources", 3000).then(end, end);
+        },
+      }));
     }
     finished.push(url.endsWith("/1") ? "fast1" : "fast2");
     return Response.json(SALES);

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setupApi } from "./helpers/api-app.ts";
 import { fakeD1, migrationsSql } from "./helpers/d1.ts";
+import { fastEnough } from "./helpers/growth.ts";
 
 const D = await import("../src/lib/design-system.ts");
 const I = await import("../src/lib/design-import.ts");
@@ -82,13 +83,8 @@ function setup(opts: { pro?: number[] } = {}) {
   return { ...api, env, r2, req, publish, mcp };
 }
 
-function fast<T>(ms: number, fn: () => T): T {
-  const t0 = performance.now();
-  const out = fn();
-  const took = performance.now() - t0;
-  assert.ok(took < ms, `took ${Math.round(took)} ms (limit ${ms})`);
-  return out;
-}
+/** Fails if fn takes longer than ms on every one of a few runs (helpers/growth.ts fastEnough). */
+const fast = fastEnough;
 
 const LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 32"><rect width="32" height="32" rx="6" fill="#4f46e5"/></svg>`;
 const b64 = (s: string) => Buffer.from(s).toString("base64");

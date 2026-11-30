@@ -8,31 +8,30 @@ import { iconLinks } from "../src/lib/favicon.ts";
 import { DECK_MARKER_SCAN, firstHeading, htmlIsDeck, htmlText } from "../src/lib/deck.ts";
 import { appTitle, themeColorOf } from "../src/lib/app-install.ts";
 import { attr, elementText, tagsIn } from "../src/lib/html-tags.ts";
+import { assertLinear } from "./helpers/growth.ts";
 
 /**
  * Crafted pages that made the old regexes rescan the rest of the input from
  * every position. At 200 KB each took 2–4 seconds (the Markdown heading over
- * 80); a page can be megabytes. Linear code does a megabyte in milliseconds,
- * so a generous budget still fails loudly if a quadratic regex comes back.
+ * 80); a page can be megabytes. Each case is checked by how its time grows
+ * from 32 KB to 128 KB of crafted input (helpers/growth.ts: about 4x is
+ * linear, 16x quadratic), not against a wall-clock budget, so a busy machine
+ * doesn't fail it; the answer is then read on a megabyte.
  */
 const SIZE = 1024 * 1024;
-const BUDGET_MS = 400;
-const crafted = (unit: string) => unit.repeat(Math.ceil(SIZE / unit.length));
+const crafted = (unit: string, size = SIZE) => unit.repeat(Math.ceil(size / unit.length));
 
-function fast<T>(name: string, run: () => T): T {
-  const start = performance.now();
-  const out = run();
-  const ms = performance.now() - start;
-  assert.ok(ms < BUDGET_MS, `${name} took ${ms.toFixed(0)} ms on ${SIZE} bytes`);
-  return out;
+async function fast<I, T>(name: string, make: (size: number) => I, run: (input: I) => T): Promise<T> {
+  await assertLinear(name, make, run);
+  return run(make(SIZE));
 }
 
-test("page titles: crafted HTML with endless unclosed <title stays fast", () => {
+test("page titles: crafted HTML with endless unclosed <title stays fast", async () => {
   for (const unit of ["<title", "<title ", "<title>x<", "<TITLE a='"]) {
-    const html = crafted(unit);
-    assert.equal(fast(`extractTitle ${unit}`, () => extractTitle(html)), null);
-    assert.equal(fast(`cardTitle ${unit}`, () => cardTitle({ html })), null);
-    fast(`appTitle ${unit}`, () => appTitle(html, null));
+    const make = (n: number) => crafted(unit, n);
+    assert.equal(await fast(`extractTitle ${unit}`, make, (html) => extractTitle(html)), null);
+    assert.equal(await fast(`cardTitle ${unit}`, make, (html) => cardTitle({ html })), null);
+    await fast(`appTitle ${unit}`, make, (html) => appTitle(html, null));
   }
 });
 
@@ -55,13 +54,12 @@ test("page titles: same answers as the old regex on ordinary pages", () => {
   assert.equal(extractTitle("<titlebar>x</title>"), null, "a different tag isn't a title");
 });
 
-test("Markdown card titles: crafted headings and front matter stay fast and read the same", () => {
+test("Markdown card titles: crafted headings and front matter stay fast and read the same", async () => {
   // The old /^#[ \t]+(.+?)[ \t#]*$/m took over 80 s on 200 KB of this.
-  const heading = "# " + " #".repeat(SIZE / 2) + "x";
-  assert.match(fast("h1 hashes", () => cardTitle({ markdown: heading })) ?? "", /^# # #/);
-  fast("h1 spaces", () => cardTitle({ markdown: "# a" + " ".repeat(SIZE) + "b" }));
-  fast("front matter", () => cardTitle({ markdown: "---\ntitle: x" + " ".repeat(SIZE) + "y\n---\n" }));
-  fast("many lines", () => cardTitle({ markdown: crafted("#\n") }));
+  assert.match((await fast("h1 hashes", (n) => "# " + " #".repeat(n / 2) + "x", (markdown) => cardTitle({ markdown }))) ?? "", /^# # #/);
+  await fast("h1 spaces", (n) => "# a" + " ".repeat(n) + "b", (markdown) => cardTitle({ markdown }));
+  await fast("front matter", (n) => "---\ntitle: x" + " ".repeat(n) + "y\n---\n", (markdown) => cardTitle({ markdown }));
+  await fast("many lines", (n) => crafted("#\n", n), (markdown) => cardTitle({ markdown }));
 
   assert.equal(cardTitle({ markdown: "# Plan ##\n\nbody" }), "Plan");
   assert.equal(cardTitle({ markdown: "intro\n\n# Later heading  \n" }), "Later heading");
@@ -73,31 +71,30 @@ test("Markdown card titles: crafted headings and front matter stay fast and read
   assert.equal(cardTitle({ markdown: "#hashtag only" }), null);
 });
 
-test("meta description and OG tags: a head full of unclosed <meta stays fast", () => {
-  const head = crafted("<meta ");
-  const got = fast("pageMeta", () => pageMeta(`<html><head>${head}</head><body></body></html>`));
+test("meta description and OG tags: a head full of unclosed <meta stays fast", async () => {
+  const got = await fast("pageMeta", (n) => `<html><head>${crafted("<meta ", n)}</head><body></body></html>`, pageMeta);
   assert.deepEqual([...got.has], []);
   assert.equal(got.description, undefined);
-  fast("pageMeta no head end", () => pageMeta(crafted("<meta name=description ")));
+  await fast("pageMeta no head end", (n) => crafted("<meta name=description ", n), pageMeta);
   const real = pageMeta(`<head><meta property="og:title" content="T"><META NAME="description" content="A &amp; B"><meta-x name="description" content="no"></head>`);
   assert.deepEqual([...real.has], ["og:title"]);
   assert.equal(real.description, "A & B");
 });
 
-test("theme-color and icons: crafted <meta and <link stay fast", () => {
-  assert.equal(fast("themeColorOf", () => themeColorOf(crafted("<meta "))), null);
+test("theme-color and icons: crafted <meta and <link stay fast", async () => {
+  assert.equal(await fast("themeColorOf", (n) => crafted("<meta ", n), themeColorOf), null);
   assert.equal(themeColorOf(`<head><meta name="theme-color" content="#336699"></head>`), "#336699");
-  assert.deepEqual(fast("iconLinks", () => iconLinks(crafted("<link "), "https://example.com/")), []);
+  assert.deepEqual(await fast("iconLinks", (n) => crafted("<link ", n), (html) => iconLinks(html, "https://example.com/")), []);
   assert.deepEqual(
     iconLinks(`<link rel="icon" href="/a.png" sizes="32x32"><LINK REL='icon' HREF='/b.svg'><link rel=stylesheet href=/c.css>`, "https://example.com/"),
     ["https://example.com/b.svg", "https://example.com/a.png"],
   );
 });
 
-test("slide titles: crafted unclosed headings stay fast and read the same", () => {
-  assert.equal(fast("htmlIsDeck", () => htmlIsDeck(crafted("<meta "))), false);
+test("slide titles: crafted unclosed headings stay fast and read the same", async () => {
+  assert.equal(await fast("htmlIsDeck", (n) => crafted("<meta ", n), htmlIsDeck), false);
   for (const unit of ["<meta>", "<meta name=aired>", "<META NAME = ", "<meta name=\"aired\" content=x>"]) {
-    assert.equal(fast(`htmlIsDeck ${unit}`, () => htmlIsDeck(crafted(unit))), false);
+    assert.equal(await fast(`htmlIsDeck ${unit}`, (n) => crafted(unit, n), htmlIsDeck), false);
   }
   // It reads only the first DECK_MARKER_SCAN characters, where the marker belongs (<head>).
   const marker = '<META name="aired" content="deck">';
@@ -105,7 +102,7 @@ test("slide titles: crafted unclosed headings stay fast and read the same", () =
   assert.equal(htmlIsDeck(filler(DECK_MARKER_SCAN - marker.length) + marker), true, "a marker inside the scanned slice counts after many metas");
   assert.equal(htmlIsDeck(filler(DECK_MARKER_SCAN) + marker), false, "past the slice it isn't read");
   for (const unit of ["<h1>", "<h1 ", "<h2>x</h1>", "<h1></h1 x"]) {
-    fast(`firstHeading ${unit}`, () => firstHeading(crafted(unit)));
+    await fast(`firstHeading ${unit}`, (n) => crafted(unit, n), firstHeading);
   }
   const old = (html: string) => {
     const m = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/i.exec(html);
@@ -124,14 +121,14 @@ test("slide titles: crafted unclosed headings stay fast and read the same", () =
   }
 });
 
-test("the shared tag reader: indexes stay right after characters that lowercase longer", () => {
+test("the shared tag reader: indexes stay right after characters that lowercase longer", async () => {
   const html = "İİİİ<meta name='a' content='b'><title>T</title>";
   assert.deepEqual(tagsIn(html, "meta"), ["<meta name='a' content='b'>"]);
   assert.equal(elementText(html, "title"), "T");
   assert.equal(attr("<meta name='a' content='b'>", "content"), "b");
   // attr on one enormous tag is linear too.
-  fast("attr", () => attr("<meta" + " name".repeat(SIZE / 5) + ">", "content"));
-  fast("attr spaces", () => attr("<meta content" + " ".repeat(SIZE) + "x>", "content"));
+  await fast("attr", (n) => "<meta" + " name".repeat(n / 5) + ">", (tag) => attr(tag, "content"));
+  await fast("attr spaces", (n) => "<meta content" + " ".repeat(n) + "x>", (tag) => attr(tag, "content"));
 });
 
 test("no <tag[^>]*> regex reads untrusted page HTML in the server", () => {
@@ -154,9 +151,9 @@ const { ASIDE_TAG_SCAN, injectDeckRuntime, parseHtmlDeck, stripNotes, topLevelSe
 const { detectSpam } = await import("../src/lib/spam.ts");
 const { replaceElements, replaceTags, replaceOpenTags, openTagEnd, beforeLast } = await import("../src/lib/html-tags.ts");
 
-test("the early script: a page of repeated <head or <html stays fast on every view, and lands where it did", () => {
+test("the early script: a page of repeated <head or <html stays fast on every view, and lands where it did", async () => {
   // At 300 KB of "<head " the old /<head(?:\s[^>]*)?>/ took 6.9 s.
-  for (const unit of ["<head ", "<html ", "<head x", "<HEAD\t"]) fast(`injectEarlyScript ${unit}`, () => injectEarlyScript(crafted(unit), "<s>"));
+  for (const unit of ["<head ", "<html ", "<head x", "<HEAD\t"]) await fast(`injectEarlyScript ${unit}`, (n) => crafted(unit, n), (html) => injectEarlyScript(html, "<s>"));
   const old = (html: string, script: string) => {
     for (const p of [/<head(?:\s[^>]*)?>/i, /<html(?:\s[^>]*)?>/i, /^\s*<!doctype[^>]*>/i]) {
       const m = p.exec(html);
@@ -177,10 +174,10 @@ test("the early script: a page of repeated <head or <html stays fast on every vi
   ]) assert.equal(injectEarlyScript(html, "<s>"), old(html, "<s>"), html);
 });
 
-test("before the last </body> and the first </head>: fast, and the same place as the lookahead regex", () => {
-  const html = crafted("</body>");
-  fast("injectDeckRuntime </body>", () => injectDeckRuntime(html));
-  fast("beforeLast", () => beforeLast(html, "</body>", "x"));
+test("before the last </body> and the first </head>: fast, and the same place as the lookahead regex", async () => {
+  const make = (n: number) => crafted("</body>", n);
+  await fast("injectDeckRuntime </body>", make, injectDeckRuntime);
+  await fast("beforeLast", make, (html) => beforeLast(html, "</body>", "x"));
   const old = (h: string, m: string) => (/<\/body>/i.test(h) ? h.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${m}</body>`) : h + m);
   for (const h of ["<body>a</body>", "<body>a</body><script>'</body>'</script></body>", "no body", "</body></body>"]) {
     assert.equal(beforeLast(h, "</body>", "M") ?? h + "M", old(h, "M"), h);
@@ -189,28 +186,28 @@ test("before the last </body> and the first </head>: fast, and the same place as
   assert.equal(beforeLast("<p></p></BODY>", "</body>", "M"), "<p></p>M</BODY>");
 });
 
-test("deck parsing: crafted unclosed <script, <section, <aside and comments stay fast", () => {
+test("deck parsing: crafted unclosed <script, <section, <aside and comments stay fast", async () => {
   // About 1.3 s each on 140 KB before.
   for (const unit of ["<script ", "<section ", "<aside ", "<aside class=notes>", "<!--", "<style>x</script>", "<section><!--", "<"]) {
-    fast(`topLevelSections ${unit}`, () => topLevelSections(crafted(unit)));
-    fast(`stripNotes ${unit}`, () => stripNotes(crafted(unit)));
+    await fast(`topLevelSections ${unit}`, (n) => crafted(unit, n), topLevelSections);
+    await fast(`stripNotes ${unit}`, (n) => crafted(unit, n), stripNotes);
   }
-  fast("parseHtmlDeck notes", () => parseHtmlDeck("<section>" + crafted("<aside class=notes>") + "</section>"));
-  fast("parseHtmlDeck many slides", () => parseHtmlDeck(crafted("<!-- c --><section><h1>t</h1><aside class=notes>n</aside></section>")));
-  for (const unit of ["<", "<script", "<li ", "<br", "a" + " ".repeat(1000) + "b", "<style>"]) fast(`htmlText ${unit.slice(0, 8)}`, () => htmlText(crafted(unit)));
+  await fast("parseHtmlDeck notes", (n) => "<section>" + crafted("<aside class=notes>", n) + "</section>", parseHtmlDeck);
+  await fast("parseHtmlDeck many slides", (n) => crafted("<!-- c --><section><h1>t</h1><aside class=notes>n</aside></section>", n), parseHtmlDeck);
+  for (const unit of ["<", "<script", "<li ", "<br", "a" + " ".repeat(1000) + "b", "<style>"]) await fast(`htmlText ${unit.slice(0, 8)}`, (n) => crafted(unit, n), htmlText);
 });
 
-test("deck notes: one long <aside> tag with an unclosed class value stays fast", () => {
+test("deck notes: one long <aside> tag with an unclosed class value stays fast", async () => {
   // `<aside class="` and "notes " 50,000 times, no closing quote: 6.8 s in stripNotes and 13.7 s in parseHtmlDeck with the regex.
   for (const tag of [
-    '<aside class="' + "notes ".repeat(SIZE / 6) + ">x</aside>",
-    "<aside class='" + "notes ".repeat(SIZE / 6) + ">x</aside>",
-    '<aside class="' + "x".repeat(SIZE) + ">x</aside>",
-    "<aside " + 'class="a" '.repeat(SIZE / 10) + ">x</aside>",
-    "<aside " + "class= ".repeat(SIZE / 7) + ">x</aside>",
+    (n: number) => '<aside class="' + "notes ".repeat(n / 6) + ">x</aside>",
+    (n: number) => "<aside class='" + "notes ".repeat(n / 6) + ">x</aside>",
+    (n: number) => '<aside class="' + "x".repeat(n) + ">x</aside>",
+    (n: number) => "<aside " + 'class="a" '.repeat(n / 10) + ">x</aside>",
+    (n: number) => "<aside " + "class= ".repeat(n / 7) + ">x</aside>",
   ]) {
-    fast("stripNotes long tag", () => stripNotes(tag));
-    fast("parseHtmlDeck long tag", () => parseHtmlDeck(`<section>${tag}</section>`));
+    await fast("stripNotes long tag", tag, stripNotes);
+    await fast("parseHtmlDeck long tag", (n) => `<section>${tag(n)}</section>`, parseHtmlDeck);
   }
   // Only the first ASIDE_TAG_SCAN characters of a tag are read for its class.
   const late = `<aside ${"data-x=1 ".repeat(ASIDE_TAG_SCAN / 9 + 1)}class="notes">n</aside>`;
@@ -287,7 +284,7 @@ test("htmlText: same text as before", () => {
   ]) assert.equal(htmlText(html), oldText(html), html);
 });
 
-test("the shared element and tag scans match the regexes they replace", () => {
+test("the shared element and tag scans match the regexes they replace", async () => {
   const cases = ["<script>a</script>b<SCRIPT x>c</script >d", "<scripts>x</scripts>", "<script>open", "<a><b>", "a<>b", "<<x>", "<li>1<li x>2<lix>3", "<li"];
   for (const h of cases) {
     assert.equal(replaceElements(h, ["script", "style"], ""), h.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, ""), h);
@@ -297,8 +294,8 @@ test("the shared element and tag scans match the regexes they replace", () => {
   }
   assert.equal(openTagEnd("<header><head>", "head"), 14);
   // The spam check reads visible text in one pass too.
-  fast("detectSpam <script", () => detectSpam(crafted("<script "), null));
-  fast("detectSpam <style", () => detectSpam(crafted("<style>"), null));
+  await fast("detectSpam <script", (n) => crafted("<script ", n), (html) => detectSpam(html, null));
+  await fast("detectSpam <style", (n) => crafted("<style>", n), (html) => detectSpam(html, null));
 });
 
 test("no per-view or deck regex rescans the rest of the page", () => {
@@ -309,4 +306,29 @@ test("no per-view or deck regex rescans the rest of the page", () => {
     assert.doesNotMatch(code, /<(head|html|section|aside|li|script|style)\\b\[\^>\]\*|<(head|html)\(\?:\\s\[\^>\]\*\)/, `${file}: a [^>]* tag regex`);
     assert.doesNotMatch(code, /\.replace\(\/<\[\^>\]\*?\+?>\//, `${file}: a <[^>]*> tag strip`);
   }
+});
+
+test("front matter lines, CSS comments and a value's first part: same answers as the old regexes, fuzzed", async () => {
+  const { frontMatterLine } = await import("../src/lib/deck.ts");
+  const { firstValue, withoutComments } = await import("../src/lib/app-install.ts");
+  const oldLine = (l: string) => { const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(l); return m === null ? null : [m[1], m[2]]; };
+  const oldStrip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const oldFirst = (v: string) => v.split(/\s+(?![^(]*\))/)[0];
+  // A seeded generator over the characters these care about, so a failure repeats.
+  let seed = 12345;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) % n);
+  const pick = (alphabet: string[], max: number) => Array.from({ length: rnd(max) }, () => alphabet[rnd(alphabet.length)]).join("");
+  const lineChars = ["a", "Z", "_", "-", "1", ":", " ", "\t", " ", "\r", '"', "x"];
+  const cssChars = ["/", "*", "a", " ", "{", "\n"];
+  const valueChars = ["a", " ", "(", ")", ",", "\t", "#", "1"];
+  for (let i = 0; i < 20_000; i++) {
+    const l = pick(lineChars, 14);
+    assert.deepEqual(frontMatterLine(l), oldLine(l), JSON.stringify(l));
+    const c = pick(cssChars, 14);
+    assert.equal(withoutComments(c), oldStrip(c), JSON.stringify(c));
+    const v = pick(valueChars, 14).trim();
+    // The old split only differs on unbalanced ")" (no colour has one); compare where parentheses balance.
+    if (!/\)[^(]*$/.test(v.replace(/\([^()]*\)/g, "")) && (v.match(/\(/g)?.length ?? 0) === (v.match(/\)/g)?.length ?? 0)) assert.equal(firstValue(v), oldFirst(v), JSON.stringify(v));
+  }
+  for (const v of ["rgb(1, 2, 3) url(x)", "#fff", "red no-repeat", "hsl(0 0% 100% / .5) fixed", "var(--bg, #fff) center"]) assert.equal(firstValue(v), oldFirst(v), v);
 });

@@ -114,9 +114,45 @@ test("an API key signs in as 'key'; a bad or revoked key is a 401, never anonymo
   const auth = { Authorization: `Bearer ${k}` };
   assert.equal((await who(await call("/who", auth))).via, "key");
   assert.equal((await call("/web-only", auth)).status, 403);
-  assert.equal((await call("/who", { Authorization: `Bearer ${k.slice(0, -1)}X` })).status, 401);
+  // Change the last character to one it isn't: a fixed "X" was the key itself
+  // whenever the key already ended in X (about one run in 62).
+  const wrong = k.slice(0, -1) + (k.endsWith("X") ? "Y" : "X");
+  assert.notEqual(wrong, k);
+  assert.equal((await call("/who", { Authorization: `Bearer ${wrong}` })).status, 401);
   env.PAGES_KV.m.delete("user:42"); // the account is gone
   assert.equal((await call("/who", auth)).status, 401);
+});
+
+test("a key that ends in X: changing the last character still makes a key that doesn't sign in", async () => {
+  // The case the old test missed one run in 62: build a key ending in X on purpose.
+  const { env, call } = setup();
+  let k = generateApiKey();
+  while (!k.endsWith("X")) k = generateApiKey();
+  await insertKey(env.DB, { id: "kx", userId: 42, name: "ci", prefix: apiKeyDisplayPrefix(k), keyHash: await hashToHex(k), createdAt: Date.now() });
+  assert.equal((await who(await call("/who", { Authorization: `Bearer ${k}` }))).via, "key");
+  assert.equal((await call("/who", { Authorization: `Bearer ${k.slice(0, -1)}Y` })).status, 401);
+});
+
+test("a deleted account's API key is refused at once, even while KV still serves the old account record", async () => {
+  // Account deletion removes the key rows in D1 (lib/billing/forget.ts, in the
+  // batch DELETE /api/me awaits before answering). Key sign-in reads D1 first,
+  // with no cache, so a KV user record still cached at some edge (KV reads can
+  // be up to a minute stale) can't keep the key working.
+  const { env, call } = setup();
+  const k = await key(env);
+  const auth = { Authorization: `Bearer ${k}` };
+  assert.equal((await who(await call("/who", auth))).via, "key");
+  const forget = readFileSync(new URL("../src/lib/billing/forget.ts", import.meta.url), "utf8");
+  const statement = /db\.prepare\('(DELETE FROM api_keys WHERE user_id = \?)'\)\.bind\(uid\)/.exec(forget);
+  assert.ok(statement, "account deletion still deletes the account's API keys");
+  await env.DB.prepare(statement[1]!).bind(42).run();
+  assert.ok(env.PAGES_KV.m.has("user:42"), "the stale account record is still readable");
+  const res = await call("/who", auth);
+  assert.equal(res.status, 401);
+  // The key lookup is a D1 read of an unrevoked row, not a cached one.
+  const keys = readFileSync(new URL("../src/lib/api-keys.ts", import.meta.url), "utf8");
+  assert.match(keys, /FROM api_keys WHERE key_hash = \? AND revoked_at IS NULL/);
+  assert.ok(!/cacheTtl|new Map\(/.test(keys), "no cache in front of the key lookup");
 });
 
 test("an MCP OAuth call signs in as 'oauth' (in-process only) and can't manage the account", async () => {

@@ -2,6 +2,7 @@ import "./helpers/worker-loader.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setupApi } from "./helpers/api-app.ts";
+import { fastEnough } from "./helpers/growth.ts";
 
 const B = await import("../src/lib/brand-kit.ts");
 const { renderMarkdownPage } = await import("../src/lib/doc-render.ts");
@@ -478,12 +479,12 @@ test("account deletion takes the kit's logo files with it (keys listed before th
 // --- Security review fixes ---------------------------------------------------------
 
 test("the SVG check runs in linear time on hostile input (no regex backtracking)", () => {
-  const t0 = performance.now();
-  for (const n of [26, 2000]) {
-    assert.equal(B.sniffLogo(new TextEncoder().encode("<!---->".repeat(n) + "x")), null);
-    assert.equal(B.checkLogo(new TextEncoder().encode("<!---->".repeat(n) + "x")).ok, false);
-  }
-  assert.ok(performance.now() - t0 < 200, `took ${performance.now() - t0} ms`);
+  fastEnough(200, () => {
+    for (const n of [26, 2000]) {
+      assert.equal(B.sniffLogo(new TextEncoder().encode("<!---->".repeat(n) + "x")), null);
+      assert.equal(B.checkLogo(new TextEncoder().encode("<!---->".repeat(n) + "x")).ok, false);
+    }
+  });
   assert.equal(B.opensAsSvg('﻿ <?xml version="1.0"?>\n<!-- a --><!-- b --><!DOCTYPE svg><svg viewBox="0 0 1 1"/>'), true);
   assert.equal(B.opensAsSvg("<svgfoo>"), false);
   assert.equal(B.opensAsSvg("<!-- never closed <svg>"), false);
@@ -519,13 +520,8 @@ test("two logo uploads at once leave exactly one file in R2, the one the kit poi
 // --- Second review: linear scans, one logo per deck, sizes, deletion ---------------
 
 /** Runs fn and fails if it takes longer than ms. */
-function fast<T>(ms: number, fn: () => T): T {
-  const t0 = performance.now();
-  const out = fn();
-  const took = performance.now() - t0;
-  assert.ok(took < ms, `took ${Math.round(took)} ms (limit ${ms})`);
-  return out;
-}
+/** Fails if fn takes longer than ms on every one of a few runs (helpers/growth.ts fastEnough). */
+const fast = fastEnough;
 
 test("CSS url() checks are a linear scan: long whitespace runs and many url( finish at once", () => {
   const spaces = " ".repeat(100_000);

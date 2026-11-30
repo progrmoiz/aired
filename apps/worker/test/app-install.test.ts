@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./helpers/worker-loader.ts";
 import { fakeD1 } from "./helpers/d1.ts";
+import { assertLinear } from "./helpers/growth.ts";
 
 // Installable pages: the manifest, app shell, service worker and icons
 // (routes/app.ts, lib/app-install.ts, lib/app-icon.ts), the tags and
@@ -656,16 +657,17 @@ test("worker: a copy without the page's sandbox is never kept; caps hold", async
 
 // --- Review fixes ---------------------------------------------------------------
 
-test("reading a page's look stays linear on crafted HTML (no regex that rescans per unclosed tag)", () => {
-  const big = 2 * 1024 * 1024;
-  for (const unit of ["<link ", "<meta ", "<body ", "<title", "<style>", "html,", "<"]) {
-    const html = unit.repeat(Math.floor(big / unit.length)) + "</head><body></body>";
-    const t0 = performance.now();
-    const look = install.appLook(html, "Fallback", iconLetter);
-    install.appHeadTags(SITE, "pubpage001", look, html);
-    const ms = performance.now() - t0;
-    assert.ok(ms < 1500, `${JSON.stringify(unit)} x ${big / unit.length | 0}: ${ms.toFixed(0)} ms`);
+test("reading a page's look stays linear on crafted HTML (no regex that rescans per unclosed tag)", async () => {
+  // By how the time grows from 32 KB to 128 KB (helpers/growth.ts), not a wall-clock budget.
+  for (const unit of ["<link ", "<meta ", "<body ", "<title", "<style>", "html,", "<", "<body style=\"background:a "]) {
+    await assertLinear(
+      JSON.stringify(unit),
+      (n) => unit.repeat(Math.floor(n / unit.length)) + "</head><body></body>",
+      (html) => install.appHeadTags(SITE, "pubpage001", install.appLook(html, "Fallback", iconLetter), html),
+    );
   }
+  // The inline style's value, read part by part: split(/\s+(?![^(]*\))/) took about a second on 64 KB of "a ".
+  await assertLinear("body background value", (n) => `<body style="background:${"a ".repeat(n / 2)}">`, (html) => install.backgroundOf(html));
 });
 
 test("an own icon's version changes with its bytes, so a changed icon isn't served stale", async () => {

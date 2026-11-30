@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./helpers/worker-stubs.ts";
 import { fakeD1 } from "./helpers/d1.ts";
+import { waitFor } from "./helpers/wait.ts";
 
 // Per-viewer mcp sources (lib/viewer-sources.ts, routes/viewer-sources.ts):
 // the setup rules, each viewer's OAuth bound to their identity and browser,
@@ -1188,7 +1189,7 @@ test("removing an MCP sign-in from the dashboard revokes its access token at the
   assert.equal(res.status, 200);
   assert.equal(t.raw.prepare("SELECT id FROM source_connections WHERE id = ?").get(id), undefined);
   // Sent in waitUntil (a no-op in this app), so wait for it to land.
-  for (let i = 0; i < 100 && !as.revoked.includes("at_dashboard_0123456789"); i++) await new Promise((r) => setTimeout(r, 10));
+  await waitFor(() => as.revoked.includes("at_dashboard_0123456789"), "the revoke to reach the provider");
   assert.ok(as.revoked.includes("at_dashboard_0123456789"));
   assert.ok(!as.revoked.includes("at_notmine_0123456789"));
   assert.ok(!as.revoked.some((tok) => tok.startsWith("rt_")));

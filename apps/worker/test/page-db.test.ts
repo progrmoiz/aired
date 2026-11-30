@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./helpers/worker-stubs.ts";
 import { fakeD1 } from "./helpers/d1.ts";
+import { waitFor } from "./helpers/wait.ts";
 
 // aired.db, identity, the room and datasets: the real routes on fake bindings.
 const { Hono } = await import("hono");
@@ -763,7 +764,7 @@ test("sockets: checked against D1, not a stale KV copy; closed when their time i
   const first = await s.open("two");
   assert.equal(t.closed, null);
   await s.open("two");
-  await new Promise((r) => setTimeout(r, 20));
+  await waitFor(() => t.closed !== null, "the open tab to be told");
   assert.equal(t.closed, 4002);
   assert.equal((await wsReq("two", first.db!.token!)).status, 410);
 

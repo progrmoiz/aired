@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { setupApi } from "./helpers/api-app.ts";
+import { waitFor } from "./helpers/wait.ts";
 
 const { collect } = await import("../src/routes/collect.ts");
 const { pageComments } = await import("../src/routes/comments.ts");
@@ -624,7 +625,7 @@ test("the panel keeps its token and what viewers type away from the page's own s
   Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value")!.set!.call(inputs[0], "Dana");
   Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value")!.set!.call(inputs[1], "dana@example.com");
   q(".btn").click();
-  await new Promise((r) => setTimeout(r, 20));
+  await waitFor(() => sent.length >= 2, "the panel to post");
 
   delete w.Object.prototype.toJSON;
   delete w.Object.prototype.token;

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./helpers/worker-loader.ts";
 import { fakeD1 } from "./helpers/d1.ts";
+import { assertLinear } from "./helpers/growth.ts";
 
 // The mcp data source: config, the read-only rules, results as rows, the
 // network rules, token and OAuth sign-in, and runs through the real routes
@@ -859,13 +860,15 @@ test("oauth scopes: a server that offers scopes but no read scope needs the owne
 
 test("event streams are read in linear time, and one event over 1 MB without a blank line fails", async () => {
   const { streamStop, MCP_EVENT_MAX_CHARS } = await import("../src/lib/source-mcp.ts");
-  // ~900 KB of one event in 64-byte chunks, then the reply.
-  const stop = streamStop(7);
-  const big = `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { data: "x".repeat(900_000) } })}\n\n`;
-  const started = performance.now();
-  for (let i = 0; i < big.length; i += 64) assert.equal(stop(big.slice(i, i + 64)), false);
-  assert.equal(stop(`data: ${JSON.stringify({ jsonrpc: "2.0", id: 7, result: {} })}\n\n`), true);
-  assert.ok(performance.now() - started < 1500, `took ${Math.round(performance.now() - started)} ms`);
+  // One long event in 64-byte chunks, then the reply: the time grows with the
+  // event's size about linearly (helpers/growth.ts), not with its square.
+  const event = (n: number) => `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { data: "x".repeat(n) } })}\n\n`;
+  const feed = (big: string) => {
+    const stop = streamStop(7);
+    for (let i = 0; i < big.length; i += 64) assert.equal(stop(big.slice(i, i + 64)), false);
+    assert.equal(stop(`data: ${JSON.stringify({ jsonrpc: "2.0", id: 7, result: {} })}\n\n`), true);
+  };
+  await assertLinear("streamStop", event, feed, { sizes: [225_000, 900_000] });
   // A blank line split across chunks (CRLF) still ends the event.
   const crlf = streamStop(1);
   assert.equal(crlf(`data: ${JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })}\r\n\r`), false);
