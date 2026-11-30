@@ -1,5 +1,5 @@
 import { Command } from 'commander'
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
@@ -11,11 +11,13 @@ import { getSession } from '../core/session.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { USER_AGENT } from '../lib/constants.js'
 import type { PdfExport } from '../core/types.js'
+import { downloadTarget } from '../lib/export-flags.js'
 
 interface PdfOpts {
   out?: string
   notes?: boolean
   paper?: string
+  force?: boolean
 }
 
 /** --paper as the API takes it, or null when it isn't a4 or letter. */
@@ -40,6 +42,7 @@ export function makePdfCommand(globalOpts: () => GlobalOpts): Command {
     .option('-o, --out <file>', 'Where to save it (default: a name from the page title, here)')
     .option('--notes', 'Decks: add a page of speaker notes after each slide (your own decks, signed in)')
     .option('--paper <size>', 'a4 or letter (default: Letter in the US and Canada, A4 elsewhere). Decks print at slide size')
+    .option('-f, --force', 'Overwrite the file if it exists (when -o is left out)')
     .action(async (id: string, cmdOpts: PdfOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
@@ -77,7 +80,12 @@ export function makePdfCommand(globalOpts: () => GlobalOpts): Command {
         process.exit(ExitCode.API_ERROR)
       }
 
-      const file = cmdOpts.out ?? result.filename
+      const target = downloadTarget(cmdOpts.out, result.filename, cmdOpts.force === true, existsSync)
+      if ('error' in target) {
+        outputError({ code: 'VALIDATION', message: `${target.error} The link works until ${result.expires_at}: ${result.download_url}` }, opts)
+        process.exit(ExitCode.VALIDATION_ERROR)
+      }
+      const file = target.file
       try {
         const resp = await fetch(result.download_url, { headers: { 'User-Agent': USER_AGENT } })
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`)

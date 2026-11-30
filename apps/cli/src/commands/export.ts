@@ -1,5 +1,5 @@
 import { Command } from 'commander'
-import { writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
@@ -11,7 +11,7 @@ import { getSession } from '../core/session.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { USER_AGENT } from '../lib/constants.js'
 import type { PageExport } from '../core/types.js'
-import { exportBody, exportSummary, type ExportFlags } from '../lib/export-flags.js'
+import { downloadTarget, exportBody, exportSummary, type ExportFlags } from '../lib/export-flags.js'
 
 export function makeExportCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('export')
@@ -26,6 +26,7 @@ export function makeExportCommand(globalOpts: () => GlobalOpts): Command {
     .option('--editable', 'pptx: simple slides as text you can edit (the rest stay pictures)')
     .option('--notes', 'pptx and pdf of your own deck: add the speaker notes (signed in)')
     .option('--paper <size>', 'pdf of a doc or page: a4 or letter')
+    .option('-f, --force', 'Overwrite the file if it exists (when -o is left out)')
     .action(async (id: string, cmdOpts: ExportFlags) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
@@ -59,7 +60,12 @@ export function makeExportCommand(globalOpts: () => GlobalOpts): Command {
         process.exit(ExitCode.API_ERROR)
       }
 
-      const file = cmdOpts.out ?? result.filename
+      const target = downloadTarget(cmdOpts.out, result.filename, cmdOpts.force === true, existsSync)
+      if ('error' in target) {
+        outputError({ code: 'VALIDATION', message: `${target.error} The link works until ${result.expires_at}: ${result.download_url}` }, opts)
+        process.exit(ExitCode.VALIDATION_ERROR)
+      }
+      const file = target.file
       let bytes: Buffer
       try {
         const resp = await fetch(result.download_url, { headers: { 'User-Agent': USER_AGENT } })

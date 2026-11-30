@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { exportBody, exportSummary, formatFromFile } from '../src/lib/export-flags.ts'
+import { downloadTarget, exportBody, exportSummary, formatFromFile, safeServerFilename } from '../src/lib/export-flags.ts'
 
 test('aired export: --format, or the file name, picks the format', () => {
   assert.deepEqual(exportBody({ format: 'png' }), { body: { format: 'png' } })
@@ -48,6 +48,21 @@ test('aired export: one line saying what was saved', () => {
   assert.equal(exportSummary({ ...base, kind: 'page', format: 'md', bytes: 300 }), '1 KB')
 })
 
+test('a file name from the server is written only when it is a plain, safe name, and never over a file without --force', () => {
+  assert.equal(safeServerFilename('q3-review.pptx'), 'q3-review.pptx')
+  assert.equal(safeServerFilename('Report_2.v1.md'), 'Report_2.v1.md')
+  for (const bad of ['../evil.pptx', 'a/b.png', '/etc/passwd', '..', '.bashrc', 'x..y.png', 'a\\b.png', 'na me.pdf', '', 'é.pdf', 'x'.repeat(151), 42]) {
+    assert.equal(safeServerFilename(bad), null, String(bad))
+  }
+  const none = () => false
+  const all = () => true
+  assert.deepEqual(downloadTarget(undefined, 'deck.pptx', false, none), { file: 'deck.pptx' })
+  assert.match((downloadTarget(undefined, '../x.pptx', false, none) as { error: string }).error, /unsafe file name/)
+  assert.match((downloadTarget(undefined, 'deck.pptx', false, all) as { error: string }).error, /already exists.*--force/)
+  assert.deepEqual(downloadTarget(undefined, 'deck.pptx', true, all), { file: 'deck.pptx' })
+  assert.deepEqual(downloadTarget('../mine.pptx', '../x.pptx', false, all), { file: '../mine.pptx' }, '-o is the user\'s own choice')
+})
+
 /** The built CLI against a fake API: what it sends, and the file it writes. */
 async function withFakeApi(run: (url: string, seen: Array<{ method: string; path: string; body: unknown; auth: string | undefined }>) => Promise<void>) {
   const seen: Array<{ method: string; path: string; body: unknown; auth: string | undefined }> = []
@@ -56,6 +71,11 @@ async function withFakeApi(run: (url: string, seen: Array<{ method: string; path
     const text = await read(req)
     seen.push({ method: req.method!, path: req.url!, body: text ? JSON.parse(text) : null, auth: req.headers.authorization })
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    if (req.method === 'POST' && (req.url === '/api/pages/evil1/export' || req.url === '/api/pages/evil1/pdf')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ id: 'evil1', url: `${origin}/p/evil1`, format: 'pptx', download_url: `${origin}/p/deck1/pptx?t=abc`, expires_at: '2026-11-30T12:00:00Z', filename: '../evil.pptx', content_type: 'x', bytes: 7, kind: 'deck', cached: true, footer: false, pages: 1, paper: null, notes: false }))
+      return
+    }
     if (req.method === 'POST' && req.url === '/api/pages/deck1/export') {
       const body = JSON.parse(text) as { format: string }
       if (body.format === 'html') {
@@ -112,6 +132,18 @@ test('aired export end to end: posts the options with the API key, downloads the
     assert.equal(JSON.parse(json.stdout).file, 'q3-review.pptx', 'the server names the file when -o is left out')
     assert.ok(existsSync(join(dir, 'q3-review.pptx')))
 
+    const again = await cli(['export', 'deck1', '--format', 'pptx'], env, dir)
+    assert.notEqual(again.code, 0, 'the server-named file exists now')
+    assert.match(again.stderr + again.stdout, /already exists\. Pass --force/)
+    assert.equal((await cli(['export', 'deck1', '--format', 'pptx', '--force'], env, dir)).code, 0)
+
+    for (const cmd of [['export', 'evil1', '--format', 'pptx'], ['pdf', 'evil1']]) {
+      const evil = await cli(cmd, env, dir)
+      assert.notEqual(evil.code, 0, cmd.join(' '))
+      assert.match(evil.stderr + evil.stdout, /unsafe file name/)
+    }
+    assert.equal(existsSync(join(dir, '..', 'evil.pptx')), false, 'nothing written outside the folder')
+
     const refused = await cli(['export', 'deck1', '--format', 'html'], env, dir)
     assert.notEqual(refused.code, 0)
     assert.match(refused.stderr + refused.stdout, /PowerPoint is for decks/)
@@ -119,7 +151,7 @@ test('aired export end to end: posts the options with the API key, downloads the
     const bad = await cli(['export', 'deck1', '--format', 'md', '--slide', '2'], env, dir)
     assert.notEqual(bad.code, 0)
     assert.match(bad.stderr + bad.stdout, /--slide is for/)
-    assert.equal(seen.filter((s) => s.method === 'POST').length, 3, 'a bad flag never reaches the API')
+    assert.equal(seen.filter((s) => s.method === 'POST' && s.path.startsWith('/api/pages/deck1/')).length, 5, 'a bad flag never reaches the API')
   })
 })
 

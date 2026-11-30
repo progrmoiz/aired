@@ -5,7 +5,7 @@ import { blockAfterError, renderOrigin, setBlocked, BUDGET_ROW } from "./og-shot
 import { BrowserUnavailable, laneGate, reserveLaneTime, settleLaneTime } from "./browser-budget.ts";
 import { PDF_BUDGET_ROW, PDF_LOAD_TIMEOUT_MS, pdfLane, type PdfCallerTier } from "./pdf-export.ts";
 import { blockedHosts, serveStoredPage, sleep, withTimeout, type BrowserPage, type PdfEnv } from "./og-render.ts";
-import { MAX_PROBE_BYTES, VIEWPORTS, maxFullHeightCss, type Scale, type Width } from "./export-formats.ts";
+import { MAX_LAYOUT_FILE_BYTES, MAX_PROBE_BYTES, VIEWPORTS, maxFullHeightCss, type Scale, type Width } from "./export-formats.ts";
 import { LAYOUT_PROBE, parseSlideLayout, type SlideLayout } from "./slide-layout.ts";
 
 /**
@@ -156,6 +156,10 @@ export async function renderDeck(env: PdfEnv, id: string, html: string, run: Dec
   return withBrowser(env, id, caller, timeoutMs, async (browser, origin, extraHosts) => {
     const page = await browser.newPage();
     const raw: unknown[] = Array.from({ length: run.total }, () => null);
+    // Every layout kept must fit in one layout.json, so it's always cached:
+    // once the slides read so far fill it (less room for the nulls and
+    // commas of the rest), later slides are pictures.
+    let layoutBytes = 2 + run.total * 5;
     try {
       await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: run.scale });
       await open(page, origin, id, html, extraHosts);
@@ -167,7 +171,12 @@ export async function renderDeck(env: PdfEnv, id: string, html: string, run: Dec
         if (shown !== true) throw new Error(`slide ${n} didn't show`);
         let layout: SlideLayout | null = null;
         if (run.layout) {
-          raw[n - 1] = await probeLayout(page, world, n);
+          const probed = await probeLayout(page, world, n);
+          const size = probed === null ? 0 : JSON.stringify(probed).length;
+          if (probed !== null && layoutBytes + size <= MAX_LAYOUT_FILE_BYTES) {
+            raw[n - 1] = probed;
+            layoutBytes += size;
+          }
           layout = parseSlideLayout(raw[n - 1]);
         }
         if (wantShot || (layout !== null && !layout.simple && !run.have.has(n))) {

@@ -163,7 +163,7 @@ aired export abc123 -o deck.pptx --editable   # PowerPoint; --notes adds speaker
 aired export abc123 --format md -o -          # print the Markdown it was published from
 ```
 
-`--format` is `png`, `pptx`, `pdf`, `md` or `html`; without it the `-o` file's extension decides. Options that don't fit the format are refused. PowerPoint is for decks: each slide a picture by default, or with `--editable` the slides that are only headings, text and lists become text boxes (the rest stay pictures). Images share the PDF browser budget; exit 3 when it's spent or the browser is busy. Free images carry a small "Made with aired" mark. It uses the stored update token, else your sign-in or `AIRED_API_KEY`.
+`--format` is `png`, `pptx`, `pdf`, `md` or `html`; without it the `-o` file's extension decides. Options that don't fit the format are refused. Without `-o` it saves under a name from the page title and won't replace a file already there unless you pass `--force`. PowerPoint is for decks: each slide a picture by default, or with `--editable` the slides that are only headings, text and lists become text boxes (the rest stay pictures). Images share the PDF browser budget; exit 3 when it's spent or the browser is busy. Free images carry a small "Made with aired" mark. It uses the stored update token, else your sign-in or `AIRED_API_KEY`.
 ## aired source
 
 Signed in only. aired fetches the source on its server, on a schedule, and pushes the rows to the page as dataset `--name`. Secrets are stored encrypted and never printed back: pass them with `--token-env VAR` or `--secret-env name=VAR` so they stay out of shell history.

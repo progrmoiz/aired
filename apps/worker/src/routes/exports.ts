@@ -208,6 +208,7 @@ async function deckAssets(
   );
   if (o.layout && layouts === null) {
     layouts = raw.map((r) => parseSlideLayout(r));
+    // renderDeck keeps the layouts within MAX_LAYOUT_FILE_BYTES, so this always fits.
     const json = JSON.stringify(raw.map((r) => r ?? null));
     if (json.length <= MAX_LAYOUT_FILE_BYTES) {
       try {

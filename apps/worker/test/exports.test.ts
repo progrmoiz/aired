@@ -148,6 +148,7 @@ const DECK_HTML = `<!DOCTYPE html><html><head><title>Q3 review</title></head><bo
 const MD_DECK = `---
 type: deck
 title: Plan
+client_budget: 40k, do not share
 ---
 # Plan
 
@@ -182,6 +183,7 @@ async function setup(opts: { user?: User | null; pro?: boolean; burst?: boolean;
     ["mddeck", { allowPdf: true }],
     ["mddoc", { allowPdf: true }],
     ["big", { allowPdf: true }],
+    ["deck25", { allowPdf: true }],
     ["anon", { ownerId: null, allowPdf: true }],
   ];
   for (const [id, extra] of pages) {
@@ -200,6 +202,9 @@ async function setup(opts: { user?: User | null; pro?: boolean; burst?: boolean;
   const big = buildContent({ html: bigHtml, deck: true });
   await r2.put("pages/big/index.html", big.html);
   await writeSidecar(r2 as never, "big", big.sidecar);
+  const d25 = buildContent({ html: `<html><body>${Array.from({ length: 25 }, (_, i) => `<section><p>S${i + 1}</p></section>`).join("")}</body></html>`, deck: true });
+  await r2.put("pages/deck25/index.html", d25.html);
+  await writeSidecar(r2 as never, "deck25", d25.sidecar);
   await replaceAccessList(db, "people", 7, ["ana@client.com"], NOW);
 
   let burstLeft = opts.burst === false ? 0 : 1000;
@@ -534,16 +539,20 @@ test("source: Markdown when published from Markdown, else HTML; viewers never ge
   assert.doesNotMatch(docText, /hidden from readers/);
 
   const deck = await (await t.call("GET", "/p/mddeck/source")).text();
-  assert.match(deck, /^---\ntype: deck/, "front matter stays");
+  assert.match(deck, /^---\ntype: deck\ntitle: Plan\n---\n/, "the front matter the page shows stays");
+  assert.doesNotMatch(deck, /client_budget|do not share/, "keys the page never shows don't");
   assert.match(deck, /# Plan/);
   assert.match(deck, /- one/);
   assert.doesNotMatch(deck, /say hello first/);
   assert.doesNotMatch(deck, /private aside/);
 
-  const html = await t.call("GET", "/p/deck/source");
+  const html = await t.call("GET", "/p/deck/source?format=html");
   assert.equal(html.headers.get("Content-Type"), "text/html; charset=utf-8");
   assert.equal(html.headers.get("Content-Security-Policy"), "sandbox; default-src 'none'", "a downloaded page never runs as aired.sh");
-  assert.doesNotMatch(await html.text(), new RegExp(NOTE));
+  const htmlText = await html.text();
+  assert.match(htmlText, /<section><h1>Q3 review<\/h1>/);
+  assert.doesNotMatch(htmlText, new RegExp(NOTE));
+  assert.doesNotMatch(htmlText, /<aside class="notes"/, "an HTML deck's notes asides never reach a viewer");
   assert.equal((await t.call("GET", "/p/open/source?format=md")).status, 422);
   assert.equal((await t.call("GET", "/p/mddoc/source?format=html")).status, 200);
   assert.equal((await t.call("GET", "/p/mddoc/source?format=docx")).status, 400);
@@ -830,4 +839,31 @@ test("a deck updated while its slides are drawn: the answer says try again, and 
   assert.equal(res.status, 503);
   assert.match(((await res.json()) as { error: { message: string } }).error.message, /changed while exporting/);
   assert.deepEqual([...t.r2.objects.keys()].filter((k) => k.startsWith(ef.exportPrefix("deck"))), []);
+});
+
+test("text-heavy decks: every layout read fits one layout.json, so editable PowerPoint is cached; slides past the cap are pictures", async () => {
+  // 25 slides, each just under the 256 KB a slide may return: about 5 MB together, over the 4 MB file cap.
+  // (The extra field is what a page could pad the probe's answer with; the parser ignores it, the size still counts.)
+  const heavy = { ...SIMPLE_1, pad: "w".repeat(200_000) };
+  const probe = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [i + 1, heavy]));
+  const t = await setup({ user: kim, probe });
+  const res = await t.call("POST", "/api/pages/deck25/export", { body: { format: "pptx", mode: "editable" } });
+  assert.equal(res.status, 200);
+  const out = (await res.json()) as { editable_slides: number; slides: number };
+  assert.equal(out.slides, 25);
+  assert.ok(out.editable_slides >= 15 && out.editable_slides < 25, `some slides are text, the rest pictures (got ${out.editable_slides})`);
+  assert.deepEqual(t.browser.runs[0]!.shots, Array.from({ length: 25 - out.editable_slides }, (_, i) => out.editable_slides + 1 + i), "pictures for the slides past the cap");
+  const key = [...t.r2.objects.keys()].find((k) => k.startsWith(ef.exportPrefix("deck25")) && k.endsWith("/layout.json"));
+  assert.ok(key !== undefined, "the layout was kept");
+  assert.ok(t.r2.objects.get(key)!.body.byteLength <= ef.MAX_LAYOUT_FILE_BYTES);
+  const again = await t.call("POST", "/api/pages/deck25/export", { body: { format: "pptx", mode: "editable" } });
+  assert.equal(((await again.json()) as { cached: boolean; editable_slides: number }).cached, true);
+  assert.equal(t.browser.runs.length, 1, "asked again: no browser");
+});
+
+test("a viewer's Markdown keeps only the front matter the page shows; a deck stays a deck", () => {
+  assert.equal(ef.publicMarkdown("---\nmarp: true\nauthor: Kim\ntheme: dark\n---\n# A\n\n---\n\n# B\nNote: hi\n", "deck"), "---\ntype: deck\ntheme: dark\n---\n# A\n\n---\n\n# B\n");
+  assert.equal(ef.publicMarkdown("---\nsecret: x\n---\n# Doc\n", "doc"), "# Doc\n", "nothing public: no front matter at all");
+  assert.equal(ef.publicMarkdown("---\nTitle: Hi\nLang: fr\ndescription: d\n---\nText\n", "doc"), "---\nTitle: Hi\nLang: fr\ndescription: d\n---\nText\n");
+  assert.equal(ef.publicMarkdown("# No front matter\n<!-- c -->\n", "doc"), "# No front matter\n");
 });

@@ -316,18 +316,31 @@ export function shotHtml(html: string, opts: { footer: boolean; full: boolean })
 
 // --- Markdown and HTML -------------------------------------------------------------
 
+/** Front matter keys a viewer's copy keeps: what the page itself shows or is drawn with. */
+export const PUBLIC_FRONT_MATTER = new Set(["title", "description", "lang", "theme", "type"]);
+
 /**
- * A Markdown source as a viewer may have it: no speaker notes and no HTML
- * comments (in a doc they're hidden, in a deck they're notes). Front
- * matter stays. The owner gets the source as published (aired pull).
+ * A Markdown source as a viewer may have it: no speaker notes, no HTML
+ * comments (in a doc they're hidden, in a deck they're notes), and only
+ * the front matter keys the page shows (PUBLIC_FRONT_MATTER); a deck keeps
+ * `type: deck` so it stays one. The owner gets the source as published
+ * (aired pull).
  */
 export function publicMarkdown(source: string, kind: "doc" | "deck"): string {
   const text = source.replace(/^﻿/, "");
   const { body } = splitFrontMatter(text);
   const front = text.slice(0, text.length - body.length);
-  if (kind === "doc") return front + takeComments(body).text;
+  const kept = front
+    .split(/\r?\n/)
+    .filter((line) => {
+      const key = /^([A-Za-z_][\w-]*)\s*:/.exec(line)?.[1]?.toLowerCase();
+      return key !== undefined && PUBLIC_FRONT_MATTER.has(key);
+    });
+  if (kind === "deck" && !kept.some((l) => /^type\s*:/i.test(l))) kept.unshift("type: deck");
+  const head = kept.length > 0 ? `---\n${kept.join("\n")}\n---\n` : "";
+  if (kind === "doc") return head + takeComments(body).text;
   const slides = splitSlides(body).map((s) => slideNotes(s).body);
-  return front + slides.join("\n\n---\n\n") + "\n";
+  return head + slides.join("\n\n---\n\n") + "\n";
 }
 
 // --- Files --------------------------------------------------------------------------

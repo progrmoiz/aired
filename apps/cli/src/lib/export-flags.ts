@@ -1,4 +1,4 @@
-import { extname } from 'node:path'
+import { basename, extname } from 'node:path'
 import type { PageExport } from '../core/types.js'
 
 /** `aired export`'s flags as the API body, and its one-line summary (commands/export.ts). No runtime imports beyond node:path, so tests load it directly. */
@@ -16,6 +16,7 @@ export interface ExportFlags {
   editable?: boolean
   notes?: boolean
   paper?: string
+  force?: boolean
 }
 
 /** The format a file name asks for: deck.pptx → pptx, slides.zip → png of all slides. */
@@ -98,3 +99,28 @@ export function exportSummary(r: PageExport): string {
   }
 }
 
+
+/** A file name the server suggests, if it's safe to write here as is: a plain name, no folders, no dot first. */
+export function safeServerFilename(name: unknown): string | null {
+  if (typeof name !== 'string' || name.length === 0 || name.length > 150) return null
+  if (basename(name) !== name || name.includes('..') || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return null
+  return name
+}
+
+/**
+ * Where a download goes: the -o the user gave (theirs to overwrite, as
+ * before), or the server's suggested name, which must be safe and must not
+ * replace a file already there unless --force says so.
+ */
+export function downloadTarget(
+  out: string | undefined,
+  serverName: unknown,
+  force: boolean,
+  exists: (file: string) => boolean,
+): { file: string } | { error: string } {
+  if (out !== undefined) return { file: out }
+  const file = safeServerFilename(serverName)
+  if (file === null) return { error: `The server suggested an unsafe file name (${JSON.stringify(String(serverName)).slice(0, 80)}). Pass -o <file> to choose one.` }
+  if (exists(file) && !force) return { error: `${file} already exists. Pass --force to overwrite it, or -o <file> to save somewhere else.` }
+  return { file }
+}
