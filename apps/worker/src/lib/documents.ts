@@ -227,6 +227,7 @@ export function docConfigScript(cfg: DocConfig): string {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const VIEWER_CSS = `*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;height:100%;background:#1b1b1d;color:#ececee;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 body{display:flex;flex-direction:column;overflow:hidden}
 #bar{display:flex;align-items:center;gap:8px;height:48px;padding:0 10px;background:#111113;border-bottom:1px solid #2a2a2e;flex:none}
@@ -261,6 +262,11 @@ body{display:flex;flex-direction:column;overflow:hidden}
  * draws one page at a time, scaled to fit, sharp on high-density screens.
  * Arrow keys, Page Up/Down, Space, Home/End and j/k move; swipe on phones;
  * T toggles thumbnails, F fullscreen; #/3 opens page 3.
+ *
+ * pdf.js's worker: the page has an opaque origin, where Chrome refuses module
+ * workers, so a classic worker made from a blob imports it and the viewer
+ * waits for its "ready" before handing it to pdf.js. If that fails, pdf.js
+ * draws on the main thread.
  */
 const VIEWER_JS = `(function(){
 var d=document,w=window;
@@ -272,7 +278,7 @@ try{cfg=cfgEl?JSON.parse(cfgEl.textContent):null}catch(e){cfg=null}
 if(!cfg||!cfg.file){say("This document can't be shown here.");return}
 if(cfg.download){var dl=$("dl");dl.href=cfg.download;dl.hidden=false}
 var doc=null,total=0,cur=1,canvas=d.createElement("canvas"),task=null,pending=0,thumbsDone=false;
-canvas.setAttribute("role","img");stage.appendChild(canvas);
+canvas.style.visibility="hidden";stage.appendChild(canvas);
 function setTracked(n){stage.classList.add("aired-off");stage.setAttribute("data-aired-slide",String(n));stage.classList.remove("aired-off")}
 function draw(){if(!doc)return;var n=cur;pending=n;
 doc.getPage(n).then(function(page){if(pending!==n)return;
@@ -311,18 +317,17 @@ else if(k==="t"||k==="T")toggleThumbs();else if(k==="f"||k==="F")$("fs").click()
 var sx=0,sy=0;stage.addEventListener("touchstart",function(e){if(e.touches.length===1){sx=e.touches[0].clientX;sy=e.touches[0].clientY}},{passive:true});
 stage.addEventListener("touchend",function(e){if(!sx)return;var t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy;sx=0;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5)go(dx<0?cur+1:cur-1)},{passive:true});
 var rt=0;w.addEventListener("resize",function(){clearTimeout(rt);rt=setTimeout(draw,150)});
+function bootWorker(){return new Promise(function(res){var w,done=false;
+function fin(v){if(done)return;done=true;if(w)w.removeEventListener("message",on);if(!v&&w){try{w.terminate()}catch(e){}}res(v)}
+function on(e){if(e.data&&e.data.action==="ready")fin(w)}
+try{w=new Worker(URL.createObjectURL(new Blob(["import("+JSON.stringify(cfg.worker)+").catch(function(){close()})"],{type:"text/javascript"})))}catch(e){res(null);return}
+w.addEventListener("message",on);w.addEventListener("error",function(){fin(null)});setTimeout(function(){fin(null)},15000)})}
 function start(){var m=/^#\\/(\\d{1,4})$/.exec(location.hash);var want=m?parseInt(m[1],10):1;
 import(cfg.lib).then(function(pdfjs){
 pdfjs.GlobalWorkerOptions.workerSrc=cfg.worker;
-var port=null;try{var src=URL.createObjectURL(new Blob(["import "+JSON.stringify(cfg.worker)+";"],{type:"text/javascript"}));port=new Worker(src,{type:"module"});pdfjs.GlobalWorkerOptions.workerPort=port}catch(e){port=null}
-return fetch(cfg.file,{credentials:"omit"}).then(function(r){if(!r.ok)throw new Error(r.status===403?"expired":"gone");return r.arrayBuffer()}).then(function(buf){
-function open(data){return pdfjs.getDocument({data:data,isEvalSupported:false,enableXfa:false,cMapUrl:cfg.cmaps,cMapPacked:true,standardFontDataUrl:cfg.fonts,wasmUrl:cfg.wasm,iccUrl:cfg.iccs,stopAtErrors:false}).promise}
-var copy=buf.slice(0);
-var first=open(new Uint8Array(buf));
-if(!port)return first;
-var failed=new Promise(function(_,no){port.addEventListener("error",function(){no(new Error("worker"))});setTimeout(function(){no(new Error("slow"))},20000)});
-return Promise.race([first,failed]).catch(function(err){if(err&&err.message!=="worker"&&err.message!=="slow")throw err;
-try{port.terminate()}catch(e){}pdfjs.GlobalWorkerOptions.workerPort=null;return open(new Uint8Array(copy))})})
+return Promise.all([bootWorker(),fetch(cfg.file,{credentials:"omit"}).then(function(r){if(!r.ok)throw new Error(r.status===403?"expired":"gone");return r.arrayBuffer()})]).then(function(got){
+if(got[0])pdfjs.GlobalWorkerOptions.workerPort=got[0];
+return pdfjs.getDocument({data:new Uint8Array(got[1]),isEvalSupported:false,enableXfa:false,cMapUrl:cfg.cmaps,cMapPacked:true,standardFontDataUrl:cfg.fonts,wasmUrl:cfg.wasm,iccUrl:cfg.iccs,stopAtErrors:false}).promise})
 }).then(function(pdf){doc=pdf;total=Math.min(pdf.numPages,cfg.maxPages||pdf.numPages);
 if(pdf.numPages>total){note.textContent="Showing the first "+total+" of "+pdf.numPages+" pages.";note.hidden=false}
 if(w.innerWidth>=720&&total>1)toggleThumbs(true);
