@@ -7,7 +7,7 @@ import { FEEDBACK_KINDS, listFeedback } from "../lib/feedback.ts";
 import { analyticsConfig, runQuery } from "../lib/analytics.ts";
 import { siteEventQuery } from "../lib/site-event.ts";
 import { publishSourceQuery } from "../lib/publish-source.ts";
-import { deletePage, loadPage } from "../lib/page-write.ts";
+import { deletePage, loadPage, pageLeftovers, removeLeftovers } from "../lib/page-write.ts";
 
 /**
  * Operator-only endpoints. Off unless the ADMIN_TOKEN secret is set
@@ -124,7 +124,12 @@ admin.get("/publish-sources", async (c) => {
 // (lib/page-write.ts deletePage: the row marked deleted, then its HTML,
 // cache record, screenshots and exports, versions, data, comments and the
 // rest), clears its abuse reports, logs admin_page_takedown and keeps a
-// record under takedown:<id> for a year. 404 when there's no live page.
+// record under takedown:<id> for a year.
+// 200 when it's all gone. 202 with content_removed: false when the row is
+// deleted but the HTML or KV record (which the viewer serves from) couldn't
+// be removed yet: call again. A page that isn't live but still has those
+// (that case, or an expired page the sweep hasn't reached) has them removed.
+// 404 when there's nothing left at all.
 const TAKEDOWN_RECORD_SECONDS = 365 * 24 * 60 * 60;
 const PAGE_ID = /^[A-Za-z0-9]{6,32}$/;
 
@@ -140,38 +145,73 @@ admin.post("/pages/:id/takedown", async (c) => {
   // eslint-disable-next-line no-control-regex
   const reason = typeof body.reason === "string" ? body.reason.replace(/[\u0000-\u001f\u007f]+/g, " ").trim() : "";
   if (reason.length === 0 || reason.length > 500) return c.json({ error: "Say why in reason (1 to 500 characters)" }, 400);
+  const requestId = c.get("requestId");
 
   let page: Awaited<ReturnType<typeof loadPage>>;
   try {
     page = await loadPage(c.env, id);
   } catch (err) {
-    log("error", "admin_page_takedown_failed", { id, stage: "load", error: String(err) }, c.get("requestId"));
+    log("error", "admin_page_takedown_failed", { id, stage: "load", error: String(err) }, requestId);
     return c.json({ error: "Could not read the page. Try again." }, 503);
   }
-  if (page === null) return c.json({ error: "No live page with that id" }, 404);
 
-  const { ownerId, title } = page.row;
-  try {
-    await deletePage(c.env, page, (work) => c.executionCtx.waitUntil(work));
-  } catch (err) {
-    log("error", "admin_page_takedown_failed", { id, stage: "delete", error: String(err) }, c.get("requestId"));
-    return c.json({ error: "Could not delete the page. Try again." }, 503);
+  let ownerId: number | null = null;
+  let title: string | null = null;
+  let contentRemoved: boolean;
+  let leftovers = false;
+  if (page !== null) {
+    ({ ownerId, title } = page.row);
+    try {
+      ({ contentRemoved } = await deletePage(c.env, page, (work) => c.executionCtx.waitUntil(work)));
+    } catch (err) {
+      log("error", "admin_page_takedown_failed", { id, stage: "delete", error: String(err) }, requestId);
+      return c.json({ error: "Could not delete the page. Try again." }, 503);
+    }
+  } else {
+    // Not live: only what the viewer could still serve is left to remove.
+    try {
+      leftovers = await pageLeftovers(c.env, id);
+    } catch (err) {
+      log("error", "admin_page_takedown_failed", { id, stage: "leftovers", error: String(err) }, requestId);
+      return c.json({ error: "Could not read the page. Try again." }, 503);
+    }
+    if (!leftovers) return c.json({ error: "No page with that id" }, 404);
+    try {
+      await removeLeftovers(c.env, id);
+      contentRemoved = true;
+    } catch (err) {
+      log("error", "admin_page_takedown_failed", { id, stage: "leftovers", error: String(err) }, requestId);
+      contentRemoved = false;
+    }
   }
 
   const at = new Date().toISOString();
   let reports = 0;
   try {
-    // Its abuse reports (routes/report.ts) are dealt with.
-    const listed = await c.env.PAGES_KV.list({ prefix: `report:${id}:` });
-    await Promise.all(listed.keys.map((k) => c.env.PAGES_KV.delete(k.name)));
-    reports = listed.keys.length;
-    await c.env.PAGES_KV.put(`takedown:${id}`, JSON.stringify({ id, reason, at, ownerId, title }), { expirationTtl: TAKEDOWN_RECORD_SECONDS });
+    // Its abuse reports (routes/report.ts) are dealt with, every page of the listing.
+    let cursor: string | undefined;
+    for (let i = 0; i < 100; i++) {
+      const listed = await c.env.PAGES_KV.list({ prefix: `report:${id}:`, ...(cursor !== undefined ? { cursor } : {}) });
+      await Promise.all(listed.keys.map((k) => c.env.PAGES_KV.delete(k.name)));
+      reports += listed.keys.length;
+      if (listed.list_complete) break;
+      cursor = listed.cursor;
+    }
+    await c.env.PAGES_KV.put(`takedown:${id}`, JSON.stringify({ id, reason, at, ownerId, title, contentRemoved, leftovers }), { expirationTtl: TAKEDOWN_RECORD_SECONDS });
   } catch (err) {
-    // The page is gone; only the bookkeeping failed. The log line below still says what happened.
-    log("warn", "admin_page_takedown_record_failed", { id, error: String(err) }, c.get("requestId"));
+    // The page is gone (or going); only the bookkeeping failed. The log line below still says what happened.
+    log("warn", "admin_page_takedown_record_failed", { id, error: String(err) }, requestId);
   }
-  log("warn", "admin_page_takedown", { id, reason, ownerId, title, reports }, c.get("requestId"));
-  return c.json({ ok: true, id, reason, owner_id: ownerId, title, reports_cleared: reports, at });
+  log("warn", "admin_page_takedown", { id, reason, ownerId, title, reports, contentRemoved, leftovers }, requestId);
+  return c.json(
+    {
+      ok: contentRemoved,
+      id, reason, owner_id: ownerId, title, reports_cleared: reports, at,
+      content_removed: contentRemoved,
+      ...(contentRemoved ? {} : { error: "The page is deleted, but its HTML or cache record is still there. Call again to finish." }),
+    },
+    contentRemoved ? 200 : 202,
+  );
 });
 
 export { admin };

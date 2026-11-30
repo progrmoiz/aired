@@ -295,14 +295,18 @@ async function removeContent(env: PageEnv, id: string): Promise<void> {
  * HTML and KV record go; if that keeps failing, it's handed to `later`
  * (waitUntil) and logged, since the page is already deleted for every API.
  * Screenshots follow, best-effort. Throws only if the row can't be marked:
- * nothing has changed then, and a retry works.
+ * nothing has changed then, and a retry works. `contentRemoved` is false
+ * when the HTML or KV record is still there (the viewer serves from those),
+ * so a caller can say so; removeLeftovers finishes the job.
  */
-export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: Promise<unknown>) => void, now = Date.now()): Promise<void> {
+export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: Promise<unknown>) => void, now = Date.now()): Promise<{ contentRemoved: boolean }> {
   const { row } = page;
   await markPageDeleted(env.DB, row.id, now);
+  let contentRemoved = true;
   try {
     await removeContent(env, row.id);
   } catch (err) {
+    contentRemoved = false;
     console.error({ event: "page_delete_cleanup_retry", id: row.id, error: String(err) });
     later(
       new Promise((r) => setTimeout(r, 5_000))
@@ -382,6 +386,27 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
     await deletePageComments(env.DB, row.id);
   } catch (err) {
     console.error("comment cleanup failed on delete", { id: row.id, err });
+  }
+  return { contentRemoved };
+}
+
+/**
+ * What a page that is no longer live may still have where the viewer reads
+ * it: the KV record or the HTML in R2 (a delete whose content removal
+ * failed, or an expired page the sweep hasn't reached).
+ */
+export async function pageLeftovers(env: PageEnv, id: string): Promise<boolean> {
+  const [kv, html] = await Promise.all([env.PAGES_KV.get(kvKeys.page(id)), env.PAGES_BUCKET.head(`pages/${id}/index.html`)]);
+  return kv !== null || html !== null;
+}
+
+/** Remove a gone page's HTML, KV record and screenshots. Throws if the HTML or record couldn't be removed. */
+export async function removeLeftovers(env: PageEnv, id: string): Promise<void> {
+  await removeContent(env, id);
+  try {
+    await forgetShots(env, id);
+  } catch (err) {
+    console.error("screenshot cleanup failed on leftover removal", { id, err });
   }
 }
 

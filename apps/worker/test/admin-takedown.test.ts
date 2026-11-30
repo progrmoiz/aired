@@ -32,14 +32,25 @@ function setup() {
     async get(k: string) { return kv.get(k) ?? null; },
     async put(k: string, v: string) { kv.set(k, v); },
     async delete(k: string) { kv.delete(k); },
-    async list({ prefix = "" }: { prefix?: string } = {}) { return { keys: [...kv.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true, cursor: "" }; },
+    // Pages of 2 keys, as KV pages (at 1,000), so the cursor is followed.
+    async list({ prefix = "", cursor }: { prefix?: string; cursor?: string } = {}) {
+      // The cursor carries on after the last key listed, as KV's does, so deleting as it goes skips nothing.
+      const all = [...kv.keys()].filter((k) => k.startsWith(prefix) && (cursor === undefined || k > cursor)).sort();
+      const keys = all.slice(0, 2).map((name) => ({ name }));
+      const done = all.length <= 2;
+      return { keys, list_complete: done, cursor: done ? "" : keys[keys.length - 1]!.name };
+    },
   };
   const r2 = new Map<string, string>();
+  const r2Fails = { on: false };
   env.PAGES_BUCKET = {
     async put(k: string, v: string) { r2.set(k, String(v)); return { key: k, etag: "e1" }; },
     async get(k: string) { const v = r2.get(k); return v === undefined ? null : { text: async () => v, body: v, customMetadata: {} }; },
     async head(k: string) { return r2.has(k) ? { key: k, etag: "e1" } : null; },
-    async delete(keys: string | string[]) { for (const k of [keys].flat()) r2.delete(k); },
+    async delete(keys: string | string[]) {
+      if (r2Fails.on) throw new Error("R2 is down");
+      for (const k of [keys].flat()) r2.delete(k);
+    },
     async list() { return { objects: [], truncated: false }; },
   };
   const add = async (id: string, ownerId: number | null, title = "x") => {
@@ -58,7 +69,7 @@ function setup() {
       body: JSON.stringify(body),
     });
   const row = (id: string) => api.raw.prepare("SELECT deleted_at FROM pages WHERE id = ?").get(id) as { deleted_at: number | null } | undefined;
-  return { ...api, env, kv, r2, add, takedown, row };
+  return { ...api, env, kv, r2, r2Fails, add, takedown, row };
 }
 
 /** Log lines written while `fn` runs. */
@@ -77,16 +88,16 @@ test("takedown removes an anonymous page everywhere its owner's delete would, wi
   const s = setup();
   await s.add("MvfzRLwMqG", null);
   await s.add("keepThis01", null, "another page");
-  s.kv.set("report:MvfzRLwMqG:2026-11-30T10:00:00.000Z", "{}");
+  for (const t of ["10", "11", "12", "13", "14"]) s.kv.set(`report:MvfzRLwMqG:2026-11-30T${t}:00:00.000Z`, "{}");
   const { out: res, lines } = await logged(() => s.takedown("MvfzRLwMqG", { reason: "Leftover test page from a deploy check" }));
   assert.equal(res.status, 200);
   const body = (await res.json()) as Json;
-  assert.deepEqual([body.ok, body.id, body.owner_id, body.title, body.reports_cleared], [true, "MvfzRLwMqG", null, "x", 1]);
+  assert.deepEqual([body.ok, body.id, body.owner_id, body.title, body.reports_cleared, body.content_removed], [true, "MvfzRLwMqG", null, "x", 5, true]);
 
   // KV record, R2 file and reports gone; the D1 row marked deleted (so no token or owner can bring it back).
   assert.equal(s.kv.has("page:MvfzRLwMqG"), false);
   assert.equal(s.r2.has("pages/MvfzRLwMqG/index.html"), false);
-  assert.equal(s.kv.has("report:MvfzRLwMqG:2026-11-30T10:00:00.000Z"), false);
+  assert.deepEqual([...s.kv.keys()].filter((k) => k.startsWith("report:")), [], "every page of reports is cleared");
   assert.ok(typeof s.row("MvfzRLwMqG")?.deleted_at === "number");
   // Another page is untouched.
   assert.ok(s.kv.has("page:keepThis01") && s.r2.has("pages/keepThis01/index.html") && s.row("keepThis01")?.deleted_at === null);
@@ -94,12 +105,45 @@ test("takedown removes an anonymous page everywhere its owner's delete would, wi
   // One audit log line, and a record kept under takedown:<id>.
   const line = lines.find((l) => l.event === "admin_page_takedown");
   assert.ok(line, JSON.stringify(lines));
-  assert.deepEqual([line.id, line.reason, line.ownerId, line.title, line.reports], ["MvfzRLwMqG", "Leftover test page from a deploy check", null, "x", 1]);
+  assert.deepEqual([line.id, line.reason, line.ownerId, line.title, line.reports], ["MvfzRLwMqG", "Leftover test page from a deploy check", null, "x", 5]);
   const record = JSON.parse(s.kv.get("takedown:MvfzRLwMqG")!) as Json;
   assert.equal(record.reason, "Leftover test page from a deploy check");
 
   // Done once: a second call finds no live page.
   assert.equal((await s.takedown("MvfzRLwMqG", { reason: "again" })).status, 404);
+});
+
+test("takedown can be retried when removing the page's content fails, and the first answer says so", async () => {
+  const s = setup();
+  await s.add("MvfzRLwMqG", null);
+  s.r2Fails.on = true;
+  const first = await s.takedown("MvfzRLwMqG", { reason: "Leftover test page" });
+  assert.equal(first.status, 202);
+  const body = (await first.json()) as Json;
+  assert.deepEqual([body.ok, body.content_removed], [false, false]);
+  assert.match(body.error, /Call again/);
+  // The row is deleted (no token works), but the viewer could still serve the HTML.
+  assert.ok(typeof s.row("MvfzRLwMqG")?.deleted_at === "number");
+  assert.ok(s.r2.has("pages/MvfzRLwMqG/index.html"));
+
+  s.r2Fails.on = false;
+  const again = await s.takedown("MvfzRLwMqG", { reason: "Leftover test page, retry" });
+  assert.equal(again.status, 200);
+  assert.equal(((await again.json()) as Json).content_removed, true);
+  assert.equal(s.r2.has("pages/MvfzRLwMqG/index.html"), false);
+  assert.equal(s.kv.has("page:MvfzRLwMqG"), false);
+  // Nothing left: now it's a 404.
+  assert.equal((await s.takedown("MvfzRLwMqG", { reason: "third" })).status, 404);
+});
+
+test("an expired page whose files are still there has them removed", async () => {
+  const s = setup();
+  await s.add("expired001", null);
+  s.raw.prepare("UPDATE pages SET expires_at = ? WHERE id = 'expired001'").run(Date.now() - 1000);
+  const res = await s.takedown("expired001", { reason: "expired leftover" });
+  assert.equal(res.status, 200);
+  assert.equal(s.r2.has("pages/expired001/index.html"), false);
+  assert.equal(s.kv.has("page:expired001"), false);
 });
 
 test("takedown works on an owned page too, and the page's public API answers that it's gone", async () => {

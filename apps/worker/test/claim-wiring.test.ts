@@ -45,7 +45,7 @@ test("page-write.ts: DELETE marks the row; the retired page_claims and KV indexe
   const code = src("lib/page-write.ts");
   // Marked first, so no update can bring the page back once a delete starts.
   const fn = code.slice(code.indexOf("export async function deletePage"));
-  assert.match(fn, /^[^]*?\{\s*const \{ row \} = page;\s*await markPageDeleted\(env\.DB, row\.id, now\);\s*try \{\s*await removeContent\(env, row\.id\);/);
+  assert.match(fn, /^[^]*?\{\s*const \{ row \} = page;\s*await markPageDeleted\(env\.DB, row\.id, now\);\s*(?:let contentRemoved = true;\s*)?try \{\s*await removeContent\(env, row\.id\);/);
   // An update that raced a delete removes what it wrote.
   assert.match(code, /if \(after === null \|\| after\.deletedAt !== null\) \{\s*await removeContent\(env, row\.id\);/);
   assert.doesNotMatch(code, /tombstoneClaim|mirrorClaim|page_claims \(|DELETE FROM page_claims/);
