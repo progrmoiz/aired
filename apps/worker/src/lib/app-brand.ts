@@ -56,12 +56,40 @@ const RISKY_WORDS = [
   "crypto", "bitcoin", "ethereum", "usdt", "airdrop", "brokerage", "webmail", "gift card", "giftcard",
 ];
 
-/** Lower case, accents dropped, look-alike digits and symbols read as letters, spacing tidied. */
+/**
+ * Characters that draw nothing or join others invisibly: format characters
+ * (zero-width space and joiners, soft hyphen, bidi controls), Hangul and
+ * Braille blanks, variation selectors and tag characters. A name holding
+ * any of them is flagged outright ("Pay\u200bPal"): no real app name needs one.
+ */
+const INVISIBLE = /[\p{Cf}\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\ufe00-\ufe0f]|[\u{e0000}-\u{e0fff}]|[\u{1d173}-\u{1d17a}]/u;
+
+/**
+ * Scripts whose letters pass for Latin ones. A word that mixes Latin with
+ * any of them ("Сhаse" with Cyrillic С and а) is flagged; a word written
+ * wholly in one of them is read through LOOKALIKE and checked as Latin.
+ */
+const LATIN = /\p{Script=Latin}/u;
+const CONFUSABLE_SCRIPT = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Georgian}\p{Script=Lisu}\p{Script=Canadian_Aboriginal}]/u;
+
+/** Cyrillic, Greek and Armenian letters that look like Latin ones (lower case). */
+const LOOKALIKE: Record<string, string> = {
+  "а": "a", "в": "b", "с": "c", "ԁ": "d", "е": "e", "ё": "e", "һ": "h", "н": "h", "і": "i", "ї": "i", "ј": "j", "к": "k",
+  "ӏ": "l", "м": "m", "п": "n", "о": "o", "р": "p", "ԛ": "q", "г": "r", "ѕ": "s", "т": "t", "у": "y", "ү": "y", "х": "x",
+  "ԝ": "w", "ь": "b", "ʏ": "y",
+  "α": "a", "β": "b", "ϲ": "c", "ε": "e", "η": "n", "ι": "i", "κ": "k", "μ": "u", "ν": "v", "ο": "o", "ρ": "p",
+  "τ": "t", "υ": "u", "χ": "x", "ω": "w", "ϳ": "j",
+  "ա": "w", "հ": "h", "ո": "n", "ս": "u", "օ": "o", "ց": "g", "զ": "q",
+};
+
+/** Lower case, accents dropped, look-alike letters, digits and symbols read as Latin letters, spacing tidied. */
 export function brandText(s: string): string {
   return s
+    .replace(new RegExp(INVISIBLE.source, "gu"), "")
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
+    .replace(/[\u0370-\u058f]/g, (ch) => LOOKALIKE[ch] ?? ch)
     .replace(/[0]/g, "o")
     .replace(/[1|!]/g, "l")
     .replace(/[3]/g, "e")
@@ -91,6 +119,10 @@ const COMPACT_BRANDS = BRANDS.filter((b) => /[^a-z0-9]/.test(brandText(b))).map(
  * together ("Wells-Fargo", "w e l l s f a r g o").
  */
 export function impersonationRisk(name: string): string | null {
+  if (INVISIBLE.test(name)) return "invisible";
+  for (const word of name.normalize("NFKC").split(/\s+/)) {
+    if (LATIN.test(word) && CONFUSABLE_SCRIPT.test(word)) return "mixed_script";
+  }
   if (gamblingTitle(name)) return "gambling";
   const text = brandText(name);
   // The raw lower-cased form too, so a real digit in a brand ("o2") still matches.

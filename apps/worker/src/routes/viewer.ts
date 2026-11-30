@@ -36,7 +36,7 @@ import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import { pageDataFlags } from "../lib/source-store.ts";
 import { dataPanelFor } from "../lib/data-panel.ts";
 import { refreshStaleOnOpen } from "../lib/source-runner.ts";
-import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark, ownerNamed } from "../lib/app-install.ts";
+import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark, ownerNamed, standaloneNotice, stripAuthorAppTags } from "../lib/app-install.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { isGithubId } from "../lib/user-link.ts";
 import { iconLetter } from "../lib/app-icon.ts";
@@ -168,7 +168,10 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     c.executionCtx.waitUntil(pushToRoom(c.env, id, { t: "recheck" }));
   }
 
-  const html = await obj.text();
+  // The author's own home-screen tags go (lib/app-install.ts): aired adds
+  // its own, brand-checked ones. rawHtml is only read for the page's look.
+  const rawHtml = await obj.text();
+  const html = stripAuthorAppTags(rawHtml);
 
   // The details Pro owners see (lib/view-event.ts): page, owner, country,
   // referrer host and day. Never the IP. writeDataPoint doesn't block.
@@ -332,7 +335,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   applyOfflineHeaders(headers, offlineMark({ refusal: install === "embed" ? "off" : install, embed, personal }), metadata.permanent ? null : metadata.expiresAt);
   // Only Pro pages use their own icon; a title that poses as a brand gets
   // the neutral name (the owner's name is only looked up then, rarely).
-  let look = install === null ? appLook(html, metadata.title, iconLetter, { pro: plan === "pro" }) : null;
+  let look = install === null ? appLook(rawHtml, metadata.title, iconLetter, { pro: plan === "pro" }) : null;
   if (look !== null && look.flagged !== null && metadata.ownerId !== null) {
     const rec = await loadUserRecord(c.env.PAGES_KV, metadata.ownerId).catch(() => null);
     look = ownerNamed(look, rec?.name ?? (rec !== null && isGithubId(metadata.ownerId) ? rec.login : null), iconLetter);
@@ -358,7 +361,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      appTags + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + commentPanel + dataPanel,
+      appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + commentPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

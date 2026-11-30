@@ -240,6 +240,15 @@ name = "COMMENT_BURST"
 namespace_id = "1023"
 simple = { limit = 60, period = 60 }
 
+# Installable pages' app routes (routes/app.ts): the install screen, the
+# manifest, the service worker and icons, per network (an IPv6 /64). An
+# installed app opening makes a handful; 120 a minute leaves room for a
+# shared network.
+[[ratelimits]]
+name = "APP_BURST"
+namespace_id = "1030"
+simple = { limit = 120, period = 60 }
+
 # Email for "only these people" codes (lib/email-sender.ts): Cloudflare Email
 # Service. Off until the sending domain is onboarded (Compute > Email Service >
 # Email Sending > Onboard Domain, then the DNS records it adds). Then uncomment

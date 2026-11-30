@@ -8,6 +8,7 @@ import { siteOrigin } from "../lib/origin.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { apiError } from "../lib/errors.ts";
 import { log } from "../lib/log.js";
+import { visitorNetwork } from "../lib/pin-guess.ts";
 
 type RateLimitOptions = {
   /**
@@ -101,7 +102,10 @@ export function rateLimit(
 
     let bucketSubKey: string;
 
-    if (tier.bucketPrefix === "rl:ip") {
+    if (tier.network === true) {
+      // One bucket per network, signed in or not (an IPv6 /64, not each address in it).
+      bucketSubKey = await hashToHex(visitorNetwork(ip), 16);
+    } else if (tier.bucketPrefix === "rl:ip") {
       bucketSubKey = await hashToHex(ip, 16);
     } else {
       // User-keyed tiers (rl:user, rl:pro, rl:claim, rl:delete)
@@ -118,7 +122,7 @@ export function rateLimit(
 
     // Per-minute flood guard for anonymous traffic, counted by Cloudflare
     // rather than per isolate.
-    if (tier.burst !== undefined && !c.get("user")) {
+    if (tier.burst !== undefined && (tier.network === true || !c.get("user"))) {
       if (!(await underBurstLimit(c.env[tier.burst], key))) {
         return apiError(c, 429, "rate_limited", "Too many requests. Please wait a minute and try again.");
       }

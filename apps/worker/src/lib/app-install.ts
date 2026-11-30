@@ -484,6 +484,63 @@ function isDark(hex: string): boolean {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
 }
 
+/** <meta name> values that make a page a home-screen app or name it, on iOS and Chrome. */
+const APP_META = new Set(["apple-mobile-web-app-capable", "apple-mobile-web-app-title", "apple-mobile-web-app-status-bar-style", "mobile-web-app-capable", "application-name"]);
+/** <link rel> values that give a page an app icon, splash screen or manifest. */
+const APP_LINK = new Set(["apple-touch-icon", "apple-touch-icon-precomposed", "apple-touch-startup-image", "manifest"]);
+
+/**
+ * Takes the page author's own home-screen tags out of the page as served:
+ * apple-mobile-web-app-capable and -title, mobile-web-app-capable,
+ * application-name, apple-touch-icon (and -precomposed, startup images)
+ * and manifest links. Otherwise iPhone "Add to Home Screen" from the page
+ * itself makes a full-screen app with whatever name and icon the author
+ * chose, past the brand check. aired adds its own, checked ones
+ * (appHeadTags). One linear pass; everything else is left byte for byte.
+ * A page script could still add such tags at run time: standaloneNotice
+ * covers that.
+ */
+export function stripAuthorAppTags(html: string): string {
+  const lower = html.toLowerCase();
+  const cut: Array<[number, number]> = [];
+  for (const name of ["meta", "link"]) {
+    const needle = "<" + name;
+    let i = 0;
+    while ((i = lower.indexOf(needle, i)) !== -1) {
+      if (!isTagEnd(lower.charCodeAt(i + needle.length))) { i += needle.length; continue; }
+      const end = lower.indexOf(">", i);
+      if (end === -1) break;
+      const tag = html.slice(i, end + 1);
+      const drop = name === "meta"
+        ? APP_META.has((attr(tag, "name") ?? "").trim().toLowerCase())
+        : (attr(tag, "rel") ?? "").toLowerCase().split(/\s+/).some((r) => APP_LINK.has(r));
+      if (drop) cut.push([i, end + 1]);
+      i = end + 1;
+    }
+  }
+  if (cut.length === 0) return html;
+  cut.sort((a, b) => a[0] - b[0]);
+  let out = "";
+  let at = 0;
+  for (const [a, b] of cut) {
+    out += html.slice(at, a);
+    at = b;
+  }
+  return out + html.slice(at);
+}
+
+/**
+ * A short note when a page opens as a home-screen app (display-mode
+ * standalone): "Hosted on aired · not an official app of any company ·
+ * aired.sh/p/<id>", for four seconds, at the bottom. aired's own script,
+ * before the page's, in a closed shadow root. For every page, since
+ * a page script could still make itself installable at run time.
+ */
+export function standaloneNotice(origin: string, id: string): string {
+  const where = JSON.stringify(`${origin.replace(/^https?:\/\//, "")}${appPath(id)}`).replace(/</g, "\\u003c");
+  return `<script>(function(){try{var s=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone===true;if(!s)return;function show(){var h=document.createElement('div');h.setAttribute('style','all:initial;position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:2147483647;pointer-events:none');var r=h.attachShadow?h.attachShadow({mode:'closed'}):h;var d=document.createElement('div');d.setAttribute('style','font:500 12px/1.35 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#ededef;background:rgba(22,22,26,.92);padding:8px 12px;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.25);text-align:center;max-width:86vw');d.textContent='Hosted on aired \\u00b7 not an official app of any company \\u00b7 '+${where};r.appendChild(d);document.documentElement.appendChild(h);setTimeout(function(){h.remove()},4000)}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',show);else show()}catch(e){}})();</script>`;
+}
+
 /** The headers that tell the service worker what it may keep of a page response. */
 export type OfflineMark = "store" | "keep" | "drop";
 

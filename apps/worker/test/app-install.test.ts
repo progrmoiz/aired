@@ -838,3 +838,86 @@ test("the app routes have a per-caller rate limit", async () => {
   assert.equal((await t.fetch("/p/pubpage002/manifest.webmanifest", { ip: "203.0.113.77" })).status, 429);
   assert.equal((await t.fetch("/p/pubpage002/manifest.webmanifest", { ip: "203.0.113.78" })).status, 200, "another caller is fine");
 });
+
+// --- Round 3: look-alikes, network rate limit, author tags ------------------------
+
+test("brand check: invisible characters and mixed scripts are flagged; look-alike-only words read as Latin", async () => {
+  const { impersonationRisk } = await import("../src/lib/app-brand.ts");
+  for (const [name, why] of [
+    ["Pay​Pal", "invisible"], ["Ch​ase Mobile", "invisible"], ["Coin­base", "invisible"], ["Meta‍mask", "invisible"],
+    ["Bank⁠ing", "invisible"], ["Chase‮", "invisible"], ["PayㅤPal", "invisible"], ["Cha️se", "invisible"],
+    ["Сhаse", "mixed_script"], ["PаyPal Login", "mixed_script"], ["Αpple", "mixed_script"],
+  ] as const) {
+    assert.equal(impersonationRisk(name), why, JSON.stringify(name));
+  }
+  // Wholly Cyrillic look-alikes of a brand: read as Latin, so caught as the brand.
+  assert.match(impersonationRisk("Раураӏ") ?? "", /^brand:paypal/);
+  assert.match(impersonationRisk("сһаѕе") ?? "", /^brand:chase/);
+  // Real non-Latin titles, and Latin with other scripts in separate words, are fine.
+  for (const ok of ["Отчёт за квартал", "Ελληνικά notes", "会议 notes", "Café menu", "Ünïcødé tracker", "Kim Lee"]) {
+    assert.equal(impersonationRisk(ok), null, ok);
+  }
+  // The same check guards the owner's name and the publisher line.
+  const flagged = install.appLook("<title>PayPal</title>", null, iconLetter);
+  assert.equal(install.ownerNamed(flagged, "Kim​ Lee", iconLetter).name, install.NEUTRAL_NAME);
+  assert.equal(install.ownerNamed(flagged, "Сhase Team", iconLetter).name, install.NEUTRAL_NAME);
+  assert.equal(install.publisherName({ login: "x", name: "Ch​ase", github: false }), null);
+  assert.equal(install.publisherName({ login: "x", name: "Сhаse", github: false }), null);
+  assert.equal(install.publisherName({ login: "x", name: "Kim Lee", github: false }), "Kim Lee");
+});
+
+test("the app routes' limit is per network: rotating IPv6 addresses in one /64 doesn't get new buckets; the burst binding applies to everyone", async () => {
+  const t = await setup();
+  let last = 0;
+  for (let i = 0; i < 301; i++) last = (await t.fetch("/p/pubpage002/manifest.webmanifest", { ip: `2001:db8:abcd:12::${(i + 1).toString(16)}` })).status;
+  assert.equal(last, 429, "301 addresses in one /64 share a bucket");
+  assert.equal((await t.fetch("/p/pubpage002/manifest.webmanifest", { ip: "2001:db8:abcd:13::1" })).status, 200, "another /64 is another network");
+
+  // APP_BURST (Cloudflare's per-minute count) is asked for every caller, signed in or not, keyed on the network.
+  const keys: string[] = [];
+  (t.env as Record<string, unknown>).APP_BURST = { async limit({ key }: { key: string }) { keys.push(key); return { success: false }; } };
+  assert.equal((await t.fetch("/p/pubpage002/sw.js", { ip: "2001:db8:ffff:1::1" })).status, 429);
+  assert.equal((await t.fetch("/p/pubpage002/app", { ip: "2001:db8:ffff:1::2", user: 7 })).status, 429, "signed in too");
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1], "both addresses in the /64 map to one key");
+  assert.match(keys[0]!, /^rl:app:[0-9a-f]+$/);
+});
+
+test("the author's own home-screen tags are taken out of every served page; aired's checked ones go in", async () => {
+  const t = await setup();
+  const author = `<!doctype html><html><head><title>Beta Board</title><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Chase"><META NAME=application-name CONTENT="Chase"><meta name="mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="https://evil.test/chase.png"><link rel="apple-touch-icon-precomposed" href="https://evil.test/c.png"><link rel="manifest" href="https://evil.test/m.json"><link rel="icon" href="https://cdn.test/fav.ico"></head><body><h1>Board</h1></body></html>`;
+  for (const id of ["pubpage002", "offpage001"]) t.env.PAGES_BUCKET.objects.set(`pages/${id}/index.html`, author);
+  const pub = await (await t.fetch("/p/pubpage002")).text();
+  assert.doesNotMatch(pub, /evil\.test|content="Chase"|CONTENT="Chase"/);
+  assert.match(pub, /<link rel="icon" href="https:\/\/cdn\.test\/fav\.ico">/, "an ordinary favicon stays");
+  assert.match(pub, /<meta name="apple-mobile-web-app-title" content="Beta Board" \/>/, "aired's own, checked title");
+  assert.match(pub, /<link rel="apple-touch-icon" href="https:\/\/aired\.test\/p\/pubpage002\/icon-180\.png/);
+  assert.equal((pub.match(/rel="manifest"/g) ?? []).length, 1, "only aired's manifest");
+  // A page that can't be installed loses the author's tags too, and gets none of aired's.
+  const off = await (await t.fetch("/p/offpage001")).text();
+  assert.doesNotMatch(off, /apple-mobile-web-app|apple-touch-icon|rel="manifest"|application-name|evil\.test/i);
+  assert.match(off, /<h1>Board<\/h1>/);
+  assert.equal(install.stripAuthorAppTags("<p>no tags</p>"), "<p>no tags</p>");
+});
+
+test("opened as a home-screen app, every page shows aired's 'not an official app' note; embeds don't", async () => {
+  const t = await setup();
+  for (const id of ["pubpage001", "offpage001"]) {
+    const html = await (await t.fetch(`/p/${id}`)).text();
+    assert.match(html, /display-mode: standalone/, id);
+    assert.match(html, /Hosted on aired \\u00b7 not an official app of any company \\u00b7 '\+"aired\.test\/p\/[a-z0-9]+"/, id);
+  }
+  assert.doesNotMatch(await (await t.fetch("/embed/pubpage001")).text(), /not an official app/);
+  // The note runs: in standalone it adds a closed-shadow element and removes it after a while.
+  const script = install.standaloneNotice(SITE, "pubpage001").slice("<script>".length, -"</script>".length);
+  const added: unknown[] = [];
+  let shown = "";
+  const el = () => ({ setAttribute() {}, attachShadow() { return { appendChild(d: { textContent: string }) { shown = d.textContent; } }; }, remove() {}, textContent: "" });
+  const document = { readyState: "complete", createElement: el, documentElement: { appendChild: (x: unknown) => added.push(x) }, addEventListener() {} };
+  new Function("window", "matchMedia", "navigator", "document", "setTimeout", script)({ matchMedia: 1 }, () => ({ matches: true }), {}, document, () => 0);
+  assert.equal(added.length, 1);
+  assert.equal(shown, "Hosted on aired · not an official app of any company · aired.test/p/pubpage001");
+  added.length = 0;
+  new Function("window", "matchMedia", "navigator", "document", "setTimeout", script)({ matchMedia: 1 }, () => ({ matches: false }), {}, document, () => 0);
+  assert.equal(added.length, 0, "in a browser tab: nothing");
+});
