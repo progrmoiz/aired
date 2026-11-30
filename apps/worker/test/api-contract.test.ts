@@ -103,14 +103,14 @@ test("CSRF: a request carrying the session cookie needs X-Aired-Request on every
   assert.equal((await s.call("/api/stats", { headers: cookie })).status, 200);
 });
 
-test("anonymous publishes are counted in D1 and the sixth in an hour is a 429", async () => {
+test("anonymous publishes are counted in D1 and the 21st in an hour is a 429", async () => {
   const s = setup();
   const statuses: number[] = [];
-  for (let i = 0; i < 6; i++) statuses.push((await publish(s, {}, { "CF-Connecting-IP": "198.51.100.77" })).res.status);
-  assert.deepEqual(statuses, [200, 200, 200, 200, 200, 429]);
+  for (let i = 0; i < 21; i++) statuses.push((await publish(s, {}, { "CF-Connecting-IP": "198.51.100.77" })).res.status);
+  assert.deepEqual(statuses, [...Array(20).fill(200), 429]);
   const rows = s.raw.prepare("SELECT bucket, count FROM rate_limits WHERE bucket LIKE 'rl:ip:%'").all() as Array<{ count: number }>;
   assert.equal(rows.length, 1);
-  assert.equal(rows[0]!.count, 5);
+  assert.equal(rows[0]!.count, 20);
   const last = await publish(s, {}, { "CF-Connecting-IP": "198.51.100.77" });
   assert.equal((last.body.error as { code: string }).code, "rate_limited");
 });

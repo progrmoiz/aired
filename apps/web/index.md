@@ -25,7 +25,7 @@ Documents, dashboards, reports, prototypes, mood boards, galleries, presentation
 ## Limits
 
 - 2 MB max per publish.
-- 5 publishes per hour per IP.
+- 20 publishes per hour per IP.
 - Default TTL 7 days. Permanent available.
 
 ## Agent context

@@ -1,6 +1,6 @@
 /**
  * Durable rate limits in D1 `rate_limits` (migrations/0013_rate_limits.sql),
- * for the limits that are a plan promise: publishes (5 an hour per IP
+ * for the limits that are a plan promise: publishes (20 an hour per IP
  * anonymous, 30 an hour signed in, 500 a day on Pro). Every isolate counts
  * against the same row, unlike the in-memory limiter.
  *

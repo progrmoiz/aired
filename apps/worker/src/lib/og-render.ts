@@ -104,16 +104,57 @@ export async function refreshShot(
   html: string,
   htmlEtag: string | null,
   opts: { replacing: boolean },
+  now: number = Date.now(),
 ): Promise<void> {
+  let lastTry: number | null = null;
   try {
-    // Until the new images land (or if they never do) the card and the live
-    // preview show, never the old page.
-    if (opts.replacing) await forgetShots(env, id);
+    if (opts.replacing) {
+      lastTry = await lastShotTry(env.DB, id);
+      // Until the new images land (or if they never do) the card and the live
+      // preview show, never the old page.
+      await forgetShots(env, id);
+    }
   } catch (err) {
     console.error("og shot cleanup failed", { id, err: String(err) });
   }
+  // A burst of updates (aired watch, an agent loop) draws at most once a
+  // minute: later ones wait for the cron, which draws whatever is latest.
+  if (lastTry !== null && htmlEtag !== null && now - lastTry < SHOT_MIN_GAP_MS) {
+    try {
+      await deferShot(env.DB, id, htmlEtag, lastTry, lastTry + SHOT_MIN_GAP_MS);
+      console.log({ event: "og_shot_deferred", id });
+      return;
+    } catch (err) {
+      console.error("og shot defer failed", { id, err: String(err) });
+    }
+  }
   await renderShots(env, [{ id, page, html, htmlEtag }]);
 }
+
+/** The shortest gap between two renders of one page after updates. */
+export const SHOT_MIN_GAP_MS = 60_000;
+
+/** When the page was last drawn or tried, or null for never. */
+async function lastShotTry(db: D1Database, id: string): Promise<number | null> {
+  const row = await db.prepare("SELECT tried_at FROM page_shots WHERE id = ?").bind(id).first<{ tried_at: number }>();
+  return row === null ? null : Number(row.tried_at);
+}
+
+/**
+ * Puts the render off: a row with no images, the last try kept (so the next
+ * update in the same minute is put off too) and due_at for the cron. With
+ * tried_at kept, the dashboard's backfill waits as it does for any try.
+ */
+async function deferShot(db: D1Database, id: string, htmlEtag: string, lastTry: number, dueAt: number): Promise<void> {
+  await db
+    .prepare(
+      "INSERT INTO page_shots (id, html_etag, lqip, tried_at, due_at) VALUES (?, ?, NULL, ?, ?) " +
+        "ON CONFLICT (id) DO UPDATE SET html_etag = excluded.html_etag, lqip = NULL, tried_at = excluded.tried_at, due_at = excluded.due_at",
+    )
+    .bind(id, htmlEtag, lastTry, dueAt)
+    .run();
+}
+
 
 /** Remove a page's images, its check screenshots, its cached PDFs and its page_shots row (update, delete). */
 export async function forgetShots(env: Pick<ShotEnv, "PAGES_BUCKET" | "DB">, id: string): Promise<void> {
@@ -574,7 +615,7 @@ async function claim(db: D1Database, jobs: ShotJob[], now: number): Promise<void
       db
         .prepare(
           "INSERT INTO page_shots (id, html_etag, lqip, tried_at) VALUES (?, ?, NULL, ?) " +
-            "ON CONFLICT (id) DO UPDATE SET html_etag = excluded.html_etag, lqip = NULL, tried_at = excluded.tried_at",
+            "ON CONFLICT (id) DO UPDATE SET html_etag = excluded.html_etag, lqip = NULL, tried_at = excluded.tried_at, due_at = NULL",
         )
         .bind(j.id, j.htmlEtag, now),
     ),

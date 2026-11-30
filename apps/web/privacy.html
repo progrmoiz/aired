@@ -33,7 +33,7 @@
     <p class="eyebrow">Legal</p>
     <h1>Privacy policy</h1>
     <p class="lede">Your pages are yours, and so is your data. We collect as little as we can to run aired, we say exactly what it is below, and <strong>we never sell it.</strong></p>
-    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy" aria-current="page">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: November 27, 2026</span></div>
+    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy" aria-current="page">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: November 30, 2026</span></div>
   </section>
 
   <div class="doc-grid tight">
@@ -77,7 +77,8 @@
       <li><strong>Page settings</strong>: expiry, PIN, view limit, project, size and when you published. We store your PIN as a salted hash, not as you typed it, and check what people enter against that. A PIN set before we started hashing is converted the first time someone enters it correctly. A PIN keeps casual visitors out. It isn't a password, so don't reuse one you use anywhere else.</li>
       <li><strong>A scrambled copy of your update token</strong>, so we can check it when you edit or delete the page. We never keep the token itself.</li>
       <li><strong>Your account id</strong>, if you were signed in, so the page shows up in your dashboard.</li>
-      <li><strong>A one-way hash of your IP address</strong>, held in memory only, to enforce publishing limits. It disappears when the limit window resets, after an hour (a day for Pro's daily limit). We never write your IP address to storage.</li>
+      <li><strong>Where the publish came from</strong>: the tool (the aired.sh home page, the HTML viewer, a guide, the CLI, an MCP server or a direct API call) and your operating system's family (Mac, Windows, Linux, iPhone or iPad, Android, or other), read from your browser's or the CLI's user agent. We keep only those two words, never the user agent itself, so we can see which ways of publishing people use.</li>
+      <li><strong>A one-way hash of your IP address</strong>, to enforce publishing limits when you aren't signed in. It's stored in our database (Cloudflare D1) with a count of your publishes, and deleted within an hour after the limit window ends, which is an hour after your first publish. We never store your IP address itself.</li>
     </ul>
     <p>The web form keeps your page links and update tokens in your browser's local storage, so you can manage those pages later. The CLI keeps them in a file on your computer. They stay on your device until you use them.</p>
 
@@ -197,7 +198,7 @@
       <li><strong>API keys</strong>: until you delete your account, revoked ones included.</li>
       <li><strong>Abuse reports</strong>: 30 days.</li>
       <li><strong>Backups</strong>: we keep a nightly backup of page and account records for 30 days, and a copy of each expired page's file for 14 days after we delete it, only to recover from an outage or mistake. So something you delete can stay in a backup for up to 30 days before it's gone for good.</li>
-      <li><strong>IP hashes for publishing limits</strong>: in memory only, gone within a day at most. Network hashes for limiting saves on a page: an hour.</li>
+      <li><strong>IP hashes for publishing limits</strong>: deleted within an hour after the limit window ends, so about two hours at most. Network hashes for limiting saves on a page: an hour.</li>
       <li><strong>View counts</strong>: as long as the page exists. The site-wide country tally holds no personal data.</li>
       <li><strong>View analytics</strong> (page, day, country, referring website): three months, then deleted automatically.</li>
       <li><strong>Guide menu counts</strong> (guide, menu item, day): three months, then deleted automatically.</li>
@@ -230,7 +231,7 @@
 
 <footer><div class="wrap">
   <span>aired</span>
-  <nav aria-label="Footer"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/connect">Connect your AI app</a><a href="/html-to-link">HTML to link</a><a href="/share-claude-artifacts">Share Claude artifacts</a><a href="/share-chatgpt-html">Share ChatGPT HTML</a><a href="/share-gemini-canvas">Share a Gemini Canvas</a><a href="/publish-from-claude-code">Publish from Claude Code</a><a href="/publish-from-cursor">Publish from Cursor</a><a href="/password-protect-html">Password-protect HTML</a><a href="/share-html-privately">Share HTML privately</a><a href="/share-html-with-client">Send HTML to a client</a><a href="/share-slides">Share slides</a><a href="/share-vite-app">Share a Vite app</a><a href="/tiiny-host-alternative">Tiiny Host alternative</a><a href="/abuse">Report abuse</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/progrmoiz/aired" target="_blank" rel="noopener">GitHub</a></nav>
+  <nav aria-label="Footer"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/connect">Connect your AI app</a><a href="/html-to-link">HTML to link</a><a href="/share-claude-artifacts">Share Claude artifacts</a><a href="/share-chatgpt-html">Share ChatGPT HTML</a><a href="/share-gemini-canvas">Share a Gemini Canvas</a><a href="/publish-from-claude-code">Publish from Claude Code</a><a href="/publish-from-cursor">Publish from Cursor</a><a href="/password-protect-html">Password-protect HTML</a><a href="/share-html-privately">Share HTML privately</a><a href="/share-html-with-client">Send HTML to a client</a><a href="/share-slides">Share slides</a><a href="/share-vite-app">Share a Vite app</a><a href="/tiiny-host-alternative">Tiiny Host alternative</a><a href="/html-viewer">HTML viewer</a><a href="/html-to-url">HTML to URL</a><a href="/netlify-drop-alternative">Netlify Drop alternative</a><a href="/chatgpt-sites-alternative">ChatGPT Sites alternative</a><a href="/abuse">Report abuse</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/progrmoiz/aired" target="_blank" rel="noopener">GitHub</a></nav>
 </div></footer>
 <script src="/app.js"></script>
 </body>
