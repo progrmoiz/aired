@@ -5,8 +5,9 @@
  * (index.ts) walks the bucket a batch at a time; each file is judged on its
  * own. When the HTML goes, index.ts also drops the page's page_shots row.
  *
- * A file is deleted only when its page is live neither in D1 `pages` nor in
- * KV, and its KV page record has been seen missing on two
+ * A file is deleted only when its page is kept neither in D1 `pages` nor in
+ * KV (kept: live, or a page without an account in the 30 days after it
+ * expired, while it can still be restored: lib/free-limits.ts), and its KV page record has been seen missing on two
  * runs at least CONFIRM_AFTER_MS apart, with the file unchanged in between
  * (same etag). An update needs the KV record to exist, so once it has been
  * gone that long nothing can rewrite the file under us, and KV's ~60s lag
@@ -51,7 +52,8 @@ export type SweepDeps = {
   /** True if the page's KV record exists. Throws on a KV error. */
   pageExists: (id: string) => Promise<boolean>;
   /**
-   * Which of these pages D1 `pages` has as live (lib/pages-store.ts). A
+   * Which of these pages D1 `pages` keeps: live, or still restorable
+   * (lib/pages-store.ts keptPageIds). A
    * file of one of them is kept without asking KV. Throws on a D1 error,
    * and the sweep then goes by KV alone.
    */

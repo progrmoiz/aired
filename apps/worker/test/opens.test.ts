@@ -181,7 +181,7 @@ test("an open token is for one page and one load; the recipient inside can't be 
 
 // --- Recipient links -----------------------------------------------------------------
 
-test("recipient links: Pro makes, lists, renames and turns them off; Free gets a 402", async () => {
+test("recipient links: Pro makes, lists, renames and turns them off; Free makes one per page, then gets a 402", async () => {
   const t = await setup({ pro: [OWNER] });
   await t.add("pg", OWNER);
   await t.add("free", OTHER);
@@ -209,11 +209,18 @@ test("recipient links: Pro makes, lists, renames and turns them off; Free gets a
   assert.equal((await t.post("/api/pages/pg/links", { name: "  \r\n " }, t.as(OWNER))).status, 400);
   assert.equal((await t.post("/api/pages/pg/links", { name: "x" })).status, 401);
 
-  const free = await t.post("/api/pages/free/links", { name: "Bob" }, t.as(OTHER));
+  // Free: one named recipient link per page (pricing study v2), then the Pro prompt.
+  const first = await t.post("/api/pages/free/links", { name: "Bob" }, t.as(OTHER));
+  assert.equal(first.status, 201);
+  assert.equal((await json(await t.call("/api/pages/free/links", { headers: t.as(OTHER) }))).limit, 1);
+  const free = await t.post("/api/pages/free/links", { name: "Carol" }, t.as(OTHER));
   assert.equal(free.status, 402);
   const err = (await json(free)).error;
   assert.equal(err.code, "plan_limit");
   assert.equal(err.limit, "recipient_links");
+  assert.equal(err.max, 1);
+  assert.match(err.message, /Free includes 1 recipient link per page/);
+  assert.match(err.upgrade_url, /pricing\?ref=recipient-links/);
 });
 
 test("nobody sees, renames or turns off another owner's recipient links", async () => {
@@ -393,7 +400,7 @@ test("an 'only these people' visitor is recorded under their confirmed email", a
 
 // --- The report and gating ----------------------------------------------------------------
 
-test("Pro sees each recipient's visits, time, slides, country and device; Free sees totals only", async () => {
+test("Pro sees each recipient's visits, time, slides, country and device; Free sees who opened it and when, not for how long", async () => {
   for (const pro of [true, false]) {
     const t = await setup({ pro: pro ? [OWNER] : [] });
     await t.add("deck", OWNER, {}, DECK);
@@ -432,11 +439,21 @@ test("Pro sees each recipient's visits, time, slides, country and device; Free s
       assert.equal(r.links[0].opens, 1);
       assert.equal(r.upgrade_url, null);
     } else {
-      assert.equal(r.plan.per_recipient, false);
-      assert.equal(r.recipients, null);
+      // Free (since 1 Dec 2026): the name, when and how often; never time, slides, country or device.
+      assert.equal(r.plan.per_recipient, true);
+      assert.equal(r.plan.time_on_page, false);
+      const sarah = r.recipients.find((x: Json) => x.link_id === token);
+      assert.equal(sarah.name, "Acme – Sarah");
+      assert.equal(sarah.opens, 1);
+      assert.ok(sarah.last_opened_at);
+      assert.equal(sarah.total_seconds, null);
+      assert.equal(sarah.slides, null);
+      assert.equal(sarah.visit_list[0].seconds, null);
+      assert.equal(sarah.visit_list[0].country, null);
+      assert.equal(sarah.visit_list[0].device, null);
       assert.equal(r.totals.total_seconds, null);
       assert.equal(r.totals.countries, null);
-      assert.equal(r.links[0].opens, null);
+      assert.equal(r.links[0].opens, 1);
       assert.ok(!JSON.stringify(r).includes("GB"), "no country leaks into a Free report");
       assert.match(r.upgrade_url, /pricing\?ref=opens/);
     }
@@ -596,7 +613,7 @@ test("alerts are throttled per page (5 min, or an hour with the digest) and capp
   assert.equal(t.queue().length, 0);
 });
 
-test("a Free alert says the page was opened, not by whom; a page that changed hands alerts nobody", async () => {
+test("a Free alert names who opened it, not for how long; a page that changed hands alerts nobody", async () => {
   const t = await setup();
   await t.add("pg", OWNER, { access: "people" });
   t.raw.prepare("UPDATE pages SET access = 'people' WHERE id = 'pg'").run();
@@ -609,8 +626,8 @@ test("a Free alert says the page was opened, not by whom; a page that changed ha
   const { sent, sender } = sink();
   await runOpenAlerts(t.env as never, Date.now() + ALERT_QUIET_MS + 1000, sender);
   assert.equal(sent.length, 1);
-  assert.match(sent[0]!.subject, /^Someone opened “Proposal”$/);
-  assert.ok(!sent[0]!.text.includes("sam@client.com"));
+  // Free names the recipient since 1 Dec 2026 (lib/open-limits.ts perRecipient).
+  assert.match(sent[0]!.subject, /^sam@client\.com opened “Proposal”$/);
   assert.ok(!/ for \d/.test(sent[0]!.text), "no time on page on Free");
 
   // Queued, then the page moves to another account: the old owner's alert is dropped.

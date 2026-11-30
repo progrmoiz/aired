@@ -83,7 +83,11 @@ test("the four page tools link to the card; no other tool does", async () => {
 test("the card's own data never carries a token, PIN, claim link or the page's source", async () => {
   const s = setup();
   const anon = await s.mcp(undefined, UI_CLIENT);
-  const pub = await anon("publish_html", { html: page("Quarterly report"), pin: "482913" });
+  // A PIN needs an account now (lib/free-limits.ts): refused, with no card and nothing made.
+  const pinned = await anon("publish_html", { html: page("Quarterly report"), pin: "482913" });
+  assert.equal(pinned.isError, true);
+  assert.ok(!JSON.stringify(pinned).includes("482913"));
+  const pub = await anon("publish_html", { html: page("Quarterly report"), ttl_seconds: 86400 });
   assert.equal(pub.isError, undefined);
   const token = String(pub.structuredContent?.update_token);
   assert.match(token, /^at_/);

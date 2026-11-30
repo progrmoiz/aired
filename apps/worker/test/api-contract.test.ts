@@ -117,7 +117,8 @@ test("anonymous publishes are counted in D1 and the 21st in an hour is a 429", a
 
 test("a PIN-protected page's public metadata hides its title and views", async () => {
   const s = setup();
-  const { body } = await publish(s, { title: "Salary review", pin: "4821" });
+  // A PIN needs an account (lib/free-limits.ts).
+  const { body } = await publish(s, { title: "Salary review", pin: "4821" }, { "X-Test-User": "7" });
   const res = await s.call(`/api/pages/${body.id}`);
   assert.equal(res.status, 200);
   const meta = (await res.json()) as Record<string, unknown>;

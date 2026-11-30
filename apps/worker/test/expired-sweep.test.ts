@@ -178,7 +178,8 @@ test("index.ts wires the cron to the sweep through kvKeys.page and the pages/ pr
   assert.match(code, /scheduled\(controller: ScheduledController, env: Env, ctx: ExecutionContext\) \{\s*ctx\.waitUntil\(runScheduled\(controller\.cron, env\)\)/);
   assert.match(code, /\["expired_sweep", runExpiredSweep\],\s*\["backup", runBackup\],/);
   assert.match(code, /preserve: \(files\) => preserveSweptFiles\(env, files\)/);
-  assert.match(code, /livePages: \(ids\) => livePageIds\(env\.DB, ids, Date\.now\(\)\)/);
+  // Live pages, and expired anonymous pages still in their restore window, keep their files.
+  assert.match(code, /livePages: \(ids\) => \{ const now = Date\.now\(\); return keptPageIds\(env\.DB, ids, now, now - RESTORE_WINDOW_MS\); \}/);
   assert.match(code, /PAGES_KV\.get\(kvKeys\.page\(id\)\)\) !== null/);
   assert.match(code, /PAGES_BUCKET\.list\(\{ prefix: "pages\/"/);
   assert.match(code, /etag: o\.etag/);

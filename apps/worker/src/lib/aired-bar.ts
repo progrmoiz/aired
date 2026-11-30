@@ -45,6 +45,15 @@ export interface AiredBarOptions {
   embed?: boolean;
   /** The page can be installed as an app (lib/app-install.ts): an "Install app" link in the badge's hover row. */
   appInstall?: boolean;
+  /**
+   * When the page expires (ISO), or null/absent when it never does: the
+   * badge shows a live countdown ("Expires in 6d 14h"; renderCountdown).
+   */
+  expiresAt?: string | null;
+  /** Published without an account: the countdown links to sign-in ("Sign in to keep it"). */
+  anonymous?: boolean;
+  /** The time the countdown starts from (Unix ms); tests pin it. Defaults to now. */
+  nowMs?: number;
 }
 
 export const badgeHref = (origin: string): string => `${origin}/?ref=badge`;
@@ -214,7 +223,72 @@ export function renderDownloadMenu(links: DownloadLink[], standalone: boolean): 
   return standalone ? `\n<!-- aired downloads -->\n${css}\n${menu}\n${js}` : `${css}${menu}${js}`;
 }
 
-export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall }: AiredBarOptions): string {
+/** The last week before expiry: the countdown turns amber (its words already say it). */
+const SOON_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Time left as the countdown words: "6d 14h", "5h 20m", "12m", "40s".
+ * The badge's script (COUNTDOWN_SCRIPT) does the same in the browser.
+ */
+export function countdownText(leftMs: number): string {
+  if (leftMs <= 0) return "Expired";
+  const s = Math.floor(leftMs / 1000);
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  const left = d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m` : `${s}s`;
+  return `Expires in ${left}`;
+}
+
+/**
+ * The countdown in the badge, for a page with an expiry: the words are the
+ * text (never colour alone), with the exact time for screen readers and on
+ * hover. role="timer" isn't a live region, so screen readers aren't
+ * interrupted as it changes. A page without an account adds "Sign in to keep
+ * it": sign in, then the dashboard offers to keep pages published in this
+ * browser (and claim links do the rest).
+ */
+export function renderCountdown(origin: string, expiresAt: string, anonymous: boolean, nowMs: number): string {
+  const at = Date.parse(expiresAt);
+  if (Number.isNaN(at)) return "";
+  const left = at - nowMs;
+  const exact = new Date(at).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  return `<span class="__aired-exp${left <= SOON_MS ? " is-soon" : ""}"><span class="__aired-cd" role="timer" data-expires="${at}" title="Expires ${exact}"><span class="__aired-cdt">${countdownText(left)}</span><span class="__aired-sr"> (on ${exact})</span></span>${anonymous ? `<a href="${origin}/auth/login?return=%2Fdashboard" target="_blank" rel="noopener" class="__aired-keep" title="Published without an account, so it lasts 30 days. If it's yours, sign in free to keep it.">Sign in to keep it</a>` : ""}</span>`;
+}
+
+/**
+ * Keeps the countdown current, cheaply: one timeout at a time, set for the
+ * moment the words next change (hourly while days are left, each minute in
+ * the last day, each second only in the last minute), and none at all while
+ * the tab is hidden: it catches up when the tab is shown again.
+ */
+export const COUNTDOWN_SCRIPT = `<script>
+(function(){
+  var cd = document.querySelector('#__aired-bar .__aired-cd');
+  if (!cd) return;
+  var words = cd.querySelector('.__aired-cdt'), box = cd.parentNode, at = Number(cd.getAttribute('data-expires')), t = null;
+  function text(ms){
+    if (ms <= 0) return 'Expired';
+    var s = Math.floor(ms / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return 'Expires in ' + (d > 0 ? d + 'd ' + h + 'h' : h > 0 ? h + 'h ' + m + 'm' : m > 0 ? m + 'm' : s + 's');
+  }
+  function tick(){
+    t = null;
+    var left = at - Date.now();
+    words.textContent = text(left);
+    box.classList.toggle('is-soon', left <= ${SOON_MS});
+    if (left <= 0 || document.hidden) return;
+    var unit = left >= 86400000 ? 3600000 : left >= 60000 ? 60000 : 1000;
+    t = setTimeout(tick, (left % unit || unit) + 20);
+  }
+  document.addEventListener('visibilitychange', function(){
+    if (document.hidden) { if (t !== null) { clearTimeout(t); t = null; } }
+    else if (t === null) tick();
+  });
+  tick();
+})();
+</script>`;
+
+export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall, expiresAt, anonymous, nowMs }: AiredBarOptions): string {
+  const countdown = typeof expiresAt === "string" ? renderCountdown(origin, expiresAt, anonymous === true, nowMs ?? Date.now()) : "";
   const views = `${readCount.toLocaleString("en-US")} view${readCount !== 1 ? "s" : ""}`;
   return `
 <!-- aired badge -->
@@ -268,6 +342,12 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
   #__aired-bar .__aired-report:hover, #__aired-bar .__aired-app:hover { opacity: 1; text-decoration: underline; }
   #__aired-bar .__aired-app { opacity: 0.8; }
   #__aired-bar .__aired-app[hidden], #__aired-bar .__aired-sep-app[hidden] { display: none; }
+  #__aired-bar .__aired-exp { display: inline-flex; align-items: center; gap: 8px; margin-left: 8px; padding-left: 8px; border-left: 1px solid rgba(127, 127, 127, 0.35); font-variant-numeric: tabular-nums; }
+  #__aired-bar .__aired-exp.is-soon .__aired-cd { color: #f5b759; font-weight: 600; }
+  #__aired-bar.is-light .__aired-exp.is-soon .__aired-cd { color: #a15c00; }
+  #__aired-bar .__aired-keep { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+  #__aired-bar .__aired-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (max-width: 420px) { #__aired-bar .__aired-exp ~ .__aired-meta, #__aired-bar .__aired-brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
   #__aired-bar .__aired-pdf { gap: 5px; margin-left: 8px; padding-left: 8px; border-left: 1px solid currentColor; border-left-color: rgba(127, 127, 127, 0.35); font-weight: 600; }
   #__aired-bar .__aired-pdf svg { color: inherit; }
   #__aired-bar .__aired-pdf:hover { color: #ededef; }
@@ -276,7 +356,8 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
   @media print { #__aired-bar { display: none; } }
 </style>
 <div id="__aired-bar" role="complementary" aria-label="Shared with aired">
-  <a href="${badgeHref(origin)}" target="_blank" rel="noopener" class="__aired-brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Shared with <b>aired</b></span></a>${downloads !== undefined && downloads.length > 0 ? `
+  <a href="${badgeHref(origin)}" target="_blank" rel="noopener" class="__aired-brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Shared with <b>aired</b></span></a>${countdown !== "" ? `
+  ${countdown}` : ""}${downloads !== undefined && downloads.length > 0 ? `
   ${renderDownloadMenu(downloads, false)}` : pdfHref ? `
   <a href="${escapeAttr(pdfHref)}" rel="nofollow" class="__aired-pdf" aria-label="Download this page as a PDF">${PDF_ICON}<span>PDF</span></a>` : ""}
   <span class="__aired-meta">
@@ -332,7 +413,7 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
   addEventListener('scroll', soon, { passive: true });
   addEventListener('resize', soon);
 })();
-</script>`;
+</script>${countdown !== "" ? `\n${COUNTDOWN_SCRIPT}` : ""}`;
 }
 
 function escapeHtml(str: string): string {

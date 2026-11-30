@@ -26,7 +26,9 @@ import { OWNER_REQUIRED_MESSAGE, pageAccess, replaceAllowed } from "./page-optio
 import { pageHasResponses } from "./collect-store.ts";
 import { billingEnabled, getEntitlements, planLimitError, upgradeUrl, type Entitlements } from "./entitlements.js";
 import { siteOrigin } from "./origin.ts";
-import { cliPromptText, promptClickUrl, promptState, recordMark } from "./upgrade-prompts.ts";
+import { cliPromptText, limitPrompt, promptClickUrl, promptState, recordMark, type LimitPlace } from "./upgrade-prompts.ts";
+import { ownerPlanCounts } from "./pages-store.ts";
+import { ANON_PIN_MESSAGE, SIGN_IN_REQUIRED, anonKeepNote, anonTtl, livePagesMessage, protectedPagesMessage } from "./free-limits.ts";
 import { refreshShot } from "./og-render.js";
 import { apiError } from "./errors.ts";
 import { buildContent, contentFields, type PageContent } from "./page-content.ts";
@@ -296,10 +298,52 @@ function upgradeHint(c: C, ent: Entitlements | null): { upgrade: { reason: "badg
 }
 
 /**
+ * The Free plan's page limits (lib/free-limits.ts), for a signed-in owner
+ * about to have one more page that never expires and/or one more with a
+ * PIN. Null when it may; else the 402, which is that limit's upgrade prompt
+ * (lib/upgrade-prompts.ts limitPrompt). Only with billing on, like every
+ * upgrade prompt: with billing off no one could buy their way past it. A
+ * D1 error answers 503 rather than let the page through unchecked.
+ */
+export async function planPageRefusal(
+  c: C,
+  ownerId: number,
+  want: { permanent: boolean; protected: boolean },
+  ent?: Entitlements | null,
+): Promise<Response | null> {
+  if ((!want.permanent && !want.protected) || !billingEnabled(c.env)) return null;
+  const plan = ent ?? (await getEntitlements(c.env, ownerId));
+  const permanentCap = want.permanent ? plan.livePages : null;
+  const protectedCap = want.protected ? plan.protectedPages : null;
+  if (permanentCap === null && protectedCap === null) return null;
+  let counts: { permanent: number; protected: number };
+  try {
+    counts = await ownerPlanCounts(c.env.DB, ownerId, Date.now());
+  } catch (err) {
+    console.error("plan page count failed", { ownerId, err: String(err) });
+    return apiError(c, 503, "unavailable", "Could not check your plan's page limits. Please try again.");
+  }
+  const hit: { place: LimitPlace; limit: number; message: string } | null =
+    protectedCap !== null && counts.protected >= protectedCap
+      ? { place: "protected_pages", limit: protectedCap, message: protectedPagesMessage(protectedCap) }
+      : permanentCap !== null && counts.permanent >= permanentCap
+        ? { place: "live_pages", limit: permanentCap, message: livePagesMessage(permanentCap) }
+        : null;
+  if (hit === null) return null;
+  const url = await limitPrompt(c.env.DB, ownerId, hit.place, siteOrigin(c.env), Date.now());
+  return c.json({ ...planLimitError(hit.place, siteOrigin(c.env)), error: hit.message, upgrade_url: url, max: hit.limit }, 402);
+}
+
+/** The refusal for a PIN on a page without an account: sign in first. */
+export const anonPinRefusal = (c: C): Response => apiError(c, 403, SIGN_IN_REQUIRED, ANON_PIN_MESSAGE, { field: "pin" });
+
+/**
  * A new page from a publish: its id and update token, its expiry (signed-in
  * publishers default to permanent; an explicit `permanent: false` or a `ttl`
- * opts back into expiring), PIN hash and view limit, then storage. Answers
- * the publish response.
+ * opts back into expiring; without an account, 30 days at most:
+ * lib/free-limits.ts), PIN hash and view limit, then storage. Answers
+ * the publish response. A PIN needs an account, and a Free account's
+ * page limits are checked here (planPageRefusal).
  */
 export async function createFromPublish(
   c: C,
@@ -327,11 +371,20 @@ export async function createFromPublish(
     dbRules = parsed.rules;
   }
 
+  const wantsPin = (typeof pin === "string" && pin.length > 0) || (typeof carry.pinHash === "string" && carry.pinHash !== "");
+  // No password without an account (lib/free-limits.ts): sign in first.
+  if (user === null && wantsPin) return anonPinRefusal(c);
+  const anon = user === null ? anonTtl({ ttl, permanent }) : null;
+  const isPermanent = anon === null && (permanent === true || (permanent !== false && (typeof ttl !== "number" || ttl <= 0)));
+  if (user !== null) {
+    const refusal = await planPageRefusal(c, user.id, { permanent: isPermanent, protected: wantsPin }, ent);
+    if (refusal !== null) return refusal;
+  }
+
   const id = generateId();
   const token = generateToken();
   const tokenHash = await hashToken(token);
-  const isPermanent = permanent === true || (permanent !== false && (typeof ttl !== "number" || ttl <= 0) && user !== null);
-  const ttlSeconds = isPermanent ? null : typeof ttl === "number" && ttl > 0 ? Math.floor(ttl) : DEFAULT_TTL;
+  const ttlSeconds = isPermanent ? null : anon !== null ? anon.ttlSeconds : typeof ttl === "number" && ttl > 0 ? Math.floor(ttl) : DEFAULT_TTL;
   const now = new Date();
   const expiresAt = ttlSeconds !== null ? new Date(now.getTime() + ttlSeconds * 1000).toISOString() : null;
 
@@ -398,8 +451,9 @@ export async function createFromPublish(
     ...contentFields(origin, id, content.sidecar),
     ...embedField(origin, id, metadata),
     ...(dbRules !== null && Object.keys(dbRules).length > 0 ? { db: { on: true, rules: rulesOut(dbRules) } } : {}),
-    // Anonymous creates get a link to attach the page to an account later.
-    ...(user === null ? { claim_url: claimUrl(siteOrigin(c.env), id, token) } : {}),
+    // Anonymous creates get a link to attach the page to an account later,
+    // and the line saying why: 30 days at most without one.
+    ...(user === null ? { claim_url: claimUrl(siteOrigin(c.env), id, token), expiry_note: anonKeepNote(anon?.capped === true) } : {}),
     ...(prepared.brand !== undefined ? { brand: prepared.brand } : {}),
     ...upgradeHint(c, ent),
     ...(await cliPrompt(c, ent)),

@@ -520,3 +520,90 @@ export async function insertPageRows(db: D1Database, rows: PageRow[]): Promise<n
     .run();
   return result.meta.changes;
 }
+
+/**
+ * One owner's pages that count against the Free plan (lib/free-limits.ts):
+ * `permanent`, pages that never expire; `protected`, live pages with a PIN.
+ */
+export async function ownerPlanCounts(db: D1Database, ownerId: number, now: number): Promise<{ permanent: number; protected: number }> {
+  const r = await db
+    .prepare(
+      `SELECT COALESCE(SUM(CASE WHEN permanent = 1 THEN 1 ELSE 0 END), 0) AS permanent,
+              COALESCE(SUM(CASE WHEN pin IS NOT NULL THEN 1 ELSE 0 END), 0) AS protected
+       FROM pages WHERE owner_id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`,
+    )
+    .bind(ownerId, now)
+    .first<{ permanent: number; protected: number }>();
+  return { permanent: Number(r?.permanent ?? 0), protected: Number(r?.protected ?? 0) };
+}
+
+/**
+ * Which of these ids keep their files: live pages, and expired pages
+ * without an account still inside their restore window (expires_at after
+ * `keepAnonSince`, lib/free-limits.ts RESTORE_WINDOW_MS).
+ */
+export async function keptPageIds(db: D1Database, ids: string[], now: number, keepAnonSince: number): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { results } = await db
+    .prepare(
+      `SELECT id FROM pages WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
+       AND (expires_at IS NULL OR expires_at > ? OR (owner_id IS NULL AND permanent = 0 AND expires_at > ?))`,
+    )
+    .bind(JSON.stringify(ids), now, keepAnonSince)
+    .all<{ id: string }>();
+  return new Set(results.map((r) => r.id));
+}
+
+/**
+ * Bring back an expired page without an account (lib/free-limits.ts
+ * restorable): a new expiry, only if the row is still unowned, not deleted,
+ * still has this token hash and is still expired. The row as it is now, or
+ * null when it changed under us.
+ */
+export async function restorePageRow(db: D1Database, id: string, tokenHash: string, expiresAt: number, now: number): Promise<PageRow | null> {
+  const r = await db
+    .prepare(
+      `UPDATE pages SET expires_at = ?, updated_at = ?
+       WHERE id = ? AND owner_id IS NULL AND deleted_at IS NULL AND permanent = 0 AND token_hash = ?
+       AND expires_at IS NOT NULL AND expires_at <= ? RETURNING ${COLUMNS}`,
+    )
+    .bind(expiresAt, now, id, tokenHash, now)
+    .first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
+/**
+ * The expiry of a page an owner just claimed: cleared (permanent) or set.
+ * Only while this owner holds it and it isn't deleted.
+ */
+export async function setClaimedExpiry(db: D1Database, id: string, ownerId: number, expiresAt: number | null, now: number): Promise<PageRow | null> {
+  const r = await db
+    .prepare(`UPDATE pages SET permanent = ?, expires_at = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL RETURNING ${COLUMNS}`)
+    .bind(expiresAt === null ? 1 : 0, expiresAt, now, id, ownerId)
+    .first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
+/**
+ * Pages in an account whose expiry falls in [from, to), for the warning
+ * email (lib/expiry-warnings.ts): only pages that ran at least `minSpanMs`
+ * (an expiry the owner chose for an hour needs no warning a week ahead).
+ */
+export async function ownedPagesExpiringBetween(
+  db: D1Database,
+  from: number,
+  to: number,
+  minSpanMs: number,
+  limit: number,
+): Promise<Array<{ id: string; ownerId: number; title: string | null; expiresAt: number }>> {
+  const { results } = await db
+    .prepare(
+      `SELECT id, owner_id, title, expires_at FROM pages
+       WHERE owner_id IS NOT NULL AND deleted_at IS NULL AND permanent = 0
+       AND expires_at >= ? AND expires_at < ? AND expires_at - created_at >= ?
+       ORDER BY owner_id, expires_at LIMIT ?`,
+    )
+    .bind(from, to, minSpanMs, limit)
+    .all<{ id: string; owner_id: number; title: string | null; expires_at: number }>();
+  return results.map((r) => ({ id: r.id, ownerId: r.owner_id, title: r.title, expiresAt: r.expires_at }));
+}

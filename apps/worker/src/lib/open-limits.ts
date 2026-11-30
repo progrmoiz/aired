@@ -1,9 +1,11 @@
 /**
  * "See who opened it": what each plan gets, in one place. These are the
  * switches the owner decides pricing with; change them here, not in the
- * routes. The defaults follow the 30 Nov 2026 pricing study: Free gets an
- * email on the first open of a page and its total opens; Pro gets recipient
- * links, per-recipient detail, every-visit alerts and slide-level detail.
+ * routes. The defaults follow the pricing study (30 Nov 2026, revised 1 Dec):
+ * Free gets an email on the first open of a page, its total opens, and one
+ * recipient link per page with the name of who opened it (when and how
+ * often); Pro gets as many links as it likes, time on page, every-visit and
+ * per-person alerts and slide-level detail.
  * No imports, so tests load it directly.
  *
  * Opens are recorded the same way on every plan (lib/open-beacon.ts), so an
@@ -36,7 +38,7 @@ export type OpenLimits = {
 };
 
 export const OPEN_LIMITS: { free: OpenLimits; pro: OpenLimits } = {
-  free: { linksPerPage: 0, perRecipient: false, timeOnPage: false, slides: false, everyVisitAlerts: false, recipientAlerts: false, alertsPerDay: 20, namedAlertsPerDay: 20 },
+  free: { linksPerPage: 1, perRecipient: true, timeOnPage: false, slides: false, everyVisitAlerts: false, recipientAlerts: false, alertsPerDay: 20, namedAlertsPerDay: 20 },
   pro: { linksPerPage: 200, perRecipient: true, timeOnPage: true, slides: true, everyVisitAlerts: true, recipientAlerts: true, alertsPerDay: 100, namedAlertsPerDay: 200 },
 };
 

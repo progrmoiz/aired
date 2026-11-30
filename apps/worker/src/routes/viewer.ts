@@ -372,6 +372,10 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
       downloads,
       embed,
       appInstall: install === null,
+      // A live countdown on any page with an expiry; without an account, "Sign in to keep it" (lib/free-limits.ts).
+      expiresAt: metadata.permanent ? null : metadata.expiresAt,
+      anonymous: metadata.ownerId === null,
+      nowMs: now,
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.

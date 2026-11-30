@@ -30,6 +30,7 @@ import { isMissingCustomer } from '../lib/billing/stripe-shapes.js';
 import type { StoredSubscription } from '../lib/billing/store.js';
 import { AUTH_HEADER } from '@aired/core';
 import { addClaimResult, runClaim } from '../lib/claim-decision.js';
+import { ANON_MAX_MS, claimClearsExpiry, livePagesMessage, restorable } from '../lib/free-limits.ts';
 import type { ClaimBatchResult } from '../lib/claim-decision.js';
 import { PREVIEW_HEADERS, previewDecision } from '../lib/page-preview.js';
 import { readShotRows, renderShots, type ShotJob } from '../lib/og-render.js';
@@ -56,6 +57,8 @@ import {
   releasedRows,
   replacePageToken,
   resolvePage,
+  ownerPlanCounts,
+  setClaimedExpiry,
   type PageRow,
   type ProjectFilter,
 } from '../lib/pages-store.ts';
@@ -868,9 +871,16 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
  * The page's D1 row decides who owns it and which token works
  * (lib/claim-decision.ts, lib/pages-store.ts). The KV record is updated
  * after it, best-effort.
+ *
+ * Keeping a page published without an account clears the 30-day expiry
+ * that rule gave it (lib/free-limits.ts claimClearsExpiry), unless a Free
+ * account already has its pages that never expire: then it keeps an
+ * expiry and the answer says why (`expiry: "kept"`, `note`). Such a page
+ * can even be claimed in the 30 days after it expired, and comes back.
+ * An expiry its publisher chose shorter stays as it was.
  */
 async function claimPage(
-  env: { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database },
+  env: { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string },
   userId: number,
   pageId: string,
   updateToken: string,
@@ -878,8 +888,16 @@ async function claimPage(
   const denied = () => Response.json({ error: 'claim failed' }, { status: 403 });
 
   let page: LoadedPage | null;
+  const startedAt = Date.now();
   try {
     page = await loadPage(env, pageId);
+    if (page === null) {
+      // Expired, but still restorable: a 30-day page whose files are kept.
+      const gone = await getPageRow(env.DB, pageId);
+      if (gone !== null && restorable(gone, startedAt) && claimClearsExpiry(gone) && (await env.PAGES_BUCKET.head(`pages/${pageId}/index.html`)) !== null) {
+        page = { row: gone, kv: null };
+      }
+    }
   } catch (err) {
     console.error('pages lookup failed during claim', { pageId, err });
     return Response.json({ error: 'Could not claim this page. Please try again.' }, { status: 503 });
@@ -919,14 +937,37 @@ async function claimPage(
   );
 
   if (!outcome.ok) return denied();
+
+  // The 30-day expiry goes (or, past the Free plan's pages that never
+  // expire, stays: a page that had already expired gets 30 days again).
+  let kept: { expiry: 'cleared' | 'kept'; note?: string } | null = null;
+  let after: PageRow = row;
+  if (claimClearsExpiry(row)) {
+    try {
+      const now = Date.now();
+      const ent = await getEntitlements(env, userId);
+      const full = billingEnabled(env) && ent.livePages !== null && (await ownerPlanCounts(env.DB, userId, now)).permanent >= ent.livePages;
+      const expiresAt = !full ? null : row.expiresAt !== null && row.expiresAt > now ? row.expiresAt : now + ANON_MAX_MS;
+      const updated = await setClaimedExpiry(env.DB, pageId, userId, expiresAt, now);
+      if (updated !== null) {
+        after = updated;
+        await refreshCache(env.PAGES_KV, updated, now);
+        kept = full ? { expiry: 'kept', note: livePagesMessage(ent.livePages!) } : { expiry: 'cleared' };
+      }
+    } catch (err) {
+      // The claim stands; the page keeps its expiry and can be made permanent later.
+      console.error('expiry clear failed after claim', { pageId, userId, err: String(err) });
+    }
+  }
   return Response.json({
     ok: true,
     page: {
       id: row.id,
       title: row.title,
       createdAt: new Date(row.createdAt).toISOString(),
-      expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(),
+      expiresAt: after.expiresAt === null ? null : new Date(after.expiresAt).toISOString(),
     },
+    ...(kept !== null ? kept : {}),
     ...(outcome.token !== null ? { update_token: outcome.token } : {}),
   });
 }

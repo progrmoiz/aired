@@ -369,6 +369,34 @@ test("the plan: a page bigger than the recipient's plan holds blocks the accept 
   assert.equal((await api.post("/api/transfers/accept", { code }, as(RECIPIENT))).status, 200);
 });
 
+test("the plan: pages that would put a Free recipient past 25 that never expire or 3 with a PIN block the accept; the offer stays open", async () => {
+  const { api, add, offer, lastCode, as, one, veteran } = await setup({ billing: true });
+  await veteran(OWNER);
+  for (let i = 0; i < 24; i++) await add(`mine${i}`, RECIPIENT, { pin: i < 3 ? "pbkdf2$x" : null });
+  await add("a", OWNER);
+  await add("b", OWNER);
+  await offer(["a", "b"], "client@acme.com");
+  const code = lastCode();
+  const res = await api.post("/api/transfers/accept", { code }, as(RECIPIENT));
+  assert.equal(res.status, 402);
+  const e = (await json(res)).error;
+  assert.equal(e.limit, "live_pages");
+  assert.match(e.message, /would give you 26 pages that never expire\. Your Free plan keeps 25/);
+  assert.equal(e.upgrade_url, "https://aired.test/go/pro?from=live_pages");
+  assert.equal(one("SELECT status FROM page_transfers")!.status, "pending");
+  assert.equal(one("SELECT owner_id FROM pages WHERE id = 'a'")!.owner_id, OWNER);
+  // Room for both: it goes through.
+  api.raw.prepare("UPDATE pages SET deleted_at = 1 WHERE id = 'mine23'").run();
+  assert.equal((await api.post("/api/transfers/accept", { code }, as(RECIPIENT))).status, 200);
+
+  // A PIN page past the recipient's 3.
+  await add("locked", OWNER, { pin: "pbkdf2$y" });
+  await offer(["locked"], "client@acme.com");
+  const pin = await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT));
+  assert.equal(pin.status, 402);
+  assert.equal((await json(pin)).error.limit, "protected_pages");
+});
+
 test("view: the recipient sees who it's from and the pages; anyone else only the masked address", async () => {
   const { api, add, offer, lastCode, as } = await setup();
   await add("pg1", OWNER);

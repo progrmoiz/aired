@@ -296,8 +296,8 @@ test("housekeeping clears the history of expired pages", async () => {
   const id = String(pub.body.id);
   await s.send("POST", "/api/publish", { html: page(2), id, update_token: pub.body.update_token });
   assert.equal(versionFiles(s, id).length, 1);
-  // An anonymous page expires after 7 days.
-  const res = await pruneVersions(env, Date.now() + 8 * DAY);
+  // An anonymous page expires after 30 days (lib/free-limits.ts).
+  const res = await pruneVersions(env, Date.now() + 31 * DAY);
   assert.equal(res.gone, 2, "the kept version and the live row");
   assert.equal(versionFiles(s, id).length, 0);
   assert.equal(s.d1.raw.prepare("SELECT COUNT(*) AS n FROM page_versions").get()!.n, 0);

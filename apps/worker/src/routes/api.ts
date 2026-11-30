@@ -8,8 +8,11 @@ import { readUpdateToken } from "../lib/page-token.js";
 import { TIERS } from "../lib/rate-limit-tiers.js";
 import { hashPin } from "../lib/pin-hash.js";
 import { authorizePageWrite } from "../lib/claim-decision.js";
-import { deletePage, PageGone, setPageOptions, type LoadedPage } from "../lib/page-write.ts";
+import { deletePage, PageGone, refreshCache, setPageOptions, type LoadedPage } from "../lib/page-write.ts";
+import { getPageRow, isLive, restorePageRow } from "../lib/pages-store.ts";
+import { claimUrl } from "../lib/claim-url.js";
 import { changedSettings, pageDetails, parseOptions, settingsChange } from "../lib/page-options.ts";
+import { ANON_EXPIRY_MESSAGE, ANON_MAX_DAYS, ANON_MAX_MS, RESTORE_WINDOW_DAYS, SIGN_IN_REQUIRED, anonExpiryAllowed, restorable } from "../lib/free-limits.ts";
 import { feedbackAllowed, feedbackId, insertFeedback, NOT_SUPPORT, parseFeedback } from "../lib/feedback.ts";
 import { networkKey } from "../lib/visitor-key.ts";
 import { getEntitlements, planLimitError } from "../lib/entitlements.js";
@@ -26,8 +29,10 @@ import { commentCounts } from "../lib/comments-store.ts";
 import {
   createFromPublish,
   invalidInput,
+  anonPinRefusal,
   invalidToken,
   noCredential,
+  planPageRefusal,
   ownerAccess,
   pageFor,
   prepareContent,
@@ -273,6 +278,23 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
   if (change.access?.mode === "pin" && change.pin === undefined && page.row.pin === null) {
     return invalidInput(c, 'access.mode "pin" needs a pin: this page has none yet', "pin");
   }
+  // The Free plan's rules (lib/free-limits.ts). Without an account: no new
+  // password, and no expiry past 30 days (a page from before keeps what it
+  // has: its PIN can change, a permanent page stays permanent).
+  const newPin = typeof change.pin === "string" && page.row.pin === null;
+  if (page.row.ownerId === null) {
+    if (newPin) return anonPinRefusal(c);
+    if (change.expiry !== undefined && !anonExpiryAllowed(page.row, change.expiry, now)) {
+      return apiError(c, 403, SIGN_IN_REQUIRED, ANON_EXPIRY_MESSAGE, { field: "permanent" in change.expiry ? "permanent" : "ttl" });
+    }
+  } else {
+    // A Free account: one more page that never expires, or one more with a PIN.
+    const refusal = await planPageRefusal(c, page.row.ownerId, {
+      permanent: change.expiry !== undefined && "permanent" in change.expiry && !page.row.permanent,
+      protected: newPin,
+    });
+    if (refusal !== null) return refusal;
+  }
   if (toPeople && change.access !== undefined) {
     const ent = await getEntitlements(c.env, page.row.ownerId);
     const over = overLimit(change.access, ent.access);
@@ -323,6 +345,56 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
   const allowed = await allowedFor(c, row);
   if (allowed instanceof Response) return allowed;
   return c.json({ ...pageDetails(row, await viewCount(c, page), siteOrigin(c.env)), changed: changedSettings(change), ...allowed });
+});
+
+// POST /api/pages/:id/restore — bring back an expired page published without
+// an account, by its update token, for another 30 days (lib/free-limits.ts).
+// Its files are kept for 30 days after it expires; after that it's gone.
+api.post("/pages/:id/restore", requireCsrfHeader, rateLimit(TIERS.page_options), async (c) => {
+  const id = c.req.param("id") ?? "";
+  let bodyToken: unknown;
+  try {
+    bodyToken = ((await c.req.json()) as Record<string, unknown> | null)?.update_token;
+  } catch {
+    bodyToken = undefined;
+  }
+  const token = sentUpdateToken(c, bodyToken);
+  if (token === null) return apiError(c, 401, "token_required", "Send the page's update_token (in the body, X-Update-Token or Authorization: Bearer <update_token>).");
+  const now = Date.now();
+  let row;
+  try {
+    row = await getPageRow(c.env.DB, id);
+  } catch (err) {
+    console.error("pages lookup failed", { route: "restore", id, err });
+    return apiError(c, 503, "unavailable", "Could not check this page. Please try again.");
+  }
+  if (row === null || row.deletedAt !== null) return apiError(c, 404, "not_found", "Page not found");
+  if (!(await verifyToken(token, row.tokenHash))) return invalidToken(c);
+  if (isLive(row, now)) return apiError(c, 409, "not_expired", "This page hasn't expired, so there's nothing to restore.");
+  if (row.ownerId !== null || row.permanent) {
+    return apiError(c, 409, "not_restorable", "Only pages published without an account can be restored after they expire.");
+  }
+  if (!restorable(row, now) || (await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`)) === null) {
+    return apiError(c, 410, "restore_window_over", `This page expired more than ${RESTORE_WINDOW_DAYS} days ago, and its files are gone.`);
+  }
+  let restored;
+  try {
+    restored = await restorePageRow(c.env.DB, id, row.tokenHash, now + ANON_MAX_MS, now);
+  } catch (err) {
+    console.error("page restore failed", { id, err });
+    return apiError(c, 503, "unavailable", "Could not restore this page. Please try again.");
+  }
+  if (restored === null) return apiError(c, 409, "conflict", "This page changed while restoring it. Try again.");
+  await refreshCache(c.env.PAGES_KV, restored, now);
+  const origin = siteOrigin(c.env);
+  return c.json({
+    id,
+    url: `${origin}/p/${id}`,
+    restored: true,
+    expiresAt: new Date(restored.expiresAt!).toISOString(),
+    claim_url: claimUrl(origin, id, token),
+    expiry_note: `Restored for ${ANON_MAX_DAYS} days. Sign in free to keep it: open claim_url.`,
+  });
 });
 
 // POST /api/feedback — feedback from agents and people about aired itself

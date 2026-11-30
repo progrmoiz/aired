@@ -153,6 +153,9 @@ export function listLinksText(o: ListOut): string {
   if (o.others > 0) lines.push(`${o.others} through the plain link.`);
   if (!o.per_recipient) {
     lines.push("Who opened it (per recipient, visits, time and slides) is part of Pro." + (o.upgrade_url ? ` A person can upgrade at ${o.upgrade_url}` : ""));
+  } else if (o.upgrade_url) {
+    // Free: who and when on one recipient link per page; the rest is Pro.
+    lines.push(`This plan shows who opened it and when, on 1 recipient link per page. More links, time on screen, slides and an email on every visit are Pro: a person can upgrade at ${o.upgrade_url}`);
   }
   if (o.recipients.length === 0) lines.push("No recipient links yet. create_recipient_link makes one per person.");
   for (const r of o.recipients) {
@@ -172,7 +175,7 @@ export function listLinksText(o: ListOut): string {
 export const CREATE_RECIPIENT_LINK_DESCRIPTION =
   "Make a named link to one of your pages for one person or company (like \"Acme – Sarah\"): it opens the same page, and opens through it are recorded under that name, " +
   "so list_recipient_links shows who opened it, when, how often, for how long and (decks) which slides. Send each person their own link. " +
-  "Opens count only in a real browser after about 1.5 s on screen: link previews, bots and the owner never count. Needs sign-in; Pro by default.";
+  "Opens count only in a real browser after about 1.5 s on screen: link previews, bots and the owner never count. Needs sign-in; Free makes 1 per page, Pro as many as you need.";
 
 export const LIST_RECIPIENT_LINKS_DESCRIPTION =
   "Who opened one of your pages: total opens and visits, then each recipient link (and, on an \"only these people\" page, each confirmed email) with opens, visits, " +

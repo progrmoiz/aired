@@ -4,10 +4,11 @@ import { rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.js";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
-import { getEntitlements, planLimitError } from "../lib/entitlements.ts";
+import { billingEnabled, getEntitlements, planLimitError } from "../lib/entitlements.ts";
+import { limitPrompt } from "../lib/upgrade-prompts.ts";
 import { emailSenderFor, transferDecidedEmail, transferMadeEmail, transferOfferEmail } from "../lib/email-sender.ts";
 import { loadPage, refreshCache, type LoadedPage } from "../lib/page-write.ts";
-import { metadataFromRow, releasedRows, transferPagesStatement } from "../lib/pages-store.ts";
+import { metadataFromRow, ownerPlanCounts, releasedRows, transferPagesStatement } from "../lib/pages-store.ts";
 import { pendingPageRevokes, sendRevokes, type PendingRevoke } from "../lib/source-revoke.ts";
 import { detachBrandLogos } from "../lib/transfer-brand.ts";
 import { refreshShot } from "../lib/og-render.js";
@@ -322,12 +323,33 @@ transfers.post("/transfers/view", rateLimit(TIERS.transfer_code), async (c) => {
 });
 
 /** Of the offer's pages, those that can still move (live and still the sender's), as they are now. */
-async function stillMovable(c: C, t: TransferRow, items: TransferItem[]): Promise<Array<{ id: string; title: string | null; size: number }>> {
-  const out: Array<{ id: string; title: string | null; size: number }> = [];
+/**
+ * Whether taking these pages would put a Free account past its pages that
+ * never expire or with a PIN (lib/free-limits.ts). The 402 (that limit's
+ * upgrade prompt) keeps the offer open. Only with billing on, like every limit.
+ */
+async function transferOverPlan(c: C, uid: number, ent: Awaited<ReturnType<typeof getEntitlements>>, rows: Array<{ permanent: boolean; pin: boolean }>): Promise<Response | null> {
+  if (!billingEnabled(c.env)) return null;
+  const incoming = { permanent: rows.filter((r) => r.permanent).length, protected: rows.filter((r) => r.pin).length };
+  if ((ent.livePages === null || incoming.permanent === 0) && (ent.protectedPages === null || incoming.protected === 0)) return null;
+  const have = await ownerPlanCounts(c.env.DB, uid, Date.now());
+  const hit: { place: "live_pages" | "protected_pages"; message: string; max: number } | null =
+    ent.protectedPages !== null && incoming.protected > 0 && have.protected + incoming.protected > ent.protectedPages
+      ? { place: "protected_pages", max: ent.protectedPages, message: `These pages would give you ${have.protected + incoming.protected} password-protected pages. Your Free plan keeps ${ent.protectedPages}. Remove a PIN from some of yours first, or get Pro for unlimited.` }
+      : ent.livePages !== null && incoming.permanent > 0 && have.permanent + incoming.permanent > ent.livePages
+        ? { place: "live_pages", max: ent.livePages, message: `These pages would give you ${have.permanent + incoming.permanent} pages that never expire. Your Free plan keeps ${ent.livePages}. Delete or set an expiry on some of yours first, or get Pro for unlimited.` }
+        : null;
+  if (hit === null) return null;
+  const url = await limitPrompt(c.env.DB, uid, hit.place, siteOrigin(c.env), Date.now());
+  return c.json({ ...planLimitError(hit.place, siteOrigin(c.env), "transfer"), error: hit.message, upgrade_url: url, max: hit.max }, 402);
+}
+
+async function stillMovable(c: C, t: TransferRow, items: TransferItem[]): Promise<Array<{ id: string; title: string | null; size: number; permanent: boolean; pin: boolean }>> {
+  const out: Array<{ id: string; title: string | null; size: number; permanent: boolean; pin: boolean }> = [];
   const now = Date.now();
   for (const i of items) {
     const page = await loadPage(c.env, i.pageId, now);
-    if (page !== null && page.row.ownerId === t.fromOwner) out.push({ id: page.row.id, title: page.row.title, size: page.row.size });
+    if (page !== null && page.row.ownerId === t.fromOwner) out.push({ id: page.row.id, title: page.row.title, size: page.row.size, permanent: page.row.permanent, pin: page.row.pin !== null });
   }
   return out;
 }
@@ -381,6 +403,9 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
     if (big.length > 0) {
       return c.json({ ...planLimitError("page_size", siteOrigin(c.env), "transfer"), error: tooBigMessage(big, ent.maxBytes), pages: big.map((p) => p.pageId) }, 402);
     }
+    // The Free plan's page limits (lib/free-limits.ts): pages that never expire, and with a PIN.
+    const over = await transferOverPlan(c, uid, ent, rows);
+    if (over !== null) return over;
 
     // Read before the batch: what to tell the new owner, and viewers' tokens to revoke after.
     const reconnect = await sourcesToReconnect(c.env.DB, movable);

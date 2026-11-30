@@ -1,4 +1,4 @@
-import { DEFAULT_TTL, kvKeys, parseMetadata, serializeMetadata } from "@aired/core";
+import { kvKeys, parseMetadata, serializeMetadata } from "@aired/core";
 import type { PageMetadata } from "@aired/core";
 import {
   getPageRow,
@@ -15,6 +15,7 @@ import {
   type PageRow,
 } from "./pages-store.ts";
 import { forgetShots } from "./og-render.js";
+import { expiryAfterUpdate } from "./free-limits.ts";
 import { thumbKey } from "./thumbnail.ts";
 import { isPinHash } from "./pin-hash.js";
 import { kindOf, sidecarKey, writeSidecar, type DocSidecar } from "./page-content.ts";
@@ -170,7 +171,9 @@ export async function updatePage(
   author: VersionAuthor = UNKNOWN_AUTHOR,
 ): Promise<{ metadata: PageMetadata; expiresAt: string | null; htmlEtag: string | null; version: number | null }> {
   const { row, kv } = page;
-  const expiresAt = row.permanent ? null : now + DEFAULT_TTL * 1000;
+  // Permanent stays permanent; else 7 days from now, as always, but a page
+  // without an account never runs past 30 days this way (lib/free-limits.ts).
+  const expiresAt = expiryAfterUpdate(row, now);
   const updated: PageRow = { ...row, title: title ?? row.title, size: new TextEncoder().encode(html).byteLength, expiresAt, updatedAt: now };
   if (!(await updatePageContent(env.DB, row.id, { title: updated.title, size: updated.size, expiresAt }, now))) {
     throw new Error("page was deleted during the update");
