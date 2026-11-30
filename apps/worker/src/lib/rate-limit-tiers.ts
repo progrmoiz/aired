@@ -15,8 +15,8 @@ export type RateLimitTier = {
 };
 
 export const TIERS = {
-  // Publishes: durable, so 5 an hour means 5 an hour across all of Cloudflare.
-  anonymous:     { bucketPrefix: 'rl:ip',     limit: 5,  windowSeconds: 3600, burst: 'PUBLISH_BURST', durable: true },
+  // Publishes: durable, so 20 an hour means 20 an hour across all of Cloudflare.
+  anonymous:     { bucketPrefix: 'rl:ip',     limit: 20, windowSeconds: 3600, burst: 'PUBLISH_BURST', durable: true },
   report:        { bucketPrefix: 'rl:report', limit: 10, windowSeconds: 3600, burst: 'REPORT_BURST' },
   authenticated: { bucketPrefix: 'rl:user',   limit: 30, windowSeconds: 3600, durable: true },
   pro:           { bucketPrefix: 'rl:pro',    limit: 500, windowSeconds: 86400, durable: true },
@@ -37,6 +37,10 @@ export const TIERS = {
   // Page settings changes and owner detail reads (PATCH /api/pages/:id,
   // GET /api/pages/:id/details): each change writes D1 and KV.
   page_options:  { bucketPrefix: 'rl:opts',   limit: 60, windowSeconds: 3600 },
+  // Page updates (PUT /api/pages/:id), per account, else per IP. Updates
+  // have no plan limit; this only stops a runaway loop from rewriting a page
+  // (and its preview screenshot) without end. aired watch saves stay far below.
+  page_update:   { bucketPrefix: 'rl:upd',    limit: 600, windowSeconds: 3600 },
   // Dashboard library changes (routes/library.ts): pins, project rename
   // and delete. Per caller; each is one D1 write.
   library:       { bucketPrefix: 'rl:lib',    limit: 300, windowSeconds: 3600 },

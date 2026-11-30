@@ -37,6 +37,8 @@ import { rateLimit } from "./middleware/rate-limit.js";
 import { TIERS } from "./lib/rate-limit-tiers.js";
 import { pageIdFromKey, sweepExpiredPages } from "./lib/expired-sweep.js";
 import { withAssetCache } from "./lib/asset-cache.js";
+import { runDueShots } from "./lib/og-due.ts";
+import { parseMetadata } from "@aired/core";
 import { preserveSweptFiles, runBackup } from "./lib/backup-bindings.ts";
 import { livePageIds } from "./lib/pages-store.ts";
 import { API_KEY_PREFIX, kvKeys } from "@aired/core";
@@ -357,6 +359,8 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["backup", runBackup],
     ["housekeeping", runHousekeeping],
     ["data_sources", runDataSources],
+    // Link-preview screenshots put off by a burst of updates (lib/og-render.ts).
+    ["og_shots_due", (e) => runDueShots(e, parseMetadata).then(() => undefined)],
   ];
   let failure: unknown = null;
   for (const [job, run] of jobs) {

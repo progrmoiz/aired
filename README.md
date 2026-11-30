@@ -343,7 +343,7 @@ npm run deploy
 | Limit | Value |
 |-------|-------|
 | Max page size | 2 MB (Free), 10 MB (Pro) |
-| Publishes | 5 / hour / IP anonymously, 30 / hour signed in on Free, 500 / day on Pro |
+| Publishes | 20 / hour / IP anonymously, 30 / hour signed in on Free, 500 / day on Pro |
 | Default TTL | 7 days |
 | Max PIN length | 20 chars |
 

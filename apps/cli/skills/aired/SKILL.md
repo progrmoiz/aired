@@ -59,7 +59,7 @@ Anything else (a prototype, a chart, a game, a page from a build): this skill is
 
 | How you publish | Publishes | Max page | Default expiry |
 |---|---|---|---|
-| Anonymous | 5 an hour per IP | 2 MB | 7 days |
+| Anonymous | 20 an hour per IP | 2 MB | 7 days |
 | Signed in, Free | 30 an hour | 2 MB | Never, unless you set one |
 | Pro | 500 a day | 10 MB | Never, unless you set one |
 
