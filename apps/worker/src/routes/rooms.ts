@@ -759,6 +759,21 @@ export async function roomVisitFor(c: Ctx, pageId: string, pageOwnerId: number |
   return { roomId: room.id, gate: grant.gate, email: grant.email, download: grant.download && room.allowDownload };
 }
 
+/**
+ * For routes/site-serve.ts: a room-locked site's page opened under a grant
+ * minted through this room (lib/site-grant.ts), the site's relative links
+ * having dropped the ?rk= link. The same checks as roomVisitFor bar the
+ * link itself, which the grant stood for: the room is live and still holds
+ * the page, and the page is the room owner's. The grant names nobody, so the
+ * visit has no email.
+ */
+export async function roomVisitThrough(c: Ctx, roomId: string, pageId: string, pageOwnerId: number | null, download: boolean): Promise<RoomVisit | null> {
+  if (pageOwnerId === null || !usableSecret(c.env.SESSION_SECRET)) return null;
+  const room = await itemOpensThrough(c.env.DB, roomId, pageId, Date.now());
+  if (room === null || room.ownerId !== pageOwnerId) return null;
+  return { roomId: room.id, gate: await roomGate(c.env.SESSION_SECRET, room), email: null, download: download && room.allowDownload };
+}
+
 /** For the viewer and the download routes: what rooms ask of this page (lib/rooms-store.ts roomRules). */
 export async function roomRulesFor(c: Ctx, pageId: string): Promise<RoomRules> {
   return roomRules(c.env.DB, pageId, Date.now());

@@ -508,6 +508,7 @@ async function setup(opts: { billing?: boolean } = {}) {
   const { applyApiContract } = await import("../src/middleware/api-contract.ts");
   const { versions } = await import("../src/routes/versions.ts");
   const { library } = await import("../src/routes/library.ts");
+  const { roomsApi, roomsSite } = await import("../src/routes/rooms.ts");
   const { db, raw } = fakeD1();
   const r2 = fakeR2();
   const kv = new Map<string, string>();
@@ -528,6 +529,8 @@ async function setup(opts: { billing?: boolean } = {}) {
   app.route("/api", versions as never);
   app.route("/api", api as never);
   app.route("/api", sites as never);
+  app.route("/api", roomsApi as never);
+  app.route("/", roomsSite as never);
   app.route("/", siteServe as never);
   app.route("/", viewer as never);
   const pending: Promise<unknown>[] = [];
@@ -1020,4 +1023,152 @@ test("a .lottie's entries go through the same rules: a program inside refuses th
   const good = makeZip([{ name: "manifest.json", data: "{}" }, { name: "animations/a.json", data: "{}" }, { name: "images/i.png", data: new Uint8Array([0x89, 0x50]) }]);
   const ok = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "anim.lottie", data: good }]));
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
+});
+
+// --- Sites in data rooms (lib/site-grant.ts room grants) ------------------------------
+
+/** A room holding these pages, opened with its PIN: the room and its item links by page id. */
+async function siteRoom(t: Awaited<ReturnType<typeof setup>>, items: string[], body: Record<string, unknown> = { access: "pin", pin: "2468" }) {
+  const made = await t.fetch("/api/rooms", { method: "POST", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Deal", items, ...body }) });
+  const room = (await made.json()) as Record<string, any>;
+  assert.equal(made.status, 201, JSON.stringify(room));
+  let cookie = "";
+  if (body.access === "pin") {
+    const pin = await t.fetch(`/r/${room.id}/pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: body.pin }) });
+    assert.equal(pin.status, 200);
+    cookie = pin.headers.get("Set-Cookie")!.split(";")[0]!;
+  }
+  const html = await (await t.fetch(`/r/${room.id}`, { headers: cookie ? { Cookie: cookie } : {} })).text();
+  const cfg = /<script id="room-cfg" type="application\/json">([^<]*)<\/script>/.exec(html);
+  assert.ok(cfg, "the room page lists its items");
+  const links = new Map<string, string>();
+  for (const i of JSON.parse(cfg[1]!).items as Array<{ id: string; url: string }>) links.set(i.id, i.url.replace(SITE, ""));
+  return { room, links };
+}
+
+/** Follow an item link into its site: the grant folder it lands in. */
+async function enterSite(t: Awaited<ReturnType<typeof setup>>, link: string) {
+  const into = await t.fetch(link);
+  assert.equal(into.status, 302, "into the site's signed folder");
+  const loc = into.headers.get("Location")!;
+  const m = /^(\/p\/[^/]+\/~[^/]+\/)/.exec(loc);
+  assert.ok(m, loc);
+  return { loc, base: m[1]! };
+}
+
+test("a site locked to a room: no file or page outside the room; inside it, every page and file under a room grant", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const id = res.body.id as string;
+  const { room, links } = await siteRoom(t, [id]);
+  // Outside the room: the stylesheet, the image and the pages all refuse (they used to be served).
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403);
+  assert.equal((await t.fetch(`/p/${id}/assets/bg.png`)).status, 403);
+  assert.equal((await t.fetch(`/p/${id}/about.html`)).status, 403);
+  assert.doesNotMatch(await (await t.fetch(`/p/${id}/`)).text(), /<h1>Hello<\/h1>/);
+  assert.doesNotMatch(await (await t.fetch(`/embed/${id}/assets/app.css`)).text(), /url\(/, "never embedded");
+  // A plain grant (as a PIN site would get) doesn't pass for a room grant.
+  const { makeGrant } = await import("../src/lib/site-grant.ts");
+  const plainGrant = await makeGrant(t.env.SESSION_SECRET, id, { pin: null, access: null, reads: null }, { entries: [], net: null }, Math.floor(Date.now() / 1000));
+  assert.equal((await t.fetch(`/p/${id}/~${plainGrant}/assets/app.css`)).status, 302);
+  // Through the room: into a room grant, and the site's relative links work from there.
+  const { loc, base } = await enterSite(t, links.get(id)!);
+  assert.match(base, new RegExp(`~\\d+\\.r${room.id}v\\.`), "the grant names the room");
+  const entry = await t.fetch(loc);
+  assert.equal(entry.status, 200);
+  assert.match(await entry.text(), /<h1>Hello<\/h1>/);
+  assert.match(entry.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'self'/, "in the room's frame");
+  const about = await t.fetch(`${base}about.html`);
+  assert.equal(about.status, 200, "a sub-page opens inside the room");
+  assert.match(about.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'self'/);
+  assert.equal((await t.fetch(`${base}assets/app.css`)).status, 200);
+  assert.equal((await t.fetch(`${base}assets/bg.png`)).status, 200);
+  // Another room's id in the grant: refused.
+  const swapped = base.replace(room.id, "AAAAAAAAAAAA");
+  assert.equal((await t.fetch(`${swapped}assets/app.css`)).status, 302);
+});
+
+test("a room-locked site's grants end when the room changes: a new PIN, an expiry, the page leaving, the room going", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = res.body.id as string;
+  const css = async (base: string) => (await t.fetch(`${base}assets/app.css`)).status;
+  const page = async (base: string) => (await t.fetch(`${base}about.html`)).status;
+  const json = { "Content-Type": "application/json" };
+
+  // A new PIN.
+  let r = await siteRoom(t, [id]);
+  let { base } = await enterSite(t, r.links.get(id)!);
+  assert.equal(await css(base), 200);
+  assert.equal((await t.fetch(`/api/rooms/${r.room.id}`, { method: "PATCH", user: 7, headers: json, body: JSON.stringify({ pin: "1357" }) })).status, 200);
+  assert.equal(await css(base), 302, "the grant is dead");
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403, "and the plain path stays shut");
+  // (A free account keeps one room: each step makes its own.)
+  await t.fetch(`/api/rooms/${r.room.id}`, { method: "DELETE", user: 7 });
+
+  // The room expires.
+  r = await siteRoom(t, [id], { access: "pin", pin: "1357" });
+  ({ base } = await enterSite(t, r.links.get(id)!));
+  assert.equal(await css(base), 200);
+  t.raw.prepare("UPDATE rooms SET expires_at = ? WHERE id = ?").run(Date.now() - 1000, r.room.id);
+  assert.equal(await css(base), 302);
+  assert.equal(await page(base), 302);
+  t.raw.prepare("UPDATE rooms SET deleted_at = ? WHERE id = ?").run(Date.now(), r.room.id);
+
+  // The page is taken out of the room.
+  r = await siteRoom(t, [id], { access: "pin", pin: "1357" });
+  ({ base } = await enterSite(t, r.links.get(id)!));
+  assert.equal(await page(base), 200);
+  assert.equal((await t.fetch(`/api/rooms/${r.room.id}/items/${id}`, { method: "DELETE", user: 7 })).status, 200);
+  assert.equal(await css(base), 302);
+  assert.equal(await page(base), 302);
+  await t.fetch(`/api/rooms/${r.room.id}`, { method: "DELETE", user: 7 });
+
+  // The room is deleted.
+  r = await siteRoom(t, [id], { access: "pin", pin: "1357" });
+  ({ base } = await enterSite(t, r.links.get(id)!));
+  assert.equal(await css(base), 200);
+  assert.equal((await t.fetch(`/api/rooms/${r.room.id}`, { method: "DELETE", user: 7 })).status, 200);
+  assert.equal(await css(base), 302);
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403);
+});
+
+test("a room-locked site's owner gets an owner grant: files load, but a copied link shows nobody else a page", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = res.body.id as string;
+  await siteRoom(t, [id]);
+  const into = await t.fetch(`/p/${id}`, { user: 7 });
+  assert.equal(into.status, 302);
+  const loc = into.headers.get("Location")!;
+  assert.match(loc, new RegExp(`^/p/${id}/~\\d+\\.o7\\.[A-Za-z0-9_-]+/$`));
+  assert.equal((await t.fetch(loc, { user: 7 })).status, 200);
+  assert.equal((await t.fetch(`${loc}about.html`, { user: 7 })).status, 200);
+  assert.equal((await t.fetch(`${loc}assets/app.css`)).status, 200, "the sandboxed page's files load without the session");
+  assert.equal((await t.fetch(`${loc}about.html`)).status, 403, "a page still checks the session");
+  // Another account's id in an owner grant, or the page changing hands: refused.
+  t.raw.prepare("UPDATE pages SET owner_id = 8 WHERE id = ?").run(id);
+  const meta = JSON.parse(t.kv.get(`page:${id}`)!);
+  t.kv.set(`page:${id}`, JSON.stringify({ ...meta, ownerId: 8 }));
+  assert.equal((await t.fetch(`${loc}assets/app.css`)).status, 302);
+});
+
+test("a site in a room it isn't locked to keeps the room's frame on its other pages", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = res.body.id as string;
+  const { room, links } = await siteRoom(t, [id], { access: "public" });
+  // Not locked: the plain link still works for anyone.
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
+  const { base } = await enterSite(t, links.get(id)!);
+  assert.match(base, new RegExp(`\\.r${room.id}v\\.`));
+  const about = await t.fetch(`${base}about.html`);
+  assert.equal(about.status, 200);
+  assert.match(about.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'self'/);
+  // Deleting the room ends the room grant; the plain path is where the visitor lands.
+  await t.fetch(`/api/rooms/${room.id}`, { method: "DELETE", user: 7 });
+  const after = await t.fetch(`${base}about.html`);
+  assert.equal(after.status, 302);
+  assert.equal(after.headers.get("Location"), `/p/${id}/about.html`);
 });

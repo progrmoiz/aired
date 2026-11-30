@@ -33,9 +33,10 @@ import { consentCookieName, consentCookieUser, verifyConsentCookie } from "../li
 import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
 import { openBeaconForRequest } from "./opens.ts";
-import { roomRulesFor, roomVisitFor } from "./rooms.ts";
+import { roomRulesFor, roomVisitFor, type RoomVisit } from "./rooms.ts";
 import { roomOnlyRefusal } from "../lib/room-page.ts";
-import { lockedGateMaterial } from "../lib/room-lock.ts";
+import { withRoomLock } from "../lib/room-lock.ts";
+import { roomLockMaterial } from "../lib/rooms-store.ts";
 import { docViewFor } from "../lib/doc-serve.ts";
 import { commentPanelFor } from "../lib/comment-panel.ts";
 import { commentCounts } from "../lib/comments-store.ts";
@@ -52,7 +53,7 @@ import { galleryState, recordSeen } from "../lib/gallery.ts";
 import { galleryVisitorKey, heartToken } from "./gallery.ts";
 import type { Context } from "hono";
 import { setOf } from "../lib/site-store.ts";
-import { siteNeedsGrant } from "../lib/site-grant.ts";
+import { siteNeedsGrant, type GrantRoom } from "../lib/site-grant.ts";
 import { siteRedirect } from "../lib/site-links.ts";
 
 /** A page that has used up its view limit. */
@@ -106,6 +107,12 @@ export type SiteDoc = {
   counted: boolean;
   /** The page's path in the site ("" for the entry page). */
   path: string;
+  /**
+   * A room-locked site's page opened under a grant minted through a room
+   * (lib/site-grant.ts), checked by routes/site-serve.ts against the room
+   * now: the room context its relative links can't carry as ?rk=.
+   */
+  roomVisit?: RoomVisit | null;
 };
 
 /**
@@ -188,10 +195,12 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   // Opened through a data room (?rk=, routes/rooms.ts): after the page's own
   // PIN and list, never instead of them. The room only names the visitor
   // and can turn downloads off; a bad or stale link is just ignored.
-  const roomVisit = embed ? null : await roomVisitFor(c, id, metadata.ownerId).catch((err) => {
+  // A site's pages opened under a room grant carry the room in the grant instead (routes/site-serve.ts).
+  const linkVisit = embed ? null : await roomVisitFor(c, id, metadata.ownerId).catch((err) => {
     console.error("room visit check failed", { id, err: String(err) });
     return null;
   });
+  const roomVisit = linkVisit ?? (embed ? null : (site?.roomVisit ?? null));
   // What rooms ask of this page wherever it's opened: a page locked to rooms
   // opens for its owner, or through a live room that holds it, and nobody else;
   // a page in a room with downloads off has none at its plain address either.
@@ -213,9 +222,11 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   // Every token this load gets is tied to the page's gate; a locked page's gate
   // also holds its rooms, so changing or deleting a room ends them (lib/room-lock.ts).
   let gateMat = gateMaterial(metadata.pin, metadata.access, entries);
+  let roomLock: string | null = null;
   if (rules.roomOnly) {
     try {
-      gateMat = await lockedGateMaterial(c.env.DB, id, gateMat);
+      roomLock = await roomLockMaterial(c.env.DB, id, Date.now());
+      gateMat = withRoomLock(gateMat, roomLock);
     } catch (err) {
       console.error("room lock read failed", { id, err: String(err) });
       return new Response("This page can't be opened right now. Try again in a minute.", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "30" } });
@@ -263,11 +274,19 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   }
   // A multi-file site (lib/site-store.ts): the view is counted, now into the
   // site's folder, where its relative links work, signed when it's gated.
-  if ((site === undefined && setOf(obj) !== null) || (site !== undefined && !site.granted && siteNeedsGrant(metadata))) {
+  // A site locked to rooms always goes under a grant that says how the visitor came in: the room
+  // that let them in (its ?rk= link doesn't survive the site's relative links), or as the owner.
+  // A site opened through a room it isn't locked to gets one too, signed over that room's gate,
+  // so its other pages stay in the room's frame (lib/site-grant.ts).
+  const siteRoom: GrantRoom | null = roomLock !== null
+    ? { lock: roomLock, via: roomVisit !== null ? { kind: "room", roomId: roomVisit.roomId, download: roomVisit.download } : { kind: "owner", ownerId: metadata.ownerId! } }
+    : roomVisit !== null ? { lock: `room:${roomVisit.gate}`, via: { kind: "room", roomId: roomVisit.roomId, download: roomVisit.download } } : null;
+  if ((site === undefined && setOf(obj) !== null) || (site !== undefined && !site.granted && siteNeedsGrant(metadata, siteRoom !== null))) {
     return siteRedirect({
       secret: c.env.SESSION_SECRET, id, embed, gate: metadata, path: site?.path ?? "", search: new URL(c.req.url).search, nowSec: Math.floor(Date.now() / 1000),
       // The list as the gate just read it; a view limit's grant is also tied to the visitor's network (lib/site-links.ts).
       entries, headers: c.req.raw.headers,
+      room: siteRoom,
     });
   }
   const etag = site?.entryEtag ?? obj.etag;

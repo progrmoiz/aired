@@ -7,13 +7,15 @@ import { viewWrite } from "../lib/view-write.js";
 import { EMBED_CSP, PAGE_CSP } from "../middleware/security.js";
 import { contentTypeOf, extensionOf, isHtmlPath } from "../lib/site-files.ts";
 import { setOf, siteFileKey } from "../lib/site-store.ts";
-import { checkCountedMark, checkGrant, siteNeedsGrant } from "../lib/site-grant.ts";
+import { checkCountedMark, parseGrant, siteNeedsGrant, verifyGrant, type GrantRoom, type GrantVia } from "../lib/site-grant.ts";
 import { countedCookie, encodeSitePath, grantNetwork, siteFolder } from "../lib/site-links.ts";
 import { servePage } from "./viewer.js";
 import { embedCard, embedRefusal } from "../lib/embed.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { teamPlanEnabled } from "../lib/entitlements.ts";
+import { roomLockMaterial } from "../lib/rooms-store.ts";
+import { roomVisitThrough, type RoomVisit } from "./rooms.ts";
 
 
 /**
@@ -37,7 +39,11 @@ import { teamPlanEnabled } from "../lib/entitlements.ts";
  * in an opaque origin, and fonts and module scripts need CORS from there.
  *
  * A gated site's files need its grant; a page with a view limit is only
- * counted on the way in. Expired and deleted pages answer 404 for every
+ * counted on the way in. A site locked to data rooms is gated too: its
+ * grant is minted only through a room that holds it (or for its owner) and
+ * dies with any change to its rooms (lib/site-grant.ts), so neither its
+ * files nor its pages open outside a room, and in-room links keep working.
+ * A locked site is never embedded. Expired and deleted pages answer 404 for every
  * file. The routes aired already has under /p/<id>/ (the app manifest,
  * exports, the PDF, the PIN form) are mounted before this and win; an
  * upload can't use those names (lib/site-files.ts).
@@ -105,9 +111,30 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  const gated = siteNeedsGrant(meta);
+  // Locked to data rooms (lib/room-lock.ts): its rooms as they are now, from D1. A D1 error fails closed.
+  let lock: string | null = null;
+  if (meta.ownerId !== null) {
+    try {
+      lock = await roomLockMaterial(c.env.DB, id, Date.now());
+    } catch (err) {
+      console.error("room lock read failed for a site", { id, err: String(err) });
+      return plain(503, "This page can't be opened right now. Try again in a minute.");
+    }
+  }
+  if (lock !== null && embed) return embedCard(siteOrigin(c.env), id, "refused");
+  const gated = siteNeedsGrant(meta, lock !== null);
   let granted = false;
-  if (parsed.grant !== null && gated) {
+  let via: GrantVia | null = null;
+  // The room a room grant names, checked now; undefined until it's needed.
+  let roomVisit: RoomVisit | null | undefined;
+  const parts = parsed.grant === null ? null : parseGrant(parsed.grant);
+  // A grant through a room on a site that isn't locked (lib/site-grant.ts): checked against that room's gate now.
+  if (parts !== null && lock === null && parts.via?.kind === "room") {
+    const v = await grantRoomVisit(c, id, meta.ownerId, parts.via);
+    if (v instanceof Response) return v;
+    roomVisit = v;
+  }
+  if (parts !== null && (gated || roomVisit != null)) {
     // The grant is tied to the people list as it is now and, for a view limit, to the visitor's network.
     let entries: string[] = [];
     try {
@@ -117,7 +144,16 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
       return plain(503, "This page can't be opened right now. Try again in a minute.");
     }
     const net = await grantNetwork(c.env.SESSION_SECRET, meta, c.req.raw.headers);
-    granted = await checkGrant(c.env.SESSION_SECRET, id, meta, { entries, net }, parsed.grant, nowSec);
+    // What a grant that names a via was signed over: a locked page's rooms, or the one room that opened an unlocked page.
+    let room: GrantRoom | null = null;
+    if (parts.via !== null) {
+      if (lock !== null) room = { lock, via: parts.via };
+      else if (roomVisit != null) room = { lock: `room:${roomVisit.gate}`, via: parts.via };
+    }
+    // A locked page takes only grants with a via; an owner's grant is for the page's owner now.
+    const fits = lock === null ? parts.via === null || room !== null : parts.via !== null && (parts.via.kind === "room" || parts.via.ownerId === meta.ownerId);
+    granted = fits && (await verifyGrant(c.env.SESSION_SECRET, id, meta, { entries, net }, parts, nowSec, room));
+    if (granted) via = parts.via;
   }
   if (parsed.grant !== null) {
     // An old or wrong grant (or a site no longer gated): the same path without it, where the gate is.
@@ -133,7 +169,9 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
   if (parsed.folder && path !== "") path = `${path}/index.html`;
   if (path === "" || path === "index.html") {
     if (path === "index.html") return c.redirect(`${base}${url.search}`, 301);
-    return entryPage(c, embed, id, granted, head.etag);
+    const visit = roomVisit !== undefined ? roomVisit : await grantRoomVisit(c, id, meta.ownerId, via);
+    if (visit instanceof Response) return visit;
+    return entryPage(c, embed, id, granted, head.etag, granted ? visit : null);
   }
   let key = siteFileKey(id, set, path);
   if (!isHtmlPath(path) && path.lastIndexOf(".") <= path.lastIndexOf("/")) {
@@ -151,7 +189,9 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
   if (isHtmlPath(path)) {
     // A page of the site: checked it's there before the viewer counts a view for it.
     if ((await c.env.PAGES_BUCKET.head(key)) === null) return notFoundPage(c.env.ASSETS, c.req.url);
-    return servePage(c, embed, id, null, { key, entryEtag: head.etag, granted, counted: false, path });
+    const visit = roomVisit !== undefined ? roomVisit : await grantRoomVisit(c, id, meta.ownerId, via);
+    if (visit instanceof Response) return visit;
+    return servePage(c, embed, id, null, { key, entryEtag: head.etag, granted, counted: false, path, roomVisit: granted ? visit : null });
   }
 
   // A file. A gated site's need its grant (the gate and the view count happen on its pages).
@@ -159,11 +199,27 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
   return serveFile(c, key, path, embed, gated);
 }
 
+/**
+ * A page opened under a grant minted through a room: that room, checked now
+ * (live, still holding the page, the owner's), for the viewer. Null for any
+ * other grant, or when the room no longer opens it (the viewer then refuses
+ * a locked page). A D1 error answers 503.
+ */
+async function grantRoomVisit(c: C, id: string, ownerId: number | null, via: GrantVia | null): Promise<RoomVisit | null | Response> {
+  if (via === null || via.kind !== "room") return null;
+  try {
+    return await roomVisitThrough(c, via.roomId, id, ownerId, via.download);
+  } catch (err) {
+    console.error("room check failed for a site page", { id, err: String(err) });
+    return plain(503, "This page can't be opened right now. Try again in a minute.");
+  }
+}
+
 /** The entry page, through the viewer; skips the count the redirect from /p/<id> already made. */
-async function entryPage(c: C, embed: boolean, id: string, granted: boolean, etag: string): Promise<Response> {
+async function entryPage(c: C, embed: boolean, id: string, granted: boolean, etag: string, roomVisit: RoomVisit | null): Promise<Response> {
   const name = countedCookie(id);
   const counted = !granted && (await checkCountedMark(c.env.SESSION_SECRET, id, getCookie(c, name), Math.floor(Date.now() / 1000)));
-  const res = await servePage(c, embed, id, null, { key: null, entryEtag: etag, granted, counted, path: "" });
+  const res = await servePage(c, embed, id, null, { key: null, entryEtag: etag, granted, counted, path: "", roomVisit });
   if (counted) res.headers.append("Set-Cookie", `${name}=; Path=${siteFolder(id, embed)}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
   return res;
 }

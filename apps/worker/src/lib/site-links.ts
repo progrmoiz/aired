@@ -2,13 +2,13 @@
  * Where a multi-file site's visitor is sent once the viewer has let them in
  * and counted the view (routes/viewer.ts, routes/site-serve.ts): the site's
  * folder, /p/<id>/, where relative links work; or for a site with a PIN, a
- * list of people or a view limit, the signed folder /p/<id>/~<grant>/
+ * list of people, a view limit or a lock to data rooms, the signed folder /p/<id>/~<grant>/
  * (lib/site-grant.ts). Embeds use /embed/<id>/ the same way.
  *
  * Only .ts imports, so tests load it directly.
  */
 
-import { countedMark, makeGrant, siteNeedsGrant, type GrantGate } from "./site-grant.ts";
+import { countedMark, makeGrant, siteNeedsGrant, type GrantGate, type GrantRoom } from "./site-grant.ts";
 import { networkKey } from "./visitor-key.ts";
 
 /**
@@ -45,14 +45,17 @@ export async function siteRedirect(input: {
   entries: readonly string[];
   /** The request's headers, for grantNetwork. */
   headers: Headers;
+  /** A site locked to data rooms: its lock material and how the visitor came in (lib/site-grant.ts). */
+  room?: GrantRoom | null;
   path: string;
   search: string;
   nowSec: number;
 }): Promise<Response> {
   const folder = siteFolder(input.id, input.embed);
   const headers = new Headers({ "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" });
-  if (siteNeedsGrant(input.gate)) {
-    const grant = await makeGrant(input.secret, input.id, input.gate, { entries: input.entries, net: await grantNetwork(input.secret, input.gate, input.headers) }, input.nowSec);
+  const room = input.room ?? null;
+  if (siteNeedsGrant(input.gate, room !== null)) {
+    const grant = await makeGrant(input.secret, input.id, input.gate, { entries: input.entries, net: await grantNetwork(input.secret, input.gate, input.headers) }, input.nowSec, room);
     headers.set("Location", `${folder}~${grant}/${encodeSitePath(input.path)}${input.search}`);
     return new Response(null, { status: 302, headers });
   }
