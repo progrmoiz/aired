@@ -3,7 +3,7 @@ import type { AppBindings } from "../types.js";
 import { parseBody, parseMetadata, publishBody, verifyToken } from "@aired/core";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
-import { getEntitlements, planLimitError } from "../lib/entitlements.ts";
+import { getEntitlements, planLimitError, type Entitlements } from "../lib/entitlements.ts";
 import { DOC_JSON_MAX_BYTES, DOC_LIMITS } from "../lib/doc-limits.ts";
 import { cleanFileName, docFileKey, docViewerHtml, estimatePages, looksLikePdf, titleFromFileName, verifyFileGrant, PDFJS_BASE } from "../lib/documents.ts";
 import { deleteDocFile, getDocFile, putDocFile } from "../lib/docs-store.ts";
@@ -15,6 +15,9 @@ import { TIERS } from "../lib/rate-limit-tiers.ts";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { roomRulesFor, roomStillOpens } from "./rooms.ts";
+import { ownRoom, setRoomOnly, storedItems, updateRoom } from "../lib/rooms-store.ts";
+import { ROOM_ID } from "../lib/rooms.ts";
 
 /**
  * PDF documents (lib/documents.ts says what a document is).
@@ -36,9 +39,9 @@ import { getAccessEntries } from "../lib/access-store.ts";
 type Ctx = Context<AppBindings>;
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
-const FIELDS = ["title", "project", "ttl", "permanent", "reads", "allow_download", "name", "pin", "message", "update_token"] as const;
+const FIELDS = ["title", "project", "ttl", "permanent", "reads", "allow_download", "name", "pin", "message", "room"] as const;
 /** Never read from the query string, which ends up in logs. */
-const SECRET_FIELDS = new Set<string>(["pin", "update_token"]);
+const SECRET_FIELDS = new Set<string>(["pin"]);
 
 type Upload = { bytes: Uint8Array; name: string; fields: Partial<Record<(typeof FIELDS)[number], unknown>> };
 
@@ -159,6 +162,25 @@ async function storeFile(c: Ctx, id: string, ownerId: number, upload: Upload, pa
 
 const docFields = (upload: Upload, pages: number | null) => ({ kind: "pdf", bytes: upload.bytes.length, pages, file_name: upload.name });
 
+/**
+ * Before reading a body: its declared size against the caller's plan (with
+ * room for a multipart wrapper, or base64 in JSON), so a big upload is
+ * refused without being read. Null when it may go on; a body sent without
+ * Content-Length is still capped by the route's body limit and checked after.
+ */
+function declaredTooBig(c: Ctx, ent: Entitlements): Response | null {
+  const declared = Number(c.req.header("Content-Length") ?? "");
+  if (!Number.isFinite(declared) || declared <= 0) return null;
+  const json = (c.req.header("Content-Type") ?? "").toLowerCase().startsWith("application/json");
+  const allowed = (bytes: number) => (json ? Math.ceil((Math.min(bytes, DOC_JSON_MAX_BYTES) * 4) / 3) : bytes) + 1024 * 1024;
+  if (declared <= allowed(ent.docs.maxBytes)) return null;
+  const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
+  if (ent.plan === "free" && declared <= allowed(DOC_LIMITS.pro.maxBytes)) {
+    return c.json({ ...planLimitError("document_size", siteOrigin(c.env), "documents"), error: `This PDF is over the free plan's ${mb(ent.docs.maxBytes)}. Pro takes up to ${mb(DOC_LIMITS.pro.maxBytes)}.` }, 402);
+  }
+  return apiError(c, 413, "payload_too_large", `This upload is over ${mb(ent.docs.maxBytes)}${json ? ` (base64 in JSON: ${mb(DOC_JSON_MAX_BYTES)})` : ""}, the most a document can be.`);
+}
+
 // --- The owner's API ---------------------------------------------------------------
 
 export const documentsApi = new Hono<AppBindings>();
@@ -167,6 +189,8 @@ export const documentsApi = new Hono<AppBindings>();
 documentsApi.post("/documents", publishRateLimit, async (c) => {
   const user = c.get("user");
   if (user === null || user === undefined) return apiError(c, 401, "sign_in_required", "Sign in to upload documents: they live in your account (aired login, an API key, or the dashboard).");
+  const tooBig = declaredTooBig(c, await getEntitlements(c.env, user.id));
+  if (tooBig !== null) return tooBig;
   const upload = await readUpload(c);
   if (upload instanceof Response) return upload;
   const checked = await checkFile(c, upload, user.id);
@@ -188,6 +212,18 @@ documentsApi.post("/documents", publishRateLimit, async (c) => {
   if (!parsed.ok) return invalidInput(c, parsed.error, parsed.field);
   const download = typed(f.allow_download, "boolean");
   if (download !== undefined && typeof download !== "boolean") return invalidInput(c, "allow_download must be true or false", "allow_download");
+  // Straight into one of your rooms: checked before anything is stored.
+  const roomId = typeof f.room === "string" && f.room !== "" ? f.room : null;
+  let room = null;
+  if (roomId !== null) {
+    room = ROOM_ID.test(roomId) ? await ownRoom(c.env.DB, roomId, user.id) : null;
+    if (room === null) return apiError(c, 404, "not_found", "Room not found", { field: "room" });
+    const ent0 = await getEntitlements(c.env, user.id);
+    if ((await storedItems(c.env.DB, roomId)).length >= ent0.rooms.items) {
+      if (ent0.plan === "pro") return apiError(c, 409, "limit_reached", `That room holds ${ent0.rooms.items} items already.`, { limit: ent0.rooms.items });
+      return c.json({ ...planLimitError("room_items", siteOrigin(c.env), "rooms"), error: `Free rooms hold ${ent0.rooms.items} items. Pro rooms hold up to 200.` }, 402);
+    }
+  }
 
   const ent = await getEntitlements(c.env, user.id);
   const prepared: PreparedContent = { content: { html, title, kind: "page", sidecar: null }, html, title: title.slice(0, 200), ent };
@@ -201,6 +237,12 @@ documentsApi.post("/documents", publishRateLimit, async (c) => {
       const page = await loadPage(c.env, id);
       if (page !== null) await setPageOptions(c.env, page, { allowPdf: true }, Date.now());
     }
+    if (room !== null) {
+      // Into the room, and (a room that isn't public) locked to it: its own link opens for nobody else.
+      const now = Date.now();
+      await updateRoom(c.env.DB, room.id, user.id, { items: [...(await storedItems(c.env.DB, room.id)), id] }, now);
+      if (room.access !== "public") await setRoomOnly(c.env.DB, user.id, [id], true, now);
+    }
   } catch (err) {
     console.error({ event: "document_store_failed", id, error: String(err) });
     // No half-made document: the page goes again.
@@ -209,18 +251,19 @@ documentsApi.post("/documents", publishRateLimit, async (c) => {
     await Promise.all([c.env.PAGES_BUCKET.delete(docFileKey(id)).catch(() => {}), deleteDocFile(c.env.DB, id).catch(() => {})]);
     return apiError(c, 503, "storage_unavailable", "Could not store the PDF. Try again.");
   }
-  return c.json({ ...out, ...docFields(upload, checked.pages), allow_download: download === true }, 201);
+  return c.json({ ...out, ...docFields(upload, checked.pages), allow_download: download === true, ...(room !== null ? { room: room.id, room_only: room.access !== "public" } : {}) }, 201);
 });
 
 // PUT /api/documents/:id — a new file for a document, keeping its link and settings.
+// Who may write is decided from the headers alone (the signed-in owner, or the
+// update token in X-Update-Token or Authorization: Bearer), and the declared
+// size checked against the plan, before a byte of the body is read.
 documentsApi.put("/documents/:id", rateLimit(TIERS.page_update), async (c) => {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return apiError(c, 404, "not_found", "Page not found");
-  const upload = await readUpload(c);
-  if (upload instanceof Response) return upload;
   const page = await pageFor(c, id, "documents_put");
   if (page instanceof Response) return page;
-  const token = sentUpdateToken(c, upload.fields.update_token);
+  const token = sentUpdateToken(c);
   const auth = await authorizePageWrite({
     ownerId: page.row.ownerId,
     tokenHash: page.row.tokenHash,
@@ -233,6 +276,11 @@ documentsApi.put("/documents/:id", rateLimit(TIERS.page_update), async (c) => {
   if (page.row.ownerId === null) return apiError(c, 409, "not_a_document", "This page isn't a document.");
   const doc = await getDocFile(c.env.DB, id).catch(() => null);
   if (doc === null) return apiError(c, 409, "not_a_document", "This page isn't a document. Upload a PDF with POST /api/documents, or update the page's HTML with PUT /api/pages/:id.");
+  const ent = await getEntitlements(c.env, page.row.ownerId);
+  const tooBig = declaredTooBig(c, ent);
+  if (tooBig !== null) return tooBig;
+  const upload = await readUpload(c);
+  if (upload instanceof Response) return upload;
   const checked = await checkFile(c, upload, page.row.ownerId);
   if (checked instanceof Response) return checked;
 
@@ -244,7 +292,6 @@ documentsApi.put("/documents/:id", rateLimit(TIERS.page_update), async (c) => {
     console.error({ event: "document_replace_failed", id, error: String(err) });
     return apiError(c, 503, "storage_unavailable", "Could not store the PDF. Try again.");
   }
-  const ent = await getEntitlements(c.env, page.row.ownerId);
   const prepared: PreparedContent = { content: { html, title, kind: "page", sidecar: null }, html, title, ent };
   const res = await replaceContent(c, page, prepared, { token: auth.viaToken ? token : null, message: typeof upload.fields.message === "string" ? upload.fields.message : undefined, route: "api_documents_put" });
   if (res.status !== 200) return res;
@@ -268,6 +315,14 @@ documentsSite.get("/p/:id/doc.pdf", async (c) => {
   if (!grant.ok) return fileProblem(403, grant.reason === "expired" ? "This link has expired. Reload the page." : "This link isn't valid.");
   const wantsDownload = q.get("dl") === "1";
   if (wantsDownload && !grant.download) return fileProblem(403, "Downloads are off for this document.");
+  // A view-only link is for the viewer's fetch, never a page of its own: the
+  // browser opening it (a pasted link, a new tab) is refused. Downloads off is
+  // a deterrent, not a lock: the viewer has to receive the bytes to draw them.
+  if (!wantsDownload) {
+    const mode = c.req.header("Sec-Fetch-Mode");
+    const dest = c.req.header("Sec-Fetch-Dest");
+    if (mode === "navigate" || (dest !== undefined && dest !== "empty")) return fileProblem(403, "This link only works inside the document's page.");
+  }
 
   const raw = await c.env.PAGES_KV.get(`page:${id}`);
   const meta = raw === null ? null : parseMetadata(raw);
@@ -278,6 +333,13 @@ documentsSite.get("/p/:id/doc.pdf", async (c) => {
     const entries = meta.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
     if ((await pageGate(c.env.SESSION_SECRET, id, gateMaterial(meta.pin, meta.access, entries))) !== grant.gate) return fileProblem(403, "This document's access changed. Reload the page.");
     doc = await getDocFile(c.env.DB, id, now);
+    // Rooms: a link handed out through a room works only while that room still
+    // holds the page with the same rule; a page locked to rooms gives nothing
+    // to a link from its plain address; a room with downloads off wins there too.
+    const rules = await roomRulesFor(c, id);
+    if (grant.via.kind === "room" && !(await roomStillOpens(c, grant.via.roomId, id, grant.via.roomGate))) return fileProblem(403, "This room link has changed. Reload the room.");
+    if (grant.via.kind === "page" && rules.roomOnly) return fileProblem(403, "This document opens in its data room.");
+    if (wantsDownload && grant.via.kind === "page" && rules.noDownload) return fileProblem(403, "Downloads are off for this document.");
   } catch (err) {
     console.error({ event: "document_file_check_failed", id, error: String(err) });
     return fileProblem(503, "Try again in a moment.");
@@ -288,9 +350,12 @@ documentsSite.get("/p/:id/doc.pdf", async (c) => {
 
   const headers = new Headers();
   headers.set("Content-Type", "application/pdf");
-  // Never shown inline by the browser's own PDF reader: saved, or read by pdf.js through fetch.
-  const name = (doc.name || "document.pdf").replace(/[^A-Za-z0-9 ._-]/g, "_");
-  headers.set("Content-Disposition", `attachment; filename="${name}"`);
+  // A download is saved under its name; a view-only fetch gets no file name, and
+  // the browser's own PDF reader never opens either (navigations are refused above).
+  if (wantsDownload) {
+    const name = (doc.name || "document.pdf").replace(/[^A-Za-z0-9 ._-]/g, "_");
+    headers.set("Content-Disposition", `attachment; filename="${name}"`);
+  }
   headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");

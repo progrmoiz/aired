@@ -46,8 +46,14 @@ export const DOC_MAX_BYTES = DOC_LIMITS.pro.maxBytes;
  */
 export const DOC_JSON_MAX_BYTES = 15 * 1024 * 1024;
 
-/** How long a link to a document's file, handed out with the viewer, works. */
-export const DOC_GRANT_SECONDS = 2 * 3600;
+/**
+ * How long the viewer's link to a document's file works: it fetches the file
+ * once, right after the page loads, and a reload gets a new link. Short, so a
+ * copied link is soon useless.
+ */
+export const DOC_VIEW_GRANT_SECONDS = 15 * 60;
+/** How long the Download button's link works (only when downloads are on). */
+export const DOC_DOWNLOAD_GRANT_SECONDS = 2 * 3600;
 
 /** How long a room's PIN or email cookie lets a browser in. */
 export const ROOM_COOKIE_SECONDS = 12 * 3600;

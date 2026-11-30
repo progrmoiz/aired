@@ -398,7 +398,7 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "rooms_prune_failed", { err: String(err) });
     return 0;
   });
-  const docFiles = await pruneDocFiles(env.DB).catch((err) => {
+  const docFiles = await pruneDocFiles(env.DB, now).catch((err) => {
     log("error", "doc_files_prune_failed", { err: String(err) });
     return 0;
   });

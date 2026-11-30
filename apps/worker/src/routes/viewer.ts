@@ -32,7 +32,8 @@ import { consentCookieName, verifyConsentCookie } from "../lib/viewer-identity.t
 import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
 import { openBeaconForRequest } from "./opens.ts";
-import { roomVisitFor } from "./rooms.ts";
+import { roomRulesFor, roomVisitFor } from "./rooms.ts";
+import { roomOnlyRefusal } from "../lib/room-page.ts";
 import { docViewFor } from "../lib/doc-serve.ts";
 import { commentPanelFor } from "../lib/comment-panel.ts";
 import { commentCounts } from "../lib/comments-store.ts";
@@ -56,6 +57,11 @@ function viewLimitReached(): Response {
       </body></html>`,
     { status: 410, headers: { "Content-Type": "text/html; charset=utf-8" } },
   );
+}
+
+/** Whether the signed-in caller owns the page. */
+function viewerIsOwner(user: { id: number } | null | undefined, ownerId: number | null): boolean {
+  return user !== null && user !== undefined && ownerId !== null && user.id === ownerId;
 }
 
 /** How long a correct PIN entry lets the browser in. */
@@ -148,7 +154,24 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     console.error("room visit check failed", { id, err: String(err) });
     return null;
   });
-  const allowPdf = metadata.allowPdf === true && roomVisit?.download !== false;
+  // What rooms ask of this page wherever it's opened: a page locked to rooms
+  // opens for its owner, or through a live room that holds it, and nobody else;
+  // a page in a room with downloads off has none at its plain address either.
+  // A D1 error fails closed for owned pages.
+  const pageOwner = viewerIsOwner(c.get("user"), metadata.ownerId);
+  let rules = { roomOnly: false, noDownload: false };
+  if (metadata.ownerId !== null) {
+    try {
+      rules = await roomRulesFor(c, id);
+    } catch (err) {
+      console.error("room rules check failed", { id, err: String(err) });
+      return new Response("This page can't be opened right now. Try again in a minute.", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "30" } });
+    }
+  }
+  if (rules.roomOnly && roomVisit === null && !pageOwner) {
+    return embed ? embedCard(origin, id, "refused") : roomOnlyRefusal();
+  }
+  const allowPdf = metadata.allowPdf === true && roomVisit?.download !== false && !(roomVisit === null && !pageOwner && rules.noDownload);
 
   // Count the view while R2 fetches the HTML: one D1 write (lib/view-counts.ts),
   // atomic, so a view limit holds. No KV write. If D1 fails, the page still
@@ -265,13 +288,14 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // A PDF document (lib/doc-serve.ts): its viewer gets signed links to the
   // file, and its own Download button instead of the exports below.
   const docView = await docViewFor({
-    db: c.env.DB, secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, html, gate: gateMaterial(metadata.pin, metadata.access, entries), download: allowPdf, plan, nowMs: now,
+    db: c.env.DB, secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, html, gate: gateMaterial(metadata.pin, metadata.access, entries), download: allowPdf, via: roomVisit !== null ? { kind: "room", roomId: roomVisit.roomId, roomGate: roomVisit.gate } : pageOwner ? { kind: "owner" } : { kind: "page" }, plan, nowMs: now,
   }).catch((err) => {
     console.error("document config failed", { id, err: String(err) });
     return { isDoc: false, script: "" };
   });
   if (docView.script !== "") headers.set("Cache-Control", "private, no-store");
-  const pdfHref = embed || docView.isDoc ? null : await viewerPdfHref(
+  // A page locked to rooms has no export links for visitors (the export routes refuse them too).
+  const pdfHref = embed || docView.isDoc || rules.roomOnly ? null : await viewerPdfHref(
     siteOrigin(c.env),
     { id, pin: metadata.pin, allowPdf, reads: metadata.reads },
     c.env.SESSION_SECRET,

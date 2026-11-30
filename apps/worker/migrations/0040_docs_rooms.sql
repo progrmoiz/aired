@@ -89,3 +89,16 @@ CREATE TABLE room_views (
 CREATE INDEX room_views_room ON room_views (room_id, last_at);
 CREATE INDEX room_views_time ON room_views (last_at);
 CREATE INDEX room_views_owner ON room_views (owner_id);
+
+-- Pages that open only through a data room: /p/<id> refuses anyone but the
+-- owner unless they come through a live room that holds the page (a signed
+-- item link). Set by default when a page goes into a room that isn't public,
+-- kept when it leaves a room or the room is deleted (so taking a page out
+-- never opens it up), and cleared only by the owner. A page that changes
+-- hands loses it (owner_id must match pages.owner_id).
+CREATE TABLE page_room_only (
+  page_id TEXT PRIMARY KEY,
+  owner_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX page_room_only_owner ON page_room_only (owner_id);

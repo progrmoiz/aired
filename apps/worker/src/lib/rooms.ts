@@ -95,10 +95,19 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
+/** HMAC keys, imported once per secret and purpose (a room page signs a link per item). */
+const KEYS = new Map<string, Promise<CryptoKey>>();
+
 async function mac(secret: string, purpose: string, message: string): Promise<Uint8Array> {
   if (typeof secret !== "string" || secret.length < 16) throw new Error("SESSION_SECRET is missing or too short");
-  const key = await crypto.subtle.importKey("raw", enc.encode(`aired-rooms:${purpose}:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(message)));
+  const id = `${purpose}:${secret}`;
+  let key = KEYS.get(id);
+  if (key === undefined) {
+    if (KEYS.size > 32) KEYS.clear();
+    key = crypto.subtle.importKey("raw", enc.encode(`aired-rooms:${id}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    KEYS.set(id, key);
+  }
+  return new Uint8Array(await crypto.subtle.sign("HMAC", await key, enc.encode(message)));
 }
 
 const sig = async (secret: string, purpose: string, body: string) => b64url((await mac(secret, purpose, body)).subarray(0, 18));
@@ -249,7 +258,27 @@ export function parseBeatItems(raw: unknown, allowed: ReadonlySet<string>, cap: 
 // --- The owner's report ----------------------------------------------------------------
 
 export type RoomViewRow = { loadId: string; pageId: string; visitor: string; ms: number; firstAt: number; lastAt: number };
-export type RoomItemInfo = { id: string; title: string | null; position: number };
+export type RoomItemInfo = {
+  id: string;
+  title: string | null;
+  position: number;
+  /** The page's own rule. */
+  ownAccess?: "public" | "pin" | "people";
+  /** The page opens only through a room. */
+  roomOnly?: boolean;
+};
+
+const RULE_RANK: Record<RoomAccess | "public" | "pin" | "people", number> = { public: 0, pin: 1, email: 2, people: 3 };
+
+/**
+ * An item whose own link is easier to open than the room: not locked to
+ * rooms, and its own rule (public, PIN, list) is looser than the room's.
+ * Anyone given its plain link gets in without the room's rule.
+ */
+export function itemExposed(room: { access: RoomAccess }, item: RoomItemInfo): boolean {
+  if (item.roomOnly === true) return false;
+  return RULE_RANK[item.ownAccess ?? "public"] < RULE_RANK[room.access];
+}
 
 export type ActivityPerson = {
   key: string;

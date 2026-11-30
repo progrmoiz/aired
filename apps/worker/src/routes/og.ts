@@ -3,6 +3,7 @@ import type { AppBindings } from "../types.js";
 import { parseMetadata } from "@aired/core";
 import { pageViewCounts, viewCountOf } from "../lib/view-counts.ts";
 import { cardTitle, isGated } from "../lib/public-meta.ts";
+import { roomRules } from "../lib/rooms-store.ts";
 import { SHOT_CONTENT_TYPE, ogCacheControl, shotAllowed, shotKey, versionFromEtag } from "../lib/og-shot.js";
 import { imageVersion, thumbHeaders, thumbKey } from "../lib/thumbnail.ts";
 
@@ -30,7 +31,9 @@ og.get("/og/:id", async (c) => {
   // thumbnail: a deleted or expired page's file can outlive it in R2 until
   // the sweep, and a page with a PIN, a list of people or a view limit keeps
   // the card whatever its owner set (lib/thumbnail.ts).
-  if (metadata !== null && shotAllowed(metadata, Date.now())) {
+  // A page locked to data rooms (routes/rooms.ts) keeps the card too: its screenshot would show it to anyone.
+  const lockedToRooms = metadata !== null && metadata.ownerId !== null && (await roomRules(c.env.DB, id, Date.now()).then((r) => r.roomOnly, () => true));
+  if (metadata !== null && !lockedToRooms && shotAllowed(metadata, Date.now())) {
     const thumb = metadata.thumb ?? null;
     const asked = c.req.query("v");
     if (thumb !== null && thumb.kind === "upload") {

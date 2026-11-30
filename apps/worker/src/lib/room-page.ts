@@ -170,3 +170,11 @@ export function roomHeaders(nonce: string): Headers {
     "Referrer-Policy": "no-referrer",
   });
 }
+
+/** A page locked to its data rooms, opened at its plain address: says where to go, nothing about the page. */
+export function roomOnlyRefusal(): Response {
+  return new Response(roomMessagePage("This page opens in a data room", "Open it from the data room link you were sent, or ask the person who shared it."), {
+    status: 403,
+    headers: { ...Object.fromEntries(roomHeaders("none").entries()), "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline' 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'", "X-Frame-Options": "SAMEORIGIN" },
+  });
+}

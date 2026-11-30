@@ -56,10 +56,11 @@ export async function docPages(db: D1Database, ids: readonly string[]): Promise<
   return out;
 }
 
-/** Housekeeping: rows of pages that are gone. The R2 files go with the page's own cleanup. */
-export async function pruneDocFiles(db: D1Database): Promise<number> {
+/** Housekeeping: rows of pages that are gone or expired. The R2 files go with the page's own cleanup and the expired sweep. */
+export async function pruneDocFiles(db: D1Database, now = Date.now()): Promise<number> {
   const r = await db
-    .prepare("DELETE FROM page_files WHERE page_id IN (SELECT f.page_id FROM page_files f LEFT JOIN pages p ON p.id = f.page_id WHERE p.id IS NULL OR p.deleted_at IS NOT NULL)")
+    .prepare("DELETE FROM page_files WHERE page_id IN (SELECT f.page_id FROM page_files f LEFT JOIN pages p ON p.id = f.page_id WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR (p.expires_at IS NOT NULL AND p.expires_at <= ?))")
+    .bind(now)
     .run();
   return r.meta?.changes ?? 0;
 }

@@ -115,7 +115,8 @@ function roomText(o: ReturnType<typeof roomOut>, verb: string): string {
 export const PUBLISH_DOCUMENT_DESCRIPTION =
   "Upload a PDF (a deck, proposal or report exported as PDF) as an aired page that shows it page by page, with thumbnails and keyboard and swipe navigation. " +
   "It gets every page setting (PIN, view limit, expiry; set_options for the rest), recipient links and opens: list_recipient_links shows which pages each person reached and (Pro) seconds on each. " +
-  "Pass pdf_base64, or (local server only) file_path. Free: 10 MB and 50 pages; Pro: 50 MB and 300 pages; base64 up to 15 MB. Needs sign-in. PowerPoint files aren't taken: export as PDF first.";
+  "The page is public to anyone with the link unless you set a pin (or add it to a room that isn't public, with room). " +
+  "Pass pdf_base64, or (local server only) file_path inside the folder the server runs in. Free: 10 MB and 50 pages; Pro: 50 MB and 300 pages; base64 up to 15 MB. Needs sign-in. PowerPoint files aren't taken: export as PDF first.";
 
 export const CREATE_ROOM_DESCRIPTION =
   "Make a data room: a named set of your pages and PDF documents behind one link, with one access rule (public, a PIN, any email confirmed by a code, or only listed emails and domains), " +
@@ -145,7 +146,8 @@ export function registerRoomTools(server: McpServer, deps: RoomsToolDeps): void 
         permanent: z.boolean().optional(),
         reads: z.number().int().optional().describe("View limit"),
         project: z.string().optional(),
-        allow_download: z.boolean().optional().describe("Let viewers save the PDF (off by default)"),
+        allow_download: z.boolean().optional().describe("Show a Download button (off by default; a deterrent, not a lock: the browser receives the file to draw it)"),
+        room: z.string().optional().describe("A room id: put the document in that room; a room that isn't public locks it to the room"),
       },
       outputSchema: roomsOutputShapes.publish_document,
       annotations: { title: "Upload a PDF document", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -172,7 +174,7 @@ export function registerRoomTools(server: McpServer, deps: RoomsToolDeps): void 
       const b = isObj(res.body) ? res.body : {};
       const out = { id: String(b.id ?? ""), url: String(b.url ?? ""), update_token: str(b.update_token), pages: num(b.pages), bytes: num(b.bytes) ?? 0, expires_at: str(b.expiresAt) };
       return {
-        content: [{ type: "text" as const, text: `Published the PDF: ${out.url}${out.pages !== null ? ` (${out.pages} pages)` : ""}. Keep the update_token to replace the file later. create_recipient_link gives each person their own link; list_recipient_links shows which pages they read.` }],
+        content: [{ type: "text" as const, text: `Published the PDF: ${out.url}${out.pages !== null ? ` (${out.pages} pages)` : ""}.${b.room_only === true ? " It opens only through its room." : args.pin ? " It needs the PIN." : " Anyone with the link can open it."} Keep the update_token to replace the file later. create_recipient_link gives each person their own link; list_recipient_links shows which pages they read.` }],
         structuredContent: out,
       };
     },

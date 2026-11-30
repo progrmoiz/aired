@@ -161,17 +161,78 @@ export async function storedItems(db: D1Database, roomId: string): Promise<strin
   return (res.results ?? []).map((r) => r.page_id);
 }
 
-/** The items a visitor can see: pages still live and still the room owner's, in order. */
+/** The items a visitor can see: pages still live and still the room owner's, in order, with each page's own rule. */
 export async function roomItems(db: D1Database, roomId: string, ownerId: number, now: number): Promise<RoomItemInfo[]> {
   const res = await db
     .prepare(
-      `SELECT i.page_id AS id, p.title AS title, i.position AS position FROM room_items i JOIN pages p ON p.id = i.page_id
+      `SELECT i.page_id AS id, p.title AS title, i.position AS position, p.pin AS pin, p.access AS access,
+              (SELECT 1 FROM page_room_only o WHERE o.page_id = p.id AND o.owner_id = p.owner_id) AS room_only
+       FROM room_items i JOIN pages p ON p.id = i.page_id
        WHERE i.room_id = ? AND p.owner_id = ? AND p.deleted_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > ?)
        ORDER BY i.position, i.added_at LIMIT 500`,
     )
     .bind(roomId, ownerId, now)
-    .all<{ id: string; title: string | null; position: number }>();
-  return res.results ?? [];
+    .all<{ id: string; title: string | null; position: number; pin: string | null; access: string | null; room_only: number | null }>();
+  return (res.results ?? []).map((r) => ({
+    id: r.id, title: r.title, position: r.position,
+    ownAccess: r.access === "people" ? ("people" as const) : r.pin !== null ? ("pin" as const) : ("public" as const),
+    roomOnly: r.room_only === 1,
+  }));
+}
+
+/** Lock pages to their rooms (on) or let them open by their own rule again (off). Only the owner's own pages. */
+export async function setRoomOnly(db: D1Database, ownerId: number, pageIds: readonly string[], on: boolean, now: number): Promise<void> {
+  if (pageIds.length === 0) return;
+  const stmts: D1PreparedStatement[] = [];
+  for (let i = 0; i < pageIds.length; i += 30) {
+    const chunk = pageIds.slice(i, i + 30);
+    const marks = chunk.map(() => "?").join(", ");
+    stmts.push(
+      on
+        ? db.prepare(`INSERT OR IGNORE INTO page_room_only (page_id, owner_id, created_at) SELECT id, owner_id, ? FROM pages WHERE owner_id = ? AND id IN (${marks})`).bind(now, ownerId, ...chunk)
+        : db.prepare(`DELETE FROM page_room_only WHERE owner_id = ? AND page_id IN (${marks})`).bind(ownerId, ...chunk),
+    );
+  }
+  await db.batch(stmts);
+}
+
+/** Which of the owner's pages are locked to rooms but in none of their live rooms (taking a page out never opens it). */
+export async function lockedOutsideRooms(db: D1Database, ownerId: number, pageIds: readonly string[], now: number): Promise<string[]> {
+  if (pageIds.length === 0) return [];
+  const out: string[] = [];
+  for (let i = 0; i < pageIds.length; i += 80) {
+    const chunk = pageIds.slice(i, i + 80);
+    const res = await db
+      .prepare(
+        `SELECT o.page_id AS id FROM page_room_only o WHERE o.owner_id = ? AND o.page_id IN (${chunk.map(() => "?").join(", ")})
+         AND NOT EXISTS (SELECT 1 FROM room_items i JOIN rooms r ON r.id = i.room_id WHERE i.page_id = o.page_id AND r.owner_id = o.owner_id AND r.deleted_at IS NULL AND (r.expires_at IS NULL OR r.expires_at > ?))`,
+      )
+      .bind(ownerId, ...chunk, now)
+      .all<{ id: string }>();
+    for (const r of res.results ?? []) out.push(r.id);
+  }
+  return out;
+}
+
+export type RoomRules = {
+  /** The page opens only through one of its owner's rooms. */
+  roomOnly: boolean;
+  /** The page is in a live room of its owner with downloads off: no downloads when it's opened directly. */
+  noDownload: boolean;
+};
+
+/** What rooms ask of a page wherever it's opened. One query. */
+export async function roomRules(db: D1Database, pageId: string, now: number): Promise<RoomRules> {
+  const r = await db
+    .prepare(
+      `SELECT
+         (SELECT 1 FROM page_room_only o JOIN pages p ON p.id = o.page_id WHERE o.page_id = ? AND o.owner_id = p.owner_id) AS room_only,
+         (SELECT 1 FROM room_items i JOIN rooms r ON r.id = i.room_id JOIN pages p ON p.id = i.page_id
+          WHERE i.page_id = ? AND r.owner_id = p.owner_id AND r.deleted_at IS NULL AND (r.expires_at IS NULL OR r.expires_at > ?) AND r.allow_download = 0 LIMIT 1) AS no_download`,
+    )
+    .bind(pageId, pageId, now)
+    .first<{ room_only: number | null; no_download: number | null }>();
+  return { roomOnly: r?.room_only === 1, noDownload: r?.no_download === 1 };
 }
 
 /**
@@ -280,6 +341,7 @@ export async function pruneRooms(db: D1Database, now: number, keepMs: number): P
     db.prepare(
       "DELETE FROM room_items WHERE (room_id, page_id) IN (SELECT i.room_id, i.page_id FROM room_items i JOIN rooms r ON r.id = i.room_id LEFT JOIN pages p ON p.id = i.page_id WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR p.owner_id IS NULL OR p.owner_id <> r.owner_id)",
     ),
+    db.prepare("DELETE FROM page_room_only WHERE page_id IN (SELECT o.page_id FROM page_room_only o LEFT JOIN pages p ON p.id = o.page_id WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR p.owner_id IS NULL OR p.owner_id <> o.owner_id)"),
     // Deleted a month ago: the row itself goes.
     db.prepare("DELETE FROM rooms WHERE deleted_at IS NOT NULL AND deleted_at < ?").bind(now - 30 * 86_400_000),
   ]);
@@ -294,5 +356,6 @@ export function accountRoomDeletes(db: D1Database, uid: number): D1PreparedState
     db.prepare("DELETE FROM room_people WHERE room_id IN (SELECT id FROM rooms WHERE owner_id = ?)").bind(uid),
     db.prepare("DELETE FROM room_items WHERE room_id IN (SELECT id FROM rooms WHERE owner_id = ?)").bind(uid),
     db.prepare("DELETE FROM rooms WHERE owner_id = ?").bind(uid),
+    db.prepare("DELETE FROM page_room_only WHERE owner_id = ?").bind(uid),
   ];
 }

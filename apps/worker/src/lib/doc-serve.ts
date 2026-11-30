@@ -1,6 +1,6 @@
 import { getDocFile } from "./docs-store.ts";
-import { DOC_GRANT_SECONDS, DOC_LIMITS } from "./doc-limits.ts";
-import { docConfig, docConfigScript, docFileUrl, mintFileGrant, servedIsDoc } from "./documents.ts";
+import { DOC_DOWNLOAD_GRANT_SECONDS, DOC_LIMITS, DOC_VIEW_GRANT_SECONDS } from "./doc-limits.ts";
+import { docConfig, docConfigScript, docFileUrl, mintFileGrant, servedIsDoc, type FileVia } from "./documents.ts";
 import { pageGate, usableSecret } from "./collect-token.ts";
 
 /**
@@ -20,6 +20,8 @@ export async function docViewFor(o: {
   /** The page's gate material (lib/access-list.ts gateMaterial). */
   gate: string | null;
   download: boolean;
+  /** How this view was reached: the page, its owner, or a room (the file route checks the room again). */
+  via: FileVia;
   plan: "free" | "pro";
   nowMs: number;
 }): Promise<{ isDoc: boolean; script: string }> {
@@ -27,9 +29,9 @@ export async function docViewFor(o: {
   const doc = await getDocFile(o.db, o.id, o.nowMs);
   if (doc === null) return { isDoc: false, script: "" };
   const gate = await pageGate(o.secret, o.id, o.gate);
-  const exp = Math.floor(o.nowMs / 1000) + DOC_GRANT_SECONDS;
-  const view = await mintFileGrant(o.secret, o.id, exp, gate, o.download);
+  const nowSec = Math.floor(o.nowMs / 1000);
+  const view = await mintFileGrant(o.secret, o.id, nowSec + DOC_VIEW_GRANT_SECONDS, gate, false, o.via);
   const file = docFileUrl(o.origin, o.id, view);
-  const download = o.download ? docFileUrl(o.origin, o.id, view, true) : null;
+  const download = o.download ? docFileUrl(o.origin, o.id, await mintFileGrant(o.secret, o.id, nowSec + DOC_DOWNLOAD_GRANT_SECONDS, gate, true, o.via), true) : null;
   return { isDoc: true, script: docConfigScript(docConfig(o.origin, file, download, DOC_LIMITS[o.plan].maxPages)) };
 }

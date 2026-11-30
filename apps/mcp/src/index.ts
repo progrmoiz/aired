@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { readFileSync, statSync, accessSync, constants, realpathSync } from "node:fs";
 import { readFile, access } from "node:fs/promises";
 import { join, dirname, relative, isAbsolute } from "node:path";
+import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AUTH_HEADER, CSRF_HEADER } from "@aired/core";
@@ -284,7 +285,25 @@ async function publishHTML(
  * refused before a byte of it leaves this machine.
  */
 /**
- * publish_document's file_path: a .pdf inside the folder this server runs in
+ * The folder local files may come from: AIRED_MCP_ROOT if set, else the
+ * folder this server runs in. Not the whole disk or the home folder (an app
+ * that starts MCP servers there would otherwise let a prompt read ~/.ssh or
+ * ~/Documents): then files are refused until AIRED_MCP_ROOT names a folder.
+ */
+function fileRoot(): string {
+  const set = process.env.AIRED_MCP_ROOT?.trim();
+  if (set) return realpathSync(set);
+  const root = realpathSync(process.cwd());
+  let home = "";
+  try { home = realpathSync(homedir()); } catch { home = homedir(); }
+  if (root === "/" || root === home || /^[A-Za-z]:\\?$/.test(root)) {
+    throw new Error(`The aired MCP server is running in ${root}, so it won't read local files there. Start it in your project folder, set AIRED_MCP_ROOT to one, or pass the file as base64.`);
+  }
+  return root;
+}
+
+/**
+ * publish_document's file_path: a .pdf inside fileRoot()
  * (after following links, so a prompt can't point it at ~/Desktop or ~/.ssh),
  * at most 15 MB (what the API takes as base64), starting like a PDF.
  */
@@ -297,7 +316,7 @@ async function readPdfArg(path: string): Promise<{ base64: string; name: string 
   } catch {
     throw new Error(`Couldn't read ${JSON.stringify(v.slice(0, 120))}: pass the path of a .pdf file.`);
   }
-  const root = realpathSync(process.cwd());
+  const root = fileRoot();
   const rel = relative(root, real);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     throw new Error(`The PDF must be inside ${root} (the folder the aired MCP server runs in). Copy it there, or pass it as pdf_base64.`);
@@ -326,7 +345,7 @@ async function readLogoArg(value: string): Promise<string> {
   }
   // Only files inside the folder this server runs in (the project), after
   // following links: a prompt can't point it at ~/Desktop or ~/.ssh.
-  const root = realpathSync(process.cwd());
+  const root = fileRoot();
   const real = realpathSync(v);
   const rel = relative(root, real);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {

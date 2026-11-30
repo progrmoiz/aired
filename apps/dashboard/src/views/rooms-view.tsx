@@ -21,10 +21,10 @@ import type { PagesState } from '@/App'
 type Access = 'public' | 'pin' | 'email' | 'people'
 type RoomSummary = { id: string; name: string; url: string; access: Access; allow_download: boolean; items: number; expires_at: string | null; expired: boolean; created_at: string; visits_30d: number }
 type RoomList = { rooms: RoomSummary[]; limits: { rooms: number; items: number; people: number }; plan: string; upgrade_url: string | null }
-type Item = { id: string; title: string | null; kind: 'pdf' | 'page'; pages: number | null; url: string }
+type Item = { id: string; title: string | null; kind: 'pdf' | 'page'; pages: number | null; url: string; own_access?: 'public' | 'pin' | 'people'; room_only?: boolean; exposed?: boolean }
 type Room = {
   id: string; name: string; url: string; access: Access; has_pin: boolean; allow_download: boolean; expires_at: string | null; expired: boolean
-  items: Item[]; unavailable: string[]; people: { emails: string[]; domains: string[] }
+  items: Item[]; unavailable: string[]; exposed_items?: string[]; people: { emails: string[]; domains: string[] }
 }
 type Activity = {
   days: number
@@ -268,7 +268,12 @@ function RoomDetail({ id, pages }: { id: string; pages: PagesState }) {
     ;[next[i], next[j]] = [next[j]!, next[i]!]
     void save({ items: next }, 'Order saved')
   }
-  const remove = (pageId: string) => void save({ items: ids.filter((x) => x !== pageId) }, 'Taken out of the room')
+  const remove = (pageId: string) => void save({ items: ids.filter((x) => x !== pageId) }, 'Taken out of the room. If it was locked to rooms, its own link still stays closed.')
+  const lock = async (pageId: string, on: boolean) => {
+    const r = await send('PATCH', `${base}/items/${encodeURIComponent(pageId)}`, { room_only: on })
+    if (r) { setRoom(r as unknown as Room); toast.success(on ? 'Locked: it opens only through your rooms' : 'Its own link opens it again, by its own rule') }
+  }
+  const exposed = room.exposed_items ?? []
   const del = async () => {
     if (!window.confirm(`Delete “${room.name}”? Its link stops working and its activity goes. The pages in it stay.`)) return
     if (await send('DELETE', base)) { toast.success('Room deleted'); window.location.hash = 'rooms' }
@@ -299,12 +304,23 @@ function RoomDetail({ id, pages }: { id: string; pages: PagesState }) {
                 <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
                 <a href={`#page/${item.id}`} className="min-w-0 flex-1 truncate text-sm hover:underline">{item.title || 'Untitled'}</a>
                 {item.kind === 'pdf' && <span className="rounded border border-border px-1.5 text-[11px] text-muted-foreground">PDF{item.pages ? ` · ${item.pages} pages` : ''}</span>}
+                {item.exposed && <span className="rounded bg-[color-mix(in_srgb,var(--destructive)_12%,transparent)] px-1.5 text-[11px] text-destructive" title="Anyone with this page's own link can open it without the room's rule">Own link is open</span>}
+                <Button size="xs" variant="ghost" aria-pressed={item.room_only === true} title={item.room_only ? 'Opens only through your rooms. Click to let its own link work again.' : 'Click so it opens only through your rooms'}
+                  onClick={() => void lock(item.id, !item.room_only)}>
+                  <LockIcon className={item.room_only ? 'text-foreground' : 'text-muted-foreground'} />{item.room_only ? 'Room only' : 'Lock'}
+                </Button>
                 <Button size="xs" variant="ghost" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUpIcon /></Button>
                 <Button size="xs" variant="ghost" aria-label="Move down" disabled={i === room.items.length - 1} onClick={() => move(i, 1)}><ArrowDownIcon /></Button>
                 <Button size="xs" variant="ghost" aria-label="Take out of the room" onClick={() => remove(item.id)}><XIcon /></Button>
               </li>
             ))}
           </ol>
+        )}
+        {exposed.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-2.5 text-xs">
+            <span className="text-destructive">{plural(exposed.length, 'item')} can be opened at {exposed.length === 1 ? 'its' : 'their'} own link without the room’s {room.access === 'pin' ? 'PIN' : 'email check'}.</span>
+            <Button size="xs" variant="outline" onClick={() => void save({ room_only: true }, 'Every item now opens only through your rooms')}>Lock all to rooms</Button>
+          </div>
         )}
         {room.unavailable.length > 0 && <p className="border-t border-border px-5 py-2 text-xs text-subtle">{plural(room.unavailable.length, 'page')} in the list {room.unavailable.length === 1 ? 'is' : 'are'} no longer live in your account, so visitors don’t see {room.unavailable.length === 1 ? 'it' : 'them'}.</p>}
       </Card>

@@ -19,6 +19,7 @@ import { parseTtl } from '../lib/duration.js'
  *   aired room <id> rm <page>                    take one out
  *   aired room <id> move <page> <position>       reorder (1 is first)
  *   aired room <id> set [access options] [--name]
+ *   aired room <id> lock|unlock <page>           only through rooms, or by its own rule again
  *   aired room <id> activity [--days 30]         who looked at what, how long
  *   aired room <id> delete                       the link stops working; pages stay
  * Access options: --public, --pin <pin>, --email (anyone, after a code), --people <emails and @domains>,
@@ -27,8 +28,9 @@ import { parseTtl } from '../lib/duration.js'
 
 type Room = {
   id: string; name: string; url: string; access: string; has_pin?: boolean; allow_download: boolean; expires_at: string | null; expired?: boolean
-  items: Array<{ id: string; title: string | null; kind: string; pages: number | null; url: string }>
+  items: Array<{ id: string; title: string | null; kind: string; pages: number | null; url: string; room_only?: boolean; exposed?: boolean }>
   unavailable?: string[]
+  exposed_items?: string[]
   people?: { emails: string[]; domains: string[] }
 }
 type RoomList = { rooms: Array<{ id: string; name: string; url: string; access: string; items: number; visits_30d: number; expired: boolean }>; limits: { rooms: number; items: number }; plan: string; upgrade_url: string | null }
@@ -108,7 +110,8 @@ function roomLines(r: Room): string[] {
     '',
   ]
   if (r.items.length === 0) lines.push(pc.dim(`No items yet. Add pages: aired room ${r.id} add <page id>`))
-  r.items.forEach((i, n) => lines.push(`${String(n + 1).padStart(3)}. ${clean(i.title ?? 'Untitled')} ${pc.dim(`${i.id}${i.kind === 'pdf' ? ` · PDF${i.pages ? `, ${i.pages} pages` : ''}` : ''}`)}`))
+  r.items.forEach((i, n) => lines.push(`${String(n + 1).padStart(3)}. ${clean(i.title ?? 'Untitled')} ${pc.dim(`${i.id}${i.kind === 'pdf' ? ` · PDF${i.pages ? `, ${i.pages} pages` : ''}` : ''}${i.room_only ? ' · only in rooms' : ''}`)}${i.exposed ? pc.yellow(' · its own link opens it without the room\'s rule') : ''}`))
+  if ((r.exposed_items ?? []).length > 0) lines.push(pc.yellow(`     Lock them to the room: aired room ${r.id} lock <page id>`))
   for (const id of r.unavailable ?? []) lines.push(pc.yellow(`     ${id} is no longer live in your account: visitors don't see it`))
   return lines
 }
@@ -128,7 +131,7 @@ export function makeRoomCommand(globalOpts: () => GlobalOpts): Command {
     .alias('rooms')
     .description('Data rooms: your pages and PDFs behind one link and one access rule, with who looked at what. create, add, rm, move, set, activity, delete')
     .argument('[id]', 'Room id, or "create"')
-    .argument('[action]', 'show (the default), add, rm, move, set, activity or delete')
+    .argument('[action]', 'show (the default), add, rm, move, lock, unlock, set, activity or delete')
     .argument('[args...]', 'add <page...> · rm <page> · move <page> <position> · create <name>')
     .option('--add <pages>', 'create: page ids to put in, comma-separated')
     .option('--name <name>', 'set: a new name')
@@ -212,6 +215,14 @@ export function makeRoomCommand(globalOpts: () => GlobalOpts): Command {
           process.stdout.write('\n' + roomLines(r).join('\n') + '\n')
           return
         }
+        if (action === 'lock' || action === 'unlock') {
+          const page = args[0]
+          if (page === undefined || !PAGE_ID.test(page)) bad(`aired room ${id} ${action} <page id>`, opts)
+          const r = await withSpinner('Saving...', () => sourcesCall<Room>(url, 'PATCH', `${path}/items/${encodeURIComponent(page)}`, { room_only: action === 'lock' }, jwt, 'Room'), opts)
+          if (shouldOutputJson(opts)) return json(r)
+          process.stdout.write('\n' + roomLines(r).join('\n') + '\n')
+          return
+        }
         if (action === 'activity' || action === 'stats') {
           const days = Number(cmdOpts.days)
           if (![7, 30, 90].includes(days)) bad('--days must be 7, 30 or 90', opts)
@@ -226,7 +237,7 @@ export function makeRoomCommand(globalOpts: () => GlobalOpts): Command {
           process.stdout.write(pc.green('Deleted.') + ' The link no longer works; the pages in it stay.\n')
           return
         }
-        bad(`Unknown action '${action}'. Use add, rm, move, set, activity or delete.`, opts)
+        bad(`Unknown action '${action}'. Use add, rm, move, lock, unlock, set, activity or delete.`, opts)
       } catch (err) {
         fail(err, opts)
       }

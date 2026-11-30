@@ -221,9 +221,11 @@ test('aired new --brand writes a template that opts in by itself', async () => {
 })
 
 /** The bundled stdio MCP server (dist/mcp.cjs), spoken to as raw JSON-RPC lines. */
-async function stdioMcp(env: Record<string, string>, calls: Array<{ name: string; arguments: Record<string, unknown> }>, cwd?: string): Promise<Array<Record<string, any>>> {
+async function stdioMcp(env: Record<string, string>, calls: Array<{ name: string; arguments: Record<string, unknown> }>, cwd?: string, noRoot = false): Promise<Array<Record<string, any>>> {
   const { spawn } = await import('node:child_process')
-  const child = spawn(process.execPath, [join(__dirname, '..', 'dist', 'mcp.cjs')], { cwd: cwd ?? env['HOME'], env: { PATH: process.env['PATH'] ?? '', ...env } })
+  // These tests run the server with HOME as its folder; AIRED_MCP_ROOT names that folder (the server won't read files from a bare home folder).
+  const folder = cwd ?? env['HOME']!
+  const child = spawn(process.execPath, [join(__dirname, '..', 'dist', 'mcp.cjs')], { cwd: folder, env: { PATH: process.env['PATH'] ?? '', ...(noRoot ? {} : { AIRED_MCP_ROOT: folder }), ...env } })
   let buf = ''
   const waiting = new Map<number, (v: Record<string, any>) => void>()
   child.stdout.on('data', (d) => {
@@ -333,4 +335,19 @@ test('--brand takes a slug only when the next word can be one; a file path stays
   assert.deepEqual(normalizeBrandArgv(['node', 'cli', '--brand', './acme']), ['node', 'cli', '--brand=true', './acme'])
   assert.deepEqual(normalizeBrandArgv(['node', 'cli', 'deck.md', '--brand', '--deck']), ['node', 'cli', 'deck.md', '--brand', '--deck'])
   assert.deepEqual(normalizeBrandArgv(['node', 'cli', 'deck.md', '--brand']), ['node', 'cli', 'deck.md', '--brand'])
+})
+
+test('the local MCP server reads no local files when it runs in the home folder, unless AIRED_MCP_ROOT names one', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'aired-mcp-home-'))
+  writeFileSync(join(home, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+  writeFileSync(join(home, 'deck.pdf'), '%PDF-1.4\n%%EOF\n')
+  const env = { HOME: home, AIRED_API_URL: 'http://127.0.0.1:9', AIRED_API_KEY: 'aired_sk_test_0123456789' }
+  const [, logo, doc] = await stdioMcp(env, [
+    { name: 'set_brand_kit', arguments: { logo_light: 'logo.svg' } },
+    { name: 'publish_document', arguments: { file_path: 'deck.pdf' } },
+  ], home, true)
+  assert.equal(logo!.result.isError, true)
+  assert.match(logo!.result.content[0].text, /won't read local files there/)
+  assert.equal(doc!.result.isError, true)
+  assert.match(doc!.result.content[0].text, /won't read local files there/)
 })

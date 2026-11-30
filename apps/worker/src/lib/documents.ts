@@ -161,32 +161,43 @@ const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const GATE = /^[A-Za-z0-9_-]{11}$/;
 
 /**
- * The link a viewer fetches its file with: page, expiry, the page's gate
- * (lib/collect-token.ts pageGate) and whether it may be saved ("d": the
- * owner allows downloads; "v": view only), signed.
- * Format: f1.<page>.<exp>.<gate>.<d|v>.<sig>.
+ * How a file link was handed out: "-" with the page itself, "o" to its
+ * signed-in owner, or through a data room (the room id and the room's gate,
+ * so the file route can check the room still holds the page).
  */
-export async function mintFileGrant(secret: string, pageId: string, expSec: number, gate: string, download: boolean): Promise<string> {
-  const body = `f1.${pageId}.${expSec}.${gate}.${download ? "d" : "v"}`;
+export type FileVia = { kind: "page" } | { kind: "owner" } | { kind: "room"; roomId: string; roomGate: string };
+
+const viaText = (v: FileVia) => (v.kind === "page" ? "-" : v.kind === "owner" ? "o" : `${v.roomId}${v.roomGate}`);
+const VIA = /^(?:-|o|[A-Za-z0-9]{12}[A-Za-z0-9_-]{11})$/;
+
+/**
+ * The link a viewer fetches its file with: page, expiry, the page's gate
+ * (lib/collect-token.ts pageGate), whether it may be saved ("d": the owner
+ * allows downloads; "v": view only) and how it was handed out, signed.
+ * Format: f1.<page>.<exp>.<gate>.<d|v>.<via>.<sig>.
+ */
+export async function mintFileGrant(secret: string, pageId: string, expSec: number, gate: string, download: boolean, via: FileVia = { kind: "page" }): Promise<string> {
+  const body = `f1.${pageId}.${expSec}.${gate}.${download ? "d" : "v"}.${viaText(via)}`;
   return `${body}.${b64url((await mac(secret, body)).subarray(0, 18))}`;
 }
 
 export type FileGrantCheck =
-  | { ok: true; gate: string; exp: number; download: boolean }
+  | { ok: true; gate: string; exp: number; download: boolean; via: FileVia }
   | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" };
 
 export async function verifyFileGrant(secret: string, pageId: string, token: unknown, nowSec: number): Promise<FileGrantCheck> {
   if (typeof token !== "string" || token.length > 300) return { ok: false, reason: "malformed" };
   const parts = token.split(".");
-  if (parts.length !== 6 || parts[0] !== "f1") return { ok: false, reason: "malformed" };
-  const [, page, exp, gate, mode, sig] = parts as [string, string, string, string, string, string];
-  if (!PAGE_ID.test(page) || !/^\d{1,12}$/.test(exp) || !GATE.test(gate) || (mode !== "d" && mode !== "v")) return { ok: false, reason: "malformed" };
+  if (parts.length !== 7 || parts[0] !== "f1") return { ok: false, reason: "malformed" };
+  const [, page, exp, gate, mode, via, sig] = parts as [string, string, string, string, string, string, string];
+  if (!PAGE_ID.test(page) || !/^\d{1,12}$/.test(exp) || !GATE.test(gate) || (mode !== "d" && mode !== "v") || !VIA.test(via)) return { ok: false, reason: "malformed" };
   const given = fromB64url(sig);
   if (given === null) return { ok: false, reason: "malformed" };
-  if (!sameBytes(given, (await mac(secret, `f1.${page}.${exp}.${gate}.${mode}`)).subarray(0, 18))) return { ok: false, reason: "bad_signature" };
+  if (!sameBytes(given, (await mac(secret, `f1.${page}.${exp}.${gate}.${mode}.${via}`)).subarray(0, 18))) return { ok: false, reason: "bad_signature" };
   if (page !== pageId) return { ok: false, reason: "wrong_page" };
   if (Number(exp) <= nowSec) return { ok: false, reason: "expired" };
-  return { ok: true, gate, exp: Number(exp), download: mode === "d" };
+  const v: FileVia = via === "-" ? { kind: "page" } : via === "o" ? { kind: "owner" } : { kind: "room", roomId: via.slice(0, 12), roomGate: via.slice(12) };
+  return { ok: true, gate, exp: Number(exp), download: mode === "d", via: v };
 }
 
 export const docFileUrl = (origin: string, id: string, grant: string, download = false): string =>

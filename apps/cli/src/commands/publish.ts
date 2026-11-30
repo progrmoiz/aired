@@ -70,6 +70,7 @@ async function publishPdf(file: string, cmdOpts: Record<string, unknown>, opts: 
   const project = cmdOpts.project === false ? null : typeof cmdOpts.project === 'string' ? cmdOpts.project.trim() || null : detectProject(process.cwd())
   if (project !== null) fields.project = project
   if (cmdOpts.download === true) fields.allow_download = 'true'
+  if (typeof cmdOpts.room === 'string') fields.room = cmdOpts.room
   try {
     const result = await withSpinner('Uploading the PDF...', () => uploadDocument(baseUrl, pdf.bytes, pdf.name, fields, session?.jwt), opts)
     if (typeof result.update_token === 'string') saveToken(result.id, result.update_token, { title: typeof cmdOpts.title === 'string' ? cmdOpts.title : null, url: result.url })
@@ -110,7 +111,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
     .option('--markdown', 'Treat the input as Markdown (automatic for .md files)')
     .option('--build', 'For a project folder (package.json with a build script): build it and publish the output, without asking')
     .option('--no-build', "For a project folder: don't build; publish the last build output, or the folder as it is")
-    .option('--download', 'PDF: let viewers save the original file (off by default)')
+    .option('--download', 'PDF: show a Download button for the original file (off by default)')
+    .option('--room <id>', 'PDF: put it in one of your data rooms (a room that isn\'t public locks it to the room)')
     .action(async (file, cmdOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
