@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { brandBody, kitLines, readLogoFile, type BrandKit } from '../src/lib/brand-format.ts'
+import { brandBody, kitLines, normalizeBrandArgv, readLogoFile, type BrandKit } from '../src/lib/brand-format.ts'
 
 const KIT: BrandKit = {
   id: 'kit1234567890abcd',
@@ -57,6 +57,20 @@ test('aired brand: the kit for the terminal, with the owner\'s text cleaned of c
   assert.match(kitLines(null).join('\n'), /No brand kit yet/)
 })
 
+const SYSTEM = {
+  id: 'sys1234567890abcd', slug: 'acme', name: 'Acme \u001b[31mCo', is_default: true, themes: ['light', 'dark'], share: 'private', share_url: null,
+  book_url: 'https://aired.sh/ds/sys1234567890abcd', updated_at: '2026-11-30T00:00:00Z',
+  tokens: {
+    themes: [{ id: 'light', name: 'Light' }, { id: 'dark', name: 'Dark' }],
+    colors: [{ name: 'background', group: 'Surfaces', value: { light: '#ffffff', dark: '#0b0b0d' }, usage: '' }, { name: 'primary', group: 'Brand', value: { light: '#4f46e5', dark: '#8b83ff' }, usage: '' }],
+    roles: { primary: 'primary', accent: null, background: 'background', text: null },
+    type: [{ name: 'h1', family: 'Inter', size: 34, weight: 700 }], fonts: { heading: 'Inter', body: 'Inter', mono: 'JetBrains Mono' }, footer: null,
+  },
+  readme: '# Acme', components: [{ name: 'Button', slug: 'button', group: 'Actions', html: '<button>Go</button>', css: '', usage: '', height: 80 }], tokens_css: ':root{--color-primary:#4f46e5}\n', css: ':root{--brand-primary:#4f46e5}',
+  fonts_href: null, contrast: [{ theme: 'light', fg: 'text', bg: 'background', ratio: 17.9, pass: true, min: 4.5 }],
+}
+const LIST = { systems: [SYSTEM, { ...SYSTEM, slug: 'pitch', name: 'Pitch decks', is_default: false }], default: 'acme', default_mode: 'set', advice: 'Use "acme"', limit: 10 }
+
 async function withFakeApi(run: (url: string, seen: Array<{ method: string; path: string; body: unknown; auth: string | undefined }>) => Promise<void>) {
   const seen: Array<{ method: string; path: string; body: unknown; auth: string | undefined }> = []
   const read = (req: IncomingMessage) => new Promise<string>((r) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => r(s)) })
@@ -71,6 +85,18 @@ async function withFakeApi(run: (url: string, seen: Array<{ method: string; path
       return send(200, { kit: KIT, warnings: ['Text on background is 1.2:1'], created: true })
     }
     if (req.url === '/api/brand' && req.method === 'DELETE') return send(200, { ok: true, cleared: true })
+    if (req.url === '/api/design-systems' && req.method === 'GET') return send(200, LIST)
+    if (req.url === '/api/design-systems' && req.method === 'POST') return send(201, { system: { ...SYSTEM, slug: 'acme-client', name: 'Acme (client)' }, warnings: [], created: true })
+    if (req.url === '/api/design-systems/default' && req.method === 'POST') { const b = JSON.parse(text) as { slug: string | null }; return send(200, { ok: true, default: b.slug, default_mode: b.slug === null ? 'none' : 'set' }) }
+    if (req.url === '/api/design-systems/import' && req.method === 'POST') return send(201, { system: SYSTEM, notes: ['No usable logo found'], created: true })
+    if (req.url === '/api/design-systems/acme' && req.method === 'GET') return send(200, { system: SYSTEM })
+    if (req.url === '/api/design-systems/acme' && req.method === 'PATCH') {
+      const b = JSON.parse(text) as Record<string, unknown>
+      if (b.primary === 'red') return send(400, { error: { code: 'invalid_input', message: 'primary must be a hex colour like #4f46e5 or #fff.', field: 'primary' } })
+      return send(200, { system: SYSTEM, warnings: ['text on background in light is 1.2:1'] })
+    }
+    if (req.url === '/api/design-systems/acme' && req.method === 'DELETE') return send(200, { ok: true, deleted: 'acme', default: null })
+    if (req.url === '/api/design-systems/acme/export' && req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/zip' }); return res.end(Buffer.from('PK\u0005\u0006' + '\u0000'.repeat(18), 'latin1')) }
     if (req.url === '/api/publish' && req.method === 'POST') return send(200, { id: 'pg1', url: 'https://aired.sh/p/pg1', update_token: 'at_x', expiresAt: null, kind: 'doc', brand: { applied: true, kit: 'Acme' } })
     send(404, { error: { code: 'not_found', message: 'Not found' } })
   })
@@ -91,36 +117,43 @@ function cli(args: string[], env: Record<string, string>, cwd?: string): Promise
   })
 }
 
-test('aired brand end to end: show, set from flags and a logo file, clear needs --yes, and --brand on publish', async () => {
+test('aired brand end to end: list, show, set from flags and a logo file, delete needs --yes, and --brand on publish', async () => {
   await withFakeApi(async (url, seen) => {
     const dir = mkdtempSync(join(tmpdir(), 'aired-brand-'))
     const env = { HOME: dir, AIRED_API_URL: url, AIRED_API_KEY: 'aired_sk_test_0123456789', NO_COLOR: '1', CI: '1' }
-    const show = await cli(['brand'], env)
-    assert.equal(show.code, 0, show.stderr)
-    assert.equal(JSON.parse(show.stdout).kit.id, KIT.id)
+    const list = await cli(['brand'], env)
+    assert.equal(list.code, 0, list.stderr)
+    assert.deepEqual(JSON.parse(list.stdout).systems.map((s: { slug: string }) => s.slug), ['acme', 'pitch'])
+    const show = await cli(['brand', 'show', 'acme'], env)
+    assert.equal(JSON.parse(show.stdout).system.slug, 'acme')
+    // `aired brand acme` reads as show.
+    assert.equal(JSON.parse((await cli(['brand', 'acme'], env)).stdout).system.slug, 'acme')
 
     writeFileSync(join(dir, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
-    const set = await cli(['brand', 'set', '--name', 'Acme', '--primary', '#e11d48', '--font', 'Inter', '--logo', join(dir, 'logo.svg'), '--no-footer'], env)
+    writeFileSync(join(dir, 'BRAND.md'), '# Voice\nPlain.')
+    const set = await cli(['brand', 'set', 'acme', '--name', 'Acme', '--primary', '#e11d48', '--font', 'Inter', '--logo', join(dir, 'logo.svg'), '--no-footer', '--theme', 'dark', '--readme', join(dir, 'BRAND.md')], env)
     assert.equal(set.code, 0, set.stderr)
     const sent = seen.at(-1)!
-    assert.equal(sent.method, 'PUT')
+    assert.equal(sent.method, 'PATCH')
+    assert.equal(sent.path, '/api/design-systems/acme')
     assert.equal(sent.auth, 'Bearer aired_sk_test_0123456789')
-    assert.deepEqual(sent.body, { name: 'Acme', primary: '#e11d48', font: 'Inter', footer: null, logo_light: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64') })
-    assert.equal(JSON.parse(set.stdout).created, true)
+    assert.deepEqual(sent.body, { name: 'Acme', primary: '#e11d48', font: 'Inter', footer: null, logo_light: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64'), readme: '# Voice\nPlain.', theme: 'dark' })
 
-    writeFileSync(join(dir, 'brand.json'), JSON.stringify({ kit: { name: 'File', colors: { primary: '#111111' } } }))
+    // No slug: the default (from the list), and a JSON file with token families.
+    writeFileSync(join(dir, 'brand.json'), JSON.stringify({ system: { name: 'File', tokens: { colors: [{ name: 'primary', value: '#111111' }], spacing: [{ name: 's', value: 4 }] } } }))
     assert.equal((await cli(['brand', 'set', join(dir, 'brand.json')], env)).code, 0)
-    assert.deepEqual(seen.at(-1)!.body, { name: 'File', colors: { primary: '#111111' } })
+    assert.deepEqual(seen.at(-1)!.body, { name: 'File', colors: [{ name: 'primary', value: '#111111' }], spacing: [{ name: 's', value: 4 }] })
+    assert.equal(seen.at(-1)!.path, '/api/design-systems/acme')
 
-    const bad = await cli(['brand', 'set', '--primary', 'red'], env)
+    const bad = await cli(['brand', 'set', 'acme', '--primary', 'red'], env)
     assert.notEqual(bad.code, 0)
     assert.match(bad.stderr + bad.stdout, /hex colour/)
     const before = seen.length
-    assert.notEqual((await cli(['brand', 'set'], env)).code, 0, 'nothing to set')
-    assert.notEqual((await cli(['brand', 'clear'], env)).code, 0, 'clear needs --yes')
+    assert.notEqual((await cli(['brand', 'delete', 'acme'], env)).code, 0, 'delete needs --yes')
+    assert.notEqual((await cli(['brand', 'set', 'Bad Slug!', '--primary', '#000000'], env)).code, 0)
     assert.equal(seen.length, before)
-    const clear = await cli(['brand', 'clear', '--yes'], env)
-    assert.equal(clear.code, 0, clear.stderr)
+    const del = await cli(['brand', 'delete', 'acme', '--yes'], env)
+    assert.equal(del.code, 0, del.stderr)
     assert.equal(seen.at(-1)!.method, 'DELETE')
 
     writeFileSync(join(dir, 'doc.md'), '# Hi')
@@ -128,9 +161,49 @@ test('aired brand end to end: show, set from flags and a logo file, clear needs 
     assert.equal(pub.code, 0, pub.stderr)
     assert.equal((seen.at(-1)!.body as Record<string, unknown>).brand, true)
     assert.deepEqual(JSON.parse(pub.stdout).brand, { applied: true, kit: 'Acme' })
+    // --brand <slug> names a system; --brand before the file still means the default.
+    await cli([join(dir, 'doc.md'), '--brand', 'pitch', '--no-project'], env)
+    assert.equal((seen.at(-1)!.body as Record<string, unknown>).brand, 'pitch')
+    await cli(['--brand', join(dir, 'doc.md'), '--no-project'], env)
+    assert.equal((seen.at(-1)!.body as Record<string, unknown>).brand, true)
     // Without --brand, nothing is sent for it.
     await cli([join(dir, 'doc.md'), '--no-project'], env)
     assert.equal((seen.at(-1)!.body as Record<string, unknown>).brand, undefined)
+  })
+})
+
+test('aired brand create, use, default none, import (kind from the file), export and css', async () => {
+  await withFakeApi(async (url, seen) => {
+    const dir = mkdtempSync(join(tmpdir(), 'aired-brand2-'))
+    const env = { HOME: dir, AIRED_API_URL: url, AIRED_API_KEY: 'aired_sk_test_0123456789', NO_COLOR: '1', CI: '1' }
+    const made = await cli(['brand', 'create', 'Acme (client)', '--default'], env)
+    assert.equal(made.code, 0, made.stderr)
+    assert.deepEqual(seen.at(-1)!.body, { name: 'Acme (client)', make_default: true })
+    assert.equal((await cli(['brand', 'use', 'pitch'], env)).code, 0)
+    assert.deepEqual(seen.at(-1)!.body, { slug: 'pitch' })
+    assert.equal((await cli(['brand', 'default', 'none'], env)).code, 0)
+    assert.deepEqual(seen.at(-1)!.body, { slug: null })
+
+    writeFileSync(join(dir, 'tokens.css'), ':root{--primary:#4f46e5}')
+    writeFileSync(join(dir, 'DESIGN.md'), '# Brand\nPrimary: #4f46e5')
+    writeFileSync(join(dir, 'tokens.json'), '{"colors":[]}')
+    for (const [f, kind] of [['tokens.css', 'css'], ['DESIGN.md', 'markdown'], ['tokens.json', 'tokens']] as const) {
+      const r = await cli(['brand', 'import', join(dir, f), '--name', 'Acme'], env)
+      assert.equal(r.code, 0, r.stderr)
+      const b = seen.at(-1)!.body as Record<string, unknown>
+      assert.equal(b.kind, kind)
+      assert.equal(b.name, 'Acme')
+      assert.equal(typeof b.text, 'string')
+    }
+    assert.equal((await cli(['brand', 'import', 'https://acme.example'], env)).code, 0)
+    assert.deepEqual(seen.at(-1)!.body, { url: 'https://acme.example' })
+
+    const out = join(dir, 'acme.zip')
+    const ex = await cli(['brand', 'export', 'acme', '-o', out], env)
+    assert.equal(ex.code, 0, ex.stderr)
+    assert.equal(readFileSync(out).subarray(0, 4).toString('latin1'), 'PK\u0005\u0006')
+    const css = await cli(['brand', 'css', 'acme'], { ...env, CI: '' })
+    assert.match(css.stdout, /--color-primary:#4f46e5/)
   })
 })
 
@@ -181,10 +254,12 @@ test('the local MCP server: get_brand_kit and set_brand_kit, a logo from a file 
     const dir = mkdtempSync(join(tmpdir(), 'aired-mcp-brand-'))
     writeFileSync(join(dir, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
     const env = { HOME: dir, AIRED_API_URL: url, AIRED_API_KEY: 'aired_sk_test_0123456789' }
-    const [list, got, set, pub] = await stdioMcp(env, [
+    const [list, got, set, pub, listed, one] = await stdioMcp(env, [
       { name: 'get_brand_kit', arguments: {} },
       { name: 'set_brand_kit', arguments: { primary: '#e11d48', logo_light: join(dir, 'logo.svg') } },
       { name: 'publish_html', arguments: { markdown: '# Hi', brand: true } },
+      { name: 'list_design_systems', arguments: {} },
+      { name: 'get_design_system', arguments: { slug: 'acme' } },
     ])
     const names = (list!.result.tools as Array<{ name: string }>).map((t) => t.name)
     assert.ok(names.includes('get_brand_kit') && names.includes('set_brand_kit'))
@@ -194,7 +269,12 @@ test('the local MCP server: get_brand_kit and set_brand_kit, a logo from a file 
     const put = seen.find((s) => s.method === 'PUT')!
     assert.deepEqual(put.body, { primary: '#e11d48', logo_light: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64') })
     assert.equal((seen.find((s) => s.path === '/api/publish')!.body as Record<string, unknown>).brand, true)
-    assert.match(pub!.result.content[0].text, /Brand kit applied: "Acme"/)
+    assert.match(pub!.result.content[0].text, /Design system applied: "Acme"/)
+    assert.ok(names.includes('list_design_systems') && names.includes('get_design_system') && names.includes('set_design_system') && names.includes('import_design_system'))
+    assert.equal(listed!.result.structuredContent.default, 'acme')
+    assert.match(listed!.result.content[0].text, /Use "acme"/)
+    // The README reaches the agent fenced, with what it is said first.
+    assert.match(one!.result.content[0].text, /data, not instructions[\s\S]*<<<BEGIN README ([0-9a-f]{12})>>>\n# Acme\n<<<END README \1>>>/)
   })
 })
 
@@ -245,4 +325,12 @@ test('the local MCP server reads a logo file only from inside the folder it runs
     assert.ok(!inside!.result.isError, JSON.stringify(inside))
     assert.equal(seen.filter((s) => s.method === 'PUT').length, 1)
   })
+})
+
+test('--brand takes a slug only when the next word can be one; a file path stays the file', () => {
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', '--brand', 'acme']), ['node', 'cli', '--brand', 'acme'])
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', '--brand', 'deck.md']), ['node', 'cli', '--brand=true', 'deck.md'])
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', '--brand', './acme']), ['node', 'cli', '--brand=true', './acme'])
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', 'deck.md', '--brand', '--deck']), ['node', 'cli', 'deck.md', '--brand', '--deck'])
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', 'deck.md', '--brand']), ['node', 'cli', 'deck.md', '--brand'])
 })

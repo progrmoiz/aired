@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { AccountMenu } from '@/components/account-menu'
+import { sendFeedback } from '@/components/feedback-dialog'
 import { SiteFooter } from '@/components/site-chrome'
 import { TopBar } from '@/components/top-bar'
 import { Onboarding } from '@/components/onboarding'
@@ -17,7 +18,7 @@ import { DataView } from '@/views/data-view'
 import { HistoryView } from '@/views/history-view'
 import { SourcesView } from '@/views/sources-view'
 import { PageView } from '@/views/page-view'
-import { BrandView } from '@/views/brand-view'
+import { DesignSystemsView } from '@/views/design-systems-view'
 
 // The Views page (charts, flags, brand icons) loads only when it's opened.
 const ViewsView = lazy(() => import('@/views/views-view').then((m) => ({ default: m.ViewsView })))
@@ -80,7 +81,7 @@ export default function App() {
     { label: 'Pages', href: '#pages', current: view === 'pages' },
     { label: 'Views', href: '#views', current: view === 'views' },
     { label: 'AI tools', href: '#connect', current: view === 'connect' },
-    { label: 'Brand', href: '#brand', current: view === 'brand' },
+    { label: 'Design systems', href: '#brand', current: view === 'brand' },
     { label: 'Plan', href: '#billing', current: view === 'billing' },
   ]
 
@@ -97,13 +98,17 @@ export default function App() {
           )}
           <AccountMenu
             name={user?.name || (user ? '@' + user.login : 'Signed in')}
-            plan={plan.loaded ? plan.tile.value + ' plan' : user ? '@' + user.login : ''}
+            email={user?.email ?? null}
+            plan={plan.loaded ? (plan.isPro ? 'Pro' : 'Free plan') : ''}
+            isPro={plan.loaded && plan.isPro}
+            canUpgrade={plan.loaded && plan.enabled && !plan.isPro}
             initial={initialOf(user)}
             theme={theme}
             onTheme={setTheme}
             onSignOut={signOut}
             onSignOutEverywhere={() => setEverywhereOpen(true)}
             onSetup={openSetup}
+            onSendFeedback={sendFeedback}
           />
         </>}
       />
@@ -117,10 +122,10 @@ export default function App() {
         {view === 'history' && <HistoryView pageId={sub} pages={pages} onRestored={reloadPages} />}
         {view === 'page' && <PageView sub={sub} pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
         {view === 'share' && <PageView sub={sub} section="access" pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
-        {view === 'connect' && <ConnectView onSetup={openSetup} />}
+        {view === 'connect' && <ConnectView onSetup={openSetup} sub={sub} />}
         {view === 'billing' && <BillingView {...planApi} />}
         {view === 'account' && <AccountView user={user} />}
-        {view === 'brand' && <BrandView />}
+        {view === 'brand' && <DesignSystemsView sub={sub} />}
       </main>
       <SiteFooter />
       <Onboarding open={setupOpen} onOpenChange={setSetupOpen} current={user?.onboarding?.choice ?? null} onSaved={onboardingSaved} />

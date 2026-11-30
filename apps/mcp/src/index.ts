@@ -246,7 +246,7 @@ function signedIn(): boolean {
 }
 
 async function publishHTML(
-  content: { html?: string; markdown?: string; deck?: boolean; brand?: boolean },
+  content: { html?: string; markdown?: string; deck?: boolean; brand?: boolean | string },
   options: {
     title?: string;
     pin?: string;
@@ -474,7 +474,7 @@ server.registerTool(
       lines.push("Pass update_token and id to update the same URL.");
       if (result.claim_url) lines.push(`To keep this page in an aired account, open: ${result.claim_url}`);
       const brandResult = brandOut(result);
-      if (brandResult !== undefined) lines.push(brandResult.applied ? `Brand kit applied: ${JSON.stringify(brandResult.kit ?? "")}.` : (brandResult.message ?? "Published without the brand kit."));
+      if (brandResult !== undefined) lines.push(brandResult.applied ? `Design system applied: ${JSON.stringify(brandResult.kit ?? "")}${brandResult.system !== undefined ? ` (${brandResult.system})` : ""}.` : (brandResult.message ?? "Published without the design system."));
       if (result.kind === "deck") {
         lines.push(`Slides: ${result.slides ?? 0}. Link to one with #/N, e.g. ${result.url}#/2`);
         if (result.presenter_url) lines.push(`Speaker view (notes, only for the signed-in owner): ${result.presenter_url}`);

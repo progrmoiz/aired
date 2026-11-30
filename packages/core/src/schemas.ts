@@ -49,8 +49,23 @@ const html = z.string({ required_error: HTML_REQUIRED, invalid_type_error: HTML_
 const markdown = ifType("string", z.string());
 /** Show the content as slides: Markdown split on `---`, or HTML's top-level <section>s. */
 const deck = ifType("boolean", z.boolean());
-/** Apply the account's brand kit (signed-in publishers): CSS variables in HTML, the full look in Markdown. */
-const brand = ifType("boolean", z.boolean());
+/**
+ * Apply one of the account's design systems (signed-in publishers): true for
+ * the default, or a system's slug (lowercase letters, digits and dashes).
+ * CSS variables in HTML, the full look in Markdown. Anything else counts as
+ * not sent.
+ */
+const brand = z.preprocess(
+  (v) => {
+    if (typeof v === "boolean") return v;
+    if (typeof v !== "string") return undefined;
+    const s = v.trim().toLowerCase();
+    if (s === "true" || s === "default") return true;
+    if (s === "false" || s === "none") return false;
+    return /^[a-z0-9][a-z0-9-]{0,39}$/.test(s) ? s : undefined;
+  },
+  z.union([z.boolean(), z.string()]).optional(),
+);
 
 /** html is required unless markdown is sent instead. */
 const htmlOrMarkdown = (b: { html?: unknown; markdown?: unknown }, ctx: z.RefinementCtx) => {

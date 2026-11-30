@@ -67,9 +67,16 @@ const contentShape = {
   slides: z.number().optional().describe("Deck only: how many slides"),
   presenter_url: z.string().optional().describe("Deck only: the speaker view with notes, for the signed-in owner. Notes never appear on the public page"),
   brand: z
-    .object({ applied: z.boolean(), kit: z.string().optional(), message: z.string().optional() })
+    .object({
+      applied: z.boolean(),
+      kit: z.string().optional().describe("The design system's name, when applied"),
+      system: z.string().optional().describe("The design system's slug, when applied"),
+      reason: z.string().optional().describe("Why not: sign_in_required, no_brand_kit, no_default (the owner chose none), choose_system (no default: ask once), not_found, unavailable"),
+      systems: z.array(z.string()).optional().describe("The account's design systems' slugs, when one must be chosen"),
+      message: z.string().optional(),
+    })
     .optional()
-    .describe("Only when brand: true was sent: whether the account's brand kit was applied, and if not, why"),
+    .describe("Only when brand was sent (or the content asks for it): whether a design system was applied, and if not, why"),
 };
 
 /** get_page with include_source: what was published, before rendering. */
@@ -517,13 +524,21 @@ export function listOut(body: unknown, origin: string): ListOut {
 
 /** POST /api/publish (create or token update), or PUT /api/pages/:id. */
 /** kind, slides and presenter_url from an API answer, only those it has. */
-type BrandOut = { applied: boolean; kit?: string; message?: string };
+type BrandOut = { applied: boolean; kit?: string; system?: string; reason?: string; systems?: string[]; message?: string };
 
 /** The publish answer's brand outcome (lib/pages-service.ts BrandOutcome), if brand: true was sent. */
 export function brandOut(body: unknown): BrandOut | undefined {
   const b = obj(obj(body).brand);
   if (typeof b.applied !== "boolean") return undefined;
-  return { applied: b.applied, ...(str(b.kit) !== null ? { kit: str(b.kit)! } : {}), ...(str(b.message) !== null ? { message: str(b.message)! } : {}) };
+  const systems = Array.isArray(b.systems) ? b.systems.filter((x): x is string => typeof x === "string").slice(0, 50) : null;
+  return {
+    applied: b.applied,
+    ...(str(b.kit) !== null ? { kit: str(b.kit)! } : {}),
+    ...(str(b.system) !== null ? { system: str(b.system)! } : {}),
+    ...(str(b.reason) !== null ? { reason: str(b.reason)! } : {}),
+    ...(systems !== null ? { systems } : {}),
+    ...(str(b.message) !== null ? { message: str(b.message)! } : {}),
+  };
 }
 
 export function contentOut(body: unknown): { kind?: "page" | "doc" | "deck"; slides?: number; presenter_url?: string; brand?: BrandOut } {

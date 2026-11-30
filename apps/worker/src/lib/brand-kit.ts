@@ -374,13 +374,20 @@ export function brandVars(s: BrandSettings, logo: { light: string | null; dark: 
     ["--brand-space", String(DENSITY_SCALE[s.density])],
   ];
   c.chart.forEach((hex, i) => vars.push([`--brand-chart-${i + 1}`, hex]));
+  const lv = brandLogoVars(s, logo);
+  return vars.map(([k, v]) => `${k}:${v}`).join(";") + (lv !== "" ? `;${lv}` : "");
+}
+
+/** The logo variables alone (--brand-logo, -light, -dark), or "" when there's no logo. */
+export function brandLogoVars(s: BrandSettings, logo: { light: string | null; dark: string | null } = { light: null, dark: null }): string {
   // URLs aired made from the kit id and a hash: letters, digits, / . : - only.
   const url = (u: string | null) => (u !== null && /^https?:\/\/[A-Za-z0-9.:\-/?=_]+$/.test(u) ? `url("${u}")` : null);
-  const own = isDark(c.background) ? (logo.dark ?? logo.light) : (logo.light ?? logo.dark);
+  const own = isDark(s.colors.background) ? (logo.dark ?? logo.light) : (logo.light ?? logo.dark);
+  const out: string[] = [];
   for (const [name, u] of [["--brand-logo", url(own)], ["--brand-logo-light", url(logo.light)], ["--brand-logo-dark", url(logo.dark)]] as const) {
-    if (u !== null) vars.push([name, u]);
+    if (u !== null) out.push(`${name}:${u}`);
   }
-  return vars.map(([k, v]) => `${k}:${v}`).join(";");
+  return out.join(";");
 }
 
 /** The whole block get_brand_kit gives agents: variables, plus base fonts they can keep or drop. */
@@ -403,7 +410,7 @@ function headText(html: string): string {
 }
 
 /** A tag's attributes, read from one short tag (linear: no part of the pattern can backtrack across another). */
-function tagAttrs(tag: string): Map<string, string> {
+export function tagAttrs(tag: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const a of tag.matchAll(/([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
     const name = a[1]!.toLowerCase();
@@ -419,12 +426,14 @@ function tagAttrs(tag: string): Map<string, string> {
  */
 export function brandMeta(html: string): string | null {
   const head = headText(html);
-  for (let i = head.indexOf("<meta"); i !== -1; i = head.indexOf("<meta", i + 5)) {
+  for (let i = head.indexOf("<meta"); i !== -1; ) {
     const end = head.indexOf(">", i);
     if (end === -1) break;
-    if (end - i > META_TAG_MAX) continue;
+    // Go on after this tag's end either way, so each character is scanned once.
+    if (end - i > META_TAG_MAX) { i = head.indexOf("<meta", end); continue; }
     const attrs = tagAttrs(head.slice(i + 5, end));
     if (attrs.get("name") === "aired-brand") return attrs.get("content") ?? "";
+    i = head.indexOf("<meta", end);
   }
   return null;
 }
@@ -435,23 +444,39 @@ export function asksForBrandFonts(html: string): boolean {
   return content !== null && content.split(/[\s,]+/).includes("fonts");
 }
 
-/** An earlier publish's block (the variables <style> and the font <link>), cut out with indexOf. */
+/**
+ * An earlier publish's block (the variables <style> and the font <link>),
+ * cut out in one pass: each marker is looked for only in the first
+ * HEAD_SCAN_MAX characters (where aired puts it), at most two of each, and
+ * the kept pieces are joined once. Linear in the page's length, whatever it holds.
+ */
 function withoutOldBlock(html: string): string {
-  let out = html;
-  for (const [open, close] of [['<style id="aired-brand">', "</style>"], ['<link id="aired-brand-fonts"', ">"]] as const) {
+  const head = html.slice(0, HEAD_SCAN_MAX);
+  const cuts: Array<[number, number]> = [];
+  for (const [open, close] of [['<style id="aired-brand">', "</style>"], ['<style id="aired-brand" ', "</style>"], ['<link id="aired-brand-fonts"', ">"]] as const) {
     let from = 0;
-    for (;;) {
-      const i = out.indexOf(open, from);
+    for (let n = 0; n < 2; n++) {
+      const i = head.indexOf(open, from);
       if (i === -1) break;
-      const j = out.indexOf(close, i + open.length);
+      const j = html.indexOf(close, i + open.length);
       if (j === -1) break;
       let k = j + close.length;
-      while (k < out.length && (out[k] === " " || out[k] === "\n" || out[k] === "\r" || out[k] === "\t")) k++;
-      out = out.slice(0, i) + out.slice(k);
-      from = i;
+      while (k < html.length && (html[k] === " " || html[k] === "\n" || html[k] === "\r" || html[k] === "\t")) k++;
+      cuts.push([i, k]);
+      from = k;
     }
   }
-  return out;
+  if (cuts.length === 0) return html;
+  cuts.sort((a, b) => a[0] - b[0]);
+  const parts: string[] = [];
+  let at = 0;
+  for (const [i, k] of cuts) {
+    if (k <= at) continue;
+    parts.push(html.slice(at, Math.max(at, i)));
+    at = Math.max(at, k);
+  }
+  parts.push(html.slice(at));
+  return parts.join("");
 }
 
 /** Where a tag like <head …> opens and ends in the first HEAD_SCAN_MAX characters, by indexOf; null if absent. */
@@ -474,15 +499,25 @@ function findTag(html: string, name: string): { start: number; end: number } | n
  * in the page changes. Republishing replaces an earlier block instead of
  * adding a second. Every search is a linear indexOf scan of the page's start.
  */
-export function injectBrandHtml(html: string, s: BrandSettings, logo?: { light: string | null; dark: string | null }): string {
+export function injectBrandHtml(
+  html: string,
+  s: BrandSettings,
+  logo?: { light: string | null; dark: string | null },
+  extra: { vars?: string; fonts?: string[]; system?: string } = {},
+): string {
   const clean = withoutOldBlock(html);
   const fonts = asksForBrandFonts(clean)
     ? `:where(body){font-family:var(--brand-font-body)}:where(h1,h2,h3,h4,h5,h6){font-family:var(--brand-font-heading)}`
     : "";
-  const href = fontsHref([s.fonts.heading, s.fonts.body]);
+  const href = fontsHref(extra.fonts ?? [s.fonts.heading, s.fonts.body]);
+  // extra.vars is a design system's token variables (lib/design-system.ts tokenVarsFor), built from
+  // checked values only. The system's slug isn't written into the page: a client's name shouldn't be public.
+  // A design system's variables already hold --brand-*; only the logo's are added.
+  const lv = brandLogoVars(s, logo);
+  const vars = extra.vars !== undefined ? extra.vars + (lv !== "" ? `:root{${lv}}` : "") : `:root{${brandVars(s, logo)}}`;
   const block =
     (href !== null ? `<link id="aired-brand-fonts" rel="stylesheet" href="${href}">` : "") +
-    `<style id="aired-brand">:root{${brandVars(s, logo)}}${fonts}</style>`;
+    `<style id="aired-brand">${vars}${fonts}</style>`;
   const head = findTag(clean, "head");
   if (head !== null) return clean.slice(0, head.end) + block + clean.slice(head.end);
   const root = findTag(clean, "html");
@@ -498,7 +533,14 @@ export function injectBrandHtml(html: string, s: BrandSettings, logo?: { light: 
 // --- For aired's Markdown docs and decks -------------------------------------------
 
 /** What doc-render needs: the settings and the logo to draw, as a data: URI (or null). */
-export type RenderBrand = { settings: BrandSettings; logo: string | null };
+export type RenderBrand = {
+  settings: BrandSettings;
+  logo: string | null;
+  /** Every font family to load (a design system's type styles too); heading and body when absent. */
+  fonts?: string[];
+  /** A design system's type styles as CSS for a doc and for a deck (lib/design-system.ts typeCss), built from checked values. */
+  typeCss?: { doc: string; deck: string };
+};
 
 export const densityScale = (d: Density): number => DENSITY_SCALE[d];
 

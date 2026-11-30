@@ -23,12 +23,30 @@ import {
   type LogoVariant,
 } from "../lib/brand-kit.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
-import { brandForPublish, deleteOwnerKits, clearKit, getDefaultKit, logoObject, removeLogo, saveKitSettings, saveLogo, type KitOwner } from "../lib/brand-store.ts";
+import {
+  brandForPublish,
+  deleteOwnerKits,
+  deleteSystem,
+  getDefaultSystem,
+  kitOf,
+  listSystems,
+  logoObject,
+  noDefaultChosen,
+  removeLogo,
+  saveLogo,
+  updateSystem,
+  type DesignSystem,
+  type KitOwner,
+} from "../lib/brand-store.ts";
 import { renderMarkdownPage } from "../lib/doc-render.ts";
+import { applyTokens, defaultTokens } from "../lib/design-system.ts";
+import { createDesignSystem } from "./design-systems.ts";
 
 /**
- * The brand kit API (lib/brand-kit.ts, lib/brand-store.ts). One kit per
- * account for now: the account's default.
+ * The brand kit API (lib/brand-kit.ts, lib/brand-store.ts), kept for the
+ * CLIs, agents and dashboards written before design systems: "the brand
+ * kit" is the account's default design system (routes/design-systems.ts),
+ * read and changed in the brand kit's simple shape (its first theme).
  *
  *   GET    /api/brand                the kit (or null), with CSS variables ready to paste
  *   PUT    /api/brand                change settings; fields left out stay;
@@ -68,13 +86,38 @@ const gone = async (c: C, o: KitOwner): Promise<Response> => {
 };
 const newKitId = () => generateId(16);
 
+/** The answer when an account has systems but no default: these calls need one. */
+const noDefault = async (c: C, o: KitOwner) => {
+  const slugs = (await listSystems(c.env.DB, o)).map((s) => s.slug);
+  const chosen = await noDefaultChosen(c.env.DB, o);
+  return apiError(c, 409, "no_default", `${chosen ? "You chose no default design system" : "There's no default design system"}. Name one with /api/design-systems/<slug> (or set_design_system with slug), or make one the default. Systems: ${slugs.join(", ")}.`, { systems: slugs });
+};
+
+/**
+ * The default system, making a first one when the account has none: a
+ * plain brand kit (no README or components), so the old DELETE /api/brand
+ * can still remove it. "no_default" when there are systems and none is the default.
+ */
+async function defaultOrFirst(c: C, o: KitOwner, name?: string): Promise<DesignSystem | "no_default" | Response> {
+  const def = await getDefaultSystem(c.env.DB, o);
+  if (def !== null) return def;
+  if ((await listSystems(c.env.DB, o)).length > 0) return "no_default";
+  // A plain brand kit, as the old API made: no README or components until the owner adds them.
+  const fresh = applyTokens(defaultTokens(name ?? DEFAULT_SETTINGS.name), {});
+  const made = await createDesignSystem(c, o, { name: name ?? DEFAULT_SETTINGS.name, tokens: fresh.ok ? fresh.tokens : defaultTokens(), readme: null, components: [] });
+  if (made instanceof Response) return made;
+  return made.system;
+}
+
 function logoOut(origin: string, kitId: string, variant: LogoVariant, ref: LogoRef | null) {
   if (ref === null) return null;
   return { url: logoUrl(origin, kitId, variant, ref)!, type: ref.type, bytes: ref.bytes, width: ref.width, height: ref.height };
 }
 
 /** A kit as every caller sees it: settings, logo URLs, and the CSS variables block. */
-export function kitOut(origin: string, kit: BrandKit) {
+export function kitOut(origin: string, system: DesignSystem | BrandKit) {
+  const kit: BrandKit = "tokens" in system ? kitOf(system) : system;
+  const slug = "tokens" in system ? system.slug : null;
   const light = logoOut(origin, kit.id, "light", kit.logo.light);
   const dark = logoOut(origin, kit.id, "dark", kit.logo.dark);
   return {
@@ -89,6 +132,7 @@ export function kitOut(origin: string, kit: BrandKit) {
     css: brandCss(kit, { light: light?.url ?? null, dark: dark?.url ?? null }),
     fonts_href: fontsHref([kit.fonts.heading, kit.fonts.body]),
     updated_at: new Date(kit.updatedAt).toISOString(),
+    ...(slug !== null ? { slug, book_url: `${origin}/ds/${kit.id}` } : {}),
   };
 }
 
@@ -106,8 +150,13 @@ brand.get("/api/brand", rateLimit(TIERS.brand), async (c) => {
   if (o === null) return signIn(c);
   c.header("Cache-Control", "private, no-store");
   try {
-    const kit = await getDefaultKit(c.env.DB, o);
-    return c.json({ kit: kit === null ? null : kitOut(siteOrigin(c.env), kit), defaults: kit === null ? DEFAULT_SETTINGS : undefined });
+    const def = await getDefaultSystem(c.env.DB, o);
+    const count = def === null ? (await listSystems(c.env.DB, o)).length : undefined;
+    return c.json({
+      kit: def === null ? null : kitOut(siteOrigin(c.env), def),
+      defaults: def === null ? DEFAULT_SETTINGS : undefined,
+      ...(count !== undefined && count > 0 ? { note: `No default design system; this account has ${count}. list_design_systems names them.` } : {}),
+    });
   } catch (err) {
     console.error("brand kit read failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -143,17 +192,20 @@ brand.put("/api/brand", rateLimit(TIERS.brand), async (c) => {
 
   try {
     if (!(await accountExists(c, o))) return signIn(c);
-    const current = await getDefaultKit(c.env.DB, o);
-    const merged = mergeSettings(current ?? DEFAULT_SETTINGS, b);
+    const before = await getDefaultSystem(c.env.DB, o);
+    const target = before ?? (await defaultOrFirst(c, o, typeof b.name === "string" ? b.name : undefined));
+    if (target instanceof Response) return target;
+    if (target === "no_default") return noDefault(c, o);
+    const merged = applyTokens(target.tokens, b);
     if (!merged.ok) return apiError(c, 400, "invalid_input", merged.error, { field: merged.field });
-    let kit = await saveKitSettings(c.env.DB, o, merged.settings, newKitId);
+    await updateSystem(c.env.DB, o, target.id, { tokens: merged.tokens });
     for (const [variant, logo] of logos) {
-      if (logo === null) await removeLogo(c.env, o, variant);
-      else if (logo.ok) kit = await saveLogo(c.env, o, variant, logo, newKitId);
+      if (logo === null) await removeLogo(c.env, o, target.id, variant);
+      else if (logo.ok) await saveLogo(c.env, o, target.id, variant, logo);
     }
     if (!(await accountExists(c, o))) return gone(c, o);
-    kit = (await getDefaultKit(c.env.DB, o)) ?? kit;
-    return c.json({ kit: kitOut(siteOrigin(c.env), kit), warnings: merged.warnings, created: current === null });
+    const after = (await getDefaultSystem(c.env.DB, o)) ?? target;
+    return c.json({ kit: kitOut(siteOrigin(c.env), after), warnings: merged.warnings, created: before === null });
   } catch (err) {
     console.error("brand kit save failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -164,7 +216,14 @@ brand.delete("/api/brand", rateLimit(TIERS.brand), async (c) => {
   const o = owner(c);
   if (o === null) return signIn(c);
   try {
-    return c.json({ ok: true, cleared: await clearKit(c.env, o) });
+    const def = await getDefaultSystem(c.env.DB, o);
+    if (def === null) return c.json({ ok: true, cleared: false });
+    // A default that is still just a brand kit (no README, no components) goes as before.
+    // One that has grown into a design system isn't deleted by an older client's "clear".
+    if ((def.readme !== null && def.readme.trim() !== "") || def.components.length > 0) {
+      return apiError(c, 409, "design_system", `Your brand kit is now the design system "${def.slug}", with a README and components, so it isn't deleted this way. Delete it with aired brand delete ${def.slug} --yes, DELETE /api/design-systems/${def.slug}, or the dashboard.`, { system: def.slug });
+    }
+    return c.json({ ok: true, cleared: await deleteSystem(c.env, o, def.id) });
   } catch (err) {
     console.error("brand kit clear failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -222,11 +281,14 @@ brand.post("/api/brand/preview", rateLimit(TIERS.brand), async (c) => {
   }
   const b = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
   try {
-    const saved = await brandForPublish(c.env, o, true);
-    const merged = mergeSettings(saved?.kit ?? DEFAULT_SETTINGS, b.settings ?? {});
+    const saved = await brandForPublish(c.env, o, true, typeof b.slug === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(b.slug) ? b.slug : null);
+    const merged = mergeSettings(saved.kind === "ok" ? saved.render.settings : DEFAULT_SETTINGS, b.settings ?? {});
     if (!merged.ok) return apiError(c, 400, "invalid_input", merged.error, { field: merged.field });
     const deck = b.kind !== "doc";
-    const page = renderMarkdownPage(deck ? PREVIEW_DECK : PREVIEW_DOC, { deck, brand: { settings: merged.settings, logo: saved?.render.logo ?? null } });
+    const page = renderMarkdownPage(deck ? PREVIEW_DECK : PREVIEW_DOC, {
+      deck,
+      brand: { settings: merged.settings, logo: saved.kind === "ok" ? saved.render.logo : null, ...(saved.kind === "ok" ? { fonts: saved.render.fonts, typeCss: saved.render.typeCss } : {}) },
+    });
     return c.json({ html: page.html, warnings: merged.warnings });
   } catch (err) {
     console.error("brand preview failed", err);
@@ -263,9 +325,12 @@ brand.put("/api/brand/logo/:variant", rateLimit(TIERS.brand), async (c) => {
   if (!checked.ok) return apiError(c, checked.error.includes("KB") ? 413 : 415, checked.error.includes("KB") ? "payload_too_large" : "unsupported_media_type", checked.error);
   try {
     if (!(await accountExists(c, o))) return signIn(c);
-    const kit = await saveLogo(c.env, o, variant, checked, newKitId);
+    const target = await defaultOrFirst(c, o);
+    if (target instanceof Response) return target;
+    if (target === "no_default") return noDefault(c, o);
+    const after = await saveLogo(c.env, o, target.id, variant, checked);
     if (!(await accountExists(c, o))) return gone(c, o);
-    return c.json({ kit: kitOut(siteOrigin(c.env), kit) });
+    return c.json({ kit: kitOut(siteOrigin(c.env), after ?? target) });
   } catch (err) {
     console.error("brand logo save failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -278,9 +343,10 @@ brand.delete("/api/brand/logo/:variant", rateLimit(TIERS.brand), async (c) => {
   const variant = variantOf(c);
   if (variant === null) return apiError(c, 404, "not_found", "The logo variant is light or dark.");
   try {
-    const removed = await removeLogo(c.env, o, variant);
-    const kit = await getDefaultKit(c.env.DB, o);
-    return c.json({ ok: true, removed, kit: kit === null ? null : kitOut(siteOrigin(c.env), kit) });
+    const def = await getDefaultSystem(c.env.DB, o);
+    const removed = def === null ? false : await removeLogo(c.env, o, def.id, variant);
+    const after = def === null ? null : await getDefaultSystem(c.env.DB, o);
+    return c.json({ ok: true, removed, kit: after === null ? null : kitOut(siteOrigin(c.env), after) });
   } catch (err) {
     console.error("brand logo remove failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);

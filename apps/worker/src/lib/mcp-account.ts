@@ -98,8 +98,8 @@ export function deckLines(body: unknown): string[] {
 export function brandLines(body: unknown): string[] {
   const b = contentOut(body).brand;
   if (b === undefined) return [];
-  if (b.applied) return [`Brand kit applied: ${JSON.stringify(b.kit ?? '')}.`];
-  return [b.message ?? 'Published without the brand kit.'];
+  if (b.applied) return [`Design system applied: ${JSON.stringify(b.kit ?? '')}${b.system !== undefined ? ` (${b.system})` : ''}.`];
+  return [b.message ?? 'Published without the design system.'];
 }
 
 function upgradeLines(body: Obj): string[] {

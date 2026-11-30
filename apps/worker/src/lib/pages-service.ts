@@ -34,7 +34,8 @@ import { versionAuthor, type VersionAuthor } from "./page-versions.ts";
 import { publishOrigin, publishPoint, type PublishOrigin } from "./publish-source.ts";
 import { brandForPublish } from "./brand-store.ts";
 import { logoUrl } from "./brand-kit.ts";
-import { wantsBrand, type ContentBrand } from "./page-content.ts";
+import { brandAsk, type BrandAsk, type ContentBrand } from "./page-content.ts";
+import { tokenVarsFor } from "./design-system.ts";
 
 /**
  * The pages service: the rules every page write and owner read follows,
@@ -195,40 +196,65 @@ export async function ownerAccess(c: C, page: LoadedPage, token: string | null) 
 }
 
 /**
- * What happened to `brand: true` (lib/brand-kit.ts), for the publish answer:
- * applied, or why not. Never refuses the publish: a page without the kit is
- * better than no page, and the answer says how to fix it.
+ * What happened to `brand` (a design system: lib/design-system.ts), for the
+ * publish answer: applied, or why not. Never refuses the publish: a page
+ * without the brand is better than no page, and the answer says how to fix
+ * it (and, when the agent must choose, which systems there are).
  */
-export type BrandOutcome = { applied: true; kit: string } | { applied: false; reason: "sign_in_required" | "no_brand_kit" | "unavailable"; message: string };
+export type BrandOutcome =
+  | { applied: true; kit: string; system: string; theme: string }
+  | {
+      applied: false;
+      reason: "sign_in_required" | "no_brand_kit" | "no_default" | "choose_system" | "not_found" | "unavailable";
+      message: string;
+      systems?: string[];
+    };
 
 /** Content ready to store: the HTML, its sidecar, the title it gets, and the caller's plan (null when anonymous). */
 export type PreparedContent = { content: PageContent; html: string; title: string | null; ent: Entitlements | null; brand?: BrandOutcome };
 
+const slugList = (slugs: string[]) => slugs.slice(0, 20).join(", ");
+
 /**
- * The caller's brand kit for a publish that asked for it. Signed-in callers
- * only (a kit belongs to an account); Markdown gets the logo too, read from
- * R2 once here and carried in the page. A D1 or R2 failure publishes
- * without the kit and says so.
+ * The caller's design system for a publish that asked for one: by slug, or
+ * the default. Signed-in callers only (systems belong to an account);
+ * Markdown gets the logo too, read from R2 once here and carried in the
+ * page. With no default, nothing is applied and the answer lists the
+ * systems, so the agent can ask the person once and publish again with a
+ * slug. A D1 or R2 failure publishes without the brand and says so.
  */
-async function brandFor(c: C, wantsLogo: boolean): Promise<{ brand: ContentBrand | null; outcome: BrandOutcome }> {
+async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ brand: ContentBrand | null; outcome: BrandOutcome }> {
   const user = c.get("user");
   const origin = siteOrigin(c.env);
   if (user === null || user === undefined) {
-    return { brand: null, outcome: { applied: false, reason: "sign_in_required", message: "Published without a brand kit: brand kits belong to an aired account. Sign in (aired login, or connect aired with an API key) and save one." } };
+    return { brand: null, outcome: { applied: false, reason: "sign_in_required", message: "Published without a design system: design systems belong to an aired account. Sign in (aired login, or connect aired with an API key) and make one." } };
   }
   try {
-    const found = await brandForPublish(c.env, { kind: "user", id: user.id }, wantsLogo);
-    if (found === null) {
-      return { brand: null, outcome: { applied: false, reason: "no_brand_kit", message: `Published without a brand kit: this account has none yet. Save one with set_brand_kit, aired brand set, or at ${origin}/dashboard#brand.` } };
+    const found = await brandForPublish(c.env, { kind: "user", id: user.id }, wantsLogo, ask.slug, ask.theme);
+    if (found.kind === "none_saved") {
+      return { brand: null, outcome: { applied: false, reason: "no_brand_kit", message: `Published without a design system: this account has none yet. Make one with set_design_system, aired brand create, or at ${origin}/dashboard#brand.` } };
     }
-    const { kit, render } = found;
+    if (found.kind === "not_found") {
+      return { brand: null, outcome: { applied: false, reason: "not_found", systems: found.slugs, message: `Published without a design system: there's none called "${found.slug}". This account has: ${slugList(found.slugs) || "none"}.` } };
+    }
+    if (found.kind === "no_default") {
+      return found.chosen
+        ? { brand: null, outcome: { applied: false, reason: "no_default", systems: found.slugs, message: `Published without a design system: the owner chose no default. Name one to use it (brand: "<slug>"): ${slugList(found.slugs)}.` } }
+        : { brand: null, outcome: { applied: false, reason: "choose_system", systems: found.slugs, message: `Published without a design system: there's no default. Ask the person which to use, once, then publish again with brand: "<slug>". Systems: ${slugList(found.slugs)}.` } };
+    }
+    const { system, render, themeId } = found;
     return {
-      brand: { ...render, logoUrls: { light: logoUrl(origin, kit.id, "light", kit.logo.light), dark: logoUrl(origin, kit.id, "dark", kit.logo.dark) } },
-      outcome: { applied: true, kit: kit.name },
+      brand: {
+        ...render,
+        logoUrls: { light: logoUrl(origin, system.id, "light", system.logo.light), dark: logoUrl(origin, system.id, "dark", system.logo.dark) },
+        vars: tokenVarsFor(system.tokens, themeId),
+        system: system.slug,
+      },
+      outcome: { applied: true, kit: system.tokens.name, system: system.slug, theme: themeId },
     };
   } catch (err) {
-    console.error("brand kit read failed on publish", { err: String(err) });
-    return { brand: null, outcome: { applied: false, reason: "unavailable", message: "Published without the brand kit: it couldn't be read just now. Publish again to apply it." } };
+    console.error("design system read failed on publish", { err: String(err) });
+    return { brand: null, outcome: { applied: false, reason: "unavailable", message: "Published without the design system: it couldn't be read just now. Publish again to apply it." } };
   }
 }
 
@@ -240,7 +266,8 @@ async function brandFor(c: C, wantsLogo: boolean): Promise<{ brand: ContentBrand
  * else the Markdown's, else the HTML's <title>, cut to 200 characters.
  */
 export async function prepareContent(c: C, data: PublishBody | UpdateBody): Promise<PreparedContent | Response> {
-  const branding = wantsBrand(data) ? await brandFor(c, typeof data.markdown === "string") : null;
+  const ask = brandAsk(data);
+  const branding = ask !== null ? await brandFor(c, ask, typeof data.markdown === "string") : null;
   const content = buildContent(data, branding?.brand ?? null);
   const html = content.html;
   const user = c.get("user");

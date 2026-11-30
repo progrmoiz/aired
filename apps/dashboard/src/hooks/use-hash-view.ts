@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 export const VIEWS = ['pages', 'views', 'responses', 'data', 'sources', 'history', 'share', 'page', 'connect', 'billing', 'account', 'brand'] as const
 export type View = (typeof VIEWS)[number]
 
-const TITLES: Record<View, string> = { pages: 'your pages', views: 'views', responses: 'responses', data: 'page data', sources: 'data sources', history: 'page history', share: 'share', page: 'page', connect: 'connect your AI tools', billing: 'plan & billing', account: 'account', brand: 'brand kit' }
+const TITLES: Record<View, string> = { pages: 'your pages', views: 'views', responses: 'responses', data: 'page data', sources: 'data sources', history: 'page history', share: 'share', page: 'page', connect: 'connect your AI tools', billing: 'plan & billing', account: 'account', brand: 'design systems' }
 
 const read = (): View => {
   const h = window.location.hash.replace('#', '').split('/')[0] as View

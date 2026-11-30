@@ -215,7 +215,7 @@ const brandTheme = (brand: RenderBrand): "light" | "dark" => (isDark(brand.setti
 /** The font stylesheet link for a branded page (nothing for system fonts). */
 function brandHead(brand: RenderBrand | null): string {
   if (brand === null) return "";
-  const href = fontsHref([brand.settings.fonts.heading, brand.settings.fonts.body]);
+  const href = fontsHref(brand.fonts ?? [brand.settings.fonts.heading, brand.settings.fonts.body]);
   return href === null ? "" : `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link rel="stylesheet" href="${href}">\n`;
 }
 
@@ -258,7 +258,7 @@ function renderDoc(body: string, data: Record<string, string>, brand: RenderBran
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title ?? "Document")}</title>
 ${description ? `<meta name="description" content="${escapeHtml(description)}">\n` : ""}<meta name="generator" content="aired markdown">
-${brandHead(brand)}<style>${docCss()}${brand !== null ? brandDocCss(brand) : ""}</style>
+${brandHead(brand)}<style>${docCss()}${brand !== null ? brandDocCss(brand) + (brand.typeCss?.doc ?? "") : ""}</style>
 </head>
 <body>
 <main class="doc">
@@ -293,7 +293,7 @@ function renderDeck(body: string, data: Record<string, string>, brand: RenderBra
 <meta name="aired" content="deck">
 <title>${escapeHtml(title ?? "Slides")}</title>
 <meta name="generator" content="aired markdown">
-${brandHead(brand)}<style>${deckCss()}${brand !== null ? brandDeckCss(brand, mark !== "") + logo.css : ""}</style>
+${brandHead(brand)}<style>${deckCss()}${brand !== null ? brandDeckCss(brand, mark !== "") + (brand.typeCss?.deck ?? "") + logo.css : ""}</style>
 </head>
 <body>
 <main class="deck">

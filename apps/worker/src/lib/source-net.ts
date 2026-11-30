@@ -227,9 +227,10 @@ function redirectHeaders(headers: HeadersInit | undefined): Record<string, strin
   return out;
 }
 
-export type SafeResponse = { status: number; headers: Headers; text: string; bytes: number; url: string };
+/** `raw` is the body's bytes, when it was read whole (not with stopWhen): images, for instance. */
+export type SafeResponse = { status: number; headers: Headers; text: string; bytes: number; url: string; raw?: Uint8Array };
 
-async function readCapped(res: Response, maxBytes: number, stopWhen?: (chunk: string) => boolean): Promise<{ text: string; bytes: number }> {
+async function readCapped(res: Response, maxBytes: number, stopWhen?: (chunk: string) => boolean): Promise<{ text: string; bytes: number; raw?: Uint8Array }> {
   const declared = Number(res.headers.get("Content-Length") ?? "NaN");
   if (Number.isFinite(declared) && declared > maxBytes) throw new SourceFetchError("too_large", `The answer is over ${Math.round(maxBytes / 1024)} KB.`);
   if (res.body === null) return { text: "", bytes: 0 };
@@ -288,7 +289,7 @@ async function readCapped(res: Response, maxBytes: number, stopWhen?: (chunk: st
     all.set(c, at);
     at += c.byteLength;
   }
-  return { text: new TextDecoder().decode(all), bytes };
+  return { text: new TextDecoder().decode(all), bytes, raw: all };
 }
 
 /**
@@ -327,9 +328,9 @@ export async function safeFetch(rawUrl: string, init: RequestInit, opts: SafeFet
     if (res.status < 200 || res.status >= 300) {
       await res.body?.cancel().catch(() => {});
       const challenge = res.status === 401 ? (res.headers.get("WWW-Authenticate") ?? undefined)?.slice(0, 2000) : undefined;
-      throw new SourceFetchError("http_error", `The source answered ${res.status}${res.statusText ? ` ${res.statusText}` : ""}.`, res.status, challenge);
+      throw new SourceFetchError("http_error", `The source answered ${res.status}.`, res.status, challenge);
     }
     const body = await readCapped(res, opts.maxBytes, opts.stopWhen);
-    return { status: res.status, headers: res.headers, text: body.text, bytes: body.bytes, url: check.url.toString() };
+    return { status: res.status, headers: res.headers, text: body.text, bytes: body.bytes, url: check.url.toString(), ...(body.raw !== undefined ? { raw: body.raw } : {}) };
   }
 }

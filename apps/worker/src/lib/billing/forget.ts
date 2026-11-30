@@ -65,6 +65,8 @@ export async function deleteAccountRows(
     // API keys stop working with the account.
     // The account's brand kits (their logo files go from R2 in routes/me.ts).
     db.prepare('DELETE FROM brand_kits WHERE owner_id = ?').bind(uid),
+    // Its "no default" choice for design systems.
+    db.prepare('DELETE FROM design_system_prefs WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM api_keys WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM subscriptions WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM billing_customers WHERE user_id = ?').bind(uid),

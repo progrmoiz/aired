@@ -25,6 +25,7 @@ import { makeCommentsCommand } from './commands/comments.js'
 import { makeLinksCommand, makeOpensCommand, makeAlertsCommand } from './commands/links.js'
 import { makeNewCommand } from './commands/new.js'
 import { makeBrandCommand } from './commands/brand.js'
+import { normalizeBrandArgv } from './lib/brand-format.js'
 import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
 import { makeDataCommand } from './commands/data.js'
 import { makeListCommand } from './commands/list.js'
@@ -129,6 +130,6 @@ if (process.argv.includes('--mcp')) {
     process.stderr.write(banner(getGlobalOpts()) + '\n')
     program.help()
   } else {
-    program.parse(process.argv)
+    program.parse(normalizeBrandArgv(process.argv))
   }
 }
