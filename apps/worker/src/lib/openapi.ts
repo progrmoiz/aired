@@ -751,7 +751,7 @@ const GALLERY = obj(
         listed: bool("It shows at /gallery now (and may be indexed by search engines)."),
         eligible: bool("It can be switched on: signed-in owner, no PIN, no list of people, no view limit, not hidden."),
         refusals: arr(obj({ code: { type: "string", enum: ["sign_in_required", "anonymous", "not_owner", "pin", "people", "view_limit", "hidden"] }, message: str() }, ["code", "message"])),
-        shows_at: nullable(str("While waiting: when it will show (new pages wait 24 hours, or until 25 views).")),
+        shows_at: nullable(str("While waiting: when it will show (new pages wait 24 hours, or until people on 25 different networks open them).")),
         hidden: bool("An operator, or reports, took it out of the gallery."),
         hearts: int(),
         url: str(),
@@ -774,7 +774,7 @@ const GALLERY_OPERATIONS: Record<string, Op> = {
     summary: "Show a page in the public gallery, or stop",
     description:
       "{on: true} lists it at aired.sh/gallery and /trending, lets viewers give it a heart from its badge, and lets search engines index it; {on: false} undoes all three. " +
-      "Opt-in, signed-in owner only (an update token can't). Pages with a PIN, a list of people or a view limit can't be listed (409 not_eligible, with refusals), and adding one later takes the page out. New pages show 24 hours after they're switched on, or once they have 25 views.",
+      "Opt-in, signed-in owner only (an update token can't). Pages with a PIN, a list of people or a view limit can't be listed (409 not_eligible, with refusals), and adding one later takes the page out. New pages show 24 hours after they're switched on, or once people on 25 different networks have opened them. Switching back on within 7 days keeps the original start. 20 switches an hour per account.",
     tags: ["Pages"],
     auth: ["apiKey", "cliSession", "session"],
     body: obj({ on: bool() }, ["on"]),
@@ -783,7 +783,7 @@ const GALLERY_OPERATIONS: Record<string, Op> = {
   },
   "POST /api/gallery/:id/report": {
     summary: "Report a page in the gallery",
-    description: "One report per network per page. Three reports hide the page from the gallery until someone at aired reviews it. For anything illegal or harmful outside the gallery, use POST /api/report.",
+    description: "Listed pages only. One report per network (an IPv4 address or an IPv6 /64) per page. Three reports hide the page from the gallery until someone at aired reviews it; after a review it takes six. For anything illegal or harmful outside the gallery, use POST /api/report.",
     tags: ["Pages"],
     auth: ["none"],
     body: obj({ reason: { type: "string", enum: ["spam", "scam", "adult", "hate", "copyright", "other"] } }, ["reason"]),

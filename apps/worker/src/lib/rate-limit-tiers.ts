@@ -127,6 +127,9 @@ export const TIERS = {
   // durable: one heart per network per page is the table's own rule; this
   // caps how many pages one network can heart (or un-heart) in an hour.
   gallery_heart: { bucketPrefix: 'rl:heart',  limit: 60, windowSeconds: 3600, network: true, durable: true },
+  // "Show in gallery" switches (PUT /api/pages/:id/gallery), per account,
+  // durable: switching off and on is no way to climb the gallery.
+  gallery_switch: { bucketPrefix: 'rl:gswitch', limit: 20, windowSeconds: 3600, durable: true },
   // Gallery reports (POST /api/gallery/:id/report), per network, durable;
   // REPORT_BURST adds the per-minute guard abuse reports have.
   gallery_report: { bucketPrefix: 'rl:greport', limit: 10, windowSeconds: 3600, burst: 'REPORT_BURST', network: true, durable: true },

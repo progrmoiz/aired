@@ -7,25 +7,31 @@
 --   owner_id     the owner who switched it on. A page that changes hands
 --                (transfer, account deletion) no longer matches pages.owner_id
 --                and drops out until its new owner switches it on.
---   on_at        unix ms it was last switched on; NULL while switched off.
---                New entries wait GALLERY_WAIT_MS (or GALLERY_MIN_VIEWS views)
---                from this before they show, to slow spam.
+--   on_at        unix ms the current run started. New entries wait
+--                GALLERY_WAIT_MS from this (or until GALLERY_MIN_NETWORKS
+--                networks opened it: gallery_seen) before they show, to slow
+--                spam, and /gallery sorts by it. Switched back on within
+--                GALLERY_RESUME_MS it stays; after that it starts again.
+--   off_at       unix ms it was switched off; NULL while on.
 --   hidden_at    unix ms an operator hid it, or reports did (hidden_by:
 --                'admin' or 'reports'). The owner can't undo either.
 --   reviewed_at  unix ms an operator last looked and kept it listed: it skips
---                the wait, and only reports after this count towards hiding.
+--                the wait while the page is unchanged since (pages.updated_at),
+--                only reports after this count towards hiding, and it then
+--                takes twice as many. Cleared by a new run or a new owner.
 --   hearts       how many hearts it has (page_reactions rows), kept with them.
 CREATE TABLE gallery_pages (
   page_id TEXT PRIMARY KEY,
   owner_id INTEGER NOT NULL,
-  on_at INTEGER,
+  on_at INTEGER NOT NULL,
+  off_at INTEGER,
   hidden_at INTEGER,
   hidden_by TEXT,
   reviewed_at INTEGER,
   hearts INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
-CREATE INDEX gallery_pages_listed ON gallery_pages (on_at DESC) WHERE on_at IS NOT NULL AND hidden_at IS NULL;
+CREATE INDEX gallery_pages_listed ON gallery_pages (on_at DESC) WHERE off_at IS NULL AND hidden_at IS NULL;
 CREATE INDEX gallery_pages_owner ON gallery_pages (owner_id);
 
 -- One heart per viewer network per page. who: an HMAC of the page id and the
@@ -50,3 +56,15 @@ CREATE TABLE gallery_reports (
   PRIMARY KEY (page_id, who)
 ) WITHOUT ROWID;
 CREATE INDEX gallery_reports_recent ON gallery_reports (created_at DESC);
+
+-- The networks that opened a switched-on entry while it waited, one row per
+-- network per page (who: a keyed hash of the page and the network, as above).
+-- GALLERY_MIN_NETWORKS of them since on_at bring it in early; repeat views
+-- from one network count once. Pruned by housekeeping.
+CREATE TABLE gallery_seen (
+  page_id TEXT NOT NULL,
+  who TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (page_id, who)
+) WITHOUT ROWID;
+CREATE INDEX gallery_seen_created ON gallery_seen (created_at);

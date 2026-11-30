@@ -16,6 +16,7 @@ import { goPro } from "./routes/upgrade-prompts.ts";
 import { runOpenAlerts } from "./lib/open-alerts.ts";
 import { viewerSources } from "./routes/viewer-sources.ts";
 import { gallerySite } from "./routes/gallery.ts";
+import { pruneGallery } from "./lib/gallery.ts";
 import { pruneViewerSources } from "./lib/viewer-sources.ts";
 import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
@@ -388,7 +389,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "transfers_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
+  // Gallery rows of pages that are gone, old networks-seen rows and old reports (lib/gallery.ts).
+  const gallery = await pruneGallery(env.DB, now).catch((err) => {
+    log("error", "gallery_prune_failed", { err: String(err) });
+    return 0;
+  });
+  log("info", "housekeeping", { transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows, gallery });
 }
 
 /**

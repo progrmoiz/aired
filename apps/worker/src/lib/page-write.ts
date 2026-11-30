@@ -32,6 +32,7 @@ import { pushToRoom } from "./room-push.ts";
 import { deletePageLibraryData, setPageForm } from "./library-store.ts";
 import { usesDataLayer } from "./collect-runtime.ts";
 import { deletePageComments } from "./comments-store.ts";
+import { deletePageGallery } from "./gallery.ts";
 
 /**
  * The one way every route creates, updates, deletes or looks up a page in
@@ -343,6 +344,12 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
   } catch (err) {
     console.error("access data cleanup failed on delete", { id: row.id, err });
   }
+  // Out of the public gallery, with its hearts and reports (lib/gallery.ts). Housekeeping catches a failure.
+  try {
+    await deletePageGallery(env.DB, row.id);
+  } catch (err) {
+    console.error("gallery cleanup failed on delete", { id: row.id, err });
+  }
   // Its recipient links, opens and open alerts. Housekeeping catches a failure here too.
   try {
     await deletePageOpens(env.DB, row.id);
@@ -406,6 +413,11 @@ export async function pageLeftovers(env: PageEnv, id: string): Promise<boolean> 
 /** Remove a gone page's HTML, KV record and screenshots. Throws if the HTML or record couldn't be removed. */
 export async function removeLeftovers(env: PageEnv, id: string): Promise<void> {
   await removeContent(env, id);
+  try {
+    await deletePageGallery(env.DB, id);
+  } catch (err) {
+    console.error("gallery cleanup failed on leftover removal", { id, err });
+  }
   try {
     await forgetShots(env, id);
   } catch (err) {

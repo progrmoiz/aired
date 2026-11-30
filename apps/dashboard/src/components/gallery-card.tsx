@@ -57,7 +57,7 @@ export function GalleryCard({ pageId }: { pageId: string }) {
   else if (state.hidden) status = state.refusals.find((r) => r.code === 'hidden')?.message ?? 'Taken out of the gallery.'
   else if (on && state.listed) status = `Listed in the gallery. ${state.hearts.toLocaleString()} ${state.hearts === 1 ? 'heart' : 'hearts'} so far.`
   else if (on && !state.eligible) status = `Switched on, but not listed: ${state.refusals[0]?.message ?? ''}`
-  else if (on && state.shows_at) status = `Switched on. It appears around ${new Date(state.shows_at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}, or sooner once it has 25 views.`
+  else if (on && state.shows_at) status = `Switched on. It appears around ${new Date(state.shows_at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}, or sooner once people on 25 different networks have opened it.`
   else if (on) status = 'Switched on.'
   else status = 'Off: only people with the link can find this page, and search engines don’t index it.'
 

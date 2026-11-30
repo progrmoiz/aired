@@ -49,7 +49,7 @@ export interface AiredBarOptions {
    * The page is listed in the public gallery (lib/gallery.ts): a heart button
    * with its count, in the badge, or on its own on a page with no badge.
    */
-  heart?: { count: number };
+  heart?: { count: number; token: string };
 }
 
 export const badgeHref = (origin: string): string => `${origin}/?ref=badge`;
@@ -67,7 +67,7 @@ export function injectAiredBar(html: string, opts: AiredBarOptions): string {
     opts.badge === false
       ? menu ? renderDownloadMenu(opts.downloads!, true) : opts.pdfHref ? renderPdfButton(opts.pdfHref) : ""
       : renderAiredBar(opts);
-  if (opts.heart !== undefined) bar += renderHeart(opts.origin, opts.id, opts.heart.count, opts.badge === false ? (bar === "" ? "corner" : "above") : "bar");
+  if (opts.heart !== undefined) bar += renderHeart(opts.origin, opts.id, opts.heart.count, opts.heart.token, opts.badge === false ? (bar === "" ? "corner" : "above") : "bar");
   if (bar === "") return out;
   const barOut = out.replace(/<\/body>/i, `${bar}\n</body>`);
   return barOut === out ? out + bar : barOut;
@@ -346,11 +346,11 @@ const HEART_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.6
 /**
  * The gallery heart (routes/gallery.ts): one per viewer network, no cookie.
  * Its calls go to /c/:id/heart as simple text/plain requests from the page's
- * opaque origin. "bar" puts it inside the badge (positioned by the badge's
+ * opaque origin, with a token bound to this viewer's network (routes/gallery.ts heartToken). "bar" puts it inside the badge (positioned by the badge's
  * own CSS, moved in by script); "corner" stands alone bottom-right on a page
  * with no badge; "above" sits over that page's Download button.
  */
-export function renderHeart(origin: string, id: string, count: number, where: "bar" | "corner" | "above"): string {
+export function renderHeart(origin: string, id: string, count: number, token: string, where: "bar" | "corner" | "above"): string {
   const url = `${origin}/c/${encodeURIComponent(id)}/heart`;
   const label = (n: number) => `${n.toLocaleString("en-US")} heart${n === 1 ? "" : "s"}`;
   return `
@@ -377,7 +377,7 @@ export function renderHeart(origin: string, id: string, count: number, where: "b
   if (!b) return;
   var bar = document.getElementById('__aired-bar');
   if (bar && !b.classList.contains('__aired-solo')) bar.insertBefore(b, bar.firstChild);
-  var url = ${JSON.stringify(url)}, n = b.querySelector('span'), mine = false, busy = false;
+  var url = ${JSON.stringify(url)}, token = ${JSON.stringify(token)}, n = b.querySelector('span'), mine = false, busy = false;
   function show(s){
     if (!s || typeof s.hearts !== 'number') return;
     if (s.listed === false) { b.style.display = 'none'; return; }
@@ -390,7 +390,7 @@ export function renderHeart(origin: string, id: string, count: number, where: "b
     e.stopPropagation();
     if (busy) return;
     busy = true; b.disabled = true;
-    fetch(url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ on: !mine }) })
+    fetch(url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ on: !mine, t: token }) })
       .then(function(r){ return r.json().catch(function(){ return null; }).then(function(j){ if (r.ok) show(j); else if (r.status === 429) b.title = 'Too many hearts for now. Try again later.'; }); })
       .catch(function(){})
       .then(function(){ busy = false; b.disabled = false; });
