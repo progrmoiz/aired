@@ -448,7 +448,16 @@ Attach a source to a page instead of hard-coding numbers. aired fetches it on it
 | Data sources | Free: 2 a page, 5 an account, manual/daily/weekly, 24 refreshes a day each, 500 rows. Pro: 10 a page, 100 an account, also every 5 or 15 minutes and hourly, 400 refreshes a day, 10,000 rows |
 | New PDFs and images (export_pdf, export_page) | 3 minutes of browser time a day on Free (about 18 PDFs), 10 minutes on Pro (about 60), shared by PDFs, PNGs and PowerPoint files; the same version again is free |
 
-Pro ($12/month or $108/year) removes the aired badge and raises the limits. aired is also open source: you can run it yourself (see https://aired.sh/docs#self-host).
+Plans (https://aired.sh/pricing):
+
+| Plan | Price | What it adds |
+|---|---|---|
+| Free | $0 | Publish with no account (those pages last 30 days; a free sign-in keeps them). A free account: 25 pages that never expire, a password on 3 pages, open counts and names on 1 recipient link per page |
+| Pro | $12/month or $108/year | Who opened each page by checked email: 200 recipient links per page, time on page, slides seen, an email after every visit. No aired badge, brand kits and 10 design systems, unlimited pages and passwords, the higher limits above. Founding Pro, while the pricing page shows it: $79 for the first year, first 50 payers, renews at $108, until 31 Jan 2027 |
+| Team | $49/month, or $39/month billed yearly, flat for 5 editors; +$10 or +$8 per extra editor; viewers always free | Not built yet: a waitlist on the pricing page |
+| Business | From $199/month; SSO is a $150/month add-on | Talk to us: support@aired.sh |
+
+aired is also open source: you can run it yourself (see https://aired.sh/docs#self-host).
 
 ---
 

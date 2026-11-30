@@ -693,9 +693,46 @@
             proGo.href = "/dashboard";
             proGo.textContent = "Manage in dashboard";
           }
+          // Founding Pro: shown only while the server says it's on, with the live count.
+          var f = status.founding;
+          if (f && typeof f.left === "number" && f.left > 0 && status.plan !== "pro") {
+            document.querySelectorAll("[data-founding-left]").forEach(function (el) { el.textContent = String(f.left); });
+            document.querySelectorAll("[data-founding]").forEach(function (el) { el.hidden = false; });
+          }
         })
         .catch(function () {}); // keep "Get Pro"
     }
+
+    // ── Team waitlist (/pricing): POST /api/billing/team-waitlist ──
+    document.querySelectorAll("form[data-waitlist]").forEach(function (form) {
+      var input = form.querySelector('input[name="email"]');
+      var trap = form.querySelector('input[name="website"]');
+      var btn = form.querySelector('button[type="submit"]');
+      var msg = form.querySelector(".wait-msg");
+      var say = function (text, kind) { msg.textContent = text; msg.className = "wait-msg" + (kind ? " " + kind : ""); };
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var email = (input.value || "").trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { say("Enter your work email.", "err"); input.focus(); return; }
+        btn.disabled = true;
+        say("Adding you…");
+        fetch("/api/billing/team-waitlist", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+          body: JSON.stringify({ email: email, website: trap ? trap.value : "" }),
+        })
+          .then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { ok: res.ok, status: res.status, body: body }; }); })
+          .then(function (r) {
+            if (r.ok) { form.reset(); say("You're on the list. We'll email you when Team opens.", "ok"); return; }
+            var err = r.body && r.body.error;
+            var text = typeof err === "string" ? err : err && typeof err.message === "string" ? err.message : null;
+            say(r.status === 429 ? "Too many tries. Try again in an hour." : text || "Couldn't add you. Try again.", "err");
+          })
+          .catch(function () { say("Couldn't add you. Check your connection and try again.", "err"); })
+          .then(function () { btn.disabled = false; });
+      });
+    });
 
     // ── Animated beam: curved path from each node to the hub ──
     var box = document.getElementById("beam");

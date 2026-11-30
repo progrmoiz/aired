@@ -339,6 +339,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 /* Plans that aren't open yet */
 .plan .go.soon { color: var(--text-3); border-style: dashed; cursor: default; }
+.plan .founding { margin-top: 8px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); border: 1px solid var(--aired-hairline-strong); border-radius: 8px; padding: 7px 10px; }
+.plan .founding b { color: var(--text-1); font-weight: 500; }
+.plan .founding a { color: inherit; text-decoration: underline; text-decoration-color: var(--border-2); text-underline-offset: 3px; }
+.plan .founding[hidden] { display: none; }
+.plan .wait { margin-top: 16px; display: grid; gap: 8px; }
+.plan .wait input[type="email"] { width: 100%; min-width: 0; font: inherit; font-size: 14px; color: var(--text-1); background: var(--bg); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 10px; }
+.plan .wait input[type="email"]::placeholder { color: var(--text-3); }
+.plan .wait input[type="email"]:focus-visible { outline: 2px solid var(--text-2); outline-offset: 1px; }
+.plan .wait .go { margin-top: 0; cursor: pointer; background: transparent; font: inherit; font-size: 14px; font-weight: 500; }
+.plan .wait .go[disabled] { cursor: progress; color: var(--text-3); }
+.plan .wait .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.plan .wait-msg { font-size: 12px; line-height: 1.4; color: var(--text-3); min-height: 1.4em; }
+.plan .wait-msg.ok { color: var(--ok); }
+.plan .wait-msg.err { color: #f87171; }
 .plan.pro .go.soon { background: transparent; color: var(--text-2); border-color: var(--border-2); }
 .sec-head .note2 { font-size: 13px; color: var(--text-3); margin-top: 8px; }
 
