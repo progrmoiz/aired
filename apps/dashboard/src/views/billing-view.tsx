@@ -1,21 +1,62 @@
-import { StarIcon } from 'lucide-react'
+import { useState } from 'react'
+import { StarIcon, UsersIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ViewHeader } from '@/components/common'
 import type { usePlan } from '@/hooks/use-plan'
+import { mutate, readJson } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 const ROWS: [string, string, string][] = [
-  ['Who opened it', 'Total opens, email on the first open', 'Each person: when, how long, which slides, every visit'],
-  ['Recipient links (a link per person)', '—', 'Yes'],
+  ['Who opened it', 'Total opens, an email on the first open, names on 1 recipient link per page', 'Each person by checked email: when, how long, which slides, every visit'],
+  ['Recipient links (a link per person)', '1 per page', '200 per page'],
+  ['Email alerts', 'First open', 'Every visit, or when one person opens'],
   ['aired badge on your pages', 'Shown', 'Off'],
+  ['Pages that never expire', '25', 'Unlimited'],
+  ['Password-protected pages', '3', 'Unlimited'],
+  ['Brand kits and design systems', '1 design system', 'Brand kits and 10 design systems'],
   ['Biggest page', '2 MB', '10 MB'],
-  ['How long pages last', '1 hour to never', 'Never expire'],
   ['Your own domain', '—', 'Soon'],
   ['Views by day, country and source', 'Total views', 'Yes'],
   ['Price', '$0', '$108 a year, or $12 a month'],
 ]
+
+type WaitState = { state: 'idle' | 'pending' | 'done' | 'error'; message: string }
+
+/** Team isn't built yet: one click puts the account's email on the waitlist. */
+function TeamWaitlist() {
+  const [wait, setWait] = useState<WaitState>({ state: 'idle', message: '' })
+  const join = async () => {
+    setWait({ state: 'pending', message: '' })
+    try {
+      const res = await mutate('POST', '/api/billing/team-waitlist', {})
+      const data = await readJson(res)
+      if (res.ok) return setWait({ state: 'done', message: "You're on the list. We'll email you when Team opens." })
+      const msg = typeof data.error === 'string' ? data.error : ''
+      setWait({ state: 'error', message: res.status === 429 ? 'Too many tries. Try again in an hour.' : msg || "Couldn't add you. Try again." })
+    } catch {
+      setWait({ state: 'error', message: "Couldn't add you. Try again." })
+    }
+  }
+  return (
+    <Card className="gap-3 px-5 py-5" aria-label="Team plan">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-input bg-background"><UsersIcon className="size-[18px]" /></span>
+        <div className="min-w-[200px] flex-1">
+          <p className="text-[15px] font-medium">Team · $49 a month, or $39 billed yearly</p>
+          <p className="text-[13px] text-subtle">Flat for 5 editors, +$10 per extra editor. Viewers always free. A shared workspace, roles and company sign-in for viewers. Not open yet.</p>
+        </div>
+        <Button variant="outline" size="lg" onClick={join} disabled={wait.state === 'pending' || wait.state === 'done'} aria-busy={wait.state === 'pending' || undefined}>
+          {wait.state === 'pending' ? 'Adding you…' : wait.state === 'done' ? 'On the waitlist' : 'Join the waitlist'}
+        </Button>
+      </div>
+      {wait.message && (
+        <p className={cn('pl-14 text-[12.5px] max-sm:pl-0', wait.state === 'error' ? 'text-destructive' : 'text-subtle')} role={wait.state === 'error' ? 'alert' : 'status'}>{wait.message}</p>
+      )}
+    </Card>
+  )
+}
 
 export function BillingView({ plan, runPlanAction, planButtonLabel }: ReturnType<typeof usePlan>) {
   return (
@@ -45,6 +86,9 @@ export function BillingView({ plan, runPlanAction, planButtonLabel }: ReturnType
                 </Button>
               )}
             </div>
+            {plan.mode === 'checkout' && plan.founding && (
+              <p className="pl-14 text-[13px] max-sm:pl-0"><span className="font-medium">Founding: ${plan.founding.price} first year</span>, {plan.founding.left} of {plan.founding.cap} left. Yearly, renews at ${plan.founding.renews}.</p>
+            )}
             {plan.mode === 'checkout' && <p className="pl-14 text-[12.5px] text-subtle max-sm:pl-0">Renews automatically until you cancel. Cancel anytime in Manage billing.</p>}
             {plan.state === 'error' && <p className="pl-14 text-[12.5px] text-destructive max-sm:pl-0" role="alert">{plan.error}</p>}
           </>
@@ -72,6 +116,7 @@ export function BillingView({ plan, runPlanAction, planButtonLabel }: ReturnType
           </tbody>
         </table>
       </Card>
+      {plan.loaded && plan.enabled && <TeamWaitlist />}
       <p className="text-[13px] text-subtle">
         Cancel anytime and keep Pro to the end of the period.{' '}
         <a className="text-muted-foreground underline decoration-input underline-offset-4 hover:text-foreground" href="/refunds">14-day refund</a> ·{' '}

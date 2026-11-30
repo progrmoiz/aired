@@ -1,7 +1,9 @@
+import { emailKey } from '../email-key.ts';
+
 /**
  * Account deletion: remove everything D1 holds about the user's billing and
- * sign-in, and the data-layer entries on their pages. Link (Stripe) keeps its own record of each sale. No imports, so
- * tests run it against the real migrations on node:sqlite.
+ * sign-in, and the data-layer entries on their pages. Link (Stripe) keeps its own record of each sale. Imports only
+ * lib/email-key.ts, so tests run it against the real migrations on node:sqlite.
  */
 export async function deleteAccountRows(
   db: D1Database,
@@ -20,6 +22,14 @@ export async function deleteAccountRows(
   // identities and users rows go, which the email match reads.
   const theirEmails = `SELECT lower(email) FROM identities WHERE user_id = ? AND email IS NOT NULL
                        UNION SELECT lower(email) FROM users WHERE id = ? AND email IS NOT NULL`;
+  // Team waitlist rows for any of the account's emails, matched by the same
+  // key the waitlist stores (lib/email-key.ts), which SQL lower() can't make.
+  const emails = await db
+    .prepare('SELECT email FROM identities WHERE user_id = ? AND email IS NOT NULL UNION SELECT email FROM users WHERE id = ? AND email IS NOT NULL')
+    .bind(uid, uid)
+    .all<{ email: string }>();
+  const keys = [...new Set((emails.results ?? []).map((r) => emailKey(r.email)).filter((k): k is string => k !== null))].slice(0, 90);
+  const byKey = keys.length > 0 ? ` OR email_key IN (${keys.map(() => '?').join(', ')})` : '';
   return db.batch([
     ...alongside,
     db.prepare('UPDATE page_db_rows SET author_name = NULL, author_email = NULL, author_user_id = NULL WHERE author_user_id = ?').bind(uid),
@@ -76,6 +86,13 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM design_system_prefs WHERE owner_id = ?').bind(uid),
     // Which upgrade prompts it saw and clicked (the anonymous totals stay).
     db.prepare('DELETE FROM upgrade_prompt_marks WHERE user_id = ?').bind(uid),
+    // The Team waitlist: entries added or confirmed by the account, and any for its emails.
+    // A row someone else confirmed (user_id set) isn't removed just because this account added it.
+    db.prepare(`DELETE FROM team_waitlist WHERE user_id = ? OR (added_by = ? AND user_id IS NULL)${byKey}`).bind(uid, uid, ...keys),
+    // Founding Pro: a hold goes; a claimed place keeps only its email hash and
+    // dates, so it stays counted and the same inbox can't claim another.
+    db.prepare('DELETE FROM founding_pro WHERE user_id = ? AND claimed_at IS NULL').bind(uid),
+    db.prepare('UPDATE founding_pro SET user_id = NULL, checkout_id = NULL WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM api_keys WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM subscriptions WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM billing_customers WHERE user_id = ?').bind(uid),

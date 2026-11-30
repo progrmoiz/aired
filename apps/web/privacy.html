@@ -99,8 +99,12 @@
     <ul>
       <li>Your Stripe customer id and subscription id.</li>
       <li>Your plan, whether you pay monthly or yearly, its status, when the current period ends and whether it's set to cancel.</li>
+      <li>If you ask for the Founding Pro price: a keyed hash of your account email (with any +tag removed, and dots removed for Gmail), made with a secret only our server holds, your account id, when you started a founding checkout, how many times, and when the founding price was paid.</li>
     </ul>
-    <p>We need these to turn Pro on and off, and to answer questions about a payment.</p>
+    <p>We need these to turn Pro on and off, to answer questions about a payment, and to keep the 50 Founding Pro places to one per person.</p>
+
+    <h3 id="team-waitlist">When you join the Team waitlist</h3>
+    <p>The form on the pricing page (or the button in your dashboard) sends us an email address, and the team size if you give one. We keep the address, its domain, a form of it with any +tag removed (and dots removed for Gmail) so the same inbox is listed once, the team size, when you joined, and, if you were signed in, your account id. We use it only to tell you when Team opens and to count how many teams asked. No IP address or browser details are stored with it. To be removed, email <a href="mailto:support@aired.sh">support@aired.sh</a> or delete your account.</p>
 
     <h3>When you open a page</h3>
     <p>You never need an account to view a page. When you open one, we:</p>
@@ -207,7 +211,8 @@
       <li><strong>Your account</strong>: until you delete it. Deleting it ends every session (other browsers and CLI logins too), disconnects every app you connected, deletes your API keys, and removes your account record, sign-in records and email. Other sessions stop within about a minute. Your pages stay up as anonymous pages without your name. Delete them first if you want them gone. Everything visitors saved on your pages is deleted, and so are the earlier versions of your pages, the lists of people you shared pages with and the record of who opened them. Those pages then open for nobody until they expire or are deleted.</li>
       <li><strong>What visitors save on a page</strong>: until the publisher deletes it, the page is deleted or expires, or the publisher's account is deleted. On the Free plan, each entry is also deleted 90 days after it was saved.</li>
       <li><strong>Pages shared with named people</strong>: the list until the publisher changes it, makes the page public, deletes it, or deletes their account. The record of who opened it until the page or the publisher's account is deleted. Codes: 10 minutes, or until used.</li>
-      <li><strong>Billing records</strong>: until you delete your account. Then we delete your Stripe ids and plan history too. Link keeps its own record of each sale, under its own policy.</li>
+      <li><strong>Billing records</strong>: until you delete your account. Then we delete your Stripe ids and plan history too. Link keeps its own record of each sale, under its own policy. A Founding Pro place you started but didn't pay for is deleted with your account; one you paid for keeps only the email hash and its dates, so the place stays counted and can't be claimed twice, until the offer's places are no longer needed (at most 12 months after it ends on 31 January 2027).</li>
+      <li><strong>Team waitlist</strong>: until we've told you Team is open, you ask to be removed, or you delete your account, and never more than 12 months; entries older than that are deleted automatically.</li>
       <li><strong>API keys</strong>: until you delete your account, revoked ones included.</li>
       <li><strong>Abuse reports</strong>: 30 days.</li>
       <li><strong>Backups</strong>: we keep a nightly backup of page and account records for 30 days, and a copy of each expired page's file for 14 days after we delete it, only to recover from an outage or mistake. So something you delete can stay in a backup for up to 30 days before it's gone for good.</li>

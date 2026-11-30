@@ -52,7 +52,11 @@ export type BillingStatus = {
   status?: string | null
   renewsAt?: string | null
   cancelAtPeriodEnd?: boolean
+  /** Founding Pro (worker lib/founding.ts): null unless the offer is on with places left. */
+  founding?: FoundingOffer | null
 }
+
+export type FoundingOffer = { price: number; renews: number; cap: number; left: number; endsAt: string; eligible: boolean }
 
 export type ApiKey = { id: string; name: string; prefix: string; createdAt: number | null; lastUsedAt: number | null }
 

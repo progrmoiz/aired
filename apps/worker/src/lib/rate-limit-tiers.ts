@@ -30,6 +30,10 @@ export const TIERS = {
   delete:        { bucketPrefix: 'rl:delete', limit: 10, windowSeconds: 3600 },
   // Checkout, portal and /upgrade each call Stripe.
   billing:       { bucketPrefix: 'rl:billing', limit: 10, windowSeconds: 3600 },
+  // The Team waitlist form (POST /api/billing/team-waitlist), per network (an
+  // IPv6 /64 is one bucket), in front of the D1 caps per domain and per day
+  // (lib/team-waitlist.ts).
+  waitlist:      { bucketPrefix: 'rl:waitlist', limit: 5, windowSeconds: 3600, burst: 'REPORT_BURST', network: true },
   // OAuth init endpoints need higher limits — each sign-in attempt fires multiple
   // requests (init + callback + retries on stale browser tabs).
   oauth_init:    { bucketPrefix: 'rl:oauth',  limit: 60, windowSeconds: 3600 },

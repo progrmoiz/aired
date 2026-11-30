@@ -107,7 +107,11 @@ A page published from an aired account can save what viewers enter and show live
 Multi-user pages: `aired.db.collection(path)` (`add`, `set`, `update`, `delete`, `get`, `list`, `where`, `orderBy`, `limit`, `onSnapshot`) under rules the owner sets with `set_db_rules` (read and write: owner, viewer, self or none; paths like `tasks`, `votes/{viewer}`, `me/*`). `aired.viewer` is `{ id, kind, email?, name? }`; `aired.room` does presence and live events. Changes are pushed within a second. Read rows with `query_page_data`, write with `write_page_data`, export with `export_page_data` or `aired data <id> export`. Full reference: https://aired.sh/docs#page-data
 
 ## Pricing and limits
-- Free, no account needed to publish; without an account a page lasts 30 days. A free account keeps 25 pages that never expire and 3 with a PIN, plus a dashboard; Pro ($12/month or $108/year) removes the aired badge and those limits.
+- Plans (https://aired.sh/pricing):
+  - Free: no account needed to publish, but pages published without an account last 30 days; signing in free keeps them. A free account has a dashboard, 25 pages that never expire, a password on 3 pages, open counts and names on 1 recipient link per page.
+  - Pro: $12/month or $108/year. Who opened each page by checked email (200 recipient links per page, time on page, slides seen), an email after every visit, no aired badge, brand kits and 10 design systems, unlimited pages and passwords, higher limits. Founding Pro, when the pricing page shows it: $79 for the first year for the first 50 payers, renews at $108, until 31 Jan 2027.
+  - Team: $49/month or $39/month billed yearly, flat for 5 editors (+$10 or +$8 per extra editor), viewers always free. Not built yet: waitlist on the pricing page.
+  - Business: from $199/month, SSO as a $150/month add-on. Talk to us: support@aired.sh.
 - Max page size: 2 MB on Free, 10 MB on Pro.
 - Publishes: 20 per hour per IP anonymously, 30 per hour signed in on Free, 500 per day on Pro.
 - Signed in, pages are permanent by default (7 days with `permanent: false`), at most a year with `ttl`. Without an account: 30 days by default and at most, restorable with the update token for 30 days after. Artifacts may be removed for abuse.
@@ -118,7 +122,7 @@ Multi-user pages: `aired.db.collection(path)` (`add`, `set`, `update`, `delete`,
 - No file types other than HTML at the entry point. CSS, JS, images get inlined into the HTML at publish time.
 - Code-split builds (Vite, most React apps) break when published as a directory: chunks loaded later with import() are not inlined. Build a single file with vite-plugin-singlefile, use hash routing, then publish dist-single/index.html. See https://aired.sh/share-vite-app.
 - No editing in-browser after publish — update via the API with the update_token, or change the PIN, expiry, view limit or title with PATCH /api/pages/:id.
-- No custom domains and no team accounts. The dashboard shows view counts per page, not detailed analytics.
+- No custom domains and no team accounts yet (Team has a waitlist). The dashboard shows view counts per page, not detailed analytics.
 
 ## Error recovery
 - API errors are JSON: `{ "error": { "code": "<code>", "message": "<sentence>" } }`. Branch on `code`; `message` is for people.

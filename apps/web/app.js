@@ -714,9 +714,76 @@
             proGo.href = "/dashboard";
             proGo.textContent = "Manage in dashboard";
           }
+          // Founding Pro: shown only while the server says it's on, with the live count.
+          var f = status.founding;
+          if (f && typeof f.left === "number" && f.left > 0 && status.plan !== "pro") {
+            document.querySelectorAll("[data-founding-left]").forEach(function (el) { el.textContent = String(f.left); });
+            document.querySelectorAll("[data-founding]").forEach(function (el) { el.hidden = false; });
+          }
         })
         .catch(function () {}); // keep "Get Pro"
     }
+
+    // ── Founding Pro: an explicit choice, so a POST with the CSRF header (the
+    // server holds a place only for this, never for a /upgrade link). Signed
+    // out: sign in, then come back and press it again.
+    document.querySelectorAll("[data-founding-go]").forEach(function (btn) {
+      var box = btn.closest("[data-founding]");
+      var msg = box ? box.querySelector(".founding-msg") : null;
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        if (msg) msg.textContent = "Opening checkout…";
+        fetch("/api/billing/checkout", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+          body: JSON.stringify({ interval: "year", founding: true }),
+        })
+          .then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body }; }); })
+          .then(function (r) {
+            if (r.status === 200 && typeof r.body.url === "string" && /^https:\/\//.test(r.body.url)) { location.assign(r.body.url); return; }
+            if (r.status === 401 || r.status === 403) { location.href = "/auth/login?return=" + encodeURIComponent("/pricing"); return; }
+            var err = r.body && r.body.error;
+            var code = (err && err.code) || r.body.code;
+            if (code === "already_pro") { location.href = "/dashboard"; return; }
+            var text = typeof err === "string" ? err : err && typeof err.message === "string" ? err.message : null;
+            if (msg) msg.textContent = text || "Couldn't open checkout. Try again.";
+            btn.disabled = false;
+          })
+          .catch(function () { if (msg) msg.textContent = "Couldn't open checkout. Try again."; btn.disabled = false; });
+      });
+    });
+
+    // ── Team waitlist (/pricing): POST /api/billing/team-waitlist ──
+    document.querySelectorAll("form[data-waitlist]").forEach(function (form) {
+      var input = form.querySelector('input[name="email"]');
+      var trap = form.querySelector('input[name="website"]');
+      var btn = form.querySelector('button[type="submit"]');
+      var msg = form.querySelector(".wait-msg");
+      var say = function (text, kind) { msg.textContent = text; msg.className = "wait-msg" + (kind ? " " + kind : ""); };
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var email = (input.value || "").trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { say("Enter your work email.", "err"); input.focus(); return; }
+        btn.disabled = true;
+        say("Adding you…");
+        fetch("/api/billing/team-waitlist", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+          body: JSON.stringify({ email: email, website: trap ? trap.value : "" }),
+        })
+          .then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { ok: res.ok, status: res.status, body: body }; }); })
+          .then(function (r) {
+            if (r.ok) { form.reset(); say("You're on the list. We'll email you when Team opens.", "ok"); return; }
+            var err = r.body && r.body.error;
+            var text = typeof err === "string" ? err : err && typeof err.message === "string" ? err.message : null;
+            say(r.status === 429 ? "Too many tries. Try again in an hour." : text || "Couldn't add you. Try again.", "err");
+          })
+          .catch(function () { say("Couldn't add you. Check your connection and try again.", "err"); })
+          .then(function () { btn.disabled = false; });
+      });
+    });
 
     // ── Animated beam: curved path from each node to the hub ──
     var box = document.getElementById("beam");

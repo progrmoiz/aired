@@ -45,6 +45,12 @@ export function checkoutParams(i: {
   /** Stripe Managed Payments (merchant of record). Stripe handles tax, so no tax params are sent. */
   managedPayments?: boolean;
   origin: string;
+  /**
+   * Founding Pro (lib/founding.ts): the coupon to apply, the metadata marker
+   * the webhook claims the place by, and when the session stops being payable
+   * (unix seconds), so it can't outlive the place it holds.
+   */
+  founding?: { coupon: string; expiresAt: number } | null;
 }): URLSearchParams {
   const uid = String(i.uid);
   const p = new URLSearchParams();
@@ -56,6 +62,13 @@ export function checkoutParams(i: {
   p.set('subscription_data[metadata][uid]', uid);
   if (i.customerId) p.set('customer', i.customerId);
   else if (i.email) p.set('customer_email', i.email);
+  // Yearly only: $29 off once is the founding first year; on monthly it would be a free month.
+  if (i.founding && i.interval === 'year') {
+    p.set('discounts[0][coupon]', i.founding.coupon);
+    p.set('expires_at', String(i.founding.expiresAt));
+    p.set('metadata[founding]', '1');
+    p.set('subscription_data[metadata][founding]', '1');
+  }
   p.set('success_url', `${i.origin}/dashboard?upgraded=1`);
   p.set('cancel_url', `${i.origin}/pricing`);
   if (i.managedPayments) {

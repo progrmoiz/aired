@@ -28,11 +28,13 @@ function d1() {
   db.exec(migration("0034_design_systems.sql"));
   db.exec(migration("0035_upgrade_prompts.sql"));
   db.exec(migration("0036_transfers_thumbnails.sql"));
+  db.exec(migration("0038_pricing_v2.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {
       bind(...a: unknown[]) { args = a; return stmt; },
       run: () => db.prepare(sql).run(...(args as never[])),
+      all: async () => ({ results: db.prepare(sql).all(...(args as never[])) }),
     };
     return stmt;
   };

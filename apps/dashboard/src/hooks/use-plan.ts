@@ -3,7 +3,7 @@
 // plan; this reads /api/billing/status and starts checkout or the portal.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { type BillingStatus, SIGN_IN, getJson, isNavigableUrl, mutate, readJson } from '@/lib/api'
+import { type BillingStatus, type FoundingOffer, SIGN_IN, getJson, isNavigableUrl, mutate, readJson } from '@/lib/api'
 import { formatDate } from '@/lib/format'
 
 type Mode = 'checkout' | 'portal' | null
@@ -19,6 +19,8 @@ export type PlanView = {
   error: string
   /** Short line for the Pages summary tile and the sidebar. */
   tile: { value: string; sub: string }
+  /** Founding Pro, shown on the checkout button's card while it's on and this account would get it. */
+  founding: FoundingOffer | null
 }
 
 const ACTIONS = {
@@ -28,23 +30,24 @@ const ACTIONS = {
 
 const POLL_MS = 2000
 const POLL_LIMIT_MS = 30000
-const FREE_HELPER = 'Pro shows who opened your pages, takes the aired badge off and lets them be up to 10 MB. $108 a year, or $12 a month.'
+const FREE_HELPER = 'Pro shows who opened your pages by checked email, with time on page and slides seen, and takes the aired badge off. $108 a year, or $12 a month.'
 
 function describe(status: BillingStatus | null, detail?: string): Omit<PlanView, 'loaded' | 'state' | 'error'> {
   if (!status || !status.enabled) {
-    return { enabled: false, isPro: false, label: 'Free plan', detail: "Paid plans aren't open here yet. Everything you use today is free.", mode: null, tile: { value: 'Free', sub: 'Everything here is free' } }
+    return { enabled: false, isPro: false, label: 'Free plan', detail: "Paid plans aren't open here yet. Everything you use today is free.", mode: null, tile: { value: 'Free', sub: 'Everything here is free' }, founding: null }
   }
   if (status.plan === 'pro') {
     const date = formatDate(status.renewsAt)
     let label = 'Pro plan'
     if (date) label += status.cancelAtPeriodEnd ? ' · ends ' + date : ' · renews ' + date
     const helper = status.status === 'past_due' ? 'Last payment failed. Update your card in billing' : ''
-    return { enabled: true, isPro: true, label, detail: detail ?? helper, mode: 'portal', tile: { value: 'Pro', sub: status.cancelAtPeriodEnd && date ? 'Ends ' + date : 'Manage billing' } }
+    return { enabled: true, isPro: true, label, detail: detail ?? helper, mode: 'portal', tile: { value: 'Pro', sub: status.cancelAtPeriodEnd && date ? 'Ends ' + date : 'Manage billing' }, founding: null }
   }
   if (status.status === 'past_due' || status.status === 'unpaid') {
-    return { enabled: true, isPro: false, label: 'Free plan', detail: detail ?? 'Your last payment failed. Update your card to get Pro back.', mode: 'portal', tile: { value: 'Free', sub: 'Payment failed. Update card' } }
+    return { enabled: true, isPro: false, label: 'Free plan', detail: detail ?? 'Your last payment failed. Update your card to get Pro back.', mode: 'portal', tile: { value: 'Free', sub: 'Payment failed. Update card' }, founding: null }
   }
-  return { enabled: true, isPro: false, label: 'Free plan', detail: detail ?? FREE_HELPER, mode: 'checkout', tile: { value: 'Free', sub: 'See what Pro adds' } }
+  const founding = status.founding && status.founding.eligible && status.founding.left > 0 ? status.founding : null
+  return { enabled: true, isPro: false, label: 'Free plan', detail: detail ?? FREE_HELPER, mode: 'checkout', tile: { value: 'Free', sub: 'See what Pro adds' }, founding }
 }
 
 function clearParam(name: string) {
@@ -61,6 +64,9 @@ export function usePlan() {
   const [view, setView] = useState<PlanView>({ loaded: false, ...describe(null), state: 'idle', error: '' })
   const modeRef = useRef<Mode>(null)
   modeRef.current = view.mode
+  // Founding Pro is an explicit choice: ask for it only while its line is shown.
+  const foundingRef = useRef(false)
+  foundingRef.current = view.founding !== null
 
   const render = useCallback((status: BillingStatus | null, detail?: string, forcePortal = false) => {
     const d = describe(status, detail)
@@ -143,7 +149,8 @@ export function usePlan() {
     const action = ACTIONS[mode]
     setView((v) => ({ ...v, state: 'pending', error: '' }))
     try {
-      const res = await mutate('POST', '/api/billing/' + mode, mode === 'checkout' ? { interval: 'year' } : undefined)
+      const body = mode === 'checkout' ? { interval: 'year', ...(foundingRef.current ? { founding: true } : {}) } : undefined
+      const res = await mutate('POST', '/api/billing/' + mode, body)
       const data = await readJson(res)
       if (res.ok && isNavigableUrl(data.url)) {
         window.location.assign(data.url) // stay pending while the browser leaves for Stripe
@@ -172,6 +179,7 @@ export function usePlan() {
     }
   }, [render])
 
-  const buttonLabel = view.mode ? (view.state === 'pending' ? ACTIONS[view.mode].pending : view.state === 'error' ? 'Try again' : ACTIONS[view.mode].label) : ''
+  const idleLabel = view.mode === 'checkout' && view.founding ? 'Get Pro for $' + view.founding.price : view.mode ? ACTIONS[view.mode].label : ''
+  const buttonLabel = view.mode ? (view.state === 'pending' ? ACTIONS[view.mode].pending : view.state === 'error' ? 'Try again' : idleLabel) : ''
   return { plan: view, runPlanAction: run, planButtonLabel: buttonLabel }
 }
