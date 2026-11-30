@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { CheckIcon, ChevronDownIcon, CompassIcon, KeyRoundIcon, PlusIcon, TerminalIcon, XIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -47,7 +47,7 @@ const TOOLS: Tool[] = [
   },
 ]
 
-export function ConnectView({ onSetup }: { onSetup?: () => void }) {
+export function ConnectView({ onSetup, sub }: { onSetup?: () => void; sub?: string }) {
   return (
     <div className="grid min-w-0 gap-5">
       <ViewHeader title="Connect your AI tools" description="Let Claude, ChatGPT or Cursor publish for you. Ask for a link and the page lands here, in your account."
@@ -101,7 +101,7 @@ export function ConnectView({ onSetup }: { onSetup?: () => void }) {
         </ul>
       </Card>
 
-      <DeveloperKeys />
+      <DeveloperKeys focus={sub === 'keys'} />
     </div>
   )
 }
@@ -113,8 +113,10 @@ function when(ms: number | null) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-function DeveloperKeys() {
-  const [open, setOpen] = useState(false)
+/** `focus` (from #connect/keys): open the section and scroll it into view. */
+function DeveloperKeys({ focus = false }: { focus?: boolean }) {
+  const [open, setOpen] = useState(focus)
+  const section = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ status: 'loading' | 'hidden' | 'error' | 'ready'; keys: ApiKey[]; max: number; error: string }>({ status: 'loading', keys: [], max: 5, error: '' })
   const [creating, setCreating] = useState(false)
   const [revoking, setRevoking] = useState<ApiKey | null>(null)
@@ -131,10 +133,24 @@ function DeveloperKeys() {
     }).catch(() => setState((s) => ({ ...s, status: 'error', error: 'Could not load your keys. Check your connection and reload.' })))
   }, [])
 
-  if (state.status === 'hidden') return null
+  // Opened from the account menu's "API keys" (#connect/keys): open the section
+  // and bring it into view, after the hash change has scrolled to the top.
+  const hidden = state.status === 'hidden'
+  useEffect(() => {
+    if (!focus || hidden) return
+    setOpen(true)
+    const frame = requestAnimationFrame(() => {
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      section.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focus, hidden])
+
+  if (hidden) return null
   const full = state.keys.length >= state.max
 
   return (
+    <div id="keys" ref={section} className="scroll-mt-20">
     <Collapsible open={open} onOpenChange={setOpen}>
       <Card className="gap-0 py-0">
         <CollapsibleTrigger className="flex w-full items-center gap-3.5 rounded-xl px-5 py-4 text-left hover:bg-white/[0.02]">
@@ -183,6 +199,7 @@ function DeveloperKeys() {
       <NewKeyDialog open={creating} onOpenChange={setCreating} onCreated={(k) => setState((s) => ({ ...s, keys: [k, ...s.keys] }))} />
       <RevokeDialog keyToRevoke={revoking} onClose={() => setRevoking(null)} onRevoked={(id) => setState((s) => ({ ...s, keys: s.keys.filter((k) => k.id !== id) }))} />
     </Collapsible>
+    </div>
   )
 }
 

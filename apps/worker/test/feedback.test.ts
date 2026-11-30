@@ -9,6 +9,8 @@ import {
   feedbackId,
   insertFeedback,
   listFeedback,
+  MESSAGE_MAX,
+  MESSAGE_MIN,
   parseFeedback,
   type FeedbackInput,
 } from "../src/lib/feedback.ts";
@@ -133,4 +135,20 @@ test("wiring: the route checks the limit before writing, keys it by account or I
   const admin = readFileSync(new URL("../src/routes/admin.ts", import.meta.url), "utf8");
   assert.match(admin, /admin\.get\("\/feedback"/);
   assert.ok(admin.indexOf('admin.use("*"') < admin.indexOf('admin.get("/feedback"'), "behind the admin token");
+});
+
+test("the dashboard's Send feedback body is accepted as written by a person", () => {
+  // The account menu's dialog (apps/dashboard/src/components/feedback-dialog.tsx) posts this shape.
+  const dialog = readFileSync(new URL("../../dashboard/src/components/feedback-dialog.tsx", import.meta.url), "utf8");
+  assert.match(dialog, /mutate\('POST', '\/api\/feedback', \{ kind, message, source: 'api', actor: 'person', client: 'dashboard' \}\)/);
+  for (const kind of ["idea", "bug", "friction"]) {
+    assert.match(dialog, new RegExp(`value: '${kind}'`));
+    const r = parseFeedback({ kind, message: "The theme switch could live in the menu", source: "api", actor: "person", client: "dashboard" });
+    assert.ok(r.ok);
+    assert.equal(r.input.actor, "person");
+    assert.equal(r.input.client, "dashboard");
+  }
+  // The dialog's limits match the server's.
+  assert.ok(dialog.includes(`const MIN = ${MESSAGE_MIN}\n`));
+  assert.ok(dialog.includes(`const MAX = ${MESSAGE_MAX}\n`));
 });

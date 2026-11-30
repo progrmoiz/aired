@@ -129,7 +129,7 @@ export function GalleryDirection({ empty }: { empty: boolean }) {
           <AccountMenu name={USER.first} plan="Team" initial={USER.initial} />
         </> : <>
           <Badge variant="outline" className="hidden h-8 rounded-full border-hairline-strong px-3 text-sm text-muted-foreground sm:inline-flex" render={<a href="#" />}>{USER.plan} plan · <span className="text-foreground">Go Pro</span></Badge>
-          <AccountMenu name={USER.first} plan={USER.plan} initial={USER.initial} />
+          <AccountMenu name={USER.first} email={USER.login + '@example.com'} plan={USER.plan + ' plan'} isPro={false} canUpgrade initial={USER.initial} />
         </>}
       />
       <main className="mx-auto max-w-(--aired-page-max) px-5 pt-8 pb-24 sm:px-8 sm:pt-10">
