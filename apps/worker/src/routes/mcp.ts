@@ -62,6 +62,11 @@ import {
   restoreVersionInput,
   versionsOut,
   versionsText,
+  DIFF_VERSIONS_DESCRIPTION,
+  diffVersionsInput,
+  diffPair,
+  diffOut,
+  diffText,
   type SlideStatsInput,
   COMMENT_THREAD_ID,
   DELETE_COMMENT_DESCRIPTION,
@@ -316,6 +321,33 @@ export function createAiredMcpServer(
       if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
       const out = versionsOut(res.body, origin);
       return { content: [{ type: "text" as const, text: versionsText(out) }], structuredContent: out };
+    },
+  );
+
+  server.registerTool(
+    "diff_versions",
+    {
+      title: "See what changed between versions",
+      description: DIFF_VERSIONS_DESCRIPTION,
+      inputSchema: diffVersionsInput,
+      outputSchema: outputShapes.diff_versions,
+      annotations: { title: "See what changed between versions", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ id, version, against, view, update_token }) => {
+      if (!PAGE_ID.test(id)) return badId();
+      if (signedIn === null && update_token === undefined) {
+        return errorText(`Pass the page's update_token, or sign in. ${signInRequiredText(origin)}`);
+      }
+      const headers: Record<string, string> = update_token ? { "X-Update-Token": update_token } : {};
+      const listed = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/versions`, undefined, headers);
+      if (listed.status !== 200) return apiErrorResult(listed.status, listed.body, origin);
+      const pair = diffPair(versionsOut(listed.body, origin), version, against);
+      if (typeof pair === "string") return errorText(pair);
+      const shown = view ?? "text";
+      const res = await callApi("GET", `/api/pages/${encodeURIComponent(id)}/versions/${pair.from}/diff/${pair.to}?view=${shown}`, undefined, headers);
+      if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      const out = diffOut(res.body, origin, shown);
+      return { content: [{ type: "text" as const, text: diffText(out) }], structuredContent: out };
     },
   );
 

@@ -50,6 +50,11 @@ import {
   restoreVersionInput,
   versionsOut,
   versionsText,
+  DIFF_VERSIONS_DESCRIPTION,
+  diffVersionsInput,
+  diffPair,
+  diffOut,
+  diffText,
   COMMENT_THREAD_ID,
   DELETE_COMMENT_DESCRIPTION,
   deleteCommentInput,
@@ -496,6 +501,31 @@ server.registerTool(
       const headers: Record<string, string> = update_token ? { "X-Update-Token": update_token } : {};
       const out = versionsOut(await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/versions`, undefined, headers), apiBase());
       return { content: [{ type: "text" as const, text: versionsText(out) }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "diff_versions",
+  {
+    title: "See what changed between versions",
+    description: DIFF_VERSIONS_DESCRIPTION,
+    inputSchema: diffVersionsInput,
+    outputSchema: outputShapes.diff_versions,
+    annotations: { title: "See what changed between versions", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  async ({ id, version, against, view, update_token }) => {
+    if (!PAGE_ID.test(id)) return toolError("That isn't a page id.");
+    try {
+      const headers: Record<string, string> = update_token ? { "X-Update-Token": update_token } : {};
+      const list = versionsOut(await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/versions`, undefined, headers), apiBase());
+      const pair = diffPair(list, version, against);
+      if (typeof pair === "string") return toolError(pair);
+      const shown = view ?? "text";
+      const out = diffOut(await api<unknown>("GET", `/api/pages/${encodeURIComponent(id)}/versions/${pair.from}/diff/${pair.to}?view=${shown}`, undefined, headers), apiBase(), shown);
+      return { content: [{ type: "text" as const, text: diffText(out) }], structuredContent: out };
     } catch (err) {
       return toolError(`Error: ${errorMessage(err)}`);
     }

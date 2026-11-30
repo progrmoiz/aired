@@ -13,7 +13,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired list` | Your pages: id, title, link, last update, views (`--project`, `--limit`, `--json`; signed out: pages you have tokens for) |
 | `aired pull <id>` | Download a page's current source to edit: `<id>.md` for Markdown pages, else `<id>.html` (`-o file`, `-o -` prints it) |
 | `aired watch <path>` | Publish a file or folder, then update the page on every save (`--id` to update an existing page). A project folder is rebuilt on each save |
-| `aired versions <id>` | A page's history: every version kept, newest first |
+| `aired versions <id>` | A page's history: every version kept, newest first. `--name <n> "…"` names one; `--diff [a] [b]` shows what changed (`--source` for the HTML) |
 | `aired restore <id> <version>` | Put an earlier version back (it goes live as a new version) |
 | `aired set <id>` | Change who can open it, its expiry, view limit or title without uploading again |
 | `aired check <id>` | Open the page in a real browser and report errors (exits 1 if broken) |

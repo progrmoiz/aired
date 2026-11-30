@@ -174,7 +174,16 @@ export async function updatePage(
   const plan = (await getEntitlements(env, row.ownerId)).plan === "pro" ? "pro" : "free";
   let version: number | null = null;
   try {
-    ({ current: version } = await saveVersion(env, row.id, { size: row.size, title: row.title }, { size: updated.size, title: updated.title, kind: kindOf(sidecar) }, author, plan, now));
+    ({ current: version } = await saveVersion(
+      env,
+      row.id,
+      { size: row.size, title: row.title },
+      { size: updated.size, title: updated.title, kind: kindOf(sidecar) },
+      author,
+      plan,
+      now,
+      html,
+    ));
   } catch (err) {
     console.error({ event: "version_save_failed", id: row.id, error: String(err) });
   }

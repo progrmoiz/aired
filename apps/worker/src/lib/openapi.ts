@@ -414,6 +414,36 @@ const OPERATIONS: Record<string, Op> = {
     ok: { description: "The version.", schema: looseObject("The version's fields plus html, format and source.") },
     errors: [401, 403, 404, 410, 429],
   },
+  "PATCH /api/pages/:id/versions/:n": {
+    summary: "Name a version",
+    description: "Sets version n's name (its message), kept or live. null or an empty string clears it. Changes nothing else.",
+    tags: ["History"],
+    auth: ["updateToken", "apiKey", "cliSession", "session"],
+    body: obj({ message: nullable(str()), update_token: str() }),
+    ok: { description: "The version.", schema: looseObject("The version's fields, with its new message.") },
+    errors: [400, 401, 403, 404, 413, 429],
+  },
+  "GET /api/pages/:id/versions/:a/diff/:b": {
+    summary: "What changed between two versions",
+    description:
+      "From version a to version b: a plain-words summary, counts, the visible text block by block with the words added and removed, and the HTML (or Markdown) line by line. ?view=text or ?view=source returns one view. Bounded: past about 3 MB a side or too many changes, a view is { status: \"too_large\" }. Page content is plain text in the answer, never HTML to render.",
+    tags: ["History"],
+    auth: ["updateToken", "apiKey", "cliSession", "session"],
+    ok: {
+      description: "The comparison.",
+      schema: obj({
+        id: str(),
+        url: str(),
+        from: looseObject("Version a's fields."),
+        to: looseObject("Version b's fields."),
+        summary: nullable(str()),
+        stats: looseObject("Counts: words, blocks, sections, images and links added and removed; title_changed."),
+        text: looseObject("{ status, blocks, truncated } or { status: too_large, reason }."),
+        source: looseObject("{ status, format, added, removed, lines, truncated } or { status: too_large, reason }."),
+      }),
+    },
+    errors: [400, 401, 403, 404, 410, 429],
+  },
   "POST /api/pages/:id/versions/:n/restore": {
     summary: "Restore a version",
     description: "Version n's content goes live as a new version. A page that has collected responses needs its owner signed in.",
