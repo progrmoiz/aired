@@ -99,7 +99,11 @@ export type Device = "desktop" | "mobile" | "tablet" | "other";
 /** The device class, and nothing else of the user agent. */
 export function deviceOf(ua: string | null | undefined): Device {
   if (typeof ua !== "string" || ua === "") return "other";
-  if (/iPad|Tablet|PlayBook|Silk|Kindle|(Android(?!.*Mobile))/i.test(ua)) return "tablet";
+  // Android with no "Mobile" after it is a tablet. Compared by last positions,
+  // not /Android(?!.*Mobile)/, whose lookahead scanned to the end of the
+  // header from every "Android" in it.
+  const lower = ua.toLowerCase();
+  if (/iPad|Tablet|PlayBook|Silk|Kindle/i.test(ua) || (lower.includes("android") && lower.lastIndexOf("android") > lower.lastIndexOf("mobile"))) return "tablet";
   if (/Mobi|iPhone|iPod|Android|Windows Phone|IEMobile/i.test(ua)) return "mobile";
   if (/Windows|Macintosh|Mac OS X|X11|Linux|CrOS/i.test(ua)) return "desktop";
   return "other";

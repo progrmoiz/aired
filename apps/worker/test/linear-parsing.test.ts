@@ -332,3 +332,16 @@ test("front matter lines, CSS comments and a value's first part: same answers as
   }
   for (const v of ["rgb(1, 2, 3) url(x)", "#fff", "red no-repeat", "hsl(0 0% 100% / .5) fixed", "var(--bg, #fff) center"]) assert.equal(firstValue(v), oldFirst(v), v);
 });
+
+test("the tablet check: same device as /Android(?!.*Mobile)/ did, on real and fuzzed user agents", async () => {
+  const { deviceOf } = await import("../src/lib/opens.ts");
+  const old = (ua: string) => (/iPad|Tablet|PlayBook|Silk|Kindle|(Android(?!.*Mobile))/i.test(ua) ? "tablet" : /Mobi|iPhone|iPod|Android|Windows Phone|IEMobile/i.test(ua) ? "mobile" : /Windows|Macintosh|Mac OS X|X11|Linux|CrOS/i.test(ua) ? "desktop" : "other");
+  let seed = 7;
+  const rnd = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) % n);
+  const parts = ["Android", "android", "Mobile", "MOBILE", " ", "Linux", "x", "Mobi"];
+  for (let i = 0; i < 20_000; i++) {
+    const ua = Array.from({ length: 1 + rnd(6) }, () => parts[rnd(parts.length)]).join("");
+    assert.equal(deviceOf(ua), old(ua), ua);
+  }
+  for (const ua of ["Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 Chrome/120 Safari/537.36", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"]) assert.equal(deviceOf(ua), old(ua), ua);
+});

@@ -5,11 +5,13 @@
  * flags four shapes:
  *
  *   nested      an unbounded quantifier inside a group that is itself
- *               unbounded: (a+)+, (?:\s*x)*
+ *               unbounded: (a+)+, (?:\s*x)*. Not when the group starts with
+ *               a required separator its runs can't match: (\.[a-z]+)*
  *   alternation an unbounded group whose alternatives can start with the same
  *               character: (?:"[^"]*"|[^>])*, (a|ab)*
  *   adjacent    two unbounded quantifiers in a row over overlapping
- *               characters: [^>]*\s*, .+?[ \t#]*$
+ *               characters, anchors and lookarounds between them ignored:
+ *               [^>]*\s*, .+?[ \t#]*$, \s*(?!#)[^"']*
  *   rescan      not anchored (no ^ and no y flag), starts with a literal, and
  *               then an unbounded [^…]*, .* or [\s\S]* that can run over a
  *               later copy of that literal: <title[^>]*>, <script[\s\S]*?</
@@ -244,6 +246,21 @@ function edge(item: Item, side: "first" | "last"): Atom[] {
   });
 }
 
+/**
+ * A repeated group that starts with a required character none of its inner
+ * runs can match, as in (\.[a-z0-9-]+)* or ( [^ ]+)*: each repeat begins at
+ * a separator, so there's one way to split the text and no backtracking blowup.
+ */
+function separated(group: Extract<Item, { kind: "group" }>, flags: string): boolean {
+  if (group.alts.length !== 1) return false;
+  const [head, ...rest] = group.alts[0]!;
+  if (head === undefined || head.kind !== "atom" || head.quant !== null) return false;
+  const sep = charSet(head.text, flags);
+  if (sep === null) return false;
+  const runs = (items: Item[]): Atom[] => items.flatMap((x) => (x.kind === "group" ? x.alts.flatMap(runs) : unbounded(x.quant) ? [x] : []));
+  return runs(rest).every((r) => !overlaps(charSet(r.text, flags), sep));
+}
+
 const broadRun = (items: Item[]): boolean => items.some((x) => (unbounded(x.quant) && isBroad(x)) || (x.kind === "group" && x.alts.some(broadRun)));
 
 function walk(alts: Item[][], flags: string, findings: Finding[], src: string, anchoredStart: boolean): void {
@@ -252,7 +269,7 @@ function walk(alts: Item[][], flags: string, findings: Finding[], src: string, a
       const x = seq[k]!;
       if (x.kind === "group") {
         if (unbounded(x.quant) && !x.look) {
-          if (x.alts.some(hasUnbounded)) findings.push({ rule: "nested", detail: `a group repeated without bound holds another unbounded repeat` });
+          if (x.alts.some(hasUnbounded) && !separated(x, flags)) findings.push({ rule: "nested", detail: `a group repeated without bound holds another unbounded repeat` });
           const firsts = x.alts.map((alt) => (alt[0] === undefined ? null : firstSet(alt[0], flags)));
           for (let a = 0; a < firsts.length; a++) {
             for (let b = a + 1; b < firsts.length; b++) {
@@ -263,7 +280,15 @@ function walk(alts: Item[][], flags: string, findings: Finding[], src: string, a
         if (x.look && !anchoredStart && x.alts.some(broadRun)) findings.push({ rule: "lookahead", detail: `a lookaround scans an unbounded run from every candidate position` });
         walk(x.alts, flags, findings, src, anchoredStart);
       }
-      const y = seq[k + 1];
+      // The next item that consumes characters: anchors and lookarounds between
+      // two runs don't stop them trading characters (\s*(?!#)[^"']*).
+      let y: Item | undefined;
+      for (let n = k + 1; n < seq.length; n++) {
+        const c = seq[n]!;
+        if ((c.kind === "group" && c.look) || (c.kind === "atom" && ANCHOR.has(c.text))) continue;
+        y = c;
+        break;
+      }
       if (y === undefined) continue;
       // The last repeat of x (looking into plain groups) against the first of y.
       pairs: for (const tx of edge(x, "last")) {
