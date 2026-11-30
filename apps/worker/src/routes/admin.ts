@@ -131,6 +131,38 @@ admin.get("/publish-sources", async (c) => {
 // (that case, or an expired page the sweep hasn't reached) has them removed.
 // 404 when there's nothing left at all.
 const TAKEDOWN_RECORD_SECONDS = 365 * 24 * 60 * 60;
+
+type TakedownRecord = {
+  id: string;
+  reason: string;
+  at: string;
+  ownerId: number | null;
+  title: string | null;
+  contentRemoved: boolean;
+  leftovers: boolean;
+  retries: Array<{ at: string; reason: string; contentRemoved: boolean }>;
+};
+
+/** A stored takedown:<id> record, or null when there's none or it isn't one. */
+function parseTakedownRecord(raw: string | null): TakedownRecord | null {
+  if (raw === null) return null;
+  try {
+    const r = JSON.parse(raw) as Partial<TakedownRecord>;
+    if (typeof r !== "object" || r === null || typeof r.reason !== "string" || typeof r.at !== "string") return null;
+    return {
+      id: String(r.id ?? ""),
+      reason: r.reason,
+      at: r.at,
+      ownerId: typeof r.ownerId === "number" ? r.ownerId : null,
+      title: typeof r.title === "string" ? r.title : null,
+      contentRemoved: r.contentRemoved === true,
+      leftovers: r.leftovers === true,
+      retries: Array.isArray(r.retries) ? r.retries : [],
+    };
+  } catch {
+    return null;
+  }
+}
 const PAGE_ID = /^[A-Za-z0-9]{6,32}$/;
 
 admin.post("/pages/:id/takedown", async (c) => {
@@ -197,7 +229,18 @@ admin.post("/pages/:id/takedown", async (c) => {
       if (listed.list_complete) break;
       cursor = listed.cursor;
     }
-    await c.env.PAGES_KV.put(`takedown:${id}`, JSON.stringify({ id, reason, at, ownerId, title, contentRemoved, leftovers }), { expirationTtl: TAKEDOWN_RECORD_SECONDS });
+    // A retry (after a 202) keeps the first takedown's owner, title, reason
+    // and time, which only that call could read from the live page, and adds
+    // itself to `retries`.
+    const earlier = parseTakedownRecord(await c.env.PAGES_KV.get(`takedown:${id}`));
+    if (earlier !== null) {
+      ownerId = earlier.ownerId;
+      title = earlier.title;
+    }
+    const record: TakedownRecord = earlier === null
+      ? { id, reason, at, ownerId, title, contentRemoved, leftovers, retries: [] }
+      : { ...earlier, contentRemoved, retries: [...earlier.retries, { at, reason, contentRemoved }].slice(-20) };
+    await c.env.PAGES_KV.put(`takedown:${id}`, JSON.stringify(record), { expirationTtl: TAKEDOWN_RECORD_SECONDS });
   } catch (err) {
     // The page is gone (or going); only the bookkeeping failed. The log line below still says what happened.
     log("warn", "admin_page_takedown_record_failed", { id, error: String(err) }, requestId);

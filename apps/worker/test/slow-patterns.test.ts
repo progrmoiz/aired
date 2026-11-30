@@ -56,7 +56,7 @@ const UNITS: Record<Kind, string[]> = {
   css: ["/*", "url(", "url( ", "url(#a ", "@import ", "--x:", "--brand-", ":root{", "a{b:", "{", "'", '"', "\\", "rgb(", "#", "@media ", ";", " ", "font-family:", "var(--"],
   markdown: ["#", "# ", " #", "#\n", "---\n", "-", "*", "_", "`", "```", "[", "](", "<!--", "Note:", "|", ">", "\n", " ", "<", "![", "**a", "1. ", "title: x"],
   text: ["x", " ", "\n", "\r", "\r\n", "data: ", "\n\r", ":", "{"],
-  svg: ["<", "<svg ", "<!---->", "<!--", "<style>", "<script", "<rect style=\"fill:url(", "url(", "/*", "<![CDATA[", "<?", "&#", " ", "<!DOCTYPE [", "<a href=", "<x:script>"],
+  svg: ["<", "<svg ", "<!---->", "<!--", "<style>", "<script", "<rect style=\"fill:url(", "url(", "/*", "<![CDATA[", "<?", "&#", " ", "<!DOCTYPE [", "<!a>", "<!a[", "<!a[]>", "<a href=", "<x:script>"],
 };
 
 type Case = {

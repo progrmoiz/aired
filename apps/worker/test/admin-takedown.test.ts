@@ -129,11 +129,31 @@ test("takedown can be retried when removing the page's content fails, and the fi
   s.r2Fails.on = false;
   const again = await s.takedown("MvfzRLwMqG", { reason: "Leftover test page, retry" });
   assert.equal(again.status, 200);
-  assert.equal(((await again.json()) as Json).content_removed, true);
+  const retried = (await again.json()) as Json;
+  assert.deepEqual([retried.content_removed, retried.owner_id, retried.title], [true, null, "x"], "the answer names the page as the first call read it");
+  // The record keeps the first call's owner, title, reason and time, and lists the retry.
+  const record = JSON.parse(s.kv.get("takedown:MvfzRLwMqG")!) as Json;
+  assert.deepEqual([record.reason, record.title, record.ownerId, record.contentRemoved], ["Leftover test page", "x", null, true]);
+  assert.equal(record.at, body.at);
+  assert.equal(record.retries.length, 1);
+  assert.deepEqual([record.retries[0].reason, record.retries[0].contentRemoved], ["Leftover test page, retry", true]);
   assert.equal(s.r2.has("pages/MvfzRLwMqG/index.html"), false);
   assert.equal(s.kv.has("page:MvfzRLwMqG"), false);
   // Nothing left: now it's a 404.
   assert.equal((await s.takedown("MvfzRLwMqG", { reason: "third" })).status, 404);
+});
+
+test("a retry on an owned page keeps the owner and title the first call read from the live page", async () => {
+  const s = setup();
+  await s.add("ownedPage2", 7, "Quarterly report");
+  s.r2Fails.on = true;
+  assert.equal((await s.takedown("ownedPage2", { reason: "phishing" })).status, 202);
+  s.r2Fails.on = false;
+  const res = await s.takedown("ownedPage2", { reason: "phishing, retry" });
+  assert.equal(res.status, 200);
+  assert.deepEqual([((await res.json()) as Json).owner_id], [7]);
+  const record = JSON.parse(s.kv.get("takedown:ownedPage2")!) as Json;
+  assert.deepEqual([record.ownerId, record.title, record.reason, record.retries.length], [7, "Quarterly report", "phishing", 1]);
 });
 
 test("an expired page whose files are still there has them removed", async () => {

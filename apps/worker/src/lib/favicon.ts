@@ -219,12 +219,17 @@ export function sanitizeSvg(svg: string): string {
     }
     if (svg.startsWith('<!', lt)) {
       // A DOCTYPE, with any [internal subset] (entity definitions) it carries.
+      // The "[" is looked for only before this declaration's ">", so a file of
+      // repeated "<!a>" isn't searched to the end for each one. Every search
+      // that runs to the end (no ">" or "]") also ends the file.
       const gt = svg.indexOf('>', lt);
-      const bracket = svg.indexOf('[', lt);
       let end = gt;
-      if (bracket !== -1 && (gt === -1 || bracket < gt)) {
-        const close = svg.indexOf(']', bracket);
-        end = close === -1 ? -1 : svg.indexOf('>', close);
+      if (gt !== -1) {
+        const inDecl = svg.slice(lt, gt).indexOf('[');
+        if (inDecl !== -1) {
+          const close = svg.indexOf(']', lt + inDecl);
+          end = close === -1 ? -1 : svg.indexOf('>', close);
+        }
       }
       i = end === -1 ? svg.length : end + 1;
       continue;
