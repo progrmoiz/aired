@@ -91,13 +91,9 @@ function offerer(c: C): number | Response {
 /** The sender's name and sign-in address for the email: what the recipient needs to decide. */
 async function sender(c: C, uid: number): Promise<{ name: string; email: string | null }> {
   const user = c.get("user");
-  const r = await c.env.DB
-    .prepare("SELECT lower(email) AS email FROM identities WHERE user_id = ? AND email_verified = 1 AND email IS NOT NULL ORDER BY created_at LIMIT 1")
-    .bind(uid)
-    .first<{ email: string }>()
-    .catch(() => null);
-  const name = oneLine(user?.name ?? "", 60) || (user?.login && !/^\d+$/.test(user.login) ? oneLine(user.login, 40) : "");
-  return { name: name || "An aired user", email: r?.email ?? null };
+  const from = await fromOut(c, uid);
+  const login = user?.login && !/^\d+$/.test(user.login) ? oneLine(user.login, 40) : "";
+  return { name: from.name || oneLine(user?.name ?? "", 60) || login || "An aired user", email: from.email };
 }
 
 // POST /api/transfers — offer one or more pages to an address.
