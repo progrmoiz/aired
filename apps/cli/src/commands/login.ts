@@ -44,6 +44,7 @@ async function signedIn(baseUrl: string, jwt: string, user: { login: string; ema
   const who = user.email ? `${user.email} (@${user.login})` : `@${user.login}`
   process.stdout.write(`Signed in as ${who}.\n`)
   const claimed = await claimStoredPages({
+    baseUrl,
     listTokens,
     replaceToken,
     claimBatch: (items) => claimBatch(baseUrl, jwt, items),

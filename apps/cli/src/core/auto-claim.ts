@@ -11,8 +11,35 @@
 
 import type { ClaimBatchResult } from './client.js'
 
+type StoredToken = { id: string; token: string; url?: string | null }
+
+/**
+ * The stored pages that belong to this server: an update token only ever
+ * goes back to the origin its page was published on, so a mistyped or
+ * hostile --api-url / AIRED_API_URL can't collect the tokens for pages on
+ * aired.sh. Records without a parseable page URL are left out.
+ */
+export function tokensForServer<T extends StoredToken>(tokens: T[], baseUrl: string): T[] {
+  let origin: string
+  try {
+    origin = new URL(baseUrl).origin
+  } catch {
+    return []
+  }
+  return tokens.filter((t) => {
+    if (typeof t.token !== 'string' || !t.token.startsWith('at_') || typeof t.url !== 'string') return false
+    try {
+      return new URL(t.url).origin === origin
+    } catch {
+      return false
+    }
+  })
+}
+
 export type AutoClaimDeps = {
-  listTokens: () => Array<{ id: string; token: string }>
+  /** The server the CLI signed in to. Only its pages are claimed. */
+  baseUrl: string
+  listTokens: () => StoredToken[]
   replaceToken: (id: string, token: string) => void
   claimBatch: (items: Array<{ id: string; update_token: string }>) => Promise<ClaimBatchResult>
 }
@@ -27,9 +54,9 @@ export type AutoClaimResult = {
 const CHUNK = 100
 
 export async function claimStoredPages(deps: AutoClaimDeps): Promise<AutoClaimResult> {
-  let tokens: Array<{ id: string; token: string }>
+  let tokens: StoredToken[]
   try {
-    tokens = deps.listTokens().filter((t) => typeof t.token === 'string' && t.token.startsWith('at_'))
+    tokens = tokensForServer(deps.listTokens(), deps.baseUrl)
   } catch {
     return { added: 0, incomplete: true }
   }
@@ -43,9 +70,11 @@ export async function claimStoredPages(deps: AutoClaimDeps): Promise<AutoClaimRe
       return { added, incomplete: true }
     }
     // A new token means the page just became the account's; pages it
-    // already owned come back without one and aren't counted.
+    // already owned come back without one and aren't counted. Only ids this
+    // request sent are taken from the answer.
+    const sent = new Set(chunk.map((t) => t.id))
     for (const [id, token] of Object.entries(result.tokens ?? {})) {
-      if (typeof token !== 'string') continue
+      if (!sent.has(id) || typeof token !== 'string' || !token.startsWith('at_')) continue
       try {
         deps.replaceToken(id, token)
         added++
