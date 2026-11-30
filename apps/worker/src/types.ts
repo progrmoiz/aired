@@ -114,6 +114,12 @@ export type Env = {
    */
   SITE_EVENTS?: AnalyticsEngineDataset;
   /**
+   * Analytics Engine dataset `aired_publishes` (wrangler.toml): one data
+   * point per publish and update, by source and OS family
+   * (lib/publish-source.ts). Optional so tests and local dev run without it.
+   */
+  PUBLISHES?: AnalyticsEngineDataset;
+  /**
    * Analytics Engine dataset `aired_slides` (wrangler.toml): one data point
    * per slide beacon from a Pro owner's deck (lib/slide-event.ts), read by
    * GET /api/pages/:id/slides. Optional so tests and local dev run without it.

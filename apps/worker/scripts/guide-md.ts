@@ -27,6 +27,10 @@ export const GUIDES = [
   "share-slides",
   "share-vite-app",
   "tiiny-host-alternative",
+  "netlify-drop-alternative",
+  "chatgpt-sites-alternative",
+  "html-to-url",
+  "html-viewer",
 ] as const;
 
 const ORIGIN = "https://aired.sh";

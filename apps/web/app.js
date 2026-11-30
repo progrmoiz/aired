@@ -116,6 +116,17 @@
     }
   });
 
+  // ── Where this publish came from (X-Aired-Source) ──
+  // The form's data-source wins; a guide (it has the agent menu) is
+  // guide:<slug>; anything else is the home page.
+  function publishSource() {
+    var own = form.getAttribute("data-source");
+    if (own) return own;
+    var menu = document.querySelector(".aimenu[data-agent]");
+    var slug = menu ? menu.getAttribute("data-agent") : "";
+    return slug && slug !== "docs" ? "guide:" + slug : "home";
+  }
+
   // ── TTL mapping ──
   const TTL_MAP = {
     "3600": 3600,
@@ -151,8 +162,9 @@
 
       const res = await fetch("/api/publish", {
         method: "POST",
-        // Signed-in browsers must send it (the API's CSRF check).
-        headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+        // X-Aired-Request: signed-in browsers must send it (the API's CSRF check).
+        // X-Aired-Source: which page published (home, or guide:<slug>).
+        headers: { "Content-Type": "application/json", "X-Aired-Request": "1", "X-Aired-Source": publishSource() },
         body: JSON.stringify(body),
       });
 

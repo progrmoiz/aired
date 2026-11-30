@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Netlify Drop alternative: an HTML link with no password wall — aired</title>
+  <meta name="description" content="aired vs Netlify Drop for sharing one HTML page: no account, no password page, a link that lasts past an hour, and a preview picture in Slack and iMessage." />
+  <link rel="canonical" href="https://aired.sh/netlify-drop-alternative" />
+  <link rel="alternate" type="text/markdown" href="/netlify-drop-alternative.md" />
+  <meta property="og:site_name" content="aired" />
+  <meta property="og:url" content="https://aired.sh/netlify-drop-alternative" />
+  <meta property="og:title" content="Netlify Drop alternative: an HTML link with no password wall — aired" />
+  <meta property="og:description" content="aired vs Netlify Drop for sharing one HTML page: no account, no password page, a link that lasts past an hour, and a preview picture in Slack and iMessage." />
+  <meta property="og:type" content="article" />
+  <meta property="og:image" content="https://aired.sh/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Netlify Drop alternative: an HTML link with no password wall — aired" />
+  <meta name="twitter:description" content="aired vs Netlify Drop for sharing one HTML page: no account, no password page, a link that lasts past an hour, and a preview picture in Slack and iMessage." />
+  <meta name="twitter:image" content="https://aired.sh/og.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        "@id": "https://aired.sh/netlify-drop-alternative#page",
+        "url": "https://aired.sh/netlify-drop-alternative",
+        "name": "Netlify Drop alternative: an HTML link with no password wall — aired",
+        "description": "aired vs Netlify Drop for sharing one HTML page: no account, no password page, a link that lasts past an hour, and a preview picture in Slack and iMessage.",
+        "isPartOf": {
+          "@id": "https://aired.sh/#website"
+        },
+        "about": {
+          "@id": "https://aired.sh/#app"
+        },
+        "dateModified": "2026-11-30"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "aired",
+            "item": "https://aired.sh/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Guides",
+            "item": "https://aired.sh/guides"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Netlify Drop alternative",
+            "item": "https://aired.sh/netlify-drop-alternative"
+          }
+        ]
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://aired.sh/#website",
+        "name": "aired",
+        "url": "https://aired.sh/"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://aired.sh/#app",
+        "name": "aired",
+        "url": "https://aired.sh/",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Web, macOS, Windows, Linux",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://aired.sh/netlify-drop-alternative#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is aired free, like Netlify Drop?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Publishing, viewing and PINs are free, and you don't need an account. Without one you can publish 20 pages an hour."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does a Netlify Drop link expire?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "An unclaimed drop does, after one hour (tested 29 November 2026). Claim the project with a Netlify account to keep it."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I drop a whole folder on aired?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Not on the web page, which takes one HTML file. Run npx aired ./folder in a terminal instead. It puts the CSS, scripts and images into one page."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I update the page and keep the link?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Keep the update token you get after publishing and use it with the CLI or the API, or edit the page in the HTML viewer and press Update link while the tab is open."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do people need a password to open an aired link?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. The link opens for anyone, unless you add a PIN. Then they type the PIN first."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+  <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16" />
+  <link rel="preload" href="/fonts/inter-latin-v20.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/fonts/fonts.css" />
+  <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="/" aria-label="aired home"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>aired</a>
+  <nav aria-label="Main"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides" aria-current="page" class="on">Guides</a></nav>
+  <div class="right"><a class="login" id="nav-auth" href="/auth/login?return=/dashboard">Log in</a><a class="start" href="#publish" data-publish>Start free</a></div>
+</div></header>
+
+
+<main class="wrap g2">
+  <header class="g2-top">
+    <div class="crumbrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="/">aired</a><span aria-hidden="true">/</span><a href="/guides">Guides</a><span aria-hidden="true">/</span><span>Netlify Drop alternative</span></nav><div class="aimenu" data-agent="netlify-drop-alternative" data-task="share my page as an aired link instead of a Netlify Drop"><button type="button" class="aimenu-copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copy page</span></button><button type="button" class="aimenu-more" aria-haspopup="menu" aria-expanded="false" aria-label="More ways to use this page with AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div></div>
+    <h1 class="g2-title">A Netlify Drop alternative for sharing one page</h1>
+    <p class="g2-lead"><b>For sending one HTML page, aired gives you a link that opens right away and lasts as long as you choose, with no account.</b> Netlify Drop is the better pick for a whole site you plan to keep on Netlify.</p>
+    <p class="g2-meta"><span>4 min read</span><span>Updated November 2026</span></p>
+  </header>
+
+  <ol class="g2-steps g2-facts" data-md-title="At a glance">
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Netlify <em>password</em></span><span>aired <em>opens</em></span></span></div><b>No password wall</b><p>An unclaimed drop sits behind a shared password. An aired link opens straight away.</p></li>
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Netlify <em>1 hour</em></span><span>aired <em>you choose</em></span></span></div><b>Lasts past an hour</b><p>An unclaimed drop expires after an hour. aired links last from 1 hour to for good.</p></li>
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Title <em>yours</em></span><span>Picture <em>screenshot</em></span></span></div><b>A real preview card</b><p>Slack and iMessage show your page's title and a picture of it.</p></li>
+  </ol>
+
+  <section class="g2-try" id="publish" aria-labelledby="try-title">
+    <div class="g2-try-head"><h2 id="try-title">Do it here</h2><p>Drop the file you'd put on Netlify Drop. No account.</p></div>
+      <form id="air-form" class="form" aria-label="Publish HTML">
+        <div class="paste-area">
+          <div id="empty-hint" class="hint" aria-hidden="true">Paste HTML or drop a file<small>⌘V to paste · 2 MB max</small></div>
+          <textarea id="html-input" name="html" spellcheck="false" autocomplete="off" aria-label="HTML content"></textarea>
+          <div class="drag-hint">Drop .html file</div>
+        </div>
+        <div class="opts">
+          <button type="button" id="upload-btn" class="upl" title="Upload an .html file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg>Upload</button>
+          <input id="file-input" type="file" accept=".html,.htm,text/html" hidden />
+          <span><label for="ttl-select">Expires</label><select id="ttl-select"><option value="3600">1 hour</option><option value="86400">1 day</option><option value="604800" selected>7 days</option><option value="2592000">30 days</option><option value="permanent">Never</option></select></span>
+          <span><label for="pin-input">PIN</label><input type="password" id="pin-input" name="pin" placeholder="none" maxlength="20" inputmode="numeric" autocomplete="off" /></span>
+          <span id="char-count" class="kb"></span>
+          <button class="publish" type="submit" id="submit-btn" disabled>Publish</button>
+        </div>
+      </form>
+      <div id="error-msg" class="err hidden" role="alert"></div>
+      <div id="result-card" class="result" aria-live="polite" style="display:none">
+        <div class="box">
+          <div class="row2"><div class="lbl"><span>Your link</span><span class="live2">Live</span></div>
+            <div class="line"><a id="result-url" href="#" target="_blank" rel="noopener"></a><button type="button" id="copy-url-btn" class="copy-btn">Copy</button></div></div>
+          <div class="row2"><div class="lbl"><span>Update token</span><span id="result-expiry"></span></div>
+            <div class="line"><code id="result-token"></code><button type="button" id="copy-token-btn" class="copy-btn">Copy</button></div>
+            <p class="note">Save this token. You need it to update or delete the page.</p></div>
+          <div class="row2 hidden" id="result-saved"><p class="note" style="margin:0">Saved in this browser. <a href="/auth/login?return=/dashboard" style="color:var(--text-2);text-decoration:underline">Sign in</a> to keep this link and see who opened it.</p></div>
+        </div>
+        <button type="button" id="new-btn" class="again">Publish another</button>
+      </div>
+      <p class="proof"><b data-stat="publishes">10,827</b> pages published · opened <b data-stat="views">102,156</b> times</p>
+  </section>
+
+  <article class="prose g2-prose">
+      <h2 id="compare">aired vs Netlify Drop</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th></th><th>Netlify Drop, no account</th><th>aired</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Account to publish</td><td>None to drop. An account to keep it</td><td>None</td></tr>
+            <tr><td>What you drop</td><td>A project folder. A single file has to be named index.html</td><td>One HTML file here. A folder with the CLI</td></tr>
+            <tr><td>Who can open the link</td><td>A password page, until you claim the project</td><td>Anyone with the link, or only people with your PIN</td></tr>
+            <tr><td>How long the link lasts</td><td>1 hour, unless you claim it</td><td>1 hour to permanent, you choose</td></tr>
+            <tr><td>Preview in Slack and iMessage</td><td>"Password Protection", no picture</td><td>Your page's title and a screenshot of it</td></tr>
+            <tr><td>Update at the same link</td><td>After claiming: drop the new folder on the project's Deploys page</td><td>Yes, with the update token, the CLI, or Update link in the <a href="/html-viewer">viewer</a></td></tr>
+            <tr><td>Build step (React, Vite)</td><td>Runs your build if you're logged in</td><td><code>npx aired ./app --build</code> builds it into one page</td></tr>
+            <tr><td>How files are served</td><td>As real files and folders</td><td>As one page. The CLI puts CSS, scripts and images inside it</td></tr>
+            <tr><td>Page size</td><td>Not tested</td><td>2 MB a page, 10 MB on Pro</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Netlify Drop tested without an account on 29 November 2026, plus Netlify's "Create deploys" docs. Netlify may change how Drop works.</p>
+
+      <h2 id="why">Why a drop link is hard to share</h2>
+      <p>When you drop without an account, Netlify puts the project behind a password and gives you an hour to claim it. Anyone you send the link to lands on a "Password Protection" page and has to type that password. Link previews see the same page, so a Slack or iMessage card just says "Password Protection". If nobody claims the project, the link stops working after an hour.</p>
+      <p>That's fine for trying out a site you'll keep on Netlify. For sending one page to a client or a friend, it gets in the way.</p>
+
+      <h2 id="when-netlify">When Netlify Drop is the better choice</h2>
+      <ul>
+        <li>You're putting up a whole site with many pages and real files, not one page.</li>
+        <li>You'll keep the site on Netlify and are happy to claim it with an account.</li>
+        <li>You want Netlify to run your project's build every time you deploy.</li>
+      </ul>
+
+      <h2 id="move">How to share the page with aired instead</h2>
+      <ol class="steps">
+        <li>Drop your HTML file in the box above, or paste the code. Any file name works.</li>
+        <li>Choose how long the link lasts, and add a PIN if it's private.</li>
+        <li>Click <strong>Publish</strong> and send the link. It opens with no password and no sign-in.</li>
+      </ol>
+      <p>For a folder with an index.html plus CSS, scripts or images, run <code>npx aired ./folder</code>. It puts everything into one page. Want to see the page before you share it? Open it in the <a href="/html-viewer">HTML viewer</a> first.</p>
+
+      <h2 id="faq">Questions</h2>
+      <div class="acc">
+        <details open><summary>Is aired free, like Netlify Drop?<i></i></summary><p>Yes. Publishing, viewing and PINs are free, and you don't need an account. Without one you can publish 20 pages an hour.</p></details>
+        <details><summary>Does a Netlify Drop link expire?<i></i></summary><p>An unclaimed drop does, after one hour (tested 29 November 2026). Claim the project with a Netlify account to keep it.</p></details>
+        <details><summary>Can I drop a whole folder on aired?<i></i></summary><p>Not on the web page, which takes one HTML file. Run <code>npx aired ./folder</code> in a terminal instead. It puts the CSS, scripts and images into one page.</p></details>
+        <details><summary>Can I update the page and keep the link?<i></i></summary><p>Yes. Keep the update token you get after publishing and use it with the CLI or the API, or edit the page in the <a href="/html-viewer">HTML viewer</a> and press Update link while the tab is open.</p></details>
+        <details><summary>Do people need a password to open an aired link?<i></i></summary><p>No. The link opens for anyone, unless you add a PIN. Then they type the PIN first.</p></details>
+      </div>
+  </article>
+
+  <section class="more">
+    <div class="sec-head"><p class="eyebrow">Guides</p><h2>More ways to share what you made</h2></div>
+    <div class="gcards">
+      <a class="gcard" href="/html-viewer"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span><b>Open an HTML file online</b><span>See it run in your browser, then get a link.</span><em>Open the viewer →</em></a>
+      <a class="gcard" href="/html-to-url"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></span><b>Turn HTML code into a URL</b><span>Paste it here, or use one command or request.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/tiiny-host-alternative"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h11l-3-3M17 17H6l3 3"/></svg></span><b>A Tiiny Host alternative</b><span>Quick HTML links without an email sign-up.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/chatgpt-sites-alternative"><span class="ic"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.0719.0719 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.4069-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg></span><b>Move a ChatGPT Site</b><span>Before Sites hosting charges start on 1 February 2027.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/html-to-link"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></span><b>Turn an HTML file into a link</b><span>Paste or drop a file and get a link anyone can open.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/share-html-privately"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 22 12s-1 2-3 4M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7c1.7 0 3.2-.4 4.5-1"/></svg></span><b>Share a page privately</b><span>Keep a page out of search and away from strangers.</span><em>Read the guide →</em></a>
+    </div>
+    <p class="viewers" style="justify-content:flex-start"><a href="/guides">All 16 guides →</a> <span aria-hidden="true">·</span> Publishing from code or an AI agent? <a href="/docs">Read the docs →</a></p>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  <span>aired</span>
+  <nav aria-label="Footer"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/connect">Connect your AI app</a><a href="/html-to-link">HTML to link</a><a href="/share-claude-artifacts">Share Claude artifacts</a><a href="/share-chatgpt-html">Share ChatGPT HTML</a><a href="/share-gemini-canvas">Share a Gemini Canvas</a><a href="/publish-from-claude-code">Publish from Claude Code</a><a href="/publish-from-cursor">Publish from Cursor</a><a href="/password-protect-html">Password-protect HTML</a><a href="/share-html-privately">Share HTML privately</a><a href="/share-html-with-client">Send HTML to a client</a><a href="/share-slides">Share slides</a><a href="/share-vite-app">Share a Vite app</a><a href="/tiiny-host-alternative">Tiiny Host alternative</a><a href="/html-viewer">HTML viewer</a><a href="/html-to-url">HTML to URL</a><a href="/netlify-drop-alternative">Netlify Drop alternative</a><a href="/chatgpt-sites-alternative">ChatGPT Sites alternative</a><a href="/abuse">Report abuse</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/progrmoiz/aired" target="_blank" rel="noopener">GitHub</a></nav>
+</div></footer>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -92,6 +92,8 @@ import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
 import { SKILL_FILES } from "../../worker/src/lib/skill-files.ts";
 
 declare const __AIRED_VERSION__: string | undefined;
+// The OS family, so aired.sh can count publishes by OS (worker lib/publish-source.ts).
+const USER_AGENT = `aired-mcp/${typeof __AIRED_VERSION__ === "string" ? __AIRED_VERSION__ : "dev"} (${process.platform})`;
 
 const DEFAULT_API_URL = "https://aired.sh";
 
@@ -171,7 +173,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  */
 async function api<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}, retry = false): Promise<T> {
   const headers: Record<string, string> = {
-    "User-Agent": `aired-mcp/${typeof __AIRED_VERSION__ === "string" ? __AIRED_VERSION__ : "dev"}`,
+    "User-Agent": USER_AGENT,
     ...authHeaders(),
     ...extra,
   };
@@ -209,7 +211,7 @@ async function api<T>(method: string, path: string, body?: unknown, extra: Recor
 /** One aired API GET: status and parsed JSON, never throwing on a non-2xx answer. */
 async function apiGet(path: string): Promise<{ status: number; body: unknown }> {
   const resp = await fetch(`${apiBase()}${path}`, {
-    headers: { "User-Agent": `aired-mcp/${typeof __AIRED_VERSION__ === "string" ? __AIRED_VERSION__ : "dev"}`, ...authHeaders() },
+    headers: { "User-Agent": USER_AGENT, ...authHeaders() },
   });
   return { status: resp.status, body: await resp.json().catch(() => null) };
 }
@@ -217,7 +219,7 @@ async function apiGet(path: string): Promise<{ status: number; body: unknown }> 
 /** One aired API call: status and parsed JSON, never throwing on a non-2xx answer (data sources). */
 async function apiCall(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
   try {
-    const headers: Record<string, string> = { "User-Agent": `aired-mcp/${typeof __AIRED_VERSION__ === "string" ? __AIRED_VERSION__ : "dev"}`, ...authHeaders() };
+    const headers: Record<string, string> = { "User-Agent": USER_AGENT, ...authHeaders() };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const resp = await fetch(`${apiBase()}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     return { status: resp.status, body: await resp.json().catch(() => null) };
