@@ -60,9 +60,9 @@ const pdf = new Hono<AppBindings>();
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-type Caller = { key: string; tier: PdfCallerTier };
+export type Caller = { key: string; tier: PdfCallerTier };
 
-const UNAVAILABLE: Record<BrowserUnavailable["reason"], { status: 429 | 503; code: string; error: string }> = {
+export const UNAVAILABLE: Record<BrowserUnavailable["reason"], { status: 429 | 503; code: string; error: string }> = {
   budget: { status: 429, code: "pdf_budget", error: "PDF export has used today's browser time (yours or everyone's). PDFs already made still download; new ones start again at 00:00 UTC." },
   busy: { status: 503, code: "pdf_busy", error: "The browser is busy. Try again after Retry-After seconds." },
   storage: { status: 503, code: "pdf_unavailable", error: "Couldn't read the PDF budget. Try again shortly." },
@@ -74,10 +74,10 @@ export const NOT_ALLOWED_MESSAGE = "The owner of this page hasn't turned on PDF 
 export const NOTES_MESSAGE = "Speaker notes are only for the deck's owner, signed in.";
 
 class PdfFailed extends Error {}
-class PdfTooBig extends Error {}
+export class PdfTooBig extends Error {}
 
 /** Who a render counts against: the account, else the network (hashed, IPv6 by /64). */
-async function callerOf(c: Context<AppBindings>, fallbackTier: PdfCallerTier): Promise<Caller> {
+export async function callerOf(c: Context<AppBindings>, fallbackTier: PdfCallerTier): Promise<Caller> {
   const user = c.get("user");
   if (user) {
     const plan = await getEntitlements(c.env, user.id).then((e) => e.plan).catch(() => "free" as const);
@@ -87,7 +87,7 @@ async function callerOf(c: Context<AppBindings>, fallbackTier: PdfCallerTier): P
 }
 
 /** Free and anonymous pages carry the small aired line; Pro owners' don't. A failed lookup keeps it. */
-async function footerFor(c: Context<AppBindings>, ownerId: number | null): Promise<boolean> {
+export async function footerFor(c: Context<AppBindings>, ownerId: number | null): Promise<boolean> {
   if (ownerId === null) return true;
   try {
     return (await getEntitlements(c.env, ownerId)).badge;
@@ -96,13 +96,13 @@ async function footerFor(c: Context<AppBindings>, ownerId: number | null): Promi
   }
 }
 
-type Made = { bytes: Uint8Array; cached: boolean; htmlEtag: string; variant: PdfVariant; pages: number };
+export type Made = { bytes: Uint8Array; cached: boolean; htmlEtag: string; variant: PdfVariant; pages: number };
 
 /**
  * The PDF of the page's live version in this variant: from R2 when it was
  * made before, else rendered (within the budget) and kept for next time.
  */
-async function makePdf(c: Context<AppBindings>, page: LoadedPage, sidecar: DocSidecar | null, want: { paper: Paper; notes: boolean }, caller: Caller): Promise<Made> {
+export async function makePdf(c: Context<AppBindings>, page: LoadedPage, sidecar: DocSidecar | null, want: { paper: Paper; notes: boolean }, caller: Caller): Promise<Made> {
   const id = page.row.id;
   const kind: PdfKind = sidecar?.kind ?? "page";
   const variant: PdfVariant = { kind, paper: want.paper, notes: kind === "deck" && want.notes, footer: await footerFor(c, page.row.ownerId) };
@@ -172,7 +172,7 @@ function unavailable(err: BrowserUnavailable): Response {
  * decides (routes/viewer.ts): the PIN cookie (or the grant the unlocked
  * page's button carries), and the email-code cookie of someone still on the list. Not for the owner, who is let in before this.
  */
-async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage): Promise<boolean | Response> {
+export async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage): Promise<boolean | Response> {
   const { row } = page;
   const nowSec = Math.floor(Date.now() / 1000);
   if (

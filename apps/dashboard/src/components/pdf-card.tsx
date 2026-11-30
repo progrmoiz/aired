@@ -1,9 +1,10 @@
-// The PDF part of #share/<page id>: download the page as a PDF (a deck's
-// with its speaker notes too), and whether viewers get a Download PDF
-// button on the page. Off by default: the owner decides who gets a file.
+// The downloads part of #share/<page id>: the page as a PDF (a deck's with
+// its speaker notes too), a PNG, a deck as PowerPoint, and whether viewers
+// get a Download menu on the page. Off by default: the owner decides who
+// gets a file.
 import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { FileDownIcon, NotebookTextIcon } from 'lucide-react'
+import { FileDownIcon, ImageIcon, NotebookTextIcon, PresentationIcon } from 'lucide-react'
 import { buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { getJson, mutate, readJson } from '@/lib/api'
@@ -33,7 +34,7 @@ export function PdfCard({ pageId, isPro }: { pageId: string; isPro: boolean }) {
         return
       }
       setDetails((d) => (d ? { ...d, allowPdf: next } : d))
-      toast.success(next ? 'Viewers can download a PDF' : 'PDF button removed')
+      toast.success(next ? 'Viewers can download it' : 'Download menu removed')
     } catch {
       toast.error('Could not save. Check your connection and try again.')
     } finally {
@@ -45,15 +46,17 @@ export function PdfCard({ pageId, isPro }: { pageId: string; isPro: boolean }) {
     <Card className="gap-0 py-0">
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
         <div className="min-w-0">
-          <p className="text-sm font-medium">PDF</p>
+          <p className="text-sm font-medium">Downloads</p>
           <p className="text-xs text-subtle">
-            {details?.kind === 'deck' ? 'One slide per page. Speaker notes only in your copy, if you ask for them.' : 'A4 or Letter, with page numbers.'}
-            {!isPro && <> Free PDFs have a small “Made with aired” line. <a href="#billing" className="text-foreground underline-offset-4 hover:underline">Pro removes it</a>.</>}
+            {details?.kind === 'deck' ? 'PDF with one slide per page, PowerPoint, or the slides as images. Speaker notes only in your copy, if you ask for them.' : 'PDF on A4 or Letter with page numbers, or an image of the page.'}
+            {!isPro && <> Free files have a small “Made with aired” mark. <a href="#billing" className="text-foreground underline-offset-4 hover:underline">Pro removes it</a>.</>}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <a href={base} className={buttonVariants({ variant: 'outline' })}><FileDownIcon /> Download PDF</a>
           {details?.kind === 'deck' && <a href={`${base}?notes=1`} className={buttonVariants({ variant: 'outline' })}><NotebookTextIcon /> With speaker notes</a>}
+          {details?.kind === 'deck' && <a href={`/p/${encodeURIComponent(pageId)}/pptx`} className={buttonVariants({ variant: 'outline' })}><PresentationIcon /> PowerPoint</a>}
+          <a href={`/p/${encodeURIComponent(pageId)}/png${details?.kind === 'deck' ? '?slide=all' : '?full=1&scale=1'}`} className={buttonVariants({ variant: 'outline' })}><ImageIcon /> {details?.kind === 'deck' ? 'Slides as PNG' : 'PNG'}</a>
         </div>
       </div>
       <label className={cn('flex items-start gap-3 border-t border-border px-5 py-3', limited ? 'opacity-60' : 'cursor-pointer')}>
@@ -65,11 +68,11 @@ export function PdfCard({ pageId, isPro }: { pageId: string; isPro: boolean }) {
           onChange={(e) => toggle(e.target.checked)}
         />
         <span className="min-w-0">
-          <span className="block text-sm">Let viewers download a PDF</span>
+          <span className="block text-sm">Let viewers download it</span>
           <span className="block text-xs text-subtle">
             {limited
               ? 'Not on a page with a view limit: a file would outlive it.'
-              : 'Adds a Download PDF button to the page. Only people who can open the page can download it.'}
+              : 'Adds a Download menu to the page: PDF, PNG, PowerPoint for decks, and the Markdown or HTML. Only people who can open the page can download, and never your speaker notes.'}
           </span>
         </span>
       </label>

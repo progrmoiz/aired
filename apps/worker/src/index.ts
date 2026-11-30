@@ -196,6 +196,8 @@ app.get("/device", devicePage);
 // A deck's speaker view, for its owner (routes/presenter.ts)
 app.route("/", presenter);
 // PDF export: GET /p/:id/pdf and POST /api/pages/:id/pdf (routes/pdf.ts);
+// PNG, PowerPoint, Markdown and HTML: GET /p/:id/png|pptx|source and
+// POST /api/pages/:id/export (routes/exports.ts);
 // "only these people": the gate's two steps and the owner's list (routes/access.ts).
 mountMixed(app);
 // The Data panel and its downloads (routes/data-panel.ts), before the data

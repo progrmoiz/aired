@@ -9,6 +9,10 @@ import { AUTH_HEADER, CSRF_HEADER } from "@aired/core";
 import { readCliSession } from "./session.js";
 import {
   EXPORT_PDF_DESCRIPTION,
+  EXPORT_PAGE_DESCRIPTION,
+  exportPageInput,
+  exportPageOut,
+  exportPageText,
   exportPdfInput,
   exportPdfOut,
   exportPdfText,
@@ -573,6 +577,31 @@ server.registerTool(
         }),
       );
       return { content: [{ type: "text" as const, text: exportPdfText(out) }], structuredContent: out };
+    } catch (err) {
+      return toolError(`Error: ${errorMessage(err)}`);
+    }
+  },
+);
+
+server.registerTool(
+  "export_page",
+  {
+    title: "Export a page as PNG, PowerPoint, Markdown or HTML",
+    description: EXPORT_PAGE_DESCRIPTION,
+    inputSchema: exportPageInput,
+    outputSchema: outputShapes.export_page,
+    annotations: { title: "Export a page as PNG, PowerPoint, Markdown or HTML", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
+  async ({ id, update_token, ...options }) => {
+    if (!PAGE_ID.test(id)) return toolError("That isn't a page id.");
+    try {
+      const out = exportPageOut(
+        await api<unknown>("POST", `/api/pages/${encodeURIComponent(id)}/export`, {
+          ...options,
+          ...(update_token !== undefined ? { update_token } : {}),
+        }),
+      );
+      return { content: [{ type: "text" as const, text: exportPageText(out) }], structuredContent: out };
     } catch (err) {
       return toolError(`Error: ${errorMessage(err)}`);
     }

@@ -26,6 +26,10 @@ import {
 } from "../lib/mcp-account.js";
 import {
   EXPORT_PDF_DESCRIPTION,
+  EXPORT_PAGE_DESCRIPTION,
+  exportPageInput,
+  exportPageOut,
+  exportPageText,
   exportPdfInput,
   exportPdfOut,
   exportPdfText,
@@ -393,6 +397,34 @@ export function createAiredMcpServer(
       if (res.status === 200) {
         const out = exportPdfOut(res.body);
         return { content: [{ type: "text" as const, text: exportPdfText(out) }], structuredContent: out };
+      }
+      // A busy browser or a spent budget isn't about publishing.
+      if (res.status === 429 || res.status === 503) return errorText(apiErrorMessage(res.status, res.body));
+      return apiErrorResult(res.status, res.body, origin);
+    },
+  );
+
+  server.registerTool(
+    "export_page",
+    {
+      title: "Export a page as PNG, PowerPoint, Markdown or HTML",
+      description: EXPORT_PAGE_DESCRIPTION,
+      inputSchema: exportPageInput,
+      outputSchema: outputShapes.export_page,
+      annotations: { title: "Export a page as PNG, PowerPoint, Markdown or HTML", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async ({ id, update_token, ...options }) => {
+      if (!PAGE_ID.test(id)) return badId();
+      if (signedIn === null && update_token === undefined) {
+        return errorText(`Pass the page's update_token, or sign in. ${signInRequiredText(origin)}`);
+      }
+      const res = await callApi("POST", `/api/pages/${encodeURIComponent(id)}/export`, {
+        ...options,
+        ...(update_token !== undefined ? { update_token } : {}),
+      });
+      if (res.status === 200) {
+        const out = exportPageOut(res.body);
+        return { content: [{ type: "text" as const, text: exportPageText(out) }], structuredContent: out };
       }
       // A busy browser or a spent budget isn't about publishing.
       if (res.status === 429 || res.status === 503) return errorText(apiErrorMessage(res.status, res.body));

@@ -265,6 +265,27 @@ export const outputShapes = {
     footer: z.boolean().describe('Has the small "Made with aired" line (free plan); Pro PDFs have none'),
     cached: z.boolean().describe("Made before for this version: no browser time used"),
   },
+  export_page: {
+    id: z.string(),
+    url: z.string().describe("The page itself"),
+    format: z.enum(["png", "zip", "pptx", "pdf", "md", "html"]).describe('What the file is: "zip" is every slide of a deck as a PNG'),
+    download_url: z.string().describe("The file; works for 15 minutes, for whoever has the link. Give it to the user or download it"),
+    expires_at: z.string(),
+    filename: z.string(),
+    content_type: z.string(),
+    bytes: z.number(),
+    kind: z.enum(["page", "doc", "deck"]),
+    cached: z.boolean().describe("Made before for this version: no browser time used"),
+    footer: z.boolean().describe('Has the small "Made with aired" mark (free plan); Pro files have none'),
+    slides: z.number().optional().describe("Decks: how many slides it has"),
+    slide: z.number().optional().describe("png of a deck: which slide"),
+    pixel_width: z.number().optional(),
+    pixel_height: z.number().optional(),
+    mode: z.enum(["pictures", "editable"]).optional().describe("pptx: every slide a picture, or simple slides as editable text"),
+    editable_slides: z.number().optional().describe("pptx editable: how many slides came out as text (the rest are pictures)"),
+    notes: z.boolean().optional().describe("Speaker notes included"),
+    pages: z.number().optional().describe("pdf: pages in it"),
+  },
   list_comments: {
     id: z.string(),
     url: z.string(),
@@ -309,6 +330,7 @@ export type UpdateDataOut = Shape<typeof outputShapes.update_data>;
 export type ListCommentsOut = Shape<typeof outputShapes.list_comments>;
 export type CommentThreadOut = z.infer<typeof commentThreadShape>;
 export type ExportPdfOut = Shape<typeof outputShapes.export_pdf>;
+export type ExportPageOut = Shape<typeof outputShapes.export_page>;
 export type ListVersionsOut = Shape<typeof outputShapes.list_versions>;
 export type RestoreVersionOut = Shape<typeof outputShapes.restore_version>;
 export type DuplicateOut = Shape<typeof outputShapes.duplicate_page>;
@@ -837,6 +859,74 @@ export function exportPdfText(p: ExportPdfOut): string {
     `PDF of ${p.url}: ${p.filename}, ${what}, ${Math.max(1, Math.round(p.bytes / 1024))} KB${p.cached ? " (made before, no browser time used)" : ""}.`,
     `Download (works until ${p.expires_at}): ${p.download_url}`,
     ...(p.footer ? ['It has a small "Made with aired" line; Pro PDFs have none.'] : []),
+  ].join("\n");
+}
+
+// --- Other exports (export_page) -------------------------------------------------
+
+/** Input for export_page, the same on both servers: the body of POST /api/pages/:id/export. */
+export const exportPageInput = {
+  id: z.string().describe("Page id, from publish_html or list_pages"),
+  format: z.enum(["png", "pptx", "pdf", "md", "html"]).describe("png: an image of a page or of a deck's slides; pptx: a deck as PowerPoint; pdf: as export_pdf; md: the Markdown it was published from; html: its HTML"),
+  update_token: z.string().optional().describe("The page's update token. Not needed for pages your account owns"),
+  slide: z.union([z.number().int().min(1).max(300), z.literal("all")]).optional().describe('png of a deck: the slide number (default 1), or "all" for every slide as a .zip'),
+  full: z.boolean().optional().describe("png of a page: the whole page (up to 16,000 px tall), not just the first screen"),
+  width: z.enum(["desktop", "mobile"]).optional().describe("png of a page: 1280 px (default) or a 390 px phone"),
+  scale: z.union([z.literal(1), z.literal(2)]).optional().describe("png and pptx: pixel density (default 2)"),
+  mode: z.enum(["pictures", "editable"]).optional().describe("pptx: pictures (default: each slide an image, always faithful) or editable (slides that are just headings, text and lists become text boxes; the rest stay pictures)"),
+  notes: z.boolean().optional().describe("pptx and pdf of a deck: add its speaker notes. Your own decks only, signed in"),
+  paper: z.enum(["a4", "letter"]).optional().describe("pdf of a doc or page: the paper size"),
+};
+
+export const EXPORT_PAGE_DESCRIPTION =
+  "Export a published page as a file and get a download link that works for 15 minutes: png (an image of a page, or a deck's slide; slide \"all\" gives every slide as a .zip), pptx (a deck as PowerPoint: pictures, or editable text where a slide is simple), pdf (as export_pdf), md (the Markdown it was published from) or html. " +
+  "Use it when the user wants an image to post, slides to present or edit in PowerPoint, Keynote or Google Slides, or the source. Speaker notes are only included when you ask for notes on your own deck. " +
+  "Free images and slides carry a small \"Made with aired\" mark; Pro ones don't. Files are kept per version, so asking again is free until the page changes. " +
+  "For your own pages, or any page whose update_token you pass. To let viewers download them themselves, set allow_pdf with set_options.";
+
+/** POST /api/pages/:id/export. */
+export function exportPageOut(body: unknown): ExportPageOut {
+  const b = obj(body);
+  const formats = ["png", "zip", "pptx", "pdf", "md", "html"] as const;
+  const format = formats.find((f) => f === b.format) ?? "png";
+  const kind = b.kind === "deck" || b.kind === "doc" ? b.kind : "page";
+  const opt = (k: string) => (num(b[k]) !== null ? { [k]: num(b[k])! } : {});
+  return {
+    id: String(b.id ?? ""),
+    url: String(b.url ?? ""),
+    format,
+    download_url: String(b.download_url ?? ""),
+    expires_at: String(b.expires_at ?? ""),
+    filename: String(b.filename ?? ""),
+    content_type: String(b.content_type ?? ""),
+    bytes: num(b.bytes) ?? 0,
+    kind,
+    cached: b.cached === true,
+    footer: b.footer === true,
+    ...opt("slides"),
+    ...opt("slide"),
+    ...opt("pixel_width"),
+    ...opt("pixel_height"),
+    ...(b.mode === "pictures" || b.mode === "editable" ? { mode: b.mode } : {}),
+    ...opt("editable_slides"),
+    ...(typeof b.notes === "boolean" ? { notes: b.notes } : {}),
+    ...opt("pages"),
+  };
+}
+
+export function exportPageText(p: ExportPageOut): string {
+  const kb = `${Math.max(1, Math.round(p.bytes / 1024))} KB`;
+  const what =
+    p.format === "zip" ? `every slide (${p.slides ?? 0}) as a PNG, in a .zip`
+    : p.format === "png" ? (p.slide !== undefined ? `slide ${p.slide} of ${p.slides ?? "?"} as a PNG` : "a PNG") + (p.pixel_width ? `, ${p.pixel_width}×${p.pixel_height} px` : "")
+    : p.format === "pptx" ? `PowerPoint, ${p.slides ?? 0} slides` + (p.mode === "editable" ? `, ${p.editable_slides ?? 0} as editable text (the rest are pictures)` : ", each a picture") + (p.notes ? ", with speaker notes" : "")
+    : p.format === "pdf" ? `PDF, ${p.pages ?? 0} pages`
+    : p.format === "md" ? "the Markdown"
+    : "the HTML";
+  return [
+    `Export of ${p.url}: ${p.filename}, ${what}, ${kb}${p.cached ? " (made before, no browser time used)" : ""}.`,
+    `Download (works until ${p.expires_at}): ${p.download_url}`,
+    ...(p.footer && p.format !== "md" && p.format !== "html" ? ['It has a small "Made with aired" mark; Pro files have none.'] : []),
   ].join("\n");
 }
 

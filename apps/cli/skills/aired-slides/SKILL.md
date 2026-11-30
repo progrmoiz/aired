@@ -103,7 +103,21 @@ aired pdf <id> --notes          # a page of speaker notes after each slide that 
 Over MCP: `export_pdf` with `{ "id": "<id>" }`, or `{ "id": "<id>", "notes": true }` for the notes version. It returns a `download_url` that works for 15 minutes.
 
 - Notes are never in a PDF unless the signed-in owner asks. An update token isn't enough, the same as the speaker view, so publish signed in if you'll want them.
-- To let viewers download the deck as a PDF (never with notes), turn on the button: `aired set <id> --allow-pdf` or `set_options` with `allow_pdf: true`. It shows a PDF button on the aired badge; not on decks with a view limit.
+- To let viewers download the deck (never with notes), turn on downloads: `aired set <id> --allow-pdf` or `set_options` with `allow_pdf: true`. The aired badge gets a Download menu: PDF, this slide or all slides as PNG, PowerPoint, and the source; not on decks with a view limit.
+
+## Export as PowerPoint or images
+
+When they'll present from PowerPoint or Keynote, or want to edit the slides there:
+
+```bash
+aired export <id> -o deck.pptx              # each slide a picture: looks exactly as on aired
+aired export <id> -o deck.pptx --editable   # slides that are only headings, text and lists become editable text
+aired export <id> -o deck.pptx --notes      # speaker notes on each slide's notes page (your own deck, signed in)
+aired export <id> --format png --slide 3    # one slide, 2560×1440
+aired export <id> -o slides.zip             # every slide as a PNG
+```
+
+Over MCP: `export_page` with `{ "id": "<id>", "format": "pptx" }` (add `"mode": "editable"`, `"notes": true`), or `{ "id": "<id>", "format": "png", "slide": 3 }` (`"slide": "all"` for a .zip). Slides with images, charts, tables or styled boxes stay pictures in editable mode; `editable_slides` says how many came out as text. Decks over 100 slides export as single slides or a PDF only.
 - Free PDFs carry a small "Made with aired" mark in the corner of each slide; Pro PDFs don't.
 - Printing from the browser (Save as PDF) also gives one slide per page.
 

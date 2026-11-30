@@ -101,6 +101,31 @@ export interface PdfExport {
   cached: boolean
 }
 
+/** POST /api/pages/:id/export: a link to the file, for 15 minutes. Fields past content_type depend on the format. */
+export interface PageExport {
+  id: string
+  url: string
+  format: 'png' | 'zip' | 'pptx' | 'pdf' | 'md' | 'html'
+  download_url: string
+  expires_at: string
+  filename: string
+  content_type: string
+  bytes: number
+  kind: 'page' | 'doc' | 'deck'
+  cached: boolean
+  footer: boolean
+  slides?: number
+  slide?: number
+  scale?: number
+  pixel_width?: number
+  pixel_height?: number
+  mode?: 'pictures' | 'editable'
+  editable_slides?: number
+  notes?: boolean
+  pages?: number
+  paper?: 'a4' | 'letter' | null
+}
+
 export interface CheckReport {
   id: string
   url: string

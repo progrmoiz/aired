@@ -22,6 +22,7 @@
 | `restore_version` | owner, or the `update_token` | Put `version` back as a new version; a page with responses needs the owner |
 | `check_page` | owner, or the `update_token` | Render the page in a browser: errors, failed files, blank screen, screenshot; `viewport` `desktop` or `mobile` |
 | `export_pdf` | owner, or the `update_token`; `notes` needs the owner | Turn the page into a PDF: `download_url` (15 minutes), `filename`, `pages`, `cached`; `paper` `a4` or `letter`; `notes` for a deck's speaker notes |
+| `export_page` | owner, or the `update_token`; `notes` needs the owner | Export as a file: `format` `png` (`width`, `full`, `scale`; a deck's `slide` N or `"all"` as a .zip), `pptx` (decks: `mode` `pictures` or `editable`, `notes`), `pdf`, `md` (the Markdown as published) or `html`; `download_url` (15 minutes), `filename`, `bytes`, `cached`, `editable_slides` |
 | `send_feedback` | nothing | Report a bug, friction or idea in aired itself |
 | `get_responses` | owner, signed in | What viewers saved with `aired.collect`; `limit` (up to 200), `cursor`, `format: "csv"` |
 | `list_comments` | owner, signed in | The comments people left on the page: each thread's `id`, `slide` or `quote`, author name and email, body and replies; `status` `open` (default), `resolved` or `all` |
