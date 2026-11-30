@@ -1238,3 +1238,43 @@ test("a people list changed after the token was minted ends it for writes, wheth
   assert.equal((await json(res)).code, "expired");
   assert.equal(counters(s, "track").realRows, 1, "nothing written");
 });
+
+test("save as you with PAGES_ORIGIN on: aired.sh hands the choice to the pages origin with a one-use grant; the page knows the person by that cookie alone", async () => {
+  const s = await setup();
+  (s.env as Record<string, unknown>).PAGES_ORIGIN = "https://pages.example";
+  s.kv.set("user:9", JSON.stringify({ login: "u9", email: "u9@example.com", name: "User 9" }));
+  const page = await s.fetch("/p/track/as-me", { user: 9 });
+  const nonce = /name="nonce" value="([^"]+)"/.exec(await page.text())![1]!;
+  const agreed = await s.fetch("/p/track/as-me", { method: "POST", user: 9, headers: { Origin: "https://aired.test", "Content-Type": "application/x-www-form-urlencoded" }, body: `nonce=${nonce}&action=allow` });
+  assert.equal(agreed.status, 303);
+  const to = new URL(agreed.headers.get("Location")!);
+  assert.equal(to.origin, "https://pages.example");
+  assert.equal(to.pathname, "/p/track/as-me/accept");
+  // On the pages origin: no aired session there, the grant sets the cookie.
+  const accept = await s.fetch(`${to.pathname}${to.search}`);
+  assert.equal(accept.status, 303);
+  assert.equal(accept.headers.get("Location"), "/p/track");
+  const consent = accept.headers.get("Set-Cookie")!.split(";")[0]!;
+  assert.match(consent, /^aired_me_track=9\./);
+  assert.equal((await s.fetch(`${to.pathname}${to.search}`)).status, 403, "one use");
+  assert.equal((await s.fetch(`/p/other/as-me/accept${to.search}`)).status, 403, "for that page only");
+  // The page, opened with no aired session, knows them by the cookie; without it, anonymous.
+  const me = await s.open("track", { cookie: consent });
+  assert.equal(me.db!.me!.kind, "aired");
+  assert.equal(me.db!.me!.name, "User 9");
+  assert.equal((await s.open("track")).db!.me!.kind, "anonymous");
+  // A forged cookie does nothing.
+  assert.equal((await s.open("track", { cookie: `aired_me_track=9.${Math.floor(Date.now() / 1000) + 999}.${"A".repeat(24)}` })).db!.me!.kind, "anonymous");
+  // The page's links to aired's own pages about it point at the pages origin; its data calls stay on aired.sh.
+  assert.match(me.html, /"page":"https:\/\/pages\.example\/p\/track"/);
+  assert.match(me.html, /"base":"https:\/\/aired\.test\/c\/track"/);
+  // Stopping clears it on the pages origin too.
+  const page2 = await s.fetch("/p/track/as-me", { user: 9 });
+  const nonce2 = /name="nonce" value="([^"]+)"/.exec(await page2.text())![1]!;
+  const stop = await s.fetch("/p/track/as-me", { method: "POST", user: 9, headers: { Origin: "https://aired.test", "Content-Type": "application/x-www-form-urlencoded" }, body: `nonce=${nonce2}&action=stop` });
+  const to2 = new URL(stop.headers.get("Location")!);
+  assert.match((await s.fetch(`${to2.pathname}${to2.search}`)).headers.get("Set-Cookie")!, /^aired_me_track=; .*Max-Age=0/);
+  // Off: the hand-over route doesn't exist.
+  delete (s.env as Record<string, unknown>).PAGES_ORIGIN;
+  assert.equal((await s.fetch(`${to2.pathname}${to2.search}`)).status, 404);
+});

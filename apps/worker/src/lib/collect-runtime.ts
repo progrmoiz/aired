@@ -67,6 +67,8 @@ export type RuntimeConfig =
       id: string;
       token: string;
       viewer: string;
+      /** Where the page itself opens (lib/pages-origin.ts pageBase), for links to aired's pages about it. Default: origin. */
+      pageOrigin?: string;
       /** aired.db and the viewer object: the db token and who the viewer is. */
       db?: { token: string; viewer: RuntimeViewer };
     }
@@ -83,7 +85,7 @@ export function scriptJson(v: unknown): string {
 
 export function collectRuntime(config: RuntimeConfig): string {
   const cfg = config.enabled
-    ? { on: true, base: `${config.origin}/c/${encodeURIComponent(config.id)}`, page: `${config.origin}/p/${encodeURIComponent(config.id)}`, token: config.token, viewer: config.viewer }
+    ? { on: true, base: `${config.origin}/c/${encodeURIComponent(config.id)}`, page: `${config.pageOrigin ?? config.origin}/p/${encodeURIComponent(config.id)}`, token: config.token, viewer: config.viewer }
     : { on: false, reason: config.reason };
   const db = config.enabled && config.db
     ? {

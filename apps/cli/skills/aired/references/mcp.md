@@ -58,6 +58,11 @@
 | `connect_source_server` | signed in | Start an OAuth sign-in to an MCP server: a link the user opens and approves (you can't) |
 | `get_source_runs` | owner, signed in | A source's recent runs and errors |
 | `list_pages`, `update_page`, `delete_page`, `get_account` | signed in, remote server only | Your pages and account |
+| `add_domain` | signed in, Pro | Connect a custom domain (`hostname`, a subdomain like share.yourco.com; no apex domains). Answers the DNS `records` the user adds: a CNAME to customers.aired.sh and a TXT that proves the domain is theirs. Ask the user which subdomain first |
+| `domain_status` | signed in | Check a domain again: `pending` until both records are in place and the certificate is issued, then `active` |
+| `list_domains` | signed in | The account's domains, their records and paths, and how many the plan connects |
+| `set_domain_page` | signed in | Which page opens at `path` on the domain (leave `path` out for the root); `page_id: null` removes it. Any page also opens at `https://<hostname>/<page-id>` |
+| `remove_domain` | signed in | Pages stop opening at the domain at once. Ask the user first |
 | `transfer_page` | owner, signed in, remote server only | Offer `pages` (ids) to another aired account by `email`: they get an Accept / Decline email and nothing moves until they accept, signed in with that address (7 days). Gives the pages away with their history, views, links, comments and data; ask the user and confirm the address first. Accepting is never a tool: the recipient does it themselves |
 
 Every tool returns `structuredContent` that matches its `outputSchema`, next to the text. Read `url`, `id`, `update_token` and `expires_at` from there.

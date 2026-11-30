@@ -93,6 +93,10 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM page_reactions WHERE page_id IN (SELECT page_id FROM gallery_pages WHERE owner_id = ?)').bind(uid),
     db.prepare('DELETE FROM gallery_reports WHERE page_id IN (SELECT page_id FROM gallery_pages WHERE owner_id = ?)').bind(uid),
     db.prepare('DELETE FROM gallery_pages WHERE owner_id = ?').bind(uid),
+    // Custom domains stop serving and lose their owner; the cron deletes them
+    // at Cloudflare, then the rows (lib/custom-domains.ts runDomainChecks).
+    db.prepare('DELETE FROM custom_domain_paths WHERE domain_id IN (SELECT id FROM custom_domains WHERE user_id = ?)').bind(uid),
+    db.prepare("UPDATE custom_domains SET status = 'removing', user_id = NULL, default_page_id = NULL WHERE user_id = ?").bind(uid),
     // Which upgrade prompts it saw and clicked (the anonymous totals stay).
     db.prepare('DELETE FROM upgrade_prompt_marks WHERE user_id = ?').bind(uid),
     // The Team waitlist: entries added or confirmed by the account, and any for its emails.

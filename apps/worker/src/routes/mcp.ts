@@ -115,6 +115,7 @@ import { registerOpensTools } from "../lib/mcp-opens.ts";
 import { registerSiteTool } from "../lib/mcp-site.ts";
 import { registerRoomTools } from "../lib/mcp-rooms.ts";
 import { registerTransferTools } from "../lib/mcp-transfer.ts";
+import { registerDomainTools } from "../lib/mcp-domains.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
 import { SKILL_FILES } from "../lib/skill-files.ts";
 
@@ -818,6 +819,8 @@ export function createAiredMcpServer(
   registerRoomTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Ownership transfer: transfer_page offers only; accepting is never a tool (lib/mcp-transfer.ts).
   registerTransferTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
+  // Custom domains: add, list, status, map a page, remove (lib/mcp-domains.ts).
+  registerDomainTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Brand kits: get_brand_kit and set_brand_kit (lib/mcp-brand.ts).
   registerBrandTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   registerPrompts(server);

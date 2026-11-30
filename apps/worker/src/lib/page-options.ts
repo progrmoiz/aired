@@ -313,6 +313,8 @@ export function pageDetails(
   readCount: number,
   origin: string,
   nowMs = Date.now(),
+  /** Where the page itself opens (lib/pages-origin.ts pageBase); the site's origin when left out. */
+  pagesBase: string = origin,
 ): PageDetails {
   const refusal = embedRefusal(
     { pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), allowEmbed: row.allowEmbed !== false },
@@ -325,7 +327,7 @@ export function pageDetails(
   );
   return {
     id: row.id,
-    url: `${origin}/p/${row.id}`,
+    url: `${pagesBase}/p/${row.id}`,
     title: row.title,
     size: row.size,
     readCount,

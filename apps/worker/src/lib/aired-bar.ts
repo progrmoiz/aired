@@ -59,6 +59,8 @@ export interface AiredBarOptions {
    * with its count, in the badge, or on its own on a page with no badge.
    */
   heart?: { count: number; token: string };
+  /** Where the page's own files are (lib/pages-origin.ts pageBase), for the install link. Default: origin. */
+  pagesOrigin?: string;
 }
 
 export const badgeHref = (origin: string): string => `${origin}/?ref=badge`;
@@ -293,7 +295,7 @@ export const COUNTDOWN_SCRIPT = `<script>
 })();
 </script>`;
 
-export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall, expiresAt, anonymous, nowMs }: AiredBarOptions): string {
+export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall, expiresAt, anonymous, nowMs, pagesOrigin }: AiredBarOptions): string {
   const countdown = typeof expiresAt === "string" ? renderCountdown(origin, expiresAt, anonymous === true, nowMs ?? Date.now()) : "";
   const views = `${readCount.toLocaleString("en-US")} view${readCount !== 1 ? "s" : ""}`;
   return `
@@ -372,7 +374,7 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
     <span class="__aired-sep"></span>
     <a href="${origin}/abuse?id=${encodeURIComponent(id)}" target="_blank" rel="noopener" class="__aired-report">Report</a>${appInstall === true ? `
     <span class="__aired-sep __aired-sep-app" hidden></span>
-    ${installHint(origin, id)}` : ""}
+    ${installHint(pagesOrigin ?? origin, id)}` : ""}
   </span>
 </div>
 <script>

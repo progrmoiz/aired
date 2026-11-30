@@ -109,6 +109,7 @@ Anything else (a prototype, a chart, a game, a page from a build): this skill is
 - **A remote MCP client:** `https://aired.sh/mcp/account` signs in when the client asks; `https://aired.sh/mcp` with the API key header works too.
 - **Without an account:** no PIN, no `--permanent`, nothing past 30 days: HTTP 403 `sign_in_required`. A `--ttl` over 30 days or `--permanent` on publish is cut to 30 days instead (the answer's `expiry_note` says so). For 30 days after it expires, `aired restore <id>` (no version number) brings it back for another 30.
 - **Free keeps 25 pages that never expire and 3 with a PIN.** Past that, HTTP 402 `plan_limit` with `limit: "live_pages"` or `"protected_pages"`. A page with `--ttl` (up to a year) still publishes.
+- **Custom domain (Pro):** pages can open at the user's own subdomain (`aired domain add share.yourco.com`, or `add_domain`); the user adds the two DNS records it prints. See references/cli.md.
 - A Free limit answers HTTP 402 with `code: "plan_limit"` and an `upgrade_url`. Give the link to the person; agents can't pay.
 
 ## Rules that trip agents up

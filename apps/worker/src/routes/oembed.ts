@@ -1,3 +1,4 @@
+import { pageBase } from "../lib/pages-origin.ts";
 import { Hono } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseMetadata } from "@aired/core";
@@ -26,7 +27,9 @@ oembed.get("/oembed", async (c) => {
   const format = (c.req.query("format") ?? "json").toLowerCase();
   if (format !== "json") return apiError(c, 501, "format_not_supported", "Only format=json is supported");
 
-  const id = oembedTarget(url, origin);
+  // A link on the pages origin (lib/pages-origin.ts) is the same page.
+  const pages = pageBase(c.env, origin);
+  const id = oembedTarget(url, origin) ?? (pages !== origin ? oembedTarget(url, pages) : null);
   if (id === null) return apiError(c, 404, "not_found", `Not an aired page link. Send ${origin}/p/<id>.`);
 
   const raw = await c.env.PAGES_KV.get(`page:${id}`);

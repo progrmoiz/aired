@@ -150,7 +150,7 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
   if (isHtmlPath(path)) {
     // A page of the site: checked it's there before the viewer counts a view for it.
     if ((await c.env.PAGES_BUCKET.head(key)) === null) return notFoundPage(c.env.ASSETS, c.req.url);
-    return servePage(c, embed, { key, entryEtag: head.etag, granted, counted: false, path });
+    return servePage(c, embed, id, null, { key, entryEtag: head.etag, granted, counted: false, path });
   }
 
   // A file. A gated site's need its grant (the gate and the view count happen on its pages).
@@ -162,7 +162,7 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
 async function entryPage(c: C, embed: boolean, id: string, granted: boolean, etag: string): Promise<Response> {
   const name = countedCookie(id);
   const counted = !granted && (await checkCountedMark(c.env.SESSION_SECRET, id, getCookie(c, name), Math.floor(Date.now() / 1000)));
-  const res = await servePage(c, embed, { key: null, entryEtag: etag, granted, counted, path: "" });
+  const res = await servePage(c, embed, id, null, { key: null, entryEtag: etag, granted, counted, path: "" });
   if (counted) res.headers.append("Set-Cookie", `${name}=; Path=${siteFolder(id, embed)}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
   return res;
 }

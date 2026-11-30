@@ -7,7 +7,8 @@ import { kvKeys, parseMetadata, type PageMetadata } from "@aired/core";
 import { pageGate, usableSecret, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
-import { verifyDbToken, consentCookieName, consentCookieValue, consentNonce, verifyConsentCookie, verifyConsentNonce, cleanName, type Viewer } from "../lib/viewer-identity.ts";
+import { verifyDbToken, consentCookieName, consentCookieValue, consentGrant, consentNonce, verifyConsentCookie, verifyConsentGrant, verifyConsentNonce, cleanName, type Viewer } from "../lib/viewer-identity.ts";
+import { pagesOriginConfig } from "../lib/pages-origin.ts";
 import { canWrite, readScope, ruleFor, pushAudience, DOC_ID, validCollection, type Resolved, type Actor } from "../lib/db-rules.ts";
 import {
   BatchFailed, checkQuery, collectionStamp, decideWrite, deleteRowBatched, getDb, getRow, listRows, newDocId, storedRow, writeRowBatched,
@@ -17,7 +18,7 @@ import {
 import { validateDocument } from "../lib/collect-validate.ts";
 import { ANONYMOUS_CONNECTIONS, DB_LIST_MAX, DB_NETWORK_WRITES, DB_ROW_MAX_DEPTH, DB_WHERE_MAX, SIGN_IN_CONSENT_SECONDS } from "../lib/db-limits.ts";
 import { datasetVersion, readPageDataset, DATASET_NAME } from "../lib/page-data-write.ts";
-import { durableSlotStatements, takeDurableSlots, type DurableSlot } from "../lib/durable-limit.ts";
+import { durableSlotStatements, takeDurableSlot, takeDurableSlots, type DurableSlot } from "../lib/durable-limit.ts";
 import { getEntitlements, type Entitlements } from "../lib/entitlements.js";
 import { loadPage } from "../lib/page-write.ts";
 import { ensurePageRow, getPageRow, isLive, type PageRow } from "../lib/pages-store.ts";
@@ -37,6 +38,7 @@ import { log } from "../lib/log.ts";
  *   POST /c/:id/dataset                                         { token, name, since }
  *   GET  /c/:id/ws   Sec-WebSocket-Protocol: aired.v1, <db or watch token>   WebSocket to the page's room
  *   GET  /p/:id/as-me, POST /p/:id/as-me                        "save as you" consent
+ *   GET  /p/:id/as-me/accept?g=<grant>                          the pages origin takes it over (lib/pages-origin.ts)
  *
  * Every db call carries the db token (lib/viewer-identity.ts); it alone
  * says who the viewer is, and nothing in the body can name another viewer,
@@ -646,7 +648,11 @@ async function consentTarget(c: Context<AppBindings>, id: string): Promise<{ tit
   if (meta === null || meta.ownerId === null || (meta.expiresAt !== null && Date.parse(meta.expiresAt) <= Date.now())) return c.text("Not found", 404);
   // People pages already know who you are; a locked PIN page shows nothing until it's unlocked.
   if (meta.access === "people") return c.redirect(`/p/${id}`, 303);
-  if (meta.pin !== null && !(await verifyPinCookie(c.env.SESSION_SECRET, id, getCookie(c, `pin_${id}`), Math.floor(Date.now() / 1000)))) return c.redirect(`/p/${id}`, 303);
+  if (meta.pin !== null && !(await verifyPinCookie(c.env.SESSION_SECRET, id, getCookie(c, `pin_${id}`), Math.floor(Date.now() / 1000)))) {
+    // With pages on their own origin the PIN was entered there, out of reach of aired.sh: ask without naming the page.
+    if (pagesOriginConfig(c.env) !== null) return { title: "this page" };
+    return c.redirect(`/p/${id}`, 303);
+  }
   return { title: meta.title ?? "this page" };
 }
 
@@ -680,11 +686,40 @@ pageDb.post("/p/:id/as-me", async (c) => {
   const nowSec = Math.floor(Date.now() / 1000);
   if (!(await verifyConsentNonce(c.env.SESSION_SECRET, id, user.id, form.get("nonce"), nowSec))) return c.text("This form expired. Go back and try again.", 403);
   const headers = new Headers({ Location: `/p/${id}`, "Cache-Control": "no-store" });
+  // Pages on their own origin: the cookie belongs there, so hand the choice over (one use, two minutes).
+  const pages = pagesOriginConfig(c.env);
+  if (pages !== null) {
+    const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const grant = await consentGrant(c.env.SESSION_SECRET, id, user.id, form.get("action") === "stop" ? "stop" : "allow", nowSec + 120, nonce);
+    headers.set("Location", `${pages.origin}/p/${encodeURIComponent(id)}/as-me/accept?g=${encodeURIComponent(grant)}`);
+    headers.set("Referrer-Policy", "no-referrer");
+  }
   if (form.get("action") === "stop") {
     headers.append("Set-Cookie", `${consentCookieName(id)}=; Path=/p/${id}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
   } else {
     const exp = nowSec + SIGN_IN_CONSENT_SECONDS;
     headers.append("Set-Cookie", `${consentCookieName(id)}=${await consentCookieValue(c.env.SESSION_SECRET, id, user.id, exp)}; Path=/p/${id}; HttpOnly; Secure; SameSite=Lax; Max-Age=${SIGN_IN_CONSENT_SECONDS}`);
+  }
+  return new Response(null, { status: 303, headers });
+});
+
+// GET /p/:id/as-me/accept — on the pages origin, the "save as you" choice
+// aired.sh signed (POST /p/:id/as-me above): sets or clears the cookie here.
+pageDb.get("/p/:id/as-me/accept", async (c) => {
+  const id = c.req.param("id") ?? "";
+  if (pagesOriginConfig(c.env) === null || !PAGE_ID.test(id) || !usableSecret(c.env.SESSION_SECRET)) return c.text("Not found", 404);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const g = await verifyConsentGrant(c.env.SESSION_SECRET, id, c.req.query("g"), nowSec);
+  if (g === null) return c.text("This link expired. Go back to the page and choose again.", 403);
+  // One use: a copied link does nothing.
+  const fresh = await takeDurableSlot(c.env.DB, `asme:${g.nonce}`, { limit: 1, windowSeconds: 300 }, Date.now()).catch(() => false);
+  if (!fresh) return c.text("This link was already used. Go back to the page.", 403);
+  const headers = new Headers({ Location: `/p/${encodeURIComponent(id)}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  if (g.action === "stop") {
+    headers.append("Set-Cookie", `${consentCookieName(id)}=; Path=/p/${id}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
+  } else {
+    const exp = nowSec + SIGN_IN_CONSENT_SECONDS;
+    headers.append("Set-Cookie", `${consentCookieName(id)}=${await consentCookieValue(c.env.SESSION_SECRET, id, g.userId, exp)}; Path=/p/${id}; HttpOnly; Secure; SameSite=Lax; Max-Age=${SIGN_IN_CONSENT_SECONDS}`);
   }
   return new Response(null, { status: 303, headers });
 });

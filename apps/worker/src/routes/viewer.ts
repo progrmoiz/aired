@@ -9,6 +9,7 @@ import { viewEvent, viewerCountry } from "../lib/view-event.ts";
 import { SANDBOX_SHIM, injectEarlyScript } from "../lib/sandbox-shim.js";
 import { injectAiredBar } from "../lib/aired-bar.js";
 import { siteOrigin } from "../lib/origin.ts";
+import { pageBase, pagesOriginConfig } from "../lib/pages-origin.ts";
 import { versionFromEtag } from "../lib/og-shot.js";
 import { imageVersion } from "../lib/thumbnail.ts";
 import { getEntitlements } from "../lib/entitlements.js";
@@ -28,7 +29,7 @@ import { servedKind, viewerDownloadLinks } from "../lib/export-formats.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
 import { liveChannelFor } from "../lib/live-channel.ts";
 import { pushToRoom } from "../lib/room-push.ts";
-import { consentCookieName, verifyConsentCookie } from "../lib/viewer-identity.ts";
+import { consentCookieName, consentCookieUser, verifyConsentCookie } from "../lib/viewer-identity.ts";
 import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
 import { openBeaconForRequest } from "./opens.ts";
@@ -44,7 +45,7 @@ import { dataPanelFor } from "../lib/data-panel.ts";
 import { refreshStaleOnOpen } from "../lib/source-runner.ts";
 import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark, ownerNamed, standaloneNotice } from "../lib/app-install.ts";
 import { stripAuthorAppTags } from "../lib/app-tags.ts";
-import { loadUserRecord } from "../lib/user-record.ts";
+import { loadUserRecord, signedInUser } from "../lib/user-record.ts";
 import { isGithubId } from "../lib/user-link.ts";
 import { iconLetter } from "../lib/app-icon.ts";
 import { galleryState, recordSeen } from "../lib/gallery.ts";
@@ -76,13 +77,13 @@ const PIN_COOKIE_SECONDS = 3600;
 const viewer = new Hono<AppBindings>();
 
 // GET /p/:id — serve the published HTML page
-viewer.get("/p/:id", (c) => servePage(c, false));
+viewer.get("/p/:id", (c) => servePage(c, false, c.req.param("id") ?? ""));
 
 // GET /embed/:id — the same page for an iframe on another site (lib/embed.ts):
 // only a page anyone may open, for as long as it lives, and whose owner
 // hasn't turned embedding off. Anything else gets a card linking to /p/:id,
 // before the gate or a view count.
-viewer.get("/embed/:id", (c) => servePage(c, true));
+viewer.get("/embed/:id", (c) => servePage(c, true, c.req.param("id") ?? ""));
 
 // GET /oembed — the short form of GET /api/oembed (routes/oembed.ts).
 viewer.get("/oembed", (c) => {
@@ -107,13 +108,22 @@ export type SiteDoc = {
   path: string;
 };
 
-export async function servePage(c: Context<AppBindings>, embed: boolean, site?: SiteDoc): Promise<Response> {
-  const id = c.req.param("id") ?? "";
+/**
+ * Serve a page. `customHost` (routes/custom-host.ts): the page is opened at
+ * an owner's custom domain. Everything else is the same, but no cookie is
+ * read or set there (custom-host.ts also strips them), so a page with a PIN
+ * or a list of people sends the visitor to its gate on aired.sh, missing
+ * pages get a plain 404, and it isn't installable as an app.
+ * `site`: a page of a multi-file site (routes/site-serve.ts).
+ */
+export async function servePage(c: Context<AppBindings>, embed: boolean, id: string, customHost: string | null = null, site?: SiteDoc): Promise<Response> {
   const origin = siteOrigin(c.env);
+  const custom = customHost !== null;
+  const missing = (message?: string) => (custom ? plainNotFound() : notFoundPage(c.env.ASSETS, c.req.url, message));
 
   const raw = await c.env.PAGES_KV.get(`page:${id}`);
   if (raw === null) {
-    return embed ? embedCard(origin, id, "gone") : notFoundPage(c.env.ASSETS, c.req.url);
+    return embed ? embedCard(origin, id, "gone") : missing();
   }
 
   const metadata = parseMetadata(raw);
@@ -131,7 +141,12 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
   // An expired page KV still hands out for a moment is gone, like a missing one.
   const write = viewWrite(metadata, Date.now());
   if (write.expired) {
-    return notFoundPage(c.env.ASSETS, c.req.url);
+    return missing();
+  }
+
+  // A gate needs a cookie, and custom domains never get one: the gate is on aired.sh.
+  if (custom && (metadata.pin !== null || metadata.access === "people")) {
+    return gateRedirect(origin, id, new URL(c.req.url).searchParams.get("r"));
   }
 
   // View limit, from the count frozen in the KV record. The D1 count below
@@ -241,7 +256,7 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
   const obj = await c.env.PAGES_BUCKET.get(site?.key ?? `pages/${id}/index.html`);
   const counted = await counting;
   if (obj === null) {
-    return notFoundPage(c.env.ASSETS, c.req.url, "Page content not found");
+    return missing("Page content not found");
   }
   if (counted !== null && !counted.counted) {
     return viewLimitReached();
@@ -343,12 +358,20 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
   else if (viewerUser && metadata.ownerId !== null && usesDataLayer(html)) {
     const agreed = await verifyConsentCookie(c.env.SESSION_SECRET, id, viewerUser.id, getCookie(c, consentCookieName(id)), Math.floor(now / 1000)).catch(() => false);
     if (agreed) known = { kind: "aired", userId: viewerUser.id, name: viewerUser.name ?? viewerUser.login, email: viewerUser.email };
+  } else if (!viewerUser && !custom && pagesOriginConfig(c.env) !== null && metadata.ownerId !== null && usesDataLayer(html)) {
+    // On the pages origin there's no aired session: the cookie aired.sh handed over names the account (routes/page-db.ts).
+    const uid = await consentCookieUser(c.env.SESSION_SECRET, id, getCookie(c, consentCookieName(id)), Math.floor(now / 1000)).catch(() => null);
+    const rec = uid === null ? null : await loadUserRecord(c.env.PAGES_KV, uid).catch(() => null);
+    if (rec !== null) {
+      const u = signedInUser(rec);
+      known = { kind: "aired", userId: u.id, name: u.name ?? u.login, email: u.email };
+    }
   }
 
   // window.aired for pages that use the data layer (lib/collect-page.ts):
   // a per-viewer token, so the response is never cached.
   const dataLayer = await dataLayerFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMat, html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMat, html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known, pageOrigin: pageBase(c.env, siteOrigin(c.env)),
   });
   if (dataLayer !== null) {
     headers.set("Cache-Control", "private, no-store");
@@ -469,7 +492,7 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
   // response tells the page's service worker whether it may keep a copy
   // for offline. Never a copy that names its viewer or holds the owner's
   // tokens ("keep": the last anonymous copy stays).
-  const install = embed ? "embed" : rules.roomOnly ? "off" : installRefusal(metadata, now);
+  const install = embed ? "embed" : custom || rules.roomOnly ? "off" : installRefusal(metadata, now);
   const personal = known !== null || visitor !== null || (viewerUser != null && viewerUser.id === metadata.ownerId);
   applyOfflineHeaders(headers, offlineMark({ refusal: install === "embed" ? "off" : install, embed, personal }), metadata.permanent ? null : metadata.expiresAt);
   // Only Pro pages use their own icon; a title that poses as a brand gets
@@ -479,7 +502,8 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
     const rec = await loadUserRecord(c.env.PAGES_KV, metadata.ownerId).catch(() => null);
     look = ownerNamed(look, rec?.name ?? (rec !== null && isGithubId(metadata.ownerId) ? rec.login : null), iconLetter);
   }
-  const appTags = look !== null ? appHeadTags(siteOrigin(c.env), id, look, html, { pro: plan === "pro" }) : "";
+  // The install files live on the page's own origin (lib/pages-origin.ts).
+  const appTags = look !== null ? appHeadTags(pageBase(c.env, siteOrigin(c.env)), id, look, html, { pro: plan === "pro" }) : "";
 
   // The shim must run before page scripts, so it goes in after the bar's
   // own <head> injection.
@@ -501,11 +525,12 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
       anonymous: metadata.ownerId === null,
       nowMs: now,
       heart,
+      pagesOrigin: pageBase(c.env, siteOrigin(c.env)),
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null && !rules.roomOnly ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + docView.script + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
+      appTags + (embed ? "" : standaloneNotice(pageBase(c.env, siteOrigin(c.env)), id)) + SANDBOX_SHIM + docView.script + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });
@@ -626,6 +651,21 @@ viewer.post("/p/:id/verify-pin", async (c) => {
 });
 
 // --- Helpers ---
+
+/** A custom domain's 404: plain, with nothing of aired's site in it. */
+export function plainNotFound(): Response {
+  return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+}
+
+/**
+ * From a custom domain to the same page on aired.sh, for its PIN or list
+ * of people. The target is always the site's own origin and the page id;
+ * only a recipient link's code (?r=, letters and digits) goes along.
+ */
+function gateRedirect(origin: string, id: string, recipient: string | null): Response {
+  const r = recipient !== null && /^[A-Za-z0-9_-]{1,64}$/.test(recipient) ? `?r=${recipient}` : "";
+  return new Response(null, { status: 302, headers: { Location: `${origin}/p/${encodeURIComponent(id)}${r}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+}
 
 function renderPinPage(id: string): string {
   return `<!DOCTYPE html>

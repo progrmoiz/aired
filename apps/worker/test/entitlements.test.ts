@@ -30,7 +30,7 @@ test("no subscription gets the free limits", () => {
     maxBytes: 2 * 1024 * 1024,
     publishTier: "authenticated",
     collect: COLLECT_LIMITS.free,
-    access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free,
+    access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free, customDomains: 0,
     // Pricing study v2 (1 Dec 2026): 25 pages that never expire, 3 with a PIN.
     livePages: 25, protectedPages: 3,
   });
@@ -47,7 +47,7 @@ test("active, trialing and past_due subscriptions get Pro", () => {
       maxBytes: 10 * 1024 * 1024,
       publishTier: "pro",
       collect: COLLECT_LIMITS.pro,
-      access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro,
+      access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro, customDomains: 1,
       livePages: null, protectedPages: null,
     }, status);
     assert.equal(isEntitled({ status, currentPeriodEnd: future }, now), true, status);
@@ -112,8 +112,8 @@ function fakeKv(store: Record<string, unknown>, opts: { throws?: boolean } = {})
   };
 }
 
-const FREE = { plan: "free", badge: true, maxBytes: FREE_MAX_BYTES, publishTier: "authenticated", collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: 25, protectedPages: 3, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free };
-const PRO = { plan: "pro", badge: false, maxBytes: PRO_MAX_BYTES, publishTier: "pro", collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro };
+const FREE = { plan: "free", badge: true, maxBytes: FREE_MAX_BYTES, publishTier: "authenticated", collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: 25, protectedPages: 3, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free, customDomains: 0 };
+const PRO = { plan: "pro", badge: false, maxBytes: PRO_MAX_BYTES, publishTier: "pro", collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro, customDomains: 1 };
 const farFuture = new Date(Date.now() + 30 * DAY).toISOString();
 
 test("getEntitlements reads ent:<uid> as JSON with a 5-minute cache", async () => {

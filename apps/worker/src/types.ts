@@ -171,6 +171,24 @@ export type Env = {
   SOURCES_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_MODE?: string;
+  /**
+   * Custom domains (lib/cf-saas.ts, docs/plan/custom-domains-setup.md): the
+   * aired.sh zone id and a token with "SSL and Certificates: Edit" on it.
+   * Both unset: custom domains are off (adding one answers 503).
+   */
+  CF_SAAS_ZONE_ID?: string;
+  CF_SAAS_API_TOKEN?: string;
+  /** What customers point their CNAME at. Default customers.aired.sh. */
+  CF_SAAS_CNAME_TARGET?: string;
+  /** Cloudflare's API origin; tests point it at a mock. */
+  CF_API_BASE?: string;
+  /**
+   * Pages on their own domain (lib/pages-origin.ts, docs/plan/pages-domain-setup.md),
+   * e.g. https://aired.page. Unset: pages stay at aired.sh/p/<id>.
+   */
+  PAGES_ORIGIN?: string;
+  /** "1" once the move to PAGES_ORIGIN is final: aired.sh page links answer a cacheable 301 instead of a 302. */
+  PAGES_REDIRECT_PERMANENT?: string;
 };
 
 export type AppBindings = {

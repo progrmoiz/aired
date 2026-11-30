@@ -206,3 +206,32 @@ export async function verifyConsentNonce(secret: string, pageId: string, userId:
   const want = b64url((await mac(secret, "consent-form", `${pageId}\n${userId}\n${win}`)).subarray(0, 18));
   return sameBytes(enc.encode(m[2]!), enc.encode(want));
 }
+
+/** The account a "save as you" cookie names, if it's valid for this page and unexpired; else null. */
+export async function consentCookieUser(secret: string, pageId: string, value: string | undefined | null, nowSec: number): Promise<number | null> {
+  if (typeof value !== "string") return null;
+  const m = /^(\d{1,15})\./.exec(value);
+  if (m === null) return null;
+  const userId = Number(m[1]);
+  return (await verifyConsentCookie(secret, pageId, userId, value, nowSec)) ? userId : null;
+}
+
+/**
+ * The "save as you" hand-over to the pages origin (lib/pages-origin.ts):
+ * aired.sh, where the person is signed in, signs <user>.<action>.<exp>.<nonce>
+ * for this page, and the pages origin sets (or clears) the cookie there.
+ * Two minutes, and one use (the nonce, routes/page-db.ts).
+ */
+export async function consentGrant(secret: string, pageId: string, userId: number, action: "allow" | "stop", expSec: number, nonce: string): Promise<string> {
+  const body = `${userId}.${action}.${expSec}.${nonce}`;
+  return `${body}.${b64url((await mac(secret, "consent-grant", `${pageId}\n${body}`)).subarray(0, 24))}`;
+}
+
+export async function verifyConsentGrant(secret: string, pageId: string, grant: unknown, nowSec: number): Promise<{ userId: number; action: "allow" | "stop"; nonce: string } | null> {
+  if (typeof grant !== "string" || grant.length > 200) return null;
+  const m = /^((\d{1,15})\.(allow|stop)\.(\d{1,12})\.([A-Za-z0-9_-]{16,64}))\.([A-Za-z0-9_-]{32})$/.exec(grant);
+  if (m === null || Number(m[4]) <= nowSec) return null;
+  const want = b64url((await mac(secret, "consent-grant", `${pageId}\n${m[1]}`)).subarray(0, 24));
+  if (!sameBytes(enc.encode(m[6]!), enc.encode(want))) return null;
+  return { userId: Number(m[2]), action: m[3] as "allow" | "stop", nonce: m[5]! };
+}

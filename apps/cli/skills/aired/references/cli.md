@@ -42,6 +42,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired whoami` / `aired logout` | Show or end the sign-in |
 | `aired claim --all` | Move pages published from this machine into your account (their 30-day expiry goes; on Free, past 25 pages that never expire, they keep an expiry) |
 | `aired doctor` | Check Node.js, the API and the token store |
+| `aired domain add <hostname>` | Pro: show your pages at your own subdomain; prints the CNAME and TXT records to add (`status`, `list`, `remove`, `map`, `unmap`, `root`) |
 | `aired --mcp` | Start the local MCP server (stdio) |
 
 ## Publish flags
@@ -166,6 +167,18 @@ aired transfer accept tr_…                # as the recipient, signed in with t
 ```
 
 A transfer moves the pages with their history, views, recipient links, comments, responses and data, and they leave your account. Data sources that used your tokens or sign-ins arrive paused for the new owner to reconnect. Ask the user before offering, and confirm the address.
+## aired domain
+
+```bash
+aired domain add share.yourco.com            # prints a CNAME (to customers.aired.sh) and a TXT record to add
+aired domain status share.yourco.com         # pending until DNS and the certificate are done, then live
+aired domain map share.yourco.com q4 abc123  # https://share.yourco.com/q4 shows page abc123
+aired domain root share.yourco.com abc123    # the page at https://share.yourco.com/
+aired domain remove share.yourco.com
+```
+
+Pro connects one domain; subdomains only. Any of your pages also opens at `https://<hostname>/<page-id>`, with the same rules as on aired.sh. A page with a PIN or a list of people sends visitors to its sign-in on aired.sh. Ask the user which subdomain to use, and tell them to add both DNS records themselves.
+
 ## aired embed
 
 ```bash

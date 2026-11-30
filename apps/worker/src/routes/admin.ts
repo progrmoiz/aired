@@ -13,6 +13,8 @@ import { loadFunnel, parseFunnelDays } from "../lib/upgrade-prompts.ts";
 import { countWaitlist } from "../lib/team-waitlist.ts";
 import { FOUNDING_CAP, foundingCoupon, foundingOn, foundingTaken } from "../lib/founding.ts";
 import { reviewEntry, reviewQueue } from "../lib/gallery.ts";
+import { holderOf, normalizeHostname, removeDomain, suspendDomain } from "../lib/custom-domains.ts";
+import { saasConfig } from "../lib/cf-saas.ts";
 
 /**
  * Operator-only endpoints. Off unless the ADMIN_TOKEN secret is set
@@ -326,6 +328,38 @@ admin.post("/gallery/:id", async (c) => {
   if (entry === null) return c.json({ error: "That page was never in the gallery" }, 404);
   log("warn", "admin_gallery_review", { id: entry.pageId, hide: body.hide }, c.get("requestId"));
   return c.json({ ok: true, entry });
+});
+
+// POST /api/admin/domains/:hostname/suspend — stop a custom domain for abuse
+// (lib/custom-domains.ts suspendDomain). Body: { reason }. It stops serving at
+// once and leaves Cloudflare; the row keeps the hostname, so its account can't
+// remove and re-add it. DELETE /api/admin/domains/:hostname frees it for good.
+admin.post("/domains/:hostname/suspend", async (c) => {
+  const n = normalizeHostname(c.req.param("hostname"));
+  if (!n.ok) return c.json({ error: "Not a hostname" }, 400);
+  let body: { reason?: unknown } = {};
+  try {
+    body = ((await c.req.json()) as typeof body | null) ?? {};
+  } catch {
+    // no body
+  }
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  if (reason.length < 3) return c.json({ error: "Say why in reason" }, 400);
+  const row = await holderOf(c.env.DB, n.hostname);
+  if (row === null) return c.json({ error: "No account holds that domain" }, 404);
+  const r = await suspendDomain(c.env.DB, saasConfig(c.env), row, reason, Date.now());
+  log("warn", "custom_domain_suspended", { hostname: n.hostname, owner: row.userId, cloudflare: r.cloudflare }, c.get("requestId"));
+  return c.json({ hostname: n.hostname, suspended: true, owner: row.userId, cloudflare_removed: r.cloudflare });
+});
+
+admin.delete("/domains/:hostname", async (c) => {
+  const n = normalizeHostname(c.req.param("hostname"));
+  if (!n.ok) return c.json({ error: "Not a hostname" }, 400);
+  const row = await holderOf(c.env.DB, n.hostname);
+  if (row === null) return c.json({ error: "No account holds that domain" }, 404);
+  const finished = await removeDomain(c.env.DB, saasConfig(c.env), row);
+  log("warn", "custom_domain_removed_by_operator", { hostname: n.hostname, owner: row.userId, finished }, c.get("requestId"));
+  return c.json({ hostname: n.hostname, removed: true, finished });
 });
 
 export { admin };

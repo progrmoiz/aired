@@ -37,6 +37,7 @@ import { makePushCommand, makeScheduleCommand } from './commands/schedule.js'
 import { makeTransferCommand } from './commands/transfer.js'
 import { makeThumbnailCommand } from './commands/thumbnail.js'
 import { makeRoomCommand } from './commands/room.js'
+import { makeDomainCommand } from './commands/domain.js'
 
 // Handle --mcp flag before Commander parses
 if (process.argv.includes('--mcp')) {
@@ -123,6 +124,7 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeTransferCommand(getGlobalOpts))
   program.addCommand(makeThumbnailCommand(getGlobalOpts))
   program.addCommand(makeRoomCommand(getGlobalOpts))
+  program.addCommand(makeDomainCommand(getGlobalOpts))
 
   // Before any command: the session token only goes to the server it was made
   // on (core/session.ts), unless --force-session says otherwise.

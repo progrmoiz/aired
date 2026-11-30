@@ -35,7 +35,9 @@ test("an unreadable expiry skips the write instead of making the page permanent"
 
 test("viewer.ts uses viewWrite for the 404, and a view writes neither the page record nor stats:live", () => {
   const code = readFileSync(new URL("../src/routes/viewer.ts", import.meta.url), "utf8");
-  assert.match(code, /const write = viewWrite\(metadata, Date\.now\(\)\);\s*if \(write\.expired\) \{\s*return notFoundPage/);
+  assert.match(code, /const write = viewWrite\(metadata, Date\.now\(\)\);\s*if \(write\.expired\) \{\s*return missing\(\);/);
+  // missing(): aired's 404 page, or a plain 404 on a custom domain (routes/custom-host.ts).
+  assert.match(code, /const missing = \(message\?: string\) => \(custom \? plainNotFound\(\) : notFoundPage\(c\.env\.ASSETS, c\.req\.url, message\)\);/);
   const view = code.slice(code.indexOf('viewer.get("/p/:id"'), code.indexOf('viewer.post("/p/:id/verify-pin"'));
   assert.ok(view.length > 0);
   assert.doesNotMatch(view, /PAGES_KV\.put|saveStats|recordView/);

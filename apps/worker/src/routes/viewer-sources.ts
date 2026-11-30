@@ -1,4 +1,5 @@
 import { lockedGateMaterial } from "../lib/room-lock.ts";
+import { pageBase } from "../lib/pages-origin.ts";
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
@@ -89,6 +90,8 @@ const NAME = /^[a-z][a-z0-9_]{0,39}$/;
 const BODY_MAX = 4096;
 /** A started sign-in's browser cookie: the callback finds it only in the browser that started it. */
 export const flowCookieName = (connectionId: string) => `aired_vf_${connectionId}`;
+/** A viewer's sign-in state starts with this (routes/source-connect.ts forwards it to the pages origin). */
+export const VIEWER_STATE_PREFIX = "vw_";
 const FLOW_COOKIE_PATH = "/connect/mcp";
 /** Sign-ins one viewer may start in an hour, every page together. */
 const STARTS_PER_HOUR = { limit: 10, windowSeconds: 3600 } as const;
@@ -455,8 +458,9 @@ viewerSources.get("/p/:id/source/:name", async (c) => {
 
 viewerSources.post("/p/:id/source/:name", async (c) => {
   const id = c.req.param("id") ?? "";
-  // Only aired's own form: the page's sandboxed code sends Origin: null.
-  if (c.req.header("Origin") !== siteOrigin(c.env)) return c.text("Forbidden", 403);
+  // Only aired's own form, here or on the pages origin (lib/pages-origin.ts): the page's sandboxed code sends Origin: null.
+  const from = c.req.header("Origin");
+  if (from !== siteOrigin(c.env) && from !== pageBase(c.env, siteOrigin(c.env))) return c.text("Forbidden", 403);
   const who = await cookieViewer(c, id);
   if (who instanceof Response) return who;
   if (who.kind !== "viewer") return c.text("Forbidden", 403);
@@ -544,7 +548,8 @@ async function startConnect(c: C, page: LoadedPage, s: SourceRow, email: string,
     if (shared.redirect_uri !== clientRedirect(site, shared.id)) return connectError(409, s, page, "aired's registration with this server was made for another address.");
     const cid = newConnectionId();
     const verifier = randomToken();
-    const state = randomToken();
+    // Marked as a viewer's, so aired.sh can send its callback on to the pages origin, where this browser's cookie is.
+    const state = VIEWER_STATE_PREFIX + randomToken();
     const binding = randomToken();
     const consent = await sourceConsent(s);
     const expiresAt = now + MCP_OAUTH_FLOW_SECONDS * 1000;

@@ -38,6 +38,10 @@ import { pruneRooms } from "./lib/rooms-store.ts";
 import { pushExpiredRoomGates } from "./lib/room-lock.ts";
 import { pruneDocFiles } from "./lib/docs-store.ts";
 import { ROOM_VIEWS_KEEP_DAYS } from "./lib/doc-limits.ts";
+import { dispatch } from "./routes/host-dispatch.ts";
+import { runDomainChecks } from "./lib/custom-domains.ts";
+import { saasConfig } from "./lib/cf-saas.ts";
+import { getEntitlements } from "./lib/entitlements.js";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -494,6 +498,11 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["room_expiry", (e) => pushExpiredRoomGates(e).then(() => undefined)],
     // Link-preview screenshots put off by a burst of updates (lib/og-render.ts).
     ["og_shots_due", (e) => runDueShots(e, parseMetadata).then(() => undefined)],
+    // Custom domains: pending ones checked with Cloudflare, removals finished (lib/custom-domains.ts).
+    ["custom_domains", async (e) => {
+      const r = await runDomainChecks(e.DB, saasConfig(e), Date.now(), { planAllows: async (uid) => (await getEntitlements(e, uid)).customDomains > 0 });
+      if (r.checked + r.removed + r.expired + r.pruned + r.orphans > 0) log("info", "custom_domains", r);
+    }],
   ];
   let failure: unknown = null;
   for (const [job, run] of jobs) {
@@ -511,7 +520,11 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
 export { PageRoom } from "./lib/page-room.ts";
 
 export default {
-  fetch: app.fetch,
+  // By host (routes/host-dispatch.ts): the pages origin and owners' custom
+  // domains get only page routes, never the site's middleware or cookies.
+  fetch(req: Request, env: Env, ctx: ExecutionContext) {
+    return dispatch(req, env, ctx, (r, e, x) => app.fetch(r, e, x));
+  },
   scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduled(controller.cron, env));
   },
