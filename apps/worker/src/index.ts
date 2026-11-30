@@ -30,6 +30,7 @@ import { transferPage } from "./routes/transfers.ts";
 import { customHostOf, serveCustomHost } from "./routes/custom-host.ts";
 import { runDomainChecks } from "./lib/custom-domains.ts";
 import { saasConfig } from "./lib/cf-saas.ts";
+import { getEntitlements } from "./lib/entitlements.js";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -420,8 +421,8 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["og_shots_due", (e) => runDueShots(e, parseMetadata).then(() => undefined)],
     // Custom domains: pending ones checked with Cloudflare, removals finished (lib/custom-domains.ts).
     ["custom_domains", async (e) => {
-      const r = await runDomainChecks(e.DB, saasConfig(e), Date.now());
-      if (r.checked + r.removed + r.expired + r.pruned > 0) log("info", "custom_domains", r);
+      const r = await runDomainChecks(e.DB, saasConfig(e), Date.now(), { planAllows: async (uid) => (await getEntitlements(e, uid)).customDomains > 0 });
+      if (r.checked + r.removed + r.expired + r.pruned + r.orphans > 0) log("info", "custom_domains", r);
     }],
   ];
   let failure: unknown = null;

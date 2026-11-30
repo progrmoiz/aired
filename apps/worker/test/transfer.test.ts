@@ -169,7 +169,7 @@ test("accept: every owned table moves, the old token stops working, the old owne
   seedOwned(api.raw, "keep", OWNER);
   api.raw.prepare("INSERT INTO page_claims (page_id, owner_id, token_hash, prev_token_hash, claimed_at) VALUES ('pg1', ?, 'h', 'p', 1)").run(OWNER);
   // The old owner's custom domain shows pg1 at its root and at /deck, and keep at /keep.
-  api.raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, status, default_page_id, created_at) VALUES ('dom_x', ?, 'share.acme.com', 'active', 'pg1', 1)").run(OWNER);
+  api.raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, verify_token, status, status_at, default_page_id, created_at) VALUES ('dom_x', ?, 'share.acme.com', 't', 'active', 1, 'pg1', 1)").run(OWNER);
   api.raw.prepare("INSERT INTO custom_domain_paths (domain_id, path, page_id, created_at) VALUES ('dom_x', 'deck', 'pg1', 1), ('dom_x', 'keep', 'keep', 1)").run();
   await offer(["pg1"], "client@acme.com");
   const code = lastCode();

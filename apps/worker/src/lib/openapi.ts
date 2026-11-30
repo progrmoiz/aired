@@ -26,6 +26,8 @@ export const INTERNAL_ROUTES: Record<string, string> = {
   "GET /api/admin/publish-sources": "Operator only (ADMIN_TOKEN); off unless set.",
   "POST /api/admin/pages/:id/takedown": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/upgrade-funnel": "Operator only (ADMIN_TOKEN); off unless set.",
+  "POST /api/admin/domains/:hostname/suspend": "Operator only (ADMIN_TOKEN); off unless set.",
+  "DELETE /api/admin/domains/:hostname": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/upgrade-prompts": "The dashboard and home page asking which upgrade prompts may show.",
   "POST /api/upgrade-prompts/events": "The dashboard and home page counting upgrade prompts: shown, dismissed, clicked.",
   "POST /api/billing/webhook": "Stripe's webhook, verified by its signature; not for clients.",
@@ -754,7 +756,7 @@ const DOMAIN = obj(
   {
     id: str("dom_…"),
     hostname: str("Lowercase ASCII; international names in punycode."),
-    status: { type: "string", enum: ["pending", "active", "failed", "moved"], description: "Only active serves pages." },
+    status: { type: "string", enum: ["pending", "active", "failed", "moved", "suspended"], description: "Only active serves pages." },
     status_text: str("What the status means, for a person."),
     url: str(),
     cloudflare: obj({ hostname_status: nullable(str()), certificate_status: nullable(str()) }),
@@ -782,18 +784,18 @@ const DOMAIN_OPERATIONS: Record<string, Op> = {
   "POST /api/domains": {
     summary: "Add a custom domain",
     description:
-      "A subdomain you own (share.yourco.com; no apex domains, IP addresses or aired.sh names). Answers the two DNS records to create: a CNAME to customers.aired.sh and a TXT record that proves the domain is yours. " +
-      "Pages are served once Cloudflare has verified both and issued the certificate (status active). A domain that doesn't verify within 7 days is removed. " +
-      "One account per hostname (409 domain_taken). 402 plan_limit on Free; 409 limit_reached past your plan's count; 503 custom_domains_unavailable while switched off.",
+      "A subdomain you own (share.yourco.com; no apex domains, IP addresses or aired.sh names). Answers the two DNS records to create: a CNAME to customers.aired.sh and a TXT record (_aired.<hostname>) with this claim's own token, which proves the domain is yours. " +
+      "Several accounts may claim a hostname; the first whose TXT record is found holds it, and only then is it added at Cloudflare. Pages are served once Cloudflare has also checked the CNAME and issued the certificate (status active). A claim whose TXT isn't found within 3 days is removed. " +
+      "409 domain_taken once another account holds it; 402 plan_limit on Free; 409 limit_reached past your plan's count; 503 custom_domains_unavailable while switched off.",
     tags: ["Account"],
     auth: DOMAIN_AUTH,
     body: obj({ hostname: str("e.g. share.yourco.com") }, ["hostname"]),
     ok: { status: 201, description: "Added, pending DNS.", schema: obj({ ...((DOMAIN as { properties: Record<string, Schema> }).properties), next: str() }) },
-    errors: [400, 401, 402, 409, 429, 502, 503],
+    errors: [400, 401, 402, 409, 429, 503],
   },
   "GET /api/domains/:hostname": {
     summary: "A custom domain's status",
-    description: `Checks with Cloudflare again (at most every 10 seconds) while the domain isn't active yet. ${DOMAIN_NOTE}`,
+    description: `Checks the TXT record and Cloudflare again (at most every 10 seconds) while the domain isn't active yet. ${DOMAIN_NOTE}`,
     tags: ["Account"],
     auth: DOMAIN_AUTH,
     ok: { description: "The domain.", schema: DOMAIN },
@@ -810,7 +812,7 @@ const DOMAIN_OPERATIONS: Record<string, Op> = {
   },
   "DELETE /api/domains/:hostname": {
     summary: "Remove a custom domain",
-    description: `Stops serving pages at once and deletes it at Cloudflare (finished: false when Cloudflare's copy is deleted a few minutes later). Remove its DNS records afterwards. ${DOMAIN_NOTE}`,
+    description: `Stops serving pages at once and deletes it at Cloudflare (finished: false when Cloudflare's copy is deleted a few minutes later). Remove its DNS records afterwards. 409 domain_busy for a minute while a just-verified domain is added at Cloudflare; 409 domain_suspended for one aired suspended. ${DOMAIN_NOTE}`,
     tags: ["Account"],
     auth: DOMAIN_AUTH,
     ok: { description: "Removed.", schema: obj({ hostname: str(), removed: bool(), finished: bool(), note: str() }, ["hostname", "removed", "finished"]) },

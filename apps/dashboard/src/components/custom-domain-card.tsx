@@ -20,7 +20,7 @@ import { type Page, getJson, mutate, readJson } from '@/lib/api'
 type DnsRecord = { type: 'CNAME' | 'TXT'; name: string; value: string; purpose: 'routing' | 'ownership' | 'certificate' }
 type Domain = {
   hostname: string
-  status: 'pending' | 'active' | 'failed' | 'moved'
+  status: 'pending' | 'active' | 'failed' | 'moved' | 'suspended'
   status_text: string
   url: string
   records: DnsRecord[]
@@ -35,6 +35,7 @@ const STATUS: Record<Domain['status'], { label: string; variant: 'chip' | 'warn'
   pending: { label: 'Waiting for DNS', variant: 'warn' },
   failed: { label: 'Not verified', variant: 'destructive' },
   moved: { label: 'DNS changed', variant: 'warn' },
+  suspended: { label: 'Suspended', variant: 'destructive' },
 }
 
 const PURPOSE: Record<DnsRecord['purpose'], string> = {
@@ -73,7 +74,7 @@ export function CustomDomainCard({ pages }: { pages: Page[] }) {
             Show your pages at your own address, like <span className="font-mono text-foreground">share.yourco.com/q4-report</span>. Use a subdomain; the pages keep every setting they have here.
           </p>
         </div>
-        {domain && <Badge variant={STATUS[domain.status].variant}>{STATUS[domain.status].label}</Badge>}
+        {domain && STATUS[domain.status] && <Badge variant={STATUS[domain.status].variant}>{STATUS[domain.status].label}</Badge>}
       </div>
 
       {loadFailed && <p className="text-sm text-muted-foreground" role="alert">Couldn’t load your domain. <button className="underline" onClick={() => void load()}>Try again</button></p>}
@@ -150,16 +151,17 @@ function DomainDetails({ domain, pages, onChange, onRemoved }: { domain: Domain;
   }, [waiting, check])
 
   const live = domain.status === 'active'
+  const suspended = domain.status === 'suspended'
   return (
     <div className="grid gap-5">
       <div className="flex flex-wrap items-center gap-3">
         <span className="font-mono text-[15px] break-all">{domain.hostname}</span>
         {live && <Button size="sm" variant="outline" render={<a href={domain.url} target="_blank" rel="noopener noreferrer" />}><ExternalLinkIcon />Open</Button>}
-        {!live && <Button size="sm" variant="outline" onClick={() => void check()} disabled={checking}><RefreshCwIcon className={checking ? 'animate-spin' : undefined} />{checking ? 'Checking…' : 'Check now'}</Button>}
+        {!live && !suspended && <Button size="sm" variant="outline" onClick={() => void check()} disabled={checking}><RefreshCwIcon className={checking ? 'animate-spin' : undefined} />{checking ? 'Checking…' : 'Check now'}</Button>}
       </div>
       <p className="-mt-3 text-sm text-muted-foreground" aria-live="polite">{domain.status_text}</p>
 
-      {!live && (
+      {!live && !suspended && (
         <div className="grid gap-2">
           <h3 className="text-sm font-medium">Add these records at your DNS provider</h3>
           <div className="grid gap-2">
@@ -182,9 +184,11 @@ function DomainDetails({ domain, pages, onChange, onRemoved }: { domain: Domain;
 
       <DomainPages domain={domain} pages={pages} onChange={onChange} />
 
-      <div className="border-t border-border pt-4">
-        <RemoveDomain hostname={domain.hostname} onRemoved={onRemoved} />
-      </div>
+      {!suspended && (
+        <div className="border-t border-border pt-4">
+          <RemoveDomain hostname={domain.hostname} onRemoved={onRemoved} />
+        </div>
+      )}
     </div>
   )
 }

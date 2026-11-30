@@ -66,12 +66,12 @@ export function domainArgs(args: string[]): DomainArgs {
   return { ok: false, error: USAGE }
 }
 
-const STATUS_WORD: Record<string, string> = { active: 'live', pending: 'waiting for DNS', failed: 'not verified', moved: 'DNS changed' }
+const STATUS_WORD: Record<string, string> = { active: 'live', pending: 'waiting for DNS', failed: 'not verified', moved: 'DNS changed', suspended: 'suspended by aired' }
 
 /** One domain: its status, the records to add while it isn't live, and its paths. */
 export function domainLines(d: Domain): string[] {
   const out = [`${clean(d.hostname)}  ${STATUS_WORD[d.status] ?? clean(d.status)}`, `  ${clean(d.status_text)}`]
-  if (d.status !== 'active') {
+  if (d.status !== 'active' && d.status !== 'suspended') {
     out.push('', '  Add these DNS records:')
     for (const r of d.records) out.push(`    ${r.type.padEnd(5)} ${clean(r.name)}  →  ${clean(r.value)}`)
     for (const e of d.errors) out.push(`  ! ${clean(e)}`)

@@ -52,6 +52,8 @@ export type CfHostname = {
   /** Certificate DCV TXT records (_acme-challenge), when Cloudflare asks for them. */
   dcvTxt: Array<{ name: string; value: string }>;
   errors: string[];
+  /** Unix ms, or null when Cloudflare didn't say. */
+  createdAt: number | null;
 };
 
 /** A Cloudflare API answer that wasn't a success. `code` is Cloudflare's first error code, if any. */
@@ -105,10 +107,11 @@ export function parseHostname(raw: unknown): CfHostname | null {
     ownershipTxt: ovName !== null && ovValue !== null && (str(ov["type"]) ?? "txt") === "txt" ? { name: ovName, value: ovValue } : null,
     dcvTxt,
     errors: errors.slice(0, 10),
+    createdAt: typeof r["created_at"] === "string" && !Number.isNaN(Date.parse(r["created_at"])) ? Date.parse(r["created_at"]) : null,
   };
 }
 
-async function call(cfg: SaasConfig, method: string, path: string, body?: unknown, fetcher: typeof fetch = fetch): Promise<unknown> {
+async function call(cfg: SaasConfig, method: string, path: string, body?: unknown, fetcher: typeof fetch = fetch, info?: { totalPages: number }): Promise<unknown> {
   const res = await fetcher(`${cfg.apiBase}/zones/${cfg.zoneId}${path}`, {
     method,
     headers: { Authorization: `Bearer ${cfg.token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
@@ -128,6 +131,10 @@ async function call(cfg: SaasConfig, method: string, path: string, body?: unknow
     // Cloudflare's message, never the token: the request carries it only in a header.
     const message = (str(first["message"]) ?? `Cloudflare answered ${res.status}`).slice(0, 300);
     throw new CfError(message, res.status, code);
+  }
+  const ri = env["result_info"];
+  if (info !== undefined && typeof ri === "object" && ri !== null && typeof (ri as Record<string, unknown>)["total_pages"] === "number") {
+    info.totalPages = (ri as Record<string, number>)["total_pages"]!;
   }
   return env["result"];
 }
@@ -162,4 +169,12 @@ export async function deleteCustomHostname(cfg: SaasConfig, id: string, fetcher?
     if (err instanceof CfError && err.status === 404) return;
     throw err;
   }
+}
+
+/** One page (1-based, 50 a page) of the zone's custom hostnames, and how many pages there are. */
+export async function listCustomHostnames(cfg: SaasConfig, page: number, fetcher?: typeof fetch): Promise<{ hostnames: CfHostname[]; totalPages: number }> {
+  const info = { totalPages: 1 };
+  const result = await call(cfg, "GET", `/custom_hostnames?page=${Math.max(1, Math.floor(page))}&per_page=50`, undefined, fetcher, info);
+  const hostnames = (Array.isArray(result) ? result : []).map(parseHostname).filter((h): h is CfHostname => h !== null);
+  return { hostnames, totalPages: info.totalPages };
 }

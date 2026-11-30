@@ -94,7 +94,7 @@ test("account deletion stops the account's custom domains serving and drops thei
   seed(raw, 1, "cus_1");
   seed(raw, 2, "cus_2");
   for (const uid of [1, 2]) {
-    raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, cf_id, status, default_page_id, created_at, verified_at) VALUES (?, ?, ?, ?, 'active', ?, 1, 1)").run(`dom_${uid}`, uid, `share${uid}.example.com`, `cf${uid}`, `page${uid}`);
+    raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, verify_token, cf_id, status, status_at, default_page_id, created_at, verified_at) VALUES (?, ?, ?, 't', ?, 'active', 1, ?, 1, 1)").run(`dom_${uid}`, uid, `share${uid}.example.com`, `cf${uid}`, `page${uid}`);
     raw.prepare("INSERT INTO custom_domain_paths (domain_id, path, page_id, created_at) VALUES (?, 'deck', ?, 1)").run(`dom_${uid}`, `page${uid}`);
   }
   await deleteAccountRows(db, 1);

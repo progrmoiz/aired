@@ -22,6 +22,7 @@ import {
   pathsFor,
   refreshDomain,
   removeDomain,
+  removalBusy,
   removePath,
   setDefaultPage,
   setPath,
@@ -134,14 +135,13 @@ domains.post("/domains", rateLimit(TIERS.domains), async (c) => {
         // Says nothing about who holds it.
         return apiError(c, 409, "domain_taken", "That domain is already connected to aired. If it's yours, remove it from the other account first.");
       default:
-        console.error("custom hostname create refused", { message: result.message });
-        return apiError(c, 502, "cloudflare_error", "Cloudflare didn't accept the domain. Check the name and try again.");
+        return apiError(c, 409, "domain_busy", "Too many accounts are trying to add that domain right now. Try again in a few days.");
     }
   }
   return c.json(
     {
       ...(await full(c, result.domain)),
-      next: `Add the DNS records shown, then check with GET /api/domains/${result.domain.hostname}. A domain that doesn't verify within ${PENDING_DAYS} days is removed.`,
+      next: `Add the DNS records shown, then check with GET /api/domains/${result.domain.hostname}. A domain whose TXT record isn't found within ${PENDING_DAYS} days is removed.`,
     },
     201,
   );
@@ -154,8 +154,8 @@ domains.get("/domains/:hostname", rateLimit(TIERS.domains), async (c) => {
   if (d instanceof Response) return d;
   const cfg = saasConfig(c.env);
   const now = Date.now();
-  // Not live yet, or the dashboard asking again: ask Cloudflare, at most every few seconds.
-  if (cfg !== null && d.status !== "active" && (d.checkedAt === null || now - d.checkedAt >= CHECK_MIN_MS)) {
+  // Not live yet, or the dashboard asking again: check DNS and Cloudflare, at most every few seconds.
+  if (cfg !== null && d.status !== "active" && d.status !== "suspended" && (d.checkedAt === null || now - d.checkedAt >= CHECK_MIN_MS)) {
     try {
       d = await refreshDomain(c.env.DB, cfg, d, now);
     } catch (err) {
@@ -189,6 +189,9 @@ domains.delete("/domains/:hostname", rateLimit(TIERS.domains), async (c) => {
   if (!user) return signIn(c);
   const d = await ownDomain(c, user.id);
   if (d instanceof Response) return d;
+  if (d.status === "suspended") return apiError(c, 409, "domain_suspended", "aired suspended this domain. Contact support to remove it.");
+  // Just proved and being added at Cloudflare: removing it now could leave Cloudflare's copy behind.
+  if (removalBusy(d, Date.now())) return apiError(c, 409, "domain_busy", "That domain is being set up right now. Try again in a minute.");
   const removed = await removeDomain(c.env.DB, saasConfig(c.env), d);
   return c.json({ hostname: d.hostname, removed: true, finished: removed, ...(removed ? {} : { note: "It stopped serving now; Cloudflare's copy is deleted within a few minutes." }) });
 });

@@ -15,6 +15,13 @@ const cf = await import("../src/lib/cf-saas.ts");
 const dom = await import("../src/lib/custom-domains.ts");
 const { serveCustomHost, customHostOf, isSiteHost } = await import("../src/routes/custom-host.ts");
 
+// Workers' crypto.subtle.timingSafeEqual (the admin gate's compare), which node lacks.
+const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual?: (a: ArrayBuffer, b: ArrayBuffer) => boolean };
+if (subtle.timingSafeEqual === undefined) {
+  const { timingSafeEqual } = await import("node:crypto");
+  subtle.timingSafeEqual = (a, b) => a.byteLength === b.byteLength && timingSafeEqual(new Uint8Array(a), new Uint8Array(b));
+}
+
 const NOW = Date.now();
 const DAY = 86_400_000;
 const ZONE = "0123456789abcdef0123456789abcdef";
@@ -22,6 +29,7 @@ const SECRET_TOKEN = "cf-token-must-never-leak";
 const PRO = 8;
 const FREE = 9;
 const OTHER_PRO = 10;
+const THIRD_PRO = 11;
 
 // --- Hostnames ----------------------------------------------------------------
 
@@ -80,6 +88,7 @@ test("a domain is active only when Cloudflare says the hostname and certificate 
   assert.equal(dom.statusFrom("active", { status: "active", sslStatus: "expired" }), "moved");
 });
 
+
 // --- Cloudflare client -------------------------------------------------------------
 
 test("custom domains are off unless both secrets are set and the zone id looks like one", () => {
@@ -92,35 +101,38 @@ test("custom domains are off unless both secrets are set and the zone id looks l
   assert.equal(c.apiBase, "https://api.cloudflare.com/client/v4");
 });
 
-/** A fake Cloudflare API: hostnames by id, and every request it got. */
+/** A fake Cloudflare API (custom hostnames by id, listing included) and DNS, and every request they got. */
 function fakeCloudflare() {
   const hostnames = new Map<string, Record<string, unknown>>();
   const calls: Array<{ method: string; url: string; auth: string | null; body: unknown }> = [];
   let n = 0;
   let down = false;
+  let onCreate: (() => Promise<void>) | null = null;
   const txt = new Map<string, string[]>();
   const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : null;
-    calls.push({ method, url, auth: new Headers(init?.headers).get("Authorization"), body });
     const json = (status: number, v: unknown) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
     if (url.startsWith("https://cloudflare-dns.com/")) {
       const name = new URL(url).searchParams.get("name")!;
       const values = txt.get(name);
       return json(200, values === undefined ? { Status: 3 } : { Status: 0, Answer: values.map((v) => ({ type: 16, data: `"${v}"` })) });
     }
+    calls.push({ method, url, auth: new Headers(init?.headers).get("Authorization"), body });
     if (down) return json(500, { success: false, errors: [{ code: 1000, message: "Internal error" }] });
     const base = `https://api.cloudflare.test/zones/${ZONE}/custom_hostnames`;
+    if (method === "GET" && url.startsWith(`${base}?`)) {
+      const page = Number(new URL(url).searchParams.get("page"));
+      const all = [...hostnames.values()];
+      return json(200, { success: true, errors: [], result: all.slice((page - 1) * 50, page * 50), result_info: { page, total_pages: Math.max(1, Math.ceil(all.length / 50)) } });
+    }
     if (method === "POST" && url === base) {
       for (const h of hostnames.values()) if (h.hostname === body.hostname) return json(409, { success: false, errors: [{ code: 1406, message: "Duplicate custom hostname found." }] });
       const id = `ch-${++n}`;
-      const h = {
-        id, hostname: body.hostname, status: "pending", created_at: new Date().toISOString(),
-        ownership_verification: { type: "txt", name: `_cf-custom-hostname.${body.hostname}`, value: `uuid-${n}` },
-        ssl: { status: "initializing", method: "http", type: "dv", validation_records: [] },
-      };
+      const h = { id, hostname: body.hostname, status: "pending", created_at: new Date(NOW).toISOString(), ssl: { status: "initializing", method: "http", type: "dv", validation_records: [] } };
       hostnames.set(id, h);
+      if (onCreate !== null) await onCreate();
       return json(200, { success: true, errors: [], messages: [], result: h });
     }
     const id = decodeURIComponent(url.slice(base.length + 1));
@@ -133,43 +145,52 @@ function fakeCloudflare() {
     }
     return json(405, { success: false, errors: [] });
   }) as typeof fetch;
+  const byName = (hostname: string) => [...hostnames.values()].find((h) => h.hostname === hostname);
   return {
-    hostnames, calls, fetcher, txt,
-    activate(hostname: string) {
-      for (const h of hostnames.values()) if (h.hostname === hostname) Object.assign(h, { status: "active", ssl: { status: "active" } });
-    },
+    hostnames, calls, fetcher, txt, byName,
+    creates: () => calls.filter((c) => c.method === "POST").length,
+    set(hostname: string, status: string, ssl: string) { Object.assign(byName(hostname)!, { status, ssl: { status: ssl } }); },
+    activate(hostname: string) { this.set(hostname, "active", "active"); },
     setDown(v: boolean) { down = v; },
+    onCreate(fn: (() => Promise<void>) | null) { onCreate = fn; },
   };
 }
 
+const CFG = { zoneId: ZONE, token: SECRET_TOKEN, apiBase: "https://api.cloudflare.test", cnameTarget: "customers.aired.sh" };
+
 test("the client sends the token only in the Authorization header, and Cloudflare's errors never carry it", async () => {
   const fake = fakeCloudflare();
-  const cfg = { zoneId: ZONE, token: SECRET_TOKEN, apiBase: "https://api.cloudflare.test", cnameTarget: "customers.aired.sh" };
-  const h = await cf.createCustomHostname(cfg, "share.acme.com", fake.fetcher);
+  const h = await cf.createCustomHostname(CFG, "share.acme.com", fake.fetcher);
   assert.equal(h.hostname, "share.acme.com");
-  assert.deepEqual(h.ownershipTxt, { name: "_cf-custom-hostname.share.acme.com", value: "uuid-1" });
+  assert.equal(h.createdAt, NOW);
   assert.equal(fake.calls[0]!.auth, `Bearer ${SECRET_TOKEN}`);
   assert.ok(!fake.calls[0]!.url.includes(SECRET_TOKEN));
   assert.deepEqual(fake.calls[0]!.body, { hostname: "share.acme.com", ssl: { method: "http", type: "dv", settings: { min_tls_version: "1.2" } } });
-  await assert.rejects(cf.createCustomHostname(cfg, "share.acme.com", fake.fetcher), (e: unknown) => e instanceof cf.CfError && e.code === 1406 && !e.message.includes(SECRET_TOKEN));
-  assert.equal(await cf.getCustomHostname(cfg, "nope", fake.fetcher), null);
-  await cf.deleteCustomHostname(cfg, "nope", fake.fetcher); // already gone counts as deleted
+  await assert.rejects(cf.createCustomHostname(CFG, "share.acme.com", fake.fetcher), (e: unknown) => e instanceof cf.CfError && e.code === 1406 && !e.message.includes(SECRET_TOKEN));
+  assert.equal(await cf.getCustomHostname(CFG, "nope", fake.fetcher), null);
+  await cf.deleteCustomHostname(CFG, "nope", fake.fetcher); // already gone counts as deleted
+  const list = await cf.listCustomHostnames(CFG, 1, fake.fetcher);
+  assert.deepEqual(list.hostnames.map((x) => x.id), ["ch-1"]);
+  assert.equal(list.totalPages, 1);
   assert.equal(cf.parseHostname({ nonsense: true }), null);
 });
 
 // --- API --------------------------------------------------------------------------
+
+const ADMIN = "a".repeat(40);
 
 async function apiSetup(opts: { configured?: boolean } = {}) {
   const api = setupApi();
   const fake = fakeCloudflare();
   const env = api.env as Record<string, unknown>;
   env.BILLING_ENABLED = "1";
+  env.ADMIN_TOKEN = ADMIN;
   if (opts.configured !== false) {
     env.CF_SAAS_ZONE_ID = ZONE;
     env.CF_SAAS_API_TOKEN = SECRET_TOKEN;
     env.CF_API_BASE = "https://api.cloudflare.test";
   }
-  for (const uid of [PRO, OTHER_PRO]) {
+  for (const uid of [PRO, OTHER_PRO, THIRD_PRO]) {
     await (api.env.PAGES_KV as KVNamespace).put(`ent:${uid}`, JSON.stringify({ status: "active", currentPeriodEnd: new Date(NOW + 30 * DAY).toISOString() }));
   }
   const tokenHash = await hashToken("tok");
@@ -182,7 +203,39 @@ async function apiSetup(opts: { configured?: boolean } = {}) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = fake.fetcher;
   const as = (uid: number) => ({ "X-Test-User": String(uid) });
-  return { ...api, fake, as, restore: () => { globalThis.fetch = realFetch; } };
+  type D = { hostname: string; status: string; errors: string[]; records: Array<{ type: string; name: string; value: string; purpose: string }>; verified_at: string | null };
+  /** Add a domain as uid; its TXT record as [name, value]. */
+  const claim = async (uid: number, hostname: string) => {
+    const res = await api.post("/api/domains", { hostname }, as(uid));
+    assert.equal(res.status, 201, await res.clone().text());
+    const d = (await res.json()) as D;
+    const t = d.records.find((r) => r.purpose === "ownership")!;
+    return { d, txt: [t.name, t.value] as [string, string] };
+  };
+  /** Ask for a domain's status now (the 10-second throttle cleared). */
+  const status = async (uid: number, hostname: string) => {
+    api.raw.prepare("UPDATE custom_domains SET checked_at = 0 WHERE hostname = ?").run(hostname);
+    const res = await api.call(`/api/domains/${hostname}`, { headers: as(uid) });
+    return { res, d: (res.status === 200 ? await res.json() : null) as D };
+  };
+  const row = (hostname: string, uid: number) => api.raw.prepare("SELECT * FROM custom_domains WHERE hostname = ? AND user_id IS ?").get(hostname, uid) as Record<string, any> | undefined;
+  /** What the cron's daily check does to a live domain: ask Cloudflare again. */
+  const refresh = async (uid: number, hostname: string) => {
+    const d = (await dom.getDomain(api.env.DB, uid, hostname))!;
+    return dom.refreshDomain(api.env.DB, CFG, d, Date.now(), { fetcher: fake.fetcher });
+  };
+  const count = (table = "custom_domains") => (api.raw.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
+  /** A live domain for uid: claimed, TXT proved, Cloudflare active. */
+  const live = async (uid: number, hostname: string) => {
+    const c = await claim(uid, hostname);
+    fake.txt.set(c.txt[0], [c.txt[1]]);
+    await status(uid, hostname);
+    fake.activate(hostname);
+    const s = await status(uid, hostname);
+    assert.equal(s.d.status, "active");
+    return c;
+  };
+  return { ...api, fake, as, claim, status, row, count, live, refresh, restore: () => { globalThis.fetch = realFetch; } };
 }
 
 test("API: Free gets 402, signed out 401, and the feature answers 503 until the secrets are set", async () => {
@@ -204,83 +257,206 @@ test("API: Free gets 402, signed out 401, and the feature answers 503 until the 
   }
 });
 
-test("API: add answers the CNAME and TXT records; one hostname per account; Pro connects one", async () => {
+test("API: add answers the CNAME and this claim's own TXT; nothing reaches Cloudflare until the TXT proves it; Pro connects one", async () => {
   const t = await apiSetup();
   try {
     const bad = await t.post("/api/domains", { hostname: "www.aired.sh" }, t.as(PRO));
     assert.equal(bad.status, 400);
     assert.equal((await errorOf(bad)).code, "invalid_hostname");
 
-    const res = await t.post("/api/domains", { hostname: "Share.Acme.com" }, t.as(PRO));
-    assert.equal(res.status, 201, await res.clone().text());
-    const d = (await res.json()) as { hostname: string; status: string; records: Array<{ type: string; name: string; value: string; purpose: string }> };
+    const { d, txt } = await t.claim(PRO, "Share.Acme.com");
     assert.equal(d.hostname, "share.acme.com");
     assert.equal(d.status, "pending");
-    assert.deepEqual(d.records, [
-      { type: "CNAME", name: "share.acme.com", value: "customers.aired.sh", purpose: "routing" },
-      { type: "TXT", name: "_cf-custom-hostname.share.acme.com", value: "uuid-1", purpose: "ownership" },
-    ]);
+    assert.equal(d.records[0]!.type, "CNAME");
+    assert.deepEqual(d.records[0], { type: "CNAME", name: "share.acme.com", value: "customers.aired.sh", purpose: "routing" });
+    assert.equal(txt[0], "_aired.share.acme.com");
+    assert.match(txt[1], /^aired-domain-verification=[0-9a-f]{32}$/);
     assert.ok(!JSON.stringify(d).includes(SECRET_TOKEN));
+    assert.equal(t.fake.calls.length, 0, "a claim is D1 only");
+    // Same account again; and Pro connects one.
+    assert.equal((await errorOf(await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(PRO)))).code, "domain_exists");
+    assert.equal((await errorOf(await t.post("/api/domains", { hostname: "docs.acme.com" }, t.as(PRO)))).code, "limit_reached");
+    // Someone else's claim isn't visible.
+    assert.equal((await t.call("/api/domains/share.acme.com", { headers: t.as(OTHER_PRO) })).status, 404);
+    // No TXT yet: still pending, and Cloudflare never asked.
+    const s = await t.status(PRO, "share.acme.com");
+    assert.equal(s.d.status, "pending");
+    assert.match(s.d.errors[0]!, /TXT record/);
+    assert.equal(t.fake.calls.length, 0);
+  } finally {
+    t.restore();
+  }
+});
 
-    // Another account can't take it, and isn't told whose it is.
-    const taken = await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(OTHER_PRO));
-    assert.equal(taken.status, 409);
+test("squatting: an unproven claim blocks nobody; the first claim whose TXT is found wins, the others fail, and later adds are refused", async () => {
+  const t = await apiSetup();
+  try {
+    const squatter = await t.claim(OTHER_PRO, "share.acme.com");
+    const owner = await t.claim(PRO, "share.acme.com");
+    assert.notEqual(squatter.txt[1], owner.txt[1], "each claim has its own token");
+    // The real owner adds their TXT: they win, and only then is Cloudflare asked.
+    t.fake.txt.set(owner.txt[0], [owner.txt[1]]);
+    const won = await t.status(PRO, "share.acme.com");
+    assert.equal(won.d.status, "pending");
+    assert.ok(won.d.verified_at !== null);
+    assert.equal(t.fake.creates(), 1);
+    assert.ok(t.fake.byName("share.acme.com"));
+    // The squatter's claim lost, even if they copy a TXT in now.
+    t.fake.txt.set(owner.txt[0], [owner.txt[1], squatter.txt[1]]);
+    const lost = await t.status(OTHER_PRO, "share.acme.com");
+    assert.equal(lost.d.status, "failed");
+    assert.match(lost.d.errors[0]!, /Another aired account/);
+    assert.equal(t.fake.creates(), 1);
+    // A third account can't claim a held name, and isn't told whose it is.
+    const taken = await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(THIRD_PRO));
     const err = await errorOf(taken);
     assert.equal(err.code, "domain_taken");
     assert.ok(!JSON.stringify(err).includes(String(PRO)));
-    // The same account again.
-    assert.equal((await errorOf(await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(PRO)))).code, "domain_exists");
-    // Pro connects one.
-    const second = await t.post("/api/domains", { hostname: "docs.acme.com" }, t.as(PRO));
-    assert.equal(second.status, 409);
-    assert.equal((await errorOf(second)).code, "limit_reached");
-    // Someone else's domain isn't visible.
-    assert.equal((await t.call("/api/domains/share.acme.com", { headers: t.as(OTHER_PRO) })).status, 404);
-    // Cloudflare got exactly one create.
-    assert.equal(t.fake.calls.filter((c) => c.method === "POST").length, 1);
-  } finally {
-    t.restore();
-  }
-});
-
-test("API: a hostname Cloudflare already has (an orphan) is refused, not adopted; a failed create leaves no claim", async () => {
-  const t = await apiSetup();
-  try {
-    t.fake.hostnames.set("orphan", { id: "orphan", hostname: "share.acme.com", status: "active", ssl: { status: "active" } });
-    const res = await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(PRO));
-    assert.equal((await errorOf(res)).code, "domain_taken");
-    assert.equal((t.raw.prepare("SELECT count(*) AS n FROM custom_domains").get() as { n: number }).n, 0);
-    t.fake.setDown(true);
-    const down = await t.post("/api/domains", { hostname: "docs.acme.com" }, t.as(PRO));
-    assert.equal(down.status, 502);
-    assert.equal((t.raw.prepare("SELECT count(*) AS n FROM custom_domains").get() as { n: number }).n, 0);
-  } finally {
-    t.restore();
-  }
-});
-
-test("API: active needs Cloudflare's checks AND the TXT record holding this domain's token (a leftover CNAME alone proves nothing)", async () => {
-  const t = await apiSetup();
-  try {
-    await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(PRO));
-    // Cloudflare activated it (say, from a CNAME left behind), but the TXT isn't there.
+    // Unproven claims expire after PENDING_DAYS; the winner (live by then) doesn't.
     t.fake.activate("share.acme.com");
-    // The add itself counted as a check: GET asks Cloudflare again only after a few seconds.
-    t.raw.prepare("UPDATE custom_domains SET checked_at = 0").run();
-    let d = (await (await t.call("/api/domains/share.acme.com", { headers: t.as(PRO) })).json()) as { status: string; errors: string[] };
-    assert.equal(d.status, "pending");
-    assert.match(d.errors[0]!, /TXT record/);
-    // A TXT with some other value (an earlier owner's token) doesn't count either.
-    t.fake.txt.set("_cf-custom-hostname.share.acme.com", ["uuid-old"]);
-    t.raw.prepare("UPDATE custom_domains SET checked_at = 0").run();
-    d = (await (await t.call("/api/domains/share.acme.com", { headers: t.as(PRO) })).json()) as { status: string; errors: string[] };
-    assert.equal(d.status, "pending");
-    // The right token: live.
-    t.fake.txt.set("_cf-custom-hostname.share.acme.com", ["uuid-old", "uuid-1"]);
-    t.raw.prepare("UPDATE custom_domains SET checked_at = 0").run();
-    d = (await (await t.call("/api/domains/share.acme.com", { headers: t.as(PRO) })).json()) as { status: string; errors: string[] };
-    assert.equal(d.status, "active");
-    assert.ok((t.raw.prepare("SELECT verified_at FROM custom_domains").get() as { verified_at: number | null }).verified_at! > 0);
+    assert.equal((await t.status(PRO, "share.acme.com")).d.status, "active");
+    await t.claim(THIRD_PRO, "docs.acme.com");
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + (dom.PENDING_DAYS + 1) * DAY, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.equal(t.row("docs.acme.com", THIRD_PRO), undefined);
+    assert.equal(t.row("share.acme.com", OTHER_PRO), undefined, "the lost claim is gone too");
+    assert.ok(t.row("share.acme.com", PRO));
+  } finally {
+    t.restore();
+  }
+});
+
+test("active needs the TXT and then Cloudflare's own checks; a wrong token (an earlier owner's) never counts", async () => {
+  const t = await apiSetup();
+  try {
+    const c = await t.claim(PRO, "share.acme.com");
+    t.fake.txt.set(c.txt[0], ["aired-domain-verification=someone-elses-old-token"]);
+    assert.equal((await t.status(PRO, "share.acme.com")).d.status, "pending");
+    assert.equal(t.fake.creates(), 0);
+    t.fake.txt.set(c.txt[0], ["aired-domain-verification=someone-elses-old-token", c.txt[1]]);
+    assert.equal((await t.status(PRO, "share.acme.com")).d.status, "pending", "added at Cloudflare, waiting for the CNAME and certificate");
+    assert.equal(t.fake.creates(), 1);
+    t.fake.activate("share.acme.com");
+    assert.equal((await t.status(PRO, "share.acme.com")).d.status, "active");
+  } finally {
+    t.restore();
+  }
+});
+
+test("stale proof: a domain that goes moved loses its proof; coming back needs the TXT again; moved too long is removed", async () => {
+  const t = await apiSetup();
+  try {
+    const c = await t.live(PRO, "share.acme.com");
+    // The CNAME goes away.
+    t.fake.set("share.acme.com", "moved", "active");
+    const moved = await t.refresh(PRO, "share.acme.com");
+    assert.equal(moved.status, "moved");
+    assert.equal(moved.verifiedAt, null);
+    assert.equal(await dom.activeDomainForHost(t.env.DB, "share.acme.com"), null, "it stops serving");
+    let s = await t.status(PRO, "share.acme.com");
+    // It comes back without the TXT: not live.
+    t.fake.txt.delete(c.txt[0]);
+    t.fake.activate("share.acme.com");
+    s = await t.status(PRO, "share.acme.com");
+    assert.notEqual(s.d.status, "active");
+    assert.match(s.d.errors[0]!, /TXT record/);
+    // The TXT back: live again.
+    t.fake.txt.set(c.txt[0], [c.txt[1]]);
+    assert.equal((await t.status(PRO, "share.acme.com")).d.status, "active");
+    // Moved for longer than GONE_DAYS: removed, at Cloudflare too.
+    t.fake.set("share.acme.com", "moved", "active");
+    await t.refresh(PRO, "share.acme.com");
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + (dom.GONE_DAYS + 1) * DAY, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.equal(t.row("share.acme.com", PRO), undefined);
+    assert.equal(t.fake.hostnames.size, 0);
+  } finally {
+    t.restore();
+  }
+});
+
+test("lapsed: the cron marks a domain whose owner's plan no longer has it, clears it if the plan comes back, and removes it after 30 days", async () => {
+  const t = await apiSetup();
+  try {
+    await t.live(PRO, "share.acme.com");
+    let allows = false;
+    const deps = { fetcher: t.fake.fetcher, reconcile: false, planAllows: async () => allows };
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + 2 * DAY, deps);
+    assert.equal(t.row("share.acme.com", PRO)!.lapsed_at, NOW + 2 * DAY);
+    allows = true;
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + 4 * DAY, deps);
+    assert.equal(t.row("share.acme.com", PRO)!.lapsed_at, null);
+    allows = false;
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + 6 * DAY, deps);
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + (6 + dom.LAPSED_DAYS + 1) * DAY, deps);
+    assert.equal(t.row("share.acme.com", PRO), undefined);
+    assert.equal(t.fake.hostnames.size, 0);
+  } finally {
+    t.restore();
+  }
+});
+
+test("race: a remove or account deletion during the Cloudflare create leaves no Cloudflare hostname behind", async () => {
+  const t = await apiSetup();
+  try {
+    // A remove (here the operator's, which doesn't wait) lands while Cloudflare is adding it.
+    const a = await t.claim(PRO, "share.acme.com");
+    t.fake.txt.set(a.txt[0], [a.txt[1]]);
+    t.fake.onCreate(async () => {
+      const r = t.row("share.acme.com", PRO)!;
+      await dom.removeDomain(t.env.DB, CFG, { id: r.id, cfId: r.cf_id }, t.fake.fetcher);
+    });
+    await t.call("/api/domains/share.acme.com", { headers: t.as(PRO) });
+    assert.equal(t.fake.creates(), 1);
+    assert.equal(t.fake.hostnames.size, 0, "the hostname Cloudflare made was deleted");
+    assert.equal(t.row("share.acme.com", PRO), undefined);
+
+    // The account is deleted while Cloudflare is adding its domain.
+    const b = await t.claim(OTHER_PRO, "docs.acme.com");
+    t.fake.txt.set(b.txt[0], [b.txt[1]]);
+    t.fake.onCreate(async () => {
+      t.raw.prepare("UPDATE custom_domains SET status = 'removing', user_id = NULL WHERE user_id = ?").run(OTHER_PRO);
+    });
+    await t.call("/api/domains/docs.acme.com", { headers: t.as(OTHER_PRO) });
+    t.fake.onCreate(null);
+    assert.equal(t.fake.hostnames.size, 0);
+    await dom.runDomainChecks(t.env.DB, CFG, NOW, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.equal(t.count(), 0);
+
+    // The owner's own DELETE waits while a just-proved domain is being added.
+    const c = await t.claim(THIRD_PRO, "www.acme.com");
+    t.raw.prepare("UPDATE custom_domains SET verified_at = ? WHERE hostname = 'www.acme.com'").run(Date.now());
+    const busy = await t.call("/api/domains/www.acme.com", { method: "DELETE", headers: t.as(THIRD_PRO) });
+    assert.equal(busy.status, 409);
+    assert.equal((await errorOf(busy)).code, "domain_busy");
+    void c;
+  } finally {
+    t.fake.onCreate(null);
+    t.restore();
+  }
+});
+
+test("orphans: a Cloudflare create that fails as a duplicate lets go of the name; the hourly reconcile deletes hostnames no row knows", async () => {
+  const t = await apiSetup();
+  try {
+    const old = new Date(NOW - DAY).toISOString();
+    t.fake.hostnames.set("orphan", { id: "orphan", hostname: "share.acme.com", status: "active", created_at: old, ssl: { status: "active" } });
+    t.fake.hostnames.set("fresh", { id: "fresh", hostname: "new.acme.com", status: "pending", created_at: new Date(NOW).toISOString(), ssl: { status: "initializing" } });
+    const c = await t.claim(PRO, "share.acme.com");
+    t.fake.txt.set(c.txt[0], [c.txt[1]]);
+    const s = await t.status(PRO, "share.acme.com");
+    assert.equal(s.d.status, "pending");
+    assert.match(s.d.errors[0]!, /Cloudflare didn't accept/);
+    assert.equal(t.row("share.acme.com", PRO)!.verified_at, null, "the claim let go of the name");
+    // Never adopted: the orphan isn't this claim's.
+    assert.equal(t.row("share.acme.com", PRO)!.cf_id, null);
+    const n = await dom.reconcileOrphans(t.env.DB, CFG, NOW, t.fake.fetcher);
+    assert.equal(n, 1);
+    assert.deepEqual([...t.fake.hostnames.keys()], ["fresh"], "one made in the last 30 minutes is left alone");
+    // Now the claim can win and add its own.
+    assert.equal((await t.status(PRO, "share.acme.com")).d.verified_at !== null, true);
+    assert.ok(t.fake.byName("share.acme.com"));
+    // A known hostname is never deleted.
+    await dom.reconcileOrphans(t.env.DB, CFG, NOW + DAY, t.fake.fetcher);
+    assert.ok(t.fake.byName("share.acme.com"));
   } finally {
     t.restore();
   }
@@ -289,19 +465,17 @@ test("API: active needs Cloudflare's checks AND the TXT record holding this doma
 test("API: paths and the root page take only the caller's own live pages; remove deletes it at Cloudflare", async () => {
   const t = await apiSetup();
   try {
-    await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(PRO));
+    await t.live(PRO, "share.acme.com");
     const mine = await t.post("/api/domains/share.acme.com/paths/Q4-Deck", { page_id: "mine1" }, t.as(PRO), "PUT");
     assert.equal(mine.status, 200);
     assert.equal(((await mine.json()) as { url: string }).url, "https://share.acme.com/q4-deck");
     assert.equal((await t.post("/api/domains/share.acme.com/paths/x", { page_id: "theirs1" }, t.as(PRO), "PUT")).status, 400);
     assert.equal((await t.post("/api/domains/share.acme.com/paths/x", { page_id: "nope" }, t.as(PRO), "PUT")).status, 400);
     assert.equal((await t.post("/api/domains/share.acme.com/paths/a%2Fb", { page_id: "mine1" }, t.as(PRO), "PUT")).status, 400);
-    // Another account can't map onto this domain.
     assert.equal((await t.post("/api/domains/share.acme.com/paths/x", { page_id: "theirs1" }, t.as(OTHER_PRO), "PUT")).status, 404);
     assert.equal((await t.post("/api/domains/share.acme.com", { default_page_id: "theirs1" }, t.as(PRO), "PATCH")).status, 400);
     const root = await t.post("/api/domains/share.acme.com", { default_page_id: "mine1" }, t.as(PRO), "PATCH");
     assert.equal(((await root.json()) as { default_page_id: string }).default_page_id, "mine1");
-
     const list = (await (await t.call("/api/domains", { headers: t.as(PRO) })).json()) as { domains: Array<{ paths: Array<{ path: string }> }> };
     assert.deepEqual(list.domains[0]!.paths.map((p) => p.path), ["q4-deck"]);
 
@@ -309,8 +483,8 @@ test("API: paths and the root page take only the caller's own live pages; remove
     const del = await t.call("/api/domains/share.acme.com", { method: "DELETE", headers: t.as(PRO) });
     assert.deepEqual(await del.json(), { hostname: "share.acme.com", removed: true, finished: true });
     assert.equal(t.fake.hostnames.size, 0);
-    assert.equal((t.raw.prepare("SELECT count(*) AS n FROM custom_domains").get() as { n: number }).n, 0);
-    assert.equal((t.raw.prepare("SELECT count(*) AS n FROM custom_domain_paths").get() as { n: number }).n, 0);
+    assert.equal(t.count(), 0);
+    assert.equal(t.count("custom_domain_paths"), 0);
   } finally {
     t.restore();
   }
@@ -319,20 +493,47 @@ test("API: paths and the root page take only the caller's own live pages; remove
 test("API: when Cloudflare is down, remove stops serving at once and the cron finishes it", async () => {
   const t = await apiSetup();
   try {
-    await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(PRO));
+    await t.live(PRO, "share.acme.com");
     t.fake.setDown(true);
     const del = (await (await t.call("/api/domains/share.acme.com", { method: "DELETE", headers: t.as(PRO) })).json()) as { finished: boolean };
     assert.equal(del.finished, false);
-    assert.equal((t.raw.prepare("SELECT status FROM custom_domains").get() as { status: string }).status, "removing");
-    // It's gone from the account's view, and the hostname can't be re-claimed mid-removal.
+    assert.equal(t.row("share.acme.com", PRO)!.status, "removing");
     assert.equal((await t.call("/api/domains/share.acme.com", { headers: t.as(PRO) })).status, 404);
     t.fake.setDown(false);
     assert.equal((await errorOf(await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(OTHER_PRO)))).code, "domain_busy");
-    const cfg = cf.saasConfig(t.env as never);
-    const r = await dom.runDomainChecks(t.env.DB, cfg, NOW, { fetcher: t.fake.fetcher });
+    const r = await dom.runDomainChecks(t.env.DB, CFG, NOW, { fetcher: t.fake.fetcher, reconcile: false });
     assert.equal(r.removed, 1);
     assert.equal(t.fake.hostnames.size, 0);
-    assert.equal((t.raw.prepare("SELECT count(*) AS n FROM custom_domains").get() as { n: number }).n, 0);
+    assert.equal(t.count(), 0);
+  } finally {
+    t.restore();
+  }
+});
+
+test("admin: suspending a domain stops it and takes it off Cloudflare; its account can't remove or re-add it; the operator's delete frees it", async () => {
+  const t = await apiSetup();
+  try {
+    await t.live(PRO, "share.acme.com");
+    const hdr = { "X-Admin-Token": ADMIN };
+    assert.equal((await t.post("/api/admin/domains/share.acme.com/suspend", { reason: "phishing" })).status, 404, "no token, no admin");
+    assert.equal((await t.post("/api/admin/domains/share.acme.com/suspend", {}, hdr)).status, 400, "a reason is required");
+    const res = await t.post("/api/admin/domains/share.acme.com/suspend", { reason: "phishing" }, hdr);
+    assert.equal(res.status, 200, await res.clone().text());
+    assert.equal(((await res.json()) as { cloudflare_removed: boolean }).cloudflare_removed, true);
+    assert.equal(t.fake.hostnames.size, 0);
+    const d = (await (await t.call("/api/domains/share.acme.com", { headers: t.as(PRO) })).json()) as { status: string; suspended_reason: string };
+    assert.equal(d.status, "suspended");
+    assert.equal(d.suspended_reason, "phishing");
+    assert.equal((await errorOf(await t.call("/api/domains/share.acme.com", { method: "DELETE", headers: t.as(PRO) }))).code, "domain_suspended");
+    assert.equal((await errorOf(await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(OTHER_PRO)))).code, "domain_taken");
+    // The cron leaves it alone, and it never serves.
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + 60 * DAY, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.equal(t.row("share.acme.com", PRO)!.status, "suspended");
+    assert.equal(await dom.activeDomainForHost(t.env.DB, "share.acme.com"), null);
+    const del = await t.call("/api/admin/domains/share.acme.com", { method: "DELETE", headers: hdr });
+    assert.equal(del.status, 200);
+    assert.equal(t.row("share.acme.com", PRO), undefined);
+    await t.claim(OTHER_PRO, "share.acme.com");
   } finally {
     t.restore();
   }
@@ -340,38 +541,28 @@ test("API: when Cloudflare is down, remove stops serving at once and the cron fi
 
 // --- Cron --------------------------------------------------------------------------
 
-test("cron: pending domains are checked and go live with the TXT; unverified ones expire after 7 days; stale paths are dropped", async () => {
+test("cron: claims get their TXT checked and go live; stale paths and default pages are dropped", async () => {
   const t = await apiSetup();
   try {
-    await t.post("/api/domains", { hostname: "share.acme.com" }, t.as(PRO));
-    await t.post("/api/domains", { hostname: "docs.other.com" }, t.as(OTHER_PRO));
-    const cfg = cf.saasConfig(t.env as never);
+    const c = await t.claim(PRO, "share.acme.com");
+    t.fake.txt.set(c.txt[0], [c.txt[1]]);
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + 5 * 60_000, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.ok(t.fake.byName("share.acme.com"), "the cron's check won it and added it at Cloudflare");
     t.fake.activate("share.acme.com");
-    t.fake.txt.set("_cf-custom-hostname.share.acme.com", ["uuid-1"]);
-    const later = NOW + 5 * 60_000;
-    const r1 = await dom.runDomainChecks(t.env.DB, cfg, later, { fetcher: t.fake.fetcher });
-    assert.equal(r1.activated, 1);
-    const status = (h: string) => (t.raw.prepare("SELECT status FROM custom_domains WHERE hostname = ?").get(h) as { status: string } | undefined)?.status;
-    assert.equal(status("share.acme.com"), "active");
-    assert.equal(status("docs.other.com"), "pending");
-    // A week on, the one that never verified is removed, at Cloudflare too.
-    const r2 = await dom.runDomainChecks(t.env.DB, cfg, NOW + 8 * DAY, { fetcher: t.fake.fetcher });
-    assert.equal(r2.expired, 1);
-    assert.equal(status("docs.other.com"), undefined);
-    assert.equal(status("share.acme.com"), "active", "a verified domain never expires");
-    assert.deepEqual([...t.fake.hostnames.values()].map((h) => h.hostname), ["share.acme.com"]);
-    // A mapped page that changed hands loses its path.
-    const id = (t.raw.prepare("SELECT id FROM custom_domains").get() as { id: string }).id;
+    const r = await dom.runDomainChecks(t.env.DB, CFG, NOW + 10 * 60_000, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.equal(r.activated, 1);
+    assert.equal(t.row("share.acme.com", PRO)!.status, "active");
+    const id = t.row("share.acme.com", PRO)!.id;
     t.raw.prepare("INSERT INTO custom_domain_paths (domain_id, path, page_id, created_at) VALUES (?, 'deck', 'mine1', 1)").run(id);
+    t.raw.prepare("UPDATE custom_domains SET default_page_id = 'mine1' WHERE id = ?").run(id);
     t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = 'mine1'").run(OTHER_PRO);
-    await dom.runDomainChecks(t.env.DB, cfg, NOW + 9 * DAY, { fetcher: t.fake.fetcher });
-    assert.equal((t.raw.prepare("SELECT count(*) AS n FROM custom_domain_paths").get() as { n: number }).n, 0);
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + 20 * 60_000, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.equal(t.count("custom_domain_paths"), 0);
+    assert.equal(t.row("share.acme.com", PRO)!.default_page_id, null);
   } finally {
     t.restore();
   }
 });
-
-// --- Serving on a custom host ------------------------------------------------------------
 
 const SITE = "https://aired.test";
 
@@ -423,8 +614,8 @@ async function hostSetup() {
   await add("theirPage1", OTHER_PRO);
   await add("anonPage01", null);
   for (const uid of [PRO, OTHER_PRO]) kv.set(`ent:${uid}`, JSON.stringify({ status: "active", currentPeriodEnd: new Date(NOW + 30 * DAY).toISOString() }));
-  raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, cf_id, status, default_page_id, created_at, verified_at) VALUES ('dom_a', ?, 'share.acme.com', 'ch-1', 'active', 'rootPage01', 1, 1)").run(PRO);
-  raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, cf_id, status, created_at) VALUES ('dom_p', ?, 'pending.acme.com', 'ch-2', 'pending', 1)").run(PRO);
+  raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, verify_token, cf_id, status, status_at, default_page_id, created_at, verified_at) VALUES ('dom_a', ?, 'share.acme.com', 't1', 'ch-1', 'active', 1, 'rootPage01', 1, 1)").run(PRO);
+  raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, verify_token, cf_id, status, status_at, created_at, verified_at) VALUES ('dom_p', ?, 'pending.acme.com', 't2', 'ch-2', 'pending', 1, 1, 1)").run(PRO);
   raw.prepare("INSERT INTO custom_domain_paths (domain_id, path, page_id, created_at) VALUES ('dom_a', 'q4', 'deckPage01', 1), ('dom_a', 'stolen', 'theirPage1', 1)").run();
   const env = { DB: db, PAGES_KV: fakeKv(kv), PAGES_BUCKET: r2, SESSION_SECRET: "test-session-secret-0123456789abcdef", SITE_ORIGIN: SITE, BILLING_ENABLED: "1" };
   const pending: Promise<unknown>[] = [];
@@ -569,7 +760,7 @@ test("MCP: add_domain, list_domains, domain_status, set_domain_page and remove_d
     assert.equal(added.isError, undefined, JSON.stringify(added));
     assert.equal(added.structuredContent.status, "pending");
     assert.match(added.content[0].text, /CNAME "share\.acme\.com" -> "customers\.aired\.sh"/);
-    assert.match(added.content[0].text, /TXT "_cf-custom-hostname\.share\.acme\.com" -> "uuid-1"/);
+    assert.match(added.content[0].text, /TXT "_aired\.share\.acme\.com" -> "aired-domain-verification=[0-9a-f]{32}"/);
     const mapped = await tools.get("set_domain_page")!.run({ hostname: "share.acme.com", path: "Q4", page_id: "mine1" });
     assert.equal(mapped.structuredContent.url, "https://share.acme.com/q4");
     assert.equal((await tools.get("set_domain_page")!.run({ hostname: "share.acme.com", page_id: "mine1" })).structuredContent.path, null, "the root");
@@ -594,13 +785,17 @@ test("MCP: add_domain, list_domains, domain_status, set_domain_page and remove_d
   for (const f of ["../src/routes/mcp.ts", "../../mcp/src/index.ts"]) assert.match(readFileSync(new URL(f, import.meta.url), "utf8"), /registerDomainTools\(server, \{ call: /, f);
 });
 
-test("add: if saving Cloudflare's answer fails, the hostname is deleted at Cloudflare too, so no orphan blocks the name", async () => {
-  const d1 = fakeD1();
-  const fake = fakeCloudflare();
-  const cfg = { zoneId: ZONE, token: SECRET_TOKEN, apiBase: "https://api.cloudflare.test", cnameTarget: "customers.aired.sh" };
-  d1.fail(/^UPDATE custom_domains SET cf_id/);
-  await assert.rejects(dom.addDomain(d1.db, cfg, PRO, "share.acme.com", 1, NOW, fake.fetcher));
-  d1.fail(null);
-  assert.equal(fake.hostnames.size, 0);
-  assert.equal((d1.raw.prepare("SELECT count(*) AS n FROM custom_domains").get() as { n: number }).n, 0);
+
+test("spoofed hosts: the custom-domain router never reaches the API or dashboard, even for aired.sh, workers.dev or a site subdomain with cookies attached", async () => {
+  const t = await hostSetup();
+  for (const host of ["aired.sh", "aired.test", "www.aired.test", "aired.someone.workers.dev", "share.acme.com"]) {
+    for (const path of ["/api/me", "/api/domains", "/dashboard", "/auth/login", "/api/admin/feedback"]) {
+      const res = await t.get(`https://${host}${path}`, { headers: { Cookie: "aired_session=forged; aired_workos_sid=x", Authorization: "Bearer aired_sk_x", "X-Admin-Token": "a".repeat(40) } });
+      assert.equal(res.status, 404, `${host}${path}`);
+      assert.equal(await res.text(), "Not found", `${host}${path}`);
+      assert.equal(res.headers.get("Set-Cookie"), null, `${host}${path}`);
+    }
+  }
+  // And with a Host of aired's own, index.ts never sends it here in the first place.
+  for (const h of ["aired.test", "x.workers.dev", "localhost"]) assert.equal(customHostOf(new Request(`https://${h}/api/me`), { SITE_ORIGIN: SITE }), null, h);
 });
