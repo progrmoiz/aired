@@ -21,7 +21,7 @@ Source: https://aired.sh/share-html-privately
 ## What is and isn't public
 
 - **The link is random.** Each page gets an unguessable address like `aired.sh/p/k3J9xQ2mTa`. aired doesn't list pages anywhere for people to browse.
-- **Search engines are kept out.** Pages published without an account tell search engines not to list them, and search engines can't get past a PIN at all.
+- **Search engines are kept out.** Your pages tell search engines not to list them unless you show one in the gallery, and search engines can't get past a PIN at all.
 - **Anyone with the link and PIN can open it.** If it's forwarded, the new person gets in too. To stop that, share with named people instead (below).
 - **Without a PIN, the title shows in link previews.** Slack, WhatsApp and iMessage show the page title when the link is pasted. With a PIN, they only see the PIN screen.
 
@@ -74,7 +74,7 @@ No. With a PIN, they open the link and type it. With named people, they type the
 
 ### Can someone find my page on Google?
 
-Pages published without an account tell search engines not to list them, and search engines can't get past a PIN. aired doesn't list pages publicly.
+Your pages tell search engines not to list them unless you show one in the gallery, and search engines can't get past a PIN. aired lists a page publicly only if you switch on Show in gallery.
 
 ### How do I stop people opening a link I already sent?
 

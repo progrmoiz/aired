@@ -17,6 +17,7 @@ import { CopyButton } from '@/components/common'
 import { UpgradePrompt, usePromptVisible } from '@/components/upgrade-prompt'
 import { promptEvent } from '@/hooks/use-upgrade-prompts'
 import { PASTE_EVENT } from '@/components/onboarding'
+import { TEMPLATE_EVENT, type TemplateEventDetail } from '@/components/template-gallery'
 import { copyText, mutate, readJson } from '@/lib/api'
 import { sizeWords } from '@/lib/format'
 import { isZipFile, sendSite, siteError, siteFromDrop, siteFromFolderInput, type SiteUpload } from '@/lib/site-upload'
@@ -65,6 +66,16 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
     const paste = () => start('', null)
     window.addEventListener(PASTE_EVENT, paste)
     return () => window.removeEventListener(PASTE_EVENT, paste)
+  }, [])
+
+  // "Start from a template" (TemplateGallery): the starter's HTML, ready to edit and publish.
+  useEffect(() => {
+    const use = (e: Event) => {
+      const d = (e as CustomEvent<TemplateEventDetail>).detail
+      if (d && typeof d.html === 'string') start(d.html, { name: d.name, size: new Blob([d.html]).size })
+    }
+    window.addEventListener(TEMPLATE_EVENT, use)
+    return () => window.removeEventListener(TEMPLATE_EVENT, use)
   }, [])
 
   const close = (o: boolean) => {

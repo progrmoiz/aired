@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="aired" content="deck">
+<title>Product launch</title>
+<style>
+  /* Each top-level <section> is one slide, designed at 1280 × 720. aired scales it to fit. */
+  /* var(--brand-…, fallback): published with brand: true, the account's brand kit fills these in. */
+  body { margin: 0; font-family: var(--brand-font-body, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif); color: var(--brand-text, #111113); background: var(--brand-background, #ffffff); }
+  section { padding: 80px 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 24px; }
+  h1, h2 { font-family: var(--brand-font-heading, inherit); }
+  h1 { font-size: 84px; font-weight: 500; letter-spacing: -0.03em; line-height: 1.05; margin: 0; }
+  h2 { font-size: 54px; font-weight: 500; letter-spacing: -0.02em; margin: 0 0 8px; }
+  p, li { font-size: 30px; line-height: 1.45; color: var(--brand-muted, #3f3f46); margin: 0; }
+  ul { margin: 0; padding-left: 1.1em; display: grid; gap: 10px; }
+  li::marker { color: var(--brand-primary, currentColor); }
+  .muted { color: var(--brand-subtle, #6b6b73); }
+  .dark { background: var(--brand-primary, #0a0a0b); color: var(--brand-on-primary, #ededef); }
+  .dark p, .dark .muted { color: var(--brand-on-primary, #a1a1a6); opacity: 0.8; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  .stat { border: 1px solid var(--brand-border, #e4e4e7); border-radius: calc(var(--brand-radius, 8px) * 2); padding: 28px; }
+  .stat b { display: block; font-size: 64px; font-weight: 500; letter-spacing: -0.02em; color: var(--brand-primary, inherit); }
+  .stat span { font-size: 22px; color: var(--brand-subtle, #6b6b73); }
+</style>
+</head>
+<body>
+
+<section class="dark">
+  <p class="muted">Launch review · 2026</p>
+  <h1>Meet Relay</h1>
+  <p>Send a page, get feedback in one place.</p>
+  <aside class="notes">Speaker notes go in aside class="notes". Only you see them, in the speaker view. Press S while presenting.</aside>
+</section>
+
+<section>
+  <h2>The problem</h2>
+  <ul>
+    <li>Feedback lives in five apps</li>
+    <li>Nobody knows which version is current</li>
+    <li>Clients give up and call</li>
+  </ul>
+  <aside class="notes">Tell the story of the client who replied to the wrong email thread.</aside>
+</section>
+
+<section>
+  <h2>Early results</h2>
+  <div class="stats">
+    <div class="stat"><b>3×</b><span>faster sign-off</span></div>
+    <div class="stat"><b>41%</b><span>fewer emails</span></div>
+    <div class="stat"><b>9/10</b><span>would recommend</span></div>
+  </div>
+</section>
+
+<section class="dark">
+  <h2>Thank you</h2>
+  <p>hello@example.com</p>
+</section>
+
+</body>
+</html>

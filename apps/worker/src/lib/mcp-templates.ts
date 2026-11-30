@@ -50,8 +50,11 @@ export const getPageInput = {
 const templateSummary = z.object({ name: z.string(), title: z.string(), description: z.string(), format: z.enum(["markdown", "html"]), deck: z.boolean() });
 
 export const TEMPLATE_DESCRIPTION =
-  `A starting point to fill in and publish: ${TEMPLATES.map((t) => `${t.name} (${t.description.replace(/\.$/, "")})`).join("; ")}. ` +
-  "Without a name, lists them. With a name, returns the starter content and the rules for filling it in. Then publish it with publish_html (markdown or html, and deck when it's a deck).";
+  `A starting point to fill in and publish: ${TEMPLATES.map((t) => `${t.name} (${t.title.replace(/ \((.+)\)$/, ", $1").replace(/\bHTML\b/, "html").toLowerCase()})`).join(", ")}. ` +
+  "Every one works on phones, in dark mode, and takes the account's design system. Without a name, lists them with what each is for. With a name, returns the starter content and the rules for filling it in. Then publish it with publish_html (markdown or html, and deck when it's a deck). They're also resources: aired://template/<name>.";
+
+/** A template as an MCP resource: aired://template/<name>. */
+export const templateUri = (name: string): string => `aired://template/${name}`;
 
 export const templateOutput = {
   templates: z.array(templateSummary),
@@ -97,7 +100,22 @@ export function templateResult(name: string | undefined) {
   };
 }
 
+/**
+ * get_template, and each template as a resource (aired://template/<name>,
+ * its content as published) so apps that browse resources can start from
+ * one too. The same on both servers.
+ */
 export function registerTemplateTool(server: McpServer): void {
+  for (const t of TEMPLATES) {
+    const uri = templateUri(t.name);
+    const mimeType = t.format === "markdown" ? "text/markdown" : "text/html";
+    server.registerResource(
+      `template-${t.name}`,
+      uri,
+      { title: `Template: ${t.title}`, description: `${t.description} Fill it in by the rules from get_template (name "${t.name}"), then publish it with publish_html${t.deck ? ", deck: true" : ""}.`, mimeType },
+      async () => ({ contents: [{ uri, mimeType, text: t.content }] }),
+    );
+  }
   server.registerTool(
     "get_template",
     {

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sales this quarter</title>
+  <style>
+    /* With brand: true, aired adds the brand kit's --brand-* variables and these pick them up. */
+    :root { color-scheme: light dark; --bg: var(--brand-surface, #f7f7f8); --card: var(--brand-background, #fff); --text: var(--brand-text, #111113); --muted: var(--brand-muted, #6b6b73); --line: var(--brand-border, #e4e4e7); --bar: var(--brand-chart-1, var(--brand-primary, #5b4bd0)); }
+    @media (prefers-color-scheme: dark) { :root:not(:has(#aired-brand)) { --bg: #0a0a0b; --card: #111113; --text: #ededef; --muted: #a1a1a6; --line: #26262a; --bar: #8b7cf6; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--brand-font-body, system-ui, -apple-system, "Segoe UI", sans-serif); }
+    h1, h2 { font-family: var(--brand-font-heading, inherit); }
+    main { max-width: 960px; margin: 0 auto; padding: 32px 20px 80px; }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 20px; }
+    h1 { font-size: 24px; margin: 0; }
+    .fresh { color: var(--muted); font-size: 13px; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .tile { background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--brand-radius, 8px) * 1.5); padding: 16px; }
+    .tile span { color: var(--muted); font-size: 13px; }
+    .tile b { display: block; font-size: 28px; font-variant-numeric: tabular-nums; margin-top: 4px; }
+    section { margin-top: 24px; background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--brand-radius, 8px) * 1.5); padding: 16px; }
+    h2 { font-size: 15px; margin: 0 0 12px; }
+    .bar { display: grid; grid-template-columns: 110px 1fr 90px; gap: 10px; align-items: center; margin: 6px 0; font-size: 14px; }
+    .bar i { display: block; height: 10px; border-radius: 5px; background: var(--bar); }
+    .bar em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+    td.n, th.n { text-align: right; }
+    .empty { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Sales this quarter</h1>
+      <span class="fresh" data-aired-updated="sales">Waiting for data</span>
+    </header>
+
+    <div class="tiles">
+      <div class="tile"><span>Revenue</span><b id="revenue" data-source="sales" data-field="amount">…</b></div>
+      <div class="tile"><span>Deals won</span><b id="deals" data-source="sales" data-field="deals">…</b></div>
+      <div class="tile"><span>Top region</span><b id="top" data-source="sales" data-field="region">…</b></div>
+    </div>
+
+    <section>
+      <h2>Revenue by region</h2>
+      <div id="bars"><p class="empty">No data yet.</p></div>
+    </section>
+
+    <section>
+      <h2>By region</h2>
+      <table>
+        <caption hidden>Sales by region</caption>
+        <thead><tr><th>Region</th><th class="n">Deals</th><th class="n">Revenue</th></tr></thead>
+        <tbody id="rows"><tr><td colspan="3" class="empty">No data yet.</td></tr></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    // Rows from the "sales" data source: [{ region, deals, amount }, …].
+    // Attach it with: aired source add <id> --name sales … (see the rules).
+    const money = (n) => "$" + Math.round(n).toLocaleString();
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+    aired.data.subscribe("sales", (rows) => {
+      if (!Array.isArray(rows) || rows.length === 0) return;
+      const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+      const deals = rows.reduce((s, r) => s + (Number(r.deals) || 0), 0);
+      const sorted = [...rows].sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+      const max = Number(sorted[0].amount) || 1;
+      document.getElementById("revenue").textContent = money(total);
+      document.getElementById("deals").textContent = deals.toLocaleString();
+      document.getElementById("top").textContent = sorted[0].region ?? "–";
+      document.getElementById("bars").innerHTML = sorted.map((r) =>
+        '<div class="bar"><span>' + esc(r.region) + '</span><i style="width:' + Math.max(2, (Number(r.amount) || 0) / max * 100) + '%"></i><em>' + money(Number(r.amount) || 0) + "</em></div>").join("");
+      document.getElementById("rows").innerHTML = sorted.map((r) =>
+        "<tr><td>" + esc(r.region) + '</td><td class="n">' + (Number(r.deals) || 0).toLocaleString() + '</td><td class="n">' + money(Number(r.amount) || 0) + "</td></tr>").join("");
+    });
+  </script>
+</body>
+</html>

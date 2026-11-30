@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Free HTML page templates: proposals, reports, decks — aired</title>
+  <meta name="description" content="Free page templates you can publish as a link: client proposal, monthly report, pitch deck, invoice, one-pager, launch page, event invite with RSVP, case study, team update and link in bio." />
+  <link rel="canonical" href="https://aired.sh/templates" />
+  <meta property="og:site_name" content="aired" />
+  <meta property="og:url" content="https://aired.sh/templates" />
+  <meta property="og:title" content="Free HTML page templates — aired" />
+  <meta property="og:description" content="Free page templates you can publish as a link: client proposal, monthly report, pitch deck, invoice, one-pager, launch page, event invite with RSVP, case study, team update and link in bio." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="https://aired.sh/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://aired.sh/og.png" />
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "CollectionPage",
+      "@id": "https://aired.sh/templates#page",
+      "url": "https://aired.sh/templates",
+      "name": "Page templates — aired",
+      "description": "Free page templates you can publish as a link: client proposal, monthly report, pitch deck, invoice, one-pager, launch page, event invite with RSVP, case study, team update and link in bio.",
+      "dateModified": "2026-12-01",
+      "isPartOf": { "@id": "https://aired.sh/#website" }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "aired", "item": "https://aired.sh/" },
+        { "@type": "ListItem", "position": 2, "name": "Templates", "item": "https://aired.sh/templates" }
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "Are the templates free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every template is free to use, publish and change, on any plan. They are plain HTML files with no tracking scripts." } },
+        { "@type": "Question", "name": "Can my AI app fill one in for me?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Connect aired to Claude, ChatGPT, Cursor or another app that supports MCP, then ask it to use the get_template tool with the template's name. It fills the template with your details and publishes it." } },
+        { "@type": "Question", "name": "Will a template use my brand colours?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every template reads aired's design-system variables, so publishing it with your design system puts it in your colours, fonts and corner radius. Without one it uses a clean default that also works in dark mode." } },
+        { "@type": "Question", "name": "How do RSVPs work on the event invite?", "acceptedAnswer": { "@type": "Answer", "text": "Publish the invite from an aired account. Replies are saved to the page, one per guest, and you can read or download them from your dashboard's Responses view." } }
+      ]
+    }
+  ]
+}
+  </script>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+  <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16" />
+  <link rel="preload" href="/fonts/inter-latin-v20.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/fonts/fonts.css" />
+  <link rel="stylesheet" href="/site.css" />
+  <style>
+    .tp-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .tp-chips a { padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 14px; color: var(--text-2); }
+    .tp-chips a:hover { color: var(--text-1); border-color: var(--border-2); }
+    .tp-group { margin-top: 56px; scroll-margin-top: 24px; }
+    .tp-group h2 { font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+    .tp-grid { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 28px 22px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+    .tp-card { display: flex; flex-direction: column; min-width: 0; }
+    .tp-shot { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 12px; border: 1px solid var(--border); background: #fff; }
+    .tp-shot:hover { border-color: var(--border-2); }
+    .tp-shot:focus-visible { outline: 2px solid var(--mark); outline-offset: 3px; }
+    .tp-shot iframe { position: absolute; top: 0; left: 0; width: 1280px; height: 800px; border: 0; transform-origin: 0 0; transform: scale(var(--s, 0.22)); pointer-events: none; }
+    .tp-card h3 { margin-top: 14px; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .tp-tag { font-size: 11px; font-weight: 500; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border-2); color: var(--text-2); }
+    .tp-card p { margin-top: 6px; color: var(--text-2); font-size: 14px; line-height: 1.5; flex: 1; }
+    .tp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .tp-btn { display: inline-flex; align-items: center; min-height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border-2); background: none; color: var(--text-1); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+    .tp-btn:hover { border-color: var(--text-3); }
+    .tp-btn:focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+    .tp-primary { background: var(--btn); color: var(--bg); border-color: transparent; }
+    .tp-primary:hover { background: var(--btn-hover); }
+    .tp-cli { margin-top: 10px; font-family: var(--mono); font-size: 12px; color: var(--text-3); overflow-wrap: anywhere; }
+    .tp-how { margin-top: 88px; display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+    .tp-how > div { border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .tp-how h3 { font-size: 15px; font-weight: 600; }
+    .tp-how p { margin-top: 8px; color: var(--text-2); font-size: 14px; }
+    .tp-how code { font-family: var(--mono); font-size: 12.5px; }
+    .tp-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--btn); color: var(--bg); padding: 8px 14px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+    .tp-toast.on { opacity: 1; }
+    @media (prefers-reduced-motion: reduce) { .tp-toast { transition: none; } }
+  </style>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="/" aria-label="aired home"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>aired</a>
+  <nav aria-label="Main"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates" aria-current="page" class="on">Templates</a></nav>
+  <div class="right"><a class="login" id="nav-auth" href="/auth/login?return=/dashboard">Log in</a><a class="start" href="/#publish">Start free</a></div>
+</div></header>
+
+<main class="wrap">
+  <section class="ptop">
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">aired</a><span aria-hidden="true">/</span><span>Templates</span></nav>
+    <h1>Start from a template</h1>
+    <p class="lede">Ready-made pages for the things people send most: proposals, reports, decks, invoices and invites. Fill one in yourself or let your AI app do it, then publish it as a link that opens on any phone.</p>
+    <nav class="tp-chips" aria-label="Template groups"><a href="#clients">For clients</a><a href="#sales">Sell and pitch</a><a href="#team">Team updates</a><a href="#events">Events</a><a href="#personal">Personal</a><a href="#data">Live data</a></nav>
+  </section>
+
+  <div class="tp-list">
+    <!-- TEMPLATE CARDS: generated by scripts/sync-templates.mjs -->
+    <section class="tp-group" id="clients" aria-labelledby="tp-clients">
+      <h2 id="tp-clients">For clients</h2>
+      <ul class="tp-grid">
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/proposal" target="_blank" rel="noopener" aria-label="Preview the Client proposal template (opens in a new tab)">
+            <iframe src="/template-files/proposal" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Client proposal</h3>
+          <p>A proposal for a client: cover, their problem in their words, approach and timeline, deliverables, three priced packages, terms and a sign-off.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=proposal">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;proposal&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/proposal" download="proposal.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new proposal</code>
+        </li>
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/monthly-report" target="_blank" rel="noopener" aria-label="Preview the Monthly client report template (opens in a new tab)">
+            <iframe src="/template-files/monthly-report" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Monthly client report</h3>
+          <p>A monthly report for a client: summary, four numbers with the change on last month, a chart, what was done and what's next.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=monthly-report">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;monthly-report&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/monthly-report" download="monthly-report.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new monthly-report</code>
+        </li>
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/invoice" target="_blank" rel="noopener" aria-label="Preview the Invoice template (opens in a new tab)">
+            <iframe src="/template-files/invoice" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Invoice</h3>
+          <p>An invoice: from and to, number and dates, line items, subtotal, tax and total, payment details and notes. Prints cleanly to PDF.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=invoice">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;invoice&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/invoice" download="invoice.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new invoice</code>
+        </li>
+      </ul>
+    </section>
+    <section class="tp-group" id="sales" aria-labelledby="tp-sales">
+      <h2 id="tp-sales">Sell and pitch</h2>
+      <ul class="tp-grid">
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/deck-html" target="_blank" rel="noopener" aria-label="Preview the Slide deck template (opens in a new tab)">
+            <iframe src="/template-files/deck-html" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Slide deck <span class="tp-tag">Slides</span></h3>
+          <p>A slide deck in HTML for custom layouts: each top-level &lt;section&gt; is a 1280×720 slide.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=deck-html">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;deck-html&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/deck-html" download="deck.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new deck-html</code>
+        </li>
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/one-pager" target="_blank" rel="noopener" aria-label="Preview the One-pager template (opens in a new tab)">
+            <iframe src="/template-files/one-pager" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>One-pager</h3>
+          <p>A single-page product or project summary: headline, three numbers, what it does, who it's for, a call to action.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=one-pager">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;one-pager&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/one-pager" download="one-pager.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new one-pager</code>
+        </li>
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/pitch-deck" target="_blank" rel="noopener" aria-label="Preview the Pitch deck template (opens in a new tab)">
+            <iframe src="/template-files/pitch-deck" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Pitch deck <span class="tp-tag">Slides</span></h3>
+          <p>An investor pitch deck as slides: problem, solution, product, market, model, traction, competition, team and the ask. Works in present mode.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=pitch-deck">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;pitch-deck&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/pitch-deck" download="pitch-deck.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new pitch-deck</code>
+        </li>
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/launch-page" target="_blank" rel="noopener" aria-label="Preview the Product launch page template (opens in a new tab)">
+            <iframe src="/template-files/launch-page" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Product launch page</h3>
+          <p>A launch landing page: hero with a call to action, feature grid, how it works in three steps, a testimonial, pricing teaser and FAQ.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=launch-page">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;launch-page&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/launch-page" download="launch-page.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new launch-page</code>
+        </li>
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/case-study" target="_blank" rel="noopener" aria-label="Preview the Case study template (opens in a new tab)">
+            <iframe src="/template-files/case-study" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Case study</h3>
+          <p>A customer case study: client and industry, three result numbers, the challenge, the solution, results with a quote, a timeline and a call to action.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=case-study">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;case-study&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/case-study" download="case-study.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new case-study</code>
+        </li>
+      </ul>
+    </section>
+    <section class="tp-group" id="team" aria-labelledby="tp-team">
+      <h2 id="tp-team">Team updates</h2>
+      <ul class="tp-grid">
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/team-update" target="_blank" rel="noopener" aria-label="Preview the Weekly team update template (opens in a new tab)">
+            <iframe src="/template-files/team-update" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Weekly team update</h3>
+          <p>A weekly team update: highlights, a row of numbers, shipped, in progress and blocked, risks, shout-outs and next week's priorities.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=team-update">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;team-update&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/team-update" download="team-update.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new team-update</code>
+        </li>
+      </ul>
+    </section>
+    <section class="tp-group" id="events" aria-labelledby="tp-events">
+      <h2 id="tp-events">Events</h2>
+      <ul class="tp-grid">
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/event-invite" target="_blank" rel="noopener" aria-label="Preview the Event invite with RSVP template (opens in a new tab)">
+            <iframe src="/template-files/event-invite" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Event invite with RSVP</h3>
+          <p>An event invite whose RSVP form saves replies to the page (aired.collect): details, agenda, an RSVP form, add-to-calendar.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=event-invite">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;event-invite&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/event-invite" download="event-invite.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new event-invite</code>
+        </li>
+      </ul>
+    </section>
+    <section class="tp-group" id="personal" aria-labelledby="tp-personal">
+      <h2 id="tp-personal">Personal</h2>
+      <ul class="tp-grid">
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/link-in-bio" target="_blank" rel="noopener" aria-label="Preview the Link in bio template (opens in a new tab)">
+            <iframe src="/template-files/link-in-bio" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Link in bio</h3>
+          <p>A mobile-first &quot;link in bio&quot; page: avatar, name, a one-line bio, six big link buttons and social icons.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=link-in-bio">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;link-in-bio&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/link-in-bio" download="link-in-bio.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new link-in-bio</code>
+        </li>
+      </ul>
+    </section>
+    <section class="tp-group" id="data" aria-labelledby="tp-data">
+      <h2 id="tp-data">Live data</h2>
+      <ul class="tp-grid">
+        <li class="tp-card">
+          <a class="tp-shot" href="/template-files/dashboard-live" target="_blank" rel="noopener" aria-label="Preview the Live dashboard template (opens in a new tab)">
+            <iframe src="/template-files/dashboard-live" title="" tabindex="-1" loading="lazy" sandbox="" aria-hidden="true"></iframe>
+          </a>
+          <h3>Live dashboard</h3>
+          <p>A dashboard whose numbers come from a live data source (a sheet, Airtable, Notion, GitHub, a database or a JSON/CSV URL) and refresh on their own.</p>
+          <div class="tp-actions">
+            <a class="tp-btn tp-primary" href="/dashboard?template=dashboard-live">Use this template</a>
+            <button type="button" class="tp-btn" data-copy="Use the aired get_template tool with name &quot;dashboard-live&quot;, fill it in with my real details (ask me for anything you don't know), then publish it with publish_html." data-done="Prompt copied">Copy AI prompt</button>
+            <a class="tp-btn" href="/template-files/dashboard-live" download="dashboard-live.html">Download</a>
+          </div>
+          <code class="tp-cli">npx aired new dashboard-live</code>
+        </li>
+      </ul>
+    </section>
+    <!-- /TEMPLATE CARDS -->
+  </div>
+
+  <section class="tp-how" aria-label="Three ways to use a template">
+    <div>
+      <h3>In your dashboard</h3>
+      <p>Press <b>Use this template</b>. It opens in the publish box, where you can change the text before you publish. Your pages stay in your account.</p>
+    </div>
+    <div>
+      <h3>From your AI app</h3>
+      <p><a href="/connect">Connect aired</a> to Claude, ChatGPT or Cursor and ask: “use the aired <code>get_template</code> tool for a proposal and fill it in for Acme”. It writes it and gives you the link.</p>
+    </div>
+    <div>
+      <h3>From the command line</h3>
+      <p>Run <code>npx aired new proposal</code> (or <code>--template invoice</code>) to write the file, edit it, then <code>npx aired proposal.html</code> to publish.</p>
+    </div>
+  </section>
+
+  <section class="faqwrap" aria-labelledby="tp-faq">
+    <div class="side">
+      <h2 id="tp-faq">Questions</h2>
+      <p>Every template is one HTML file. Change anything you like.</p>
+    </div>
+    <div class="acc">
+      <details open><summary>Are the templates free?<i></i></summary><p>Yes. Every template is free to use, publish and change, on any plan. They are plain HTML files with no tracking scripts.</p></details>
+      <details><summary>Can my AI app fill one in for me?<i></i></summary><p>Yes. Connect aired to Claude, ChatGPT, Cursor or another app that supports MCP, then ask it to use the get_template tool with the template's name. It fills the template with your details and publishes it.</p></details>
+      <details><summary>Will a template use my brand colours?<i></i></summary><p>Yes. Every template reads aired's design-system variables, so publishing it with your design system puts it in your colours, fonts and corner radius. Without one it uses a clean default that also works in dark mode.</p></details>
+      <details><summary>How do RSVPs work on the event invite?<i></i></summary><p>Publish the invite from an aired account. Replies are saved to the page, one per guest, and you can read or download them from your dashboard's Responses view.</p></details>
+      <details><summary>Can I show my page to everyone?<i></i></summary><p>Yes, if you want to. Switch on <b>Show in gallery</b> in the page's settings and it can appear in the <a href="/gallery">aired gallery</a>. It's off by default, and pages with a PIN never appear.</p></details>
+    </div>
+  </section>
+</main>
+
+<div class="tp-toast" role="status" aria-live="polite"></div>
+
+<footer><div class="wrap">
+  <span>aired</span>
+  <nav aria-label="Footer"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a><a href="/gallery">Gallery</a><a href="/alternatives">Compare</a><a href="/connect">Connect your AI app</a><a href="/html-to-link">HTML to link</a><a href="/share-claude-artifacts">Share Claude artifacts</a><a href="/share-chatgpt-html">Share ChatGPT HTML</a><a href="/share-gemini-canvas">Share a Gemini Canvas</a><a href="/publish-from-claude-code">Publish from Claude Code</a><a href="/publish-from-cursor">Publish from Cursor</a><a href="/password-protect-html">Password-protect HTML</a><a href="/share-html-privately">Share HTML privately</a><a href="/share-html-with-client">Send HTML to a client</a><a href="/share-slides">Share slides</a><a href="/share-vite-app">Share a Vite app</a><a href="/tiiny-host-alternative">Tiiny Host alternative</a><a href="/html-viewer">HTML viewer</a><a href="/html-to-url">HTML to URL</a><a href="/netlify-drop-alternative">Netlify Drop alternative</a><a href="/chatgpt-sites-alternative">ChatGPT Sites alternative</a><a href="/client-reports">Client reports</a><a href="/proposals">Proposals and pitch decks</a><a href="/docsend-alternative">DocSend alternative</a><a href="/abuse">Report abuse</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/progrmoiz/aired" target="_blank" rel="noopener">GitHub</a></nav>
+</div></footer>
+<script>
+(function () {
+  // Scale each 1280px-wide preview to its card.
+  var shots = document.querySelectorAll('.tp-shot');
+  function fit(el) { el.style.setProperty('--s', String(el.clientWidth / 1280)); }
+  if ('ResizeObserver' in window) {
+    var ro = new ResizeObserver(function (entries) { entries.forEach(function (e) { fit(e.target); }); });
+    shots.forEach(function (el) { ro.observe(el); });
+  } else {
+    shots.forEach(fit);
+  }
+  var toast = document.querySelector('.tp-toast'), t;
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-copy]');
+    if (!b) return;
+    var text = b.getAttribute('data-copy');
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () {
+      toast.textContent = b.getAttribute('data-done') || 'Copied';
+    }, function () {
+      window.prompt('Copy this:', text);
+    }).then(function () {
+      toast.classList.add('on'); clearTimeout(t); t = setTimeout(function () { toast.classList.remove('on'); }, 1600);
+    });
+  });
+})();
+</script>
+<script src="/app.js"></script>
+</body>
+</html>

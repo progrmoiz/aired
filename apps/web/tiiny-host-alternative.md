@@ -47,6 +47,8 @@ For a folder with separate CSS, JavaScript or images, run `npx aired ./folder`. 
 
 Netlify Drop also works without an account, but an anonymous drop is password-protected until you claim it, you get an hour to claim it, and unclaimed drops are deleted. It suits whole sites you plan to keep on Netlify. For a link you can send right away, use aired or read [how to turn an HTML file into a link](https://aired.sh/html-to-link).
 
+Compare: [aired vs Tiiny Host →](https://aired.sh/aired-vs-tiiny-host)
+
 ## Questions
 
 ### Is aired a free alternative to Tiiny Host?

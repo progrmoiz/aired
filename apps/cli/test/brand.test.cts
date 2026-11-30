@@ -220,6 +220,22 @@ test('aired new --brand writes a template that opts in by itself', async () => {
   assert.ok(!readFileSync(join(dir, 'report.md'), 'utf8').includes('brand: true'))
 })
 
+test('aired new --template <name> [file] writes the starter, and the list names every template with its group', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aired-new-t-'))
+  const env = { HOME: dir, NO_COLOR: '1', CI: '1' }
+  assert.equal((await cli(['new', '--template', 'invoice', 'march.html'], env, dir)).code, 0)
+  assert.match(readFileSync(join(dir, 'march.html'), 'utf8'), /@media print/)
+  assert.equal((await cli(['new', '-t', 'pitch-deck'], env, dir)).code, 0)
+  assert.match(readFileSync(join(dir, 'pitch-deck.html'), 'utf8'), /<meta name="aired" content="deck">/)
+  assert.equal((await cli(['new', 'event-invite'], env, dir)).code, 0)
+  assert.match(readFileSync(join(dir, 'event-invite.html'), 'utf8'), /aired\.collect\.save\(/)
+  const list = JSON.parse((await cli(['new'], env, dir)).stdout) as { templates: Array<{ name: string; category: string }> }
+  for (const name of ['proposal', 'monthly-report', 'pitch-deck', 'invoice', 'one-pager', 'launch-page', 'event-invite', 'case-study', 'team-update', 'link-in-bio']) {
+    assert.ok(list.templates.some((t) => t.name === name && t.category.length > 0), name)
+  }
+  assert.equal((await cli(['new', '--template', 'nope'], env, dir)).code, 2)
+})
+
 /** The bundled stdio MCP server (dist/mcp.cjs), spoken to as raw JSON-RPC lines. */
 async function stdioMcp(env: Record<string, string>, calls: Array<{ name: string; arguments: Record<string, unknown> }>, cwd?: string, noRoot = false): Promise<Array<Record<string, any>>> {
   const { spawn } = await import('node:child_process')

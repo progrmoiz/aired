@@ -47,6 +47,8 @@ import { stripAuthorAppTags } from "../lib/app-tags.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { isGithubId } from "../lib/user-link.ts";
 import { iconLetter } from "../lib/app-icon.ts";
+import { galleryState, recordSeen } from "../lib/gallery.ts";
+import { galleryVisitorKey, heartToken } from "./gallery.ts";
 import type { Context } from "hono";
 import { setOf } from "../lib/site-store.ts";
 import { siteNeedsGrant } from "../lib/site-grant.ts";
@@ -226,6 +228,16 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
         return null;
       })
     : Promise.resolve(null);
+  // The public gallery (lib/gallery.ts): only a page its owner listed there
+  // is indexed by search engines and gets the heart. Never one with a PIN, a
+  // list of people or a view limit, nor in an embed. A D1 error leaves it
+  // unlisted (noindex), the safe side.
+  const gallery = !embed && metadata.ownerId !== null && !restricted && metadata.pin === null && metadata.reads === null
+    ? galleryState(c.env.DB, id, Date.now()).catch((err) => {
+        console.error("gallery state read failed", { id, err: String(err) });
+        return null;
+      })
+    : Promise.resolve(null);
   const obj = await c.env.PAGES_BUCKET.get(site?.key ?? `pages/${id}/index.html`);
   const counted = await counting;
   if (obj === null) {
@@ -279,7 +291,22 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
   if (visitor !== null && metadata.ownerId !== null) logVisit(c, id, metadata.ownerId, visitor);
 
   const headers = new Headers();
-  applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted && roomVisit === null && !rules.roomOnly, embed });
+  const galleryNow = await gallery;
+  // Never indexed or hearted when opened through a data room, or locked to rooms (lib/room-lock.ts).
+  const listed = galleryNow?.listed === true && roomVisit === null && !rules.roomOnly;
+  applyPageHeaders(headers, { indexable: listed, embed });
+  // Switched on (waiting or listed): count this network, once a day (lib/gallery.ts):
+  // the visitors a new entry needs, and what trending ranks by.
+  if (galleryNow?.waiting === true || galleryNow?.listed === true) {
+    c.executionCtx.waitUntil(
+      galleryVisitorKey(c.env.SESSION_SECRET, "seen", id, c.req.raw.headers)
+        .then((who) => recordSeen(c.env.DB, id, who, Date.now()))
+        .catch((err) => console.error("gallery seen write failed", { id, err: String(err) })),
+    );
+  }
+  // Listed: the heart's token is this viewer's own, so no shared cache keeps the page.
+  const heart = listed ? { count: galleryNow!.hearts, token: await heartToken(c.env.SESSION_SECRET, id, c.req.raw.headers, Date.now()) } : undefined;
+  if (heart !== undefined) headers.set("Cache-Control", "private, no-store");
   // A private page is for this browser only: no shared cache keeps a copy.
   if (restricted) headers.set("Cache-Control", "private, no-store");
   // Inside a data room the page sits in the room's frame on aired's own origin.
@@ -473,6 +500,7 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
       expiresAt: metadata.permanent ? null : metadata.expiresAt,
       anonymous: metadata.ownerId === null,
       nowMs: now,
+      heart,
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.

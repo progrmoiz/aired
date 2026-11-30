@@ -54,6 +54,11 @@ export interface AiredBarOptions {
   anonymous?: boolean;
   /** The time the countdown starts from (Unix ms); tests pin it. Defaults to now. */
   nowMs?: number;
+  /**
+   * The page is listed in the public gallery (lib/gallery.ts): a heart button
+   * with its count, in the badge, or on its own on a page with no badge.
+   */
+  heart?: { count: number; token: string };
 }
 
 export const badgeHref = (origin: string): string => `${origin}/?ref=badge`;
@@ -67,10 +72,11 @@ export function injectAiredBar(html: string, opts: AiredBarOptions): string {
   let out = html.replace(/<\/head>/i, `${ogTags}\n</head>`);
   if (out === html) out = ogTags + "\n" + html;
   const menu = opts.downloads !== undefined && opts.downloads.length > 0;
-  const bar =
+  let bar =
     opts.badge === false
       ? menu ? renderDownloadMenu(opts.downloads!, true) : opts.pdfHref ? renderPdfButton(opts.pdfHref) : ""
       : renderAiredBar(opts);
+  if (opts.heart !== undefined) bar += renderHeart(opts.origin, opts.id, opts.heart.count, opts.heart.token, opts.badge === false ? (bar === "" ? "corner" : "above") : "bar");
   if (bar === "") return out;
   const barOut = out.replace(/<\/body>/i, `${bar}\n</body>`);
   return barOut === out ? out + bar : barOut;
@@ -414,6 +420,64 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
   addEventListener('resize', soon);
 })();
 </script>${countdown !== "" ? `\n${COUNTDOWN_SCRIPT}` : ""}`;
+}
+
+const HEART_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.6S2.6 10.5 2.6 6.7A2.9 2.9 0 0 1 8 5a2.9 2.9 0 0 1 5.4 1.7c0 3.8-5.4 6.9-5.4 6.9z" fill="currentColor" fill-opacity="var(--__aired-heart-fill, 0)" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
+
+/**
+ * The gallery heart (routes/gallery.ts): one per viewer network, no cookie.
+ * Its calls go to /c/:id/heart as simple text/plain requests from the page's
+ * opaque origin, with a token bound to this viewer's network (routes/gallery.ts heartToken). "bar" puts it inside the badge (positioned by the badge's
+ * own CSS, moved in by script); "corner" stands alone bottom-right on a page
+ * with no badge; "above" sits over that page's Download button.
+ */
+export function renderHeart(origin: string, id: string, count: number, token: string, where: "bar" | "corner" | "above"): string {
+  const url = `${origin}/c/${encodeURIComponent(id)}/heart`;
+  const label = (n: number) => `${n.toLocaleString("en-US")} heart${n === 1 ? "" : "s"}`;
+  return `
+<!-- aired heart -->
+<style>
+  #__aired-heart { all: initial; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+    font: 600 12px/1 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; color: inherit; }
+  #__aired-heart svg { width: 13px; height: 13px; flex: none; color: #e5484d; transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  #__aired-heart[aria-pressed="true"] { --__aired-heart-fill: 1; }
+  #__aired-heart:active svg { transform: scale(0.85); }
+  #__aired-heart:focus-visible { outline: 2px solid #7c6aef; outline-offset: 3px; border-radius: 4px; }
+  #__aired-heart[disabled] { cursor: default; opacity: 0.7; }
+  #__aired-bar #__aired-heart { margin-right: 8px; padding-right: 8px; border-right: 1px solid rgba(127, 127, 127, 0.35); }
+  #__aired-heart.__aired-solo { position: fixed; right: 14px; bottom: ${where === "above" ? "50px" : "14px"}; z-index: 2147483647; height: 28px; padding: 0 10px; border-radius: 8px;
+    background: rgba(255, 255, 255, 0.9); color: rgba(10, 10, 11, 0.78); border: 1px solid rgba(10, 10, 11, 0.12);
+    box-shadow: 0 1px 2px rgba(10, 10, 11, 0.06), 0 6px 20px rgba(10, 10, 11, 0.08); backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); }
+  @media (prefers-reduced-motion: reduce) { #__aired-heart svg { transition: none; } }
+  @media print { #__aired-heart { display: none !important; } }
+</style>
+<button type="button" id="__aired-heart" class="${where === "bar" ? "" : "__aired-solo"}" aria-pressed="false" aria-label="Give this page a heart (${label(count)})" title="Give this page a heart">${HEART_ICON}<span>${count.toLocaleString("en-US")}</span></button>
+<script>
+(function(){
+  var b = document.getElementById('__aired-heart');
+  if (!b) return;
+  var bar = document.getElementById('__aired-bar');
+  if (bar && !b.classList.contains('__aired-solo')) bar.insertBefore(b, bar.firstChild);
+  var url = ${JSON.stringify(url)}, token = ${JSON.stringify(token)}, n = b.querySelector('span'), mine = false, busy = false;
+  function show(s){
+    if (!s || typeof s.hearts !== 'number') return;
+    if (s.listed === false) { b.style.display = 'none'; return; }
+    mine = !!s.mine; n.textContent = s.hearts.toLocaleString('en-US');
+    b.setAttribute('aria-pressed', mine ? 'true' : 'false');
+    b.setAttribute('aria-label', (mine ? 'Take back your heart (' : 'Give this page a heart (') + s.hearts.toLocaleString('en-US') + (s.hearts === 1 ? ' heart)' : ' hearts)'));
+  }
+  fetch(url, { credentials: 'omit', cache: 'no-store' }).then(function(r){ return r.ok ? r.json() : null; }).then(show).catch(function(){});
+  b.addEventListener('click', function(e){
+    e.stopPropagation();
+    if (busy) return;
+    busy = true; b.disabled = true;
+    fetch(url, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ on: !mine, t: token }) })
+      .then(function(r){ return r.json().catch(function(){ return null; }).then(function(j){ if (r.ok) show(j); else if (r.status === 429) b.title = 'Too many hearts for now. Try again later.'; }); })
+      .catch(function(){})
+      .then(function(){ busy = false; b.disabled = false; });
+  });
+})();
+</script>`;
 }
 
 function escapeHtml(str: string): string {

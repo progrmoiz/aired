@@ -2,36 +2,46 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Command } from 'commander'
 import pc from 'picocolors'
-import { brandedContent, getTemplate, TEMPLATES } from '@aired/core'
+import { brandedContent, getTemplate, TEMPLATE_CATEGORIES, TEMPLATES } from '@aired/core'
 import type { GlobalOpts } from '../lib/config.js'
 import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
 
 /**
- * `aired new [template] [file]`: write a starter (a deck, a report, a
- * one-pager) to fill in and publish. The same templates as the MCP
- * get_template tool (@aired/core templates.ts).
+ * `aired new [template] [file]` (or `aired new --template <name> [file]`):
+ * write a starter (a proposal, a report, a deck, an invoice…) to fill in and
+ * publish. The same templates as the MCP get_template tool, the dashboard's
+ * "Start from a template" and aired.sh/templates (@aired/core templates.ts).
  */
 export function makeNewCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('new')
-    .description('Start from a template: deck, deck-html, report, one-pager or dashboard-live')
+    .description('Start from a template: a proposal, report, invoice, pitch deck, launch page, event invite with RSVP and more (omit the name to list them)')
     .argument('[template]', 'Template name (omit to list them)')
     .argument('[file]', 'Where to write it (default: the template\'s own file name)')
+    .option('-t, --template <name>', 'Template name (the same as the first argument; then the first argument is the file)')
     .option('--stdout', 'Print the template instead of writing a file')
     .option('-f, --force', 'Overwrite the file if it exists')
     .option('--brand', 'Set it to use your brand kit when published (aired brand): brand: true in Markdown front matter, a meta tag in HTML')
-    .action((name: string | undefined, file: string | undefined, cmdOpts: { stdout?: boolean; force?: boolean; brand?: boolean }) => {
+    .action((first: string | undefined, second: string | undefined, cmdOpts: { template?: string; stdout?: boolean; force?: boolean; brand?: boolean }) => {
       const opts = globalOpts()
       const json = shouldOutputJson(opts)
+      // --template <name> [file], or <name> [file].
+      const name = cmdOpts.template ?? first
+      const file = cmdOpts.template !== undefined ? first : second
 
       if (name === undefined) {
         if (json) {
-          process.stdout.write(JSON.stringify({ templates: TEMPLATES.map(({ name, title, description, format, deck, filename }) => ({ name, title, description, format, deck, filename })) }, null, 2) + '\n')
+          process.stdout.write(JSON.stringify({ templates: TEMPLATES.map(({ name, title, description, format, deck, filename, category }) => ({ name, title, description, format, deck, filename, category })) }, null, 2) + '\n')
           return
         }
-        process.stdout.write(pc.bold('Templates') + '\n\n')
+        process.stdout.write(pc.bold('Templates') + pc.dim('  (previews: https://aired.sh/templates)') + '\n')
         const width = Math.max(...TEMPLATES.map((t) => t.name.length))
-        for (const t of TEMPLATES) process.stdout.write(`  ${t.name.padEnd(width)}  ${t.description}\n`)
-        process.stdout.write('\n' + pc.dim('Start one:  ') + 'aired new deck\n')
+        for (const [cat, label] of Object.entries(TEMPLATE_CATEGORIES)) {
+          const group = TEMPLATES.filter((t) => t.category === cat)
+          if (group.length === 0) continue
+          process.stdout.write('\n' + pc.dim(label) + '\n')
+          for (const t of group) process.stdout.write(`  ${t.name.padEnd(width)}  ${t.description}\n`)
+        }
+        process.stdout.write('\n' + pc.dim('Start one:  ') + 'aired new proposal' + pc.dim('   or   ') + 'aired new --template pitch-deck deck.html\n')
         return
       }
 

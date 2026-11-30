@@ -31,6 +31,7 @@ import { transfers } from "./transfers.ts";
 import { sites } from "./sites.ts";
 import { documentsApi } from "./documents.ts";
 import { roomsApi } from "./rooms.ts";
+import { galleryApi } from "./gallery.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -65,6 +66,8 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // PDF documents (/api/documents) and data rooms (/api/rooms...).
   ["/api", documentsApi],
   ["/api", roomsApi],
+  // "Show in gallery" and the gallery's Report button (routes/gallery.ts).
+  ["/api", galleryApi],
   ["/api", slides],
   // "See who opened it": opens, recipient links and alerts (routes/opens.ts).
   ["/api", opensApi],

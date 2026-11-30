@@ -93,6 +93,8 @@ Get Pro for a link per person
 
 Or publish now, no account
 
+Compare: [aired vs DocSend →](https://aired.sh/aired-vs-docsend) · [aired vs Papermark →](https://aired.sh/aired-vs-papermark)
+
 ## Questions
 
 ### Is DocSend free?
