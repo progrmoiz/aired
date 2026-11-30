@@ -10,6 +10,7 @@ import { canWrite, readScope, ruleFor, pushAudience, DOC_ID, validCollection, ty
 import {
   BatchFailed, checkQuery, collectionStamp, decideWrite, deleteRowBatched, getDb, getRow, listRows, newDocId, storedRow, writeRowBatched,
   type DbInfo, type DbRow, type StoredRow, type Where, type WriteInput,
+  storedNet,
 } from "../lib/db-store.ts";
 import { validateDocument } from "../lib/collect-validate.ts";
 import { ANONYMOUS_CONNECTIONS, DB_LIST_MAX, DB_NETWORK_WRITES, DB_ROW_MAX_DEPTH, DB_WHERE_MAX, SIGN_IN_CONSENT_SECONDS } from "../lib/db-limits.ts";
@@ -411,7 +412,8 @@ pageDb.post("/c/:id/db/:op", async (c) => {
   };
   const author = {
     sub: who.viewer.id, kind: who.viewer.kind, name: who.viewer.kind === "aired" ? who.viewer.name : null, email: who.viewer.email,
-    userId: who.viewer.kind === "aired" ? who.viewer.userId ?? null : null, net,
+    // Stored keyed, with its prefix (lib/db-store.ts storedNet).
+    userId: who.viewer.kind === "aired" ? who.viewer.userId ?? null : null, net: storedNet(net),
   };
 
   if (op === "delete") {

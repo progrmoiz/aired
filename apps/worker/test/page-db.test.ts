@@ -861,6 +861,23 @@ test("row quotas: one viewer and one network can only fill their share of a page
     assert.equal((await s.call("track", "add", b.db!.token, { c: "notes", data: { n: 4 } }, ip)).status, 200);
     assert.equal((await json(await s.call("track", "add", b.db!.token, { c: "notes", data: { n: 5 } }, ip))).code, "limit");
     assert.equal((await s.call("track", "add", b.db!.token, { c: "notes", data: { n: 5 } }, "198.18.0.1")).status, 200, "another network is fine");
+
+    // The network is stored keyed and prefixed, never as a plain hash of the address.
+    const { networkKey } = await import("../src/lib/visitor-key.ts");
+    const { hashToHex } = await import("@aired/core");
+    const nets = (s.raw.prepare("SELECT DISTINCT net FROM page_db_rows WHERE page_id = 'track' ORDER BY net").all() as Array<{ net: string }>).map((r) => r.net);
+    assert.deepEqual(nets.sort(), [`k:${await networkKey(SECRET, "198.18.0.1")}`, `k:${await networkKey(SECRET, ip)}`].sort());
+    assert.ok(!nets.includes(await hashToHex(ip, 16)));
+
+    // migrations/0033: rows from before keep their row but lose the plain value; keyed values stay.
+    // Deliberate one-time effect: a network whose old rows lose their value gets the per-network quota afresh.
+    s.raw.prepare("UPDATE page_db_rows SET net = ? WHERE page_id = 'track' AND net = ?").run(await hashToHex(ip, 16), `k:${await networkKey(SECRET, ip)}`);
+    const { readFileSync } = await import("node:fs");
+    s.raw.exec(readFileSync(new URL("../migrations/0033_page_db_rows_keyed_net.sql", import.meta.url), "utf8"));
+    const after = s.raw.prepare("SELECT net, COUNT(*) AS n FROM page_db_rows WHERE page_id = 'track' GROUP BY net ORDER BY net").all() as Array<{ net: string | null; n: number }>;
+    assert.deepEqual(after.map((r) => ({ ...r })), [{ net: null, n: 3 }, { net: `k:${await networkKey(SECRET, "198.18.0.1")}`, n: 1 }]);
+    const c = await s.open("track");
+    assert.equal((await s.call("track", "add", c.db!.token, { c: "notes", data: { n: 6 } }, ip)).status, 200, "the old network's quota starts again once");
   } finally {
     Object.assign(DB_LIMITS.free, saved);
   }

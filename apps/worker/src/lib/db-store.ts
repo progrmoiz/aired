@@ -27,9 +27,22 @@ export type Author = {
   email: string | null;
   /** The aired account of an aired-kind writer (never sent anywhere), for account deletion. */
   userId?: number | null;
-  /** The writer's network, hashed, for the per-network row quota (never sent anywhere). */
+  /** The writer's network, keyed (storedNet), for the per-network row quota (never sent anywhere). */
   net?: string | null;
 };
+
+/**
+ * page_db_rows.net as stored: "k:" and the keyed network hash
+ * (lib/visitor-key.ts networkKey). The prefix tells these apart from the
+ * plain SHA-256 values rows had before, which migrations/0033 clears.
+ *
+ * Deliberate one-time effect: clearing those old values resets the
+ * per-network lifetime row quota (limits.perNetwork) once, for rows written
+ * before the change. They still count against the per-author quota and the
+ * page's row cap, and a new keyed value can't be matched to an old plain one.
+ */
+export const STORED_NET_PREFIX = "k:";
+export const storedNet = (network: string): string => `${STORED_NET_PREFIX}${network}`;
 
 export type Editor = { sub: string; kind: Author["kind"]; name: string | null; email: string | null };
 

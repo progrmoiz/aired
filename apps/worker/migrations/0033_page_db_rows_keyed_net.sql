@@ -1,0 +1,16 @@
+-- page_db_rows.net held a plain SHA-256 of the writer's network (IPv4
+-- address or IPv6 /64), which can be reversed by hashing every IPv4
+-- address. New rows store "k:" and an HMAC keyed by the server secret
+-- (lib/db-store.ts storedNet, lib/visitor-key.ts networkKey). This clears
+-- every value without that prefix.
+--
+-- Deliberate one-time effect: the per-network lifetime row quota counts
+-- rows by net, so networks that wrote rows before this change get that
+-- quota afresh once. The per-author quota and the page's row cap still
+-- count those rows.
+--
+-- Safe to run before or after the code that writes "k:" values is live:
+-- keyed values are left alone. Rows old code writes between this migration
+-- and the deploy (seconds) keep a plain value until the page is deleted;
+-- running this statement again once clears them.
+UPDATE page_db_rows SET net = NULL WHERE net IS NOT NULL AND net NOT LIKE 'k:%';
