@@ -13,6 +13,7 @@ import { servePage } from "./viewer.js";
 import { embedCard, embedRefusal } from "../lib/embed.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 
 
 /**
@@ -110,7 +111,7 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
     // The grant is tied to the people list as it is now and, for a view limit, to the visitor's network.
     let entries: string[] = [];
     try {
-      if (meta.access === "people") entries = await getAccessEntries(c.env.DB, id);
+      if (meta.access === "people") entries = await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env));
     } catch (err) {
       console.error("access list read failed for a site grant", { id, err: String(err) });
       return plain(503, "This page can't be opened right now. Try again in a minute.");

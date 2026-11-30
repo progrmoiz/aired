@@ -4,7 +4,7 @@ import type { AppBindings } from "../types.js";
 import { parseBody, parseMetadata, publishBody, verifyToken } from "@aired/core";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
-import { getEntitlements, planLimitError, type Entitlements } from "../lib/entitlements.ts";
+import { getEntitlements, planLimitError, teamPlanEnabled, type Entitlements } from "../lib/entitlements.ts";
 import { DOC_JSON_MAX_BYTES, DOC_LIMITS } from "../lib/doc-limits.ts";
 import { cleanFileName, docFileKey, docViewerHtml, estimatePages, looksLikePdf, titleFromFileName, verifyFileGrant, PDFJS_BASE } from "../lib/documents.ts";
 import { deleteDocFile, getDocFile, putDocFile } from "../lib/docs-store.ts";
@@ -331,7 +331,7 @@ documentsSite.get("/p/:id/doc.pdf", async (c) => {
   let doc;
   try {
     // The gate as it is now: a PIN or list change since the page was served ends the link.
-    const entries = meta.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
+    const entries = meta.access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
     if ((await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(meta.pin, meta.access, entries)))) !== grant.gate) return fileProblem(403, "This document's access changed. Reload the page.");
     doc = await getDocFile(c.env.DB, id, now);
     // Rooms: a link handed out through a room works only while that room still
