@@ -3,10 +3,10 @@ import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
 import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
-import { getToken, listTokens, replaceToken } from '../core/store.js'
+import { getRecord, listTokens, replaceToken } from '../core/store.js'
 import { getSession } from '../core/session.js'
 import { claimPage, claimBatch } from '../core/client.js'
-import { tokensForServer } from '../core/auto-claim.js'
+import { tokenForServer, tokensForServer } from '../core/auto-claim.js'
 
 export function makeClaimCommand(globalOpts: () => GlobalOpts): Command {
   const cmd = new Command('claim')
@@ -82,11 +82,21 @@ export function makeClaimCommand(globalOpts: () => GlobalOpts): Command {
         process.exit(ExitCode.VALIDATION_ERROR)
       }
 
-      const token = getToken(id)
-      if (token === null) {
-        outputError({ code: 'VALIDATION', message: `No local token for ${id}` }, opts)
+      // The same rule as --all and login: the token only goes back to the
+      // origin its page was published on, never to whatever --api-url or
+      // AIRED_API_URL is set to.
+      const local = tokenForServer(id, getRecord(id), baseUrl)
+      if (!local.ok) {
+        const message =
+          local.reason === 'missing'
+            ? `No local token for ${id}`
+            : local.pageOrigin !== null
+              ? `${id} was published on ${local.pageOrigin}, not ${baseUrl}. Its token only goes back there: run with --api-url ${local.pageOrigin}`
+              : `No page address is stored for ${id}, so its token isn't sent to ${baseUrl}`
+        outputError({ code: 'VALIDATION', message }, opts)
         process.exit(ExitCode.VALIDATION_ERROR)
       }
+      const token = local.token
 
       try {
         const result = await claimPage(baseUrl, session.jwt, id, token)

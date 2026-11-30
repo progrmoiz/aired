@@ -36,6 +36,27 @@ export function tokensForServer<T extends StoredToken>(tokens: T[], baseUrl: str
   })
 }
 
+/**
+ * The stored token for one page, if it may go to this server: the same rule
+ * as tokensForServer, for `aired claim <id>`. Never the token on a refusal.
+ */
+export function tokenForServer(
+  id: string,
+  record: { token?: unknown; url?: string | null } | null,
+  baseUrl: string,
+): { ok: true; token: string } | { ok: false; reason: 'missing' } | { ok: false; reason: 'other_server'; pageOrigin: string | null } {
+  if (record === null || typeof record.token !== 'string') return { ok: false, reason: 'missing' }
+  const [match] = tokensForServer([{ id, token: record.token, url: record.url ?? null }], baseUrl)
+  if (match !== undefined) return { ok: true, token: match.token }
+  let pageOrigin: string | null = null
+  try {
+    pageOrigin = typeof record.url === 'string' ? new URL(record.url).origin : null
+  } catch {
+    pageOrigin = null
+  }
+  return { ok: false, reason: 'other_server', pageOrigin }
+}
+
 export type AutoClaimDeps = {
   /** The server the CLI signed in to. Only its pages are claimed. */
   baseUrl: string

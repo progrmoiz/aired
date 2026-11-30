@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { claimStoredPages, tokensForServer, type AutoClaimDeps } from '../src/core/auto-claim.ts'
+import { claimStoredPages, tokenForServer, tokensForServer, type AutoClaimDeps } from '../src/core/auto-claim.ts'
 
 const BASE = 'https://aired.sh'
 const url = (id: string, origin = BASE) => `${origin}/p/${id}`
@@ -81,4 +81,29 @@ test('aired claim --all uses the same rules', () => {
   const src = readFileSync(join(__dirname, '..', 'src', 'commands', 'claim.ts'), 'utf8')
   assert.match(src, /const tokens = tokensForServer\(listTokens\(\), baseUrl\)/)
   assert.match(src, /if \(sent\.has\(claimedId\) && typeof newToken === 'string' && newToken\.startsWith\('at_'\)\) replaceToken\(claimedId, newToken\)/)
+})
+
+test('aired claim <id>: the token only goes to the server its page was published on', () => {
+  const rec = (token: string, u?: string | null) => ({ token, url: u ?? null })
+  assert.deepEqual(tokenForServer('p1', rec('at_p1', url('p1')), BASE), { ok: true, token: 'at_p1' })
+  // A hostile or mistyped --api-url / AIRED_API_URL gets nothing, and the answer never carries the token.
+  const away = tokenForServer('p1', rec('at_p1', url('p1')), 'https://evil.example')
+  assert.deepEqual(away, { ok: false, reason: 'other_server', pageOrigin: BASE })
+  assert.ok(!JSON.stringify(away).includes('at_p1'))
+  assert.deepEqual(tokenForServer('p1', rec('at_p1', url('p1')), 'https://aired.sh.evil.example'), { ok: false, reason: 'other_server', pageOrigin: BASE })
+  assert.deepEqual(tokenForServer('p1', rec('at_p1', url('p1')), 'not a url'), { ok: false, reason: 'other_server', pageOrigin: BASE })
+  // A local dev page goes to the local server only.
+  assert.equal(tokenForServer('l', rec('at_l', url('l', 'http://localhost:8787')), 'http://localhost:8787').ok, true)
+  assert.equal(tokenForServer('l', rec('at_l', url('l', 'http://localhost:8787')), BASE).ok, false)
+  // No stored address, or no token: nothing is sent.
+  assert.deepEqual(tokenForServer('n', rec('at_n'), BASE), { ok: false, reason: 'other_server', pageOrigin: null })
+  assert.deepEqual(tokenForServer('m', null, BASE), { ok: false, reason: 'missing' })
+})
+
+test('the claim command checks the page origin before sending a single token', () => {
+  const src = readFileSync(join(__dirname, '..', 'src', 'commands', 'claim.ts'), 'utf8')
+  const check = src.indexOf('tokenForServer(id, getRecord(id), baseUrl)')
+  const send = src.indexOf('claimPage(baseUrl, session.jwt, id, token)')
+  assert.ok(check > 0 && check < send, `${check} ${send}`)
+  assert.doesNotMatch(src, /getToken\(id\)/)
 })
