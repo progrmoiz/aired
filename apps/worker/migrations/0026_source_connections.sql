@@ -27,6 +27,10 @@
 --   flow_expires_at: unix ms the started sign-in stops working.
 --   version: goes up on every token change, so two runs refreshing at once
 --     can't both write.
+--   refreshing_until: unix ms a run holds the refresh until. Another run
+--     that finds the token expiring meanwhile waits for the new one instead
+--     of spending the same refresh token (servers that rotate them revoke
+--     the whole sign-in on reuse).
 CREATE TABLE source_connections (
   id TEXT PRIMARY KEY,
   owner_id INTEGER NOT NULL,
@@ -44,6 +48,7 @@ CREATE TABLE source_connections (
   flow_expires_at INTEGER,
   finish_hash TEXT,
   version INTEGER NOT NULL DEFAULT 0,
+  refreshing_until INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );

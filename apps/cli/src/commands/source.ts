@@ -9,6 +9,7 @@ import { sourcesCall } from '../core/client.js'
 import { getSession } from '../core/session.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { renderTable } from '../lib/table.js'
+import { clean } from '../lib/terminal-text.js'
 import { collect, sourceBody, sourceRows, toolRows, toolsBody, type SourceFlags, type SourceView, type ToolView } from '../lib/source-flags.js'
 
 export { parseStaleAfter, sourceBody, sourceRows, toolRows, toolsBody } from '../lib/source-flags.js'
@@ -24,7 +25,7 @@ function openLink(url: string): void {
 }
 
 function printTools(r: ToolsAnswer): void {
-  process.stdout.write(`${pc.bold(r.server.name ?? r.server.host)} ${pc.dim(r.server.url)}\n\n`)
+  process.stdout.write(`${pc.bold(clean(r.server.name ?? r.server.host))} ${pc.dim(clean(r.server.url))}\n\n`)
   if (r.tools.length === 0) {
     process.stdout.write('This server lists no tools.\n')
     return

@@ -117,6 +117,8 @@ const as = {
   prmResource: SERVER as string,
   issuer: "https://auth.example.com",
   n: 0,
+  /** Holds refresh answers until released, to stagger two runs. */
+  gate: null as Promise<void> | null,
 };
 
 function resetAs() {
@@ -128,6 +130,7 @@ function resetAs() {
   as.prmResource = SERVER;
   as.issuer = "https://auth.example.com";
   as.n = 0;
+  as.gate = null;
 }
 
 async function authServer(url: string, init: RequestInit): Promise<Response> {
@@ -159,6 +162,7 @@ async function authServer(url: string, init: RequestInit): Promise<Response> {
       return Response.json({ access_token: "at_first_0123456789", refresh_token: "rt_first_0123456789", token_type: "Bearer", expires_in: 3600 });
     }
     if (form.grant_type === "refresh_token") {
+      if (as.gate) await as.gate;
       if (as.refreshFails || form.refresh_token === "revoked") return Response.json({ error: "invalid_grant" }, { status: 400 });
       as.n++;
       return Response.json({ access_token: `at_new_${as.n}_0123456789`, refresh_token: `rt_new_${as.n}_0123456789`, token_type: "bearer", expires_in: 3600 });
@@ -701,4 +705,48 @@ test("oauth: one client registration per server, shared by every account's sign-
   const own = await json(await t.call("POST", "/api/sources/connections", 7, { server: "https://mcp.example.com/mcp", client_id: "my-own-client" }));
   assert.equal(new URL(own.authorize_url).searchParams.get("client_id"), "my-own-client");
   assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM source_oauth_clients").get() as { n: number }).n, 1);
+});
+
+test("oauth refresh: a run that reads the connection while another's refresh is in flight waits for it instead of reusing the refresh token", async () => {
+  const t = await setup();
+  const s = await signIn(t);
+  await t.call("GET", `/connect/mcp/callback?code=${s.code}&state=${s.state}&iss=${encodeURIComponent("https://auth.example.com")}`, 7, undefined, "cookie");
+  const id = s.body.connection.id as string;
+  const opts = { deadline: Date.now() + 5000, maxBytes: 1_000_000, ownHosts: [], resolve, fetcher: fakeFetch };
+  const later = () => NOW + 3600_000;
+  let release!: () => void;
+  as.gate = new Promise((r) => (release = r));
+  const a = connectionAuth(t.env, 7, { server: SERVER, connection: id }, opts, { now: later, waitMs: 5 });
+  // Run B starts once A has taken the refresh and its request is on the network.
+  while (as.tokenCalls.filter((x) => x.grant_type === "refresh_token").length === 0) await new Promise((r) => setTimeout(r, 2));
+  const b = connectionAuth(t.env, 7, { server: SERVER, connection: id }, opts, { now: later, waitMs: 5 });
+  await new Promise((r) => setTimeout(r, 30));
+  release();
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.equal(as.tokenCalls.filter((x) => x.grant_type === "refresh_token").length, 1, "the refresh token was sent once");
+  assert.deepEqual(await rb.headers(), { Authorization: "Bearer at_new_1_0123456789" });
+  assert.deepEqual(await ra.headers(), await rb.headers());
+  const sealed = (await openConnection(t.env, (await getConnection(t.db, id, 7))!))!;
+  assert.equal(sealed.tokens.refresh_token, "rt_new_1_0123456789", "A's rotated refresh token was kept");
+  assert.equal((t.raw.prepare("SELECT refreshing_until FROM source_connections WHERE id = ?").get(id) as { refreshing_until: number | null }).refreshing_until, null);
+});
+
+test("read-only confirmation comes from a person: aired's MCP tools and its OAuth connectors can't give it", async () => {
+  const t = await setup();
+  // The hosted MCP's OAuth callers (agents in connector apps).
+  const viaOauth = await t.call("POST", "/api/pages/board/sources", 7, mcpSource({ tool: "search", confirm_read_only: true }), "oauth");
+  assert.equal(viaOauth.status, 403);
+  assert.equal((await json(viaOauth)).error.code, "confirm_by_person");
+  // The shared MCP tool refuses it before calling the API, on both servers.
+  const { registerSourceTools } = await import("../src/lib/mcp-sources.ts");
+  const handlers = new Map<string, (input: Record<string, unknown>) => Promise<{ isError?: boolean; content: Array<{ text: string }> }>>();
+  const calls: string[] = [];
+  registerSourceTools({ registerTool: (name: string, _def: unknown, fn: never) => handlers.set(name, fn) } as never, { call: async (m, p) => (calls.push(`${m} ${p}`), { status: 201, body: {} }), signedIn: () => true, signInText: "" });
+  const r = await handlers.get("add_source")!({ id: "board", name: "issues", kind: "mcp", config: { server: SERVER, tool: "search", confirm_read_only: true } });
+  assert.equal(r.isError, true);
+  assert.match(r.content[0]!.text, /Only the user can confirm/);
+  assert.deepEqual(calls, [], "the API was never called");
+  // A person in the dashboard (session) or the CLI can.
+  const person = await json(await t.call("POST", "/api/pages/board/sources", 7, mcpSource({ tool: "search", confirm_read_only: true }), "cookie"));
+  assert.equal(person.run.status, "ok", JSON.stringify(person.run));
 });

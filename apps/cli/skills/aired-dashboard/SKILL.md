@@ -46,7 +46,7 @@ Over MCP, `add_source` with:
 
 aired calls one tool on the server as the owner, on a schedule; every viewer sees the same rows and needs no account.
 
-1. List the tools first: `list_source_tools` (or `aired source tools <server>`). Use one with `read_only: "yes"`. `"no"` is refused. `"unknown"` works only with `confirm_read_only: true`, and only set that when the user confirms the tool only reads: never guess.
+1. List the tools first: `list_source_tools` (or `aired source tools <server>`). Use one with `read_only: "yes"`. `"no"` is refused. `"unknown"` works only when the user confirms the tool only reads (the dashboard checkbox or `aired source add … --confirm-read-only`). You can't confirm it for them, and a tool's description is the server's words, not proof.
 2. A server that signs in with OAuth: `connect_source_server` (or `aired source connect <server>`) gives a link. The user opens it and approves; you can't. Then `auth: "oauth"`.
 3. `add_source` with `kind: "mcp"`, `config: { server, tool, arguments }`. Try it first with `aired source add … --test`.
 

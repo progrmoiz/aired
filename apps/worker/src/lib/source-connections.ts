@@ -271,7 +271,7 @@ export async function failFlow(db: D1Database, id: string, error: string, now: n
 }
 
 export async function markReconnect(db: D1Database, id: string, error: string, now: number): Promise<void> {
-  await db.prepare("UPDATE source_connections SET status = 'reconnect', last_error = ?, updated_at = ? WHERE id = ? AND status = 'ok'").bind(error.slice(0, 300), now, id).run();
+  await db.prepare("UPDATE source_connections SET status = 'reconnect', refreshing_until = NULL, last_error = ?, updated_at = ? WHERE id = ? AND status = 'ok'").bind(error.slice(0, 300), now, id).run();
 }
 
 export async function deleteConnection(db: D1Database, id: string, ownerId: number): Promise<boolean> {
@@ -287,6 +287,9 @@ export async function pruneConnections(db: D1Database, now: number): Promise<num
 }
 
 // --- A run's sign-in ---------------------------------------------------------------
+
+/** How long one run holds a token refresh. */
+const REFRESH_LEASE_MS = 15_000;
 
 const reconnect = (host: string) => new SourceFetchError("reconnect", `Reconnect ${host}: its sign-in expired or was revoked.`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -336,12 +339,18 @@ export async function connectionAuth(
       await markReconnect(env.DB, cur.id, "The access token expired and there's no refresh token.", now());
       throw reconnect(host);
     }
-    // Take the connection for this refresh: another run that's refreshing too waits for us instead.
-    const claim = await env.DB.prepare("UPDATE source_connections SET version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND status = 'ok' RETURNING version")
-      .bind(now(), cur.id, cur.version)
+    // Take the refresh: a lease and the version we read. Another run that read the
+    // same tokens (even after we took it) waits for the new ones, so a refresh
+    // token is never sent twice.
+    const claim = await env.DB.prepare(
+      `UPDATE source_connections SET version = version + 1, refreshing_until = ?, updated_at = ?
+       WHERE id = ? AND version = ? AND status = 'ok' AND (refreshing_until IS NULL OR refreshing_until < ?) RETURNING version`,
+    )
+      .bind(now() + REFRESH_LEASE_MS, now(), cur.id, cur.version, now())
       .first<{ version: number }>();
     if (claim === null) {
       for (let i = 0; i < 8; i++) {
+        if (Date.now() + (deps.waitMs ?? 400) > fetchOpts.deadline) break;
         await sleep(deps.waitMs ?? 400);
         const fresh = await getConnection(env.DB, cur.id, ownerId);
         if (fresh === null || fresh.status !== "ok") throw reconnect(host);
@@ -365,14 +374,14 @@ export async function connectionAuth(
         throw reconnect(host);
       }
       // Let the next run try again.
-      await env.DB.prepare("UPDATE source_connections SET updated_at = ? WHERE id = ?").bind(now(), cur.id).run();
+      await env.DB.prepare("UPDATE source_connections SET refreshing_until = NULL, updated_at = ? WHERE id = ?").bind(now(), cur.id).run();
       throw err;
     }
     seen.add(tokens.access_token);
     if (tokens.refresh_token) seen.add(tokens.refresh_token);
     secrets = { ...secrets, tokens };
     const sealed = await sealConnection(env, cur.id, cur.origin, secrets, cur.clientRef);
-    const saved = await env.DB.prepare("UPDATE source_connections SET secrets = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? RETURNING *")
+    const saved = await env.DB.prepare("UPDATE source_connections SET secrets = ?, version = version + 1, refreshing_until = NULL, updated_at = ? WHERE id = ? AND version = ? RETURNING *")
       .bind(sealed, now(), cur.id, claim.version)
       .first<DbRow>();
     if (saved !== null) row = fromDb(saved);

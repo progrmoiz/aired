@@ -326,6 +326,11 @@ async function mcpConfig(c: C, ownerId: number, kind: string, config: Record<str
   }
   if (out.confirm_read_only === true) {
     const same = current !== null && current.confirm_read_only === true && current.server === out.server && current.tool === out.tool && typeof current.confirmed_at === "string";
+    // A person confirms a tool only reads, never an agent acting on what a server's tool description says:
+    // not through aired's hosted MCP (OAuth connectors). aired's MCP tools refuse it too (lib/mcp-sources.ts).
+    if (!same && c.get("via") === "oauth") {
+      return apiError(c, 403, "confirm_by_person", "Only a person can confirm that a tool only reads: tick the box in the dashboard, or run aired source add … --confirm-read-only.", { field: "config.confirm_read_only" });
+    }
     out.confirmed_at = same ? current!.confirmed_at : new Date().toISOString();
   }
   return out;

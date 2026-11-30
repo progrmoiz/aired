@@ -91,9 +91,10 @@ export const INPUT_MAX_ROWS = 50_000;
 
 // --- MCP sources (lib/source-mcp.ts, lib/source-oauth.ts) --------------------
 /**
- * Requests one MCP run (or tool listing) makes, every kind together:
- * initialize, its notification, tools/list pages, tools/call, a sign-in
- * refresh and a retry after a 401, and closing the session.
+ * Requests one MCP run (or tool listing) makes to the MCP server: initialize,
+ * its notification, tools/list pages, tools/call, a retry after a 401, and
+ * closing the session. An OAuth sign-in adds at most two requests to its
+ * token endpoint (before the run, and after a 401), inside the run's deadline.
  */
 export const MCP_MAX_REQUESTS = 10;
 /** Pages of tools/list read while looking for the tool (100 tools a page is typical). */

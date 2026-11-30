@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { clean } from './terminal-text.js'
 
 /**
  * aired source's flags as the API's body (routes/sources.ts), and its list
- * as table rows. No imports beyond node:fs, so tests load it directly.
+ * as table rows. No imports beyond node:fs and terminal-text (itself import-free), so tests load it directly.
  */
 
 export type SourceView = {
@@ -111,11 +112,12 @@ export function toolRows(tools: ToolView[]): Record<string, string>[] {
     .map((t) => {
       const props = Object.keys(t.input_schema?.properties ?? {})
       const req = new Set(t.input_schema?.required ?? [])
+      // Names and descriptions are the remote server's text: no control characters reach the terminal.
       return {
-        tool: t.name,
+        tool: clean(t.name),
         read_only: t.read_only === 'yes' ? 'yes' : t.read_only === 'no' ? 'no (refused)' : 'unknown (--confirm-read-only)',
-        args: props.map((p) => (req.has(p) ? `${p}*` : p)).join(', ').slice(0, 50),
-        description: (t.description || t.title || '').replace(/\s+/g, ' ').slice(0, 70),
+        args: clean(props.map((p) => (req.has(p) ? `${p}*` : p)).join(', ')).slice(0, 50),
+        description: clean((t.description || t.title || '').replace(/\s+/g, ' ')).slice(0, 70),
       }
     })
 }
