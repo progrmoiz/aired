@@ -1,6 +1,8 @@
 import { Command } from 'commander'
 import { VERSION, CLI_NAME } from './lib/constants.js'
 import type { GlobalOpts } from './lib/config.js'
+import { resolveApiUrl } from './lib/config.js'
+import { useSessionFor } from './core/session.js'
 import { banner } from './lib/banner.js'
 import { makePublishCommand } from './commands/publish.js'
 import { makeUpdateCommand } from './commands/update.js'
@@ -67,6 +69,7 @@ if (process.argv.includes('--mcp')) {
     .option('--json', 'Force JSON output')
     .option('-q, --quiet', 'Suppress stderr, implies --json')
     .option('--verbose', 'Show extended output')
+    .option('--force-session', 'Send your session to --api-url even if you signed in on another server (local dev)')
 
   function getGlobalOpts(): GlobalOpts {
     const opts = program.opts()
@@ -112,7 +115,15 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makePushCommand(getGlobalOpts))
   program.addCommand(makeScheduleCommand(getGlobalOpts))
 
+  // Before any command: the session token only goes to the server it was made
+  // on (core/session.ts), unless --force-session says otherwise.
+  program.hook('preAction', () => {
+    const opts = program.opts()
+    useSessionFor(resolveApiUrl(getGlobalOpts()), { force: opts.forceSession === true, quiet: opts.quiet === true })
+  })
+
   if (process.argv.length <= 2) {
+    useSessionFor(resolveApiUrl(getGlobalOpts()), { quiet: true })
     process.stderr.write(banner(getGlobalOpts()) + '\n')
     program.help()
   } else {

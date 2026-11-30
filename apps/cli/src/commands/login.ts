@@ -169,7 +169,7 @@ async function browserFlow(baseUrl: string): Promise<void> {
       // Exchange code for token
       cliExchangeCode(baseUrl, code, state)
         .then(async (result) => {
-          saveSession(result.jwt, result.user)
+          saveSession(result.jwt, result.user, baseUrl)
           await signedIn(baseUrl, result.jwt, result.user)
           resolve()
         })
@@ -216,7 +216,7 @@ async function deviceFlow(baseUrl: string, browser: boolean): Promise<void> {
 
     if (result.status === 200) {
       const data = result.data as AuthTokenResult
-      saveSession(data.jwt, data.user)
+      saveSession(data.jwt, data.user, baseUrl)
       await signedIn(baseUrl, data.jwt, data.user)
       return
     }

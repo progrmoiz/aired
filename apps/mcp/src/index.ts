@@ -140,7 +140,7 @@ function authHeaders(): Record<string, string> {
   const headers: Record<string, string> = {};
   // Attach the CLI session if signed in, so the page is owned by the account
   // (authenticated publishes default to permanent rather than a 7-day expiry).
-  const jwt = readCliSession();
+  const jwt = readCliSession(apiBase());
   if (jwt !== null) {
     headers[AUTH_HEADER] = jwt;
     headers[CSRF_HEADER] = "1";
@@ -240,7 +240,7 @@ async function apiCall(method: string, path: string, body?: unknown): Promise<{ 
 
 /** Signed in here: the CLI's sign-in or an API key. */
 function signedIn(): boolean {
-  return readCliSession() !== null || (process.env["AIRED_API_KEY"] ?? "").trim() !== "";
+  return readCliSession(apiBase()) !== null || (process.env["AIRED_API_KEY"] ?? "").trim() !== "";
 }
 
 async function publishHTML(
