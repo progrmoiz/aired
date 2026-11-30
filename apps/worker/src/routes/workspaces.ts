@@ -589,6 +589,8 @@ function parseTarget(v: unknown): Target | null {
 
 /** The page and the caller's level on it; 404 when they can't even open it (a stranger can't tell it's there). */
 async function sharePage(c: C, need: Level) {
+  // The Share dialog ships with Team: off with the switch, like everything here.
+  if (!teamPlanEnabled(c.env)) return off(c);
   const page = await pageFor(c, c.req.param('id') ?? '', 'shares');
   if (page instanceof Response) return page;
   let level: Level | null;

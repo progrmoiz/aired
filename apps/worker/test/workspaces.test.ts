@@ -77,6 +77,10 @@ test("switched off: only the personal workspace exists and nothing about teams i
   // Personal publishing is unchanged.
   const mine = await publish(s, as(OWNER));
   assert.equal(mine.res.status, 200);
+  // The Share dialog's routes are off too.
+  assert.equal((await s.call(`/api/pages/${mine.body.id}/shares`, { headers: as(OWNER) })).status, 404);
+  assert.equal((await s.post(`/api/pages/${mine.body.id}/shares`, { to: "kim@client.com", level: "view" }, as(OWNER))).status, 404);
+  assert.equal((await s.post(`/api/pages/${mine.body.id}/general-access`, { access: "restricted" }, as(OWNER), "PUT")).status, 404);
   assert.deepEqual(row(s, mine.body.id), { owner_id: OWNER, workspace_id: null, created_by: null });
 });
 

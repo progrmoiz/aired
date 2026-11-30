@@ -446,7 +446,24 @@ me.post('/pages/shots', requireCsrfHeader, async (c) => {
 me.get('/projects', async (c) => {
   const user = c.get('user')!;
   try {
-    return c.json({ projects: await listOwnerProjects(c.env.DB, user.id, Date.now()) });
+    const acting = await actingWorkspace(c);
+    if (acting instanceof Response) return acting;
+    if (acting.kind === 'team' && acting.role !== 'owner' && acting.role !== 'admin') {
+      // Members and Viewers: only the projects of pages they can open, so names and counts of others' pages don't show.
+      const now = Date.now();
+      const { results } = await c.env.DB
+        .prepare('SELECT id, project, created_by FROM pages WHERE owner_id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?) AND project IS NOT NULL LIMIT 5000')
+        .bind(-acting.workspace.id, now)
+        .all<{ id: string; project: string; created_by: number | null }>();
+      const [grants, groupIds] = await Promise.all([sharesFor(c.env.DB, results.map((r) => r.id).slice(0, 5000)), groupIdsOf(c.env.DB, acting.workspace.id, user.id)]);
+      const counts = new Map<string, number>();
+      for (const r of results) {
+        const level = effectiveLevel({ page: { ownerId: -acting.workspace.id, workspaceId: acting.workspace.id, createdBy: r.created_by }, userId: user.id, email: user.email, role: acting.role, groupIds, grants: grants.get(r.id) ?? [], now });
+        if (level !== null) counts.set(r.project, (counts.get(r.project) ?? 0) + 1);
+      }
+      return c.json({ projects: [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)) });
+    }
+    return c.json({ projects: await listOwnerProjects(c.env.DB, acting.kind === 'team' ? -acting.workspace.id : user.id, Date.now()) });
   } catch (err) {
     console.error('projects list failed', { ownerId: user.id, err });
     return c.json({ error: 'Could not load your projects. Please try again.' }, 503);
