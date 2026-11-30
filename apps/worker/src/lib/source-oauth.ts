@@ -130,6 +130,48 @@ async function getJson(url: string, opts: Fetch): Promise<Record<string, unknown
   }
 }
 
+// Suffixes under which strangers get their own subdomains: a.workers.dev and
+// b.workers.dev are different sites. And two-label public suffixes (co.uk).
+const SHARED_SUFFIXES = [
+  "workers.dev", "pages.dev", "r2.dev", "trycloudflare.com", "vercel.app", "netlify.app", "herokuapp.com", "github.io", "gitlab.io", "web.app",
+  "firebaseapp.com", "appspot.com", "run.app", "cloudfunctions.net", "azurewebsites.net", "azurestaticapps.net", "cloudfront.net", "amazonaws.com",
+  "onrender.com", "fly.dev", "railway.app", "ngrok.io", "ngrok.app", "ngrok-free.app", "glitch.me", "repl.co", "replit.app", "deno.dev", "supabase.co", "blogspot.com",
+];
+const TWO_LABEL_SUFFIXES = new Set(["co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.jp", "co.nz", "com.br", "co.in", "co.za", "com.mx", "com.sg", "com.tr", "com.cn", "co.kr", "com.hk"]);
+
+/**
+ * A host's site, approximately its registrable domain: the last two labels
+ * (three under a two-label public suffix), and one label more under a
+ * shared-hosting suffix. An IP address is its own site.
+ */
+export function siteOf(host: string): string {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  if (h.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(h)) return h;
+  for (const s of SHARED_SUFFIXES) {
+    if (h === s) return h;
+    if (h.endsWith(`.${s}`)) return `${h.slice(0, -s.length - 1).split(".").pop()}.${s}`;
+  }
+  const parts = h.split(".");
+  if (parts.length >= 3 && TWO_LABEL_SUFFIXES.has(parts.slice(-2).join("."))) return parts.slice(-3).join(".");
+  return parts.slice(-2).join(".");
+}
+
+const parses = (raw: string): boolean => {
+  try {
+    new URL(raw);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Whether an endpoint belongs to the issuer: its origin, or the same site. */
+export function sameSite(endpoint: string, issuer: string): boolean {
+  const e = new URL(endpoint);
+  const i = new URL(issuer);
+  return e.origin === i.origin || siteOf(e.hostname) === siteOf(i.hostname);
+}
+
 /** An endpoint the metadata names: https and public, or the sign-in can't go on. */
 function endpoint(raw: unknown, what: string, ownHosts: readonly string[]): string {
   if (typeof raw !== "string") throw new SourceFetchError("http_error", `The authorization server's metadata has no ${what}.`);
@@ -148,9 +190,13 @@ export function metadataUrls(issuer: string): string[] {
 
 /**
  * Find how a server signs in. `challenge` is the 401's WWW-Authenticate
- * header, when there was one.
+ * header, when there was one. The authorization, token and registration
+ * endpoints must be on the issuer's own site, or a server could point the
+ * owner's consent at an honest provider while collecting the code at its
+ * own token endpoint (a mix-up); a client id the owner brings (`ownClient`)
+ * lifts that, since the owner chose that provider themselves.
  */
-export async function discoverOAuth(server: string, challenge: string | undefined, opts: Fetch, wantScope?: string): Promise<OAuthServer> {
+export async function discoverOAuth(server: string, challenge: string | undefined, opts: Fetch, wantScope?: string, ownClient = false): Promise<OAuthServer> {
   const s = new URL(server);
   const params = bearerParams(challenge);
   const candidates: string[] = [];
@@ -195,6 +241,13 @@ export async function discoverOAuth(server: string, challenge: string | undefine
   if (typeof meta.issuer !== "string" || norm(meta.issuer) !== norm(issuer)) throw new SourceFetchError("http_error", "The authorization server's metadata names another issuer, so aired won't use it.");
   const methods = Array.isArray(meta.code_challenge_methods_supported) ? meta.code_challenge_methods_supported : [];
   if (!methods.includes("S256")) throw new SourceFetchError("http_error", "The authorization server doesn't support PKCE (S256), so aired won't sign in with it.");
+  if (!ownClient) {
+    for (const [what, raw] of [["authorization endpoint", meta.authorization_endpoint], ["token endpoint", meta.token_endpoint], ["registration endpoint", meta.registration_endpoint]] as const) {
+      if (typeof raw === "string" && parses(raw) && !sameSite(raw, meta.issuer)) {
+        throw new SourceFetchError("http_error", `The authorization server's ${what} is on another site than the server itself (${new URL(raw).hostname}), so aired won't sign in with it. If you registered an app there yourself, pass its client id.`);
+      }
+    }
+  }
   const authMethods = Array.isArray(meta.token_endpoint_auth_methods_supported) ? meta.token_endpoint_auth_methods_supported.filter((x): x is string => typeof x === "string") : ["client_secret_basic"];
   return {
     resource,

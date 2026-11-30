@@ -198,7 +198,7 @@ type Tools =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'done'; tools: McpTool[]; server: string | null }
-  | { status: 'error'; message: string; signIn: boolean }
+  | { status: 'error'; message: string; signIn: boolean; scopes?: string }
   | { status: 'connecting' }
 
 export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
@@ -211,6 +211,9 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
   const [error, setError] = useState<ApiFailure | null>(null)
   const [advanced, setAdvanced] = useState(() => Boolean(source?.transform))
   const [tools, setTools] = useState<Tools>({ status: 'idle' })
+  const [scope, setScope] = useState('')
+  // The owner's "this tool only reads" is for one server, tool and arguments: changing any of them asks again.
+  const setMcp = <K extends 'server' | 'tool' | 'args'>(k: K, v: Draft[K]) => { set(k, v); set('confirm', false) }
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => { setD((cur) => ({ ...cur, [k]: v })); setError(null) }
   const bad = (field: string) => (error?.field === field ? true : undefined)
   const isSet = (name: string) => editing && source.secrets.includes(name) && !d.removed.includes(name)
@@ -237,9 +240,10 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
 
   async function connect() {
     setTools({ status: 'connecting' })
-    const res = await connectMcp(d.server.trim(), { ...(typeof source?.mcp?.connection?.id === 'string' ? { connection: source.mcp.connection.id } : {}) })
+    const res = await connectMcp(d.server.trim(), { ...(typeof source?.mcp?.connection?.id === 'string' ? { connection: source.mcp.connection.id } : {}), ...(scope.trim() ? { scope: scope.trim() } : {}) })
     if (!res.ok) {
       if (res.error.code === 'no_auth_needed') { set('mcpAuth', 'none'); await listTools('none'); return }
+      if (res.error.code === 'scope_required') { setScope(''); setTools({ status: 'error', message: res.error.message, signIn: true, scopes: res.error.scopes_offered ?? '' }); return }
       setTools({ status: 'error', message: res.error.message, signIn: true })
       return
     }
@@ -511,7 +515,7 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
           <>
             <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
               <Field id={id('server')} label="Server address" hint="Its Streamable HTTP address, often ending in /mcp. aired calls it as you, on its server: viewers never sign in to it.">
-                <Input id={id('server')} value={d.server} onChange={(e) => { set('server', e.target.value); setTools({ status: 'idle' }) }} placeholder="https://mcp.linear.app/mcp" spellCheck={false} aria-invalid={bad('config.server')} />
+                <Input id={id('server')} value={d.server} onChange={(e) => { setMcp('server', e.target.value); setTools({ status: 'idle' }) }} placeholder="https://mcp.linear.app/mcp" spellCheck={false} aria-invalid={bad('config.server')} />
               </Field>
               <Button type="button" variant="outline" onClick={() => listTools()} disabled={tools.status === 'loading' || tools.status === 'connecting'} aria-busy={tools.status === 'loading' || undefined} className="sm:mb-[1.375rem]">
                 <ListIcon />{tools.status === 'loading' ? 'Listing…' : 'List tools'}
@@ -561,7 +565,15 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
             {tools.status === 'error' && (
               <div className="grid gap-2" role="alert">
                 <p className="text-[13px] break-words text-destructive">{tools.message}</p>
-                {tools.signIn && d.mcpAuth !== 'token' && (
+                {tools.signIn && d.mcpAuth !== 'token' && tools.scopes !== undefined && (
+                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                    <Field id={id('scope')} label="Scopes to allow" hint="Space-separated. Give aired the least it needs to read.">
+                      <Input id={id('scope')} value={scope} onChange={(e) => setScope(e.target.value)} placeholder={tools.scopes || 'read'} spellCheck={false} className="font-mono text-[13px] md:text-[13px]" />
+                    </Field>
+                    <Button type="button" size="sm" onClick={connect} disabled={!scope.trim()} className="sm:mb-[1.375rem]"><PlugIcon />Connect with these scopes</Button>
+                  </div>
+                )}
+                {tools.signIn && d.mcpAuth !== 'token' && tools.scopes === undefined && (
                   <div><Button type="button" size="sm" onClick={connect}><PlugIcon />Connect with OAuth</Button></div>
                 )}
               </div>
@@ -577,7 +589,7 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
                     const r = READ_ONLY[t.read_only]
                     return (
                       <button key={t.name} type="button" role="radio" aria-checked={on} disabled={!usable}
-                        onClick={() => { set('tool', t.name); if (t.read_only === 'yes') set('confirm', false) }}
+                        onClick={() => { if (t.name !== d.tool) setMcp('tool', t.name) }}
                         className={cn('grid gap-0.5 rounded-md px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', on ? 'bg-tint' : 'hover:bg-tint/60', !usable && 'cursor-not-allowed opacity-60')}>
                         <span className="flex flex-wrap items-center gap-2"><span className="font-mono text-[13px]">{t.name}</span><span className={cn('text-xs', r.className)}>{r.label}</span></span>
                         {t.description && <span className="line-clamp-2 text-xs text-subtle">{t.description}</span>}
@@ -590,7 +602,7 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
 
             <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem]">
               <Field id={id('tool')} label="Tool">
-                <Input id={id('tool')} value={d.tool} onChange={(e) => set('tool', e.target.value)} placeholder="list_issues" spellCheck={false} className="font-mono text-[13px] md:text-[13px]" aria-invalid={bad('config.tool')} />
+                <Input id={id('tool')} value={d.tool} onChange={(e) => setMcp('tool', e.target.value)} placeholder="list_issues" spellCheck={false} className="font-mono text-[13px] md:text-[13px]" aria-invalid={bad('config.tool')} />
               </Field>
               <Field id={id('result')} label="Rows from">
                 <NativeSelect id={id('result')} value={d.result} onChange={(e) => set('result', e.target.value as Draft['result'])} aria-invalid={bad('config.result')}>
@@ -609,7 +621,7 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
                 <Field id={id('args')} label="Arguments" optional hint={props.length > 0
                   ? <>It takes {props.map(([k, v], i) => <span key={k}>{i > 0 && ', '}<code className="font-mono">{k}</code>{req.has(k) ? ' (required)' : ''}{v?.description ? ` — ${v.description.slice(0, 80).replace(/\.$/, '')}` : ''}</span>)}.</>
                   : 'JSON, sent to the tool on every refresh.'}>
-                  <Textarea id={id('args')} value={d.args} onChange={(e) => set('args', e.target.value)} className="font-mono text-[13px] md:text-[13px]" rows={3} spellCheck={false}
+                  <Textarea id={id('args')} value={d.args} onChange={(e) => setMcp('args', e.target.value)} className="font-mono text-[13px] md:text-[13px]" rows={3} spellCheck={false}
                     placeholder={'{ "team": "ENG", "limit": 50 }'} aria-invalid={bad('config.arguments')} />
                 </Field>
               )

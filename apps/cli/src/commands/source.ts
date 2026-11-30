@@ -24,7 +24,8 @@ function openLink(url: string): void {
   execFile(cmd as string, args as string[], () => {})
 }
 
-function printTools(r: ToolsAnswer): void {
+function printTools(r: ToolsAnswer & { warnings?: string[] }): void {
+  for (const w of r.warnings ?? []) process.stdout.write(pc.yellow(`! ${clean(w)}`) + '\n')
   process.stdout.write(`${pc.bold(clean(r.server.name ?? r.server.host))} ${pc.dim(clean(r.server.url))}\n\n`)
   if (r.tools.length === 0) {
     process.stdout.write('This server lists no tools.\n')
@@ -51,9 +52,10 @@ type RunView = { status: string; rows?: number; error?: string; reason?: string;
  */
 
 function runLine(name: string, r: RunView): string {
-  if (r.status === 'ok') return `${pc.green('✓')} ${name}: ${r.rows} rows${r.duration_ms !== undefined ? pc.dim(` in ${r.duration_ms} ms`) : ''}${r.note ? pc.dim(` · ${r.note}`) : ''}`
-  if (r.status === 'error') return `${pc.red('✗')} ${name}: ${r.error}`
-  return `${pc.yellow('–')} ${name}: skipped (${r.reason})`
+  // Errors and notes can carry a source's own words: no control characters reach the terminal.
+  if (r.status === 'ok') return `${pc.green('✓')} ${name}: ${r.rows} rows${r.duration_ms !== undefined ? pc.dim(` in ${r.duration_ms} ms`) : ''}${r.note ? pc.dim(` · ${clean(r.note)}`) : ''}`
+  if (r.status === 'error') return `${pc.red('✗')} ${name}: ${clean(r.error ?? '')}`
+  return `${pc.yellow('–')} ${name}: skipped (${clean(r.reason ?? '')})`
 }
 
 function signedIn(opts: GlobalOpts): string | undefined {
@@ -68,10 +70,10 @@ function signedIn(opts: GlobalOpts): string | undefined {
 function fail(err: unknown, opts: GlobalOpts): never {
   const error = err as NodeJS.ErrnoException & Error
   if (error.code === 'RATE_LIMITED') {
-    outputError({ code: 'RATE_LIMIT', message: error.message }, opts)
+    outputError({ code: 'RATE_LIMIT', message: clean(error.message) }, opts)
     process.exit(ExitCode.RATE_LIMITED)
   }
-  outputError({ code: 'API', message: error.message }, opts)
+  outputError({ code: 'API', message: clean(error.message) }, opts)
   process.exit(ExitCode.API_ERROR)
 }
 
@@ -205,17 +207,18 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
         if (f.test) {
           const t = await withSpinner('Fetching...', () => sourcesCall<{ summary: string; columns: string[]; row_count: number; rows: Record<string, unknown>[]; duration_ms: number; note?: string }>(baseUrl, 'POST', `${page(id)}/test`, body, jwt, 'Test'), opts)
           if (shouldOutputJson(opts)) return out(t)
-          process.stdout.write(`${pc.green('✓')} ${t.summary}: ${t.row_count} rows, ${t.columns.length} columns ${pc.dim(`in ${t.duration_ms} ms`)}\n\n`)
+          process.stdout.write(`${pc.green('✓')} ${clean(t.summary)}: ${t.row_count} rows, ${t.columns.length} columns ${pc.dim(`in ${t.duration_ms} ms`)}\n\n`)
           const cols = t.columns.slice(0, 8)
           if (t.rows.length > 0) {
-            process.stdout.write(renderTable(t.rows.slice(0, 10).map((r) => Object.fromEntries(cols.map((c) => [c, String(r[c] ?? '').slice(0, 30)]))), cols.map((c) => ({ key: c, header: c }))) + '\n')
+            process.stdout.write(renderTable(t.rows.slice(0, 10).map((r) => Object.fromEntries(cols.map((c) => [clean(c), clean(String(r[c] ?? '')).slice(0, 30)]))), cols.map((c) => ({ key: clean(c), header: clean(c) }))) + '\n')
           }
-          if (t.note) process.stdout.write(pc.dim(t.note) + '\n')
+          if (t.note) process.stdout.write(pc.dim(clean(t.note)) + '\n')
           return
         }
         const r = await withSpinner(body.run === false ? 'Adding...' : 'Adding and fetching...', () => sourcesCall<{ source: SourceView; run: RunView | null }>(baseUrl, 'POST', page(id), body, jwt, 'Add source'), opts)
         if (shouldOutputJson(opts)) return out(r)
-        process.stdout.write(`${pc.green('Added')} ${pc.bold(r.source.name)} · ${r.source.summary} · ${r.source.schedule_text}\n`)
+        process.stdout.write(`${pc.green('Added')} ${pc.bold(r.source.name)} · ${clean(r.source.summary)} · ${r.source.schedule_text}\n`)
+        for (const w of r.source.mcp?.warnings ?? []) process.stdout.write(pc.yellow(`! ${clean(w)}`) + '\n')
         if (r.run !== null) process.stdout.write(runLine(r.source.name, r.run) + '\n')
         process.stdout.write(pc.dim(`The page reads it with aired.data.subscribe("${r.source.name}", rows => …). Refresh now: aired source refresh ${id} ${r.source.name}`) + '\n')
       } catch (err) {
@@ -296,7 +299,7 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
               process.stdout.write(pc.dim(`Next: aired source tools ${server} --oauth`) + '\n')
               return
             }
-            outputError({ code: 'API', message: `Not connected: ${c.connection.last_error ?? 'the sign-in didn\'t finish'}` }, opts)
+            outputError({ code: 'API', message: `Not connected: ${clean(c.connection.last_error ?? 'the sign-in didn\'t finish')}` }, opts)
             process.exit(ExitCode.API_ERROR)
           }
           if (Date.now() > until) {
@@ -324,7 +327,7 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
         }
         process.stdout.write(
           renderTable(
-            r.connections.map((c) => ({ id: c.id, host: c.host, status: c.waiting ? `${c.status} (waiting for approval)` : c.status === 'reconnect' ? 'reconnect: aired source connect ' + c.server : c.status, error: (c.last_error ?? '').slice(0, 60) })),
+            r.connections.map((c) => ({ id: c.id, host: c.host, status: c.waiting ? `${c.status} (waiting for approval)` : c.status === 'reconnect' ? 'reconnect: aired source connect ' + c.server : c.status, error: clean(c.last_error ?? '').slice(0, 60) })),
             [
               { key: 'host', header: 'Server' },
               { key: 'status', header: 'Status' },
@@ -401,7 +404,7 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
         }
         process.stdout.write(
           renderTable(
-            r.runs.map((x) => ({ when: new Date(x.started_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), why: x.trigger, status: x.status, rows: x.rows ?? '', ms: x.duration_ms, error: (x.error ?? '').slice(0, 80) })),
+            r.runs.map((x) => ({ when: new Date(x.started_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), why: x.trigger, status: x.status, rows: x.rows ?? '', ms: x.duration_ms, error: clean(x.error ?? '').slice(0, 80) })),
             [
               { key: 'when', header: 'When' },
               { key: 'why', header: 'Why' },

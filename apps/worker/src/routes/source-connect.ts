@@ -3,6 +3,7 @@ import type { AppBindings } from "../types.js";
 import { rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.js";
 import { log } from "../lib/log.ts";
+import { siteOrigin } from "../lib/origin.ts";
 import { redact, SourcesKeyMissing } from "../lib/source-secrets.ts";
 import { dohResolver, SourceFetchError } from "../lib/source-net.ts";
 import { ownHosts } from "../lib/source-runner.ts";
@@ -68,7 +69,13 @@ async function connected(c: Context<AppBindings>, row: ConnectionRow, flow: Flow
   return page(c, 200, `Connected ${hostOf(row)}`, `<p>aired can now call <b>${esc(hostOf(row))}</b> as you, for your pages' data sources. Only read-only tools are called.</p><p>You can close this tab and go back to the dashboard or your terminal.</p>`);
 }
 
-sourceConnect.get(CALLBACK_PATH, rateLimit(TIERS.oauth_init), async (c) => {
+/**
+ * The callback. A shared registration's code comes back to …/callback/<its
+ * id>, a client the owner brought to …/callback: a flow is only finished on
+ * the path its own client was registered with (so a code issued for one
+ * registration can't be replayed into another's flow).
+ */
+async function callback(c: Context<AppBindings>, ref: string | null): Promise<Response> {
   const state = c.req.query("state") ?? "";
   if (!/^[A-Za-z0-9_-]{20,200}$/.test(state)) return page(c, 400, "That sign-in link isn't complete", "<p>Start connecting the server again from the dashboard or with <b>aired source connect</b>.</p>");
   const now = Date.now();
@@ -82,6 +89,11 @@ sourceConnect.get(CALLBACK_PATH, rateLimit(TIERS.oauth_init), async (c) => {
     flow = null;
   }
   if (flow === null) return page(c, 410, "This sign-in can't be finished", "<p>Start connecting the server again.</p>");
+  const here = `${siteOrigin(c.env)}${c.req.path}`;
+  if ((flow.client_ref ?? null) !== ref || flow.redirect_uri !== here) {
+    await failFlow(c.env.DB, row.id, "The sign-in came back to the wrong address for its app.", now);
+    return page(c, 400, "Not connected", "<p>The sign-in came back to a different address than the one it was started for. Nothing was saved.</p>");
+  }
   const error = c.req.query("error");
   if (error !== undefined) {
     const why = /^[A-Za-z0-9_.-]{1,64}$/.test(error) ? error : "error";
@@ -121,7 +133,10 @@ sourceConnect.get(CALLBACK_PATH, rateLimit(TIERS.oauth_init), async (c) => {
   const finish = randomToken();
   await parkFlow(c.env.DB, row.id, await sealFlow(c.env, row.id, row.origin, flow), await sha256Hex(finish), now + FINISH_SECONDS * 1000, now);
   return c.redirect(`/auth/login?return=${encodeURIComponent(`${FINISH_PATH}?t=${finish}`)}`, 302);
-});
+}
+
+sourceConnect.get(CALLBACK_PATH, rateLimit(TIERS.oauth_init), (c) => callback(c, null));
+sourceConnect.get(`${CALLBACK_PATH}/:ref{ocl_[A-Za-z0-9_-]{12}}`, rateLimit(TIERS.oauth_init), (c) => callback(c, c.req.param("ref") ?? null));
 
 sourceConnect.get(FINISH_PATH, rateLimit(TIERS.oauth_init), async (c) => {
   const t = c.req.query("t") ?? "";

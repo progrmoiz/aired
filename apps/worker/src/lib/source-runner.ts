@@ -25,7 +25,7 @@ import { getEntitlements } from "./entitlements.ts";
 import { siteOrigin, PRODUCTION_ORIGIN } from "./origin.ts";
 import { log } from "./log.ts";
 import { openSecrets, redact, SourcesKeyMissing, type Secrets, type SecretsEnv } from "./source-secrets.ts";
-import { dohResolver, SourceFetchError, type Resolver } from "./source-net.ts";
+import { dohResolver, plainText, SourceFetchError, type Resolver } from "./source-net.ts";
 import { fetchSource, missingSecret, secretBinding, sourceHost, sourceSummary, type KindConfig } from "./source-kinds.ts";
 import { applyTransform, columnsOf, getPath, type Row, type Transform } from "./source-transform.ts";
 import { backoffMs, nextRunAt, utcDay } from "./source-schedule.ts";
@@ -164,7 +164,8 @@ export function runError(err: unknown, secrets: Secrets): string {
   if (err instanceof SourceFetchError && err.status === 401 && err.code === "http_error") msg += " Check the token: it may have expired or lack access.";
   if (err instanceof SourceFetchError && err.status === 403) msg += " The token doesn't have access to this, or the API's rate limit was reached.";
   if (err instanceof SourceFetchError && err.status === 404) msg += " Check the id, name or URL, and that the token can see it.";
-  return redact(msg, secrets);
+  // Errors can carry a remote server's words: no control characters reach a terminal or a page.
+  return redact(plainText(msg), secrets);
 }
 
 /**

@@ -45,19 +45,19 @@ import {
 } from "../lib/source-store.ts";
 import { fetchRows, mcpAuthFor, ownHosts, runError, runSource, type RunResult } from "../lib/source-runner.ts";
 import { MCP_CONNECTIONS_PER_ACCOUNT, MCP_META_MAX_BYTES, MCP_OAUTH_FLOW_SECONDS } from "../lib/source-limits.ts";
-import { CONNECTION_ID } from "../lib/source-kinds.ts";
-import { dohResolver, safeFetch, SourceFetchError, checkSourceUrl } from "../lib/source-net.ts";
+import { CONNECTION_ID, looksSecretPath } from "../lib/source-kinds.ts";
+import { dohResolver, plainText, safeFetch, SourceFetchError, checkSourceUrl } from "../lib/source-net.ts";
 import { listMcpTools, noAuth, staticAuth, MCP_PROTOCOL_VERSION, type McpAuth } from "../lib/source-mcp.ts";
 import { authorizeUrl, bearerParams, discoverOAuth, pkceChallenge, randomToken, registerClient, sha256Hex, type OAuthClient } from "../lib/source-oauth.ts";
 import {
-  connectionFor,
+  connectionCovering,
   countConnections,
   deleteConnection,
   getConnection,
   listConnections,
   newConnectionId,
   putFlow,
-  saveSharedClient,
+  registerSharedClient,
   sharedClient,
   sealFlow,
   type ConnectionRow,
@@ -185,6 +185,39 @@ export async function sourceView(c: C, s: SourceRow, now = Date.now()) {
   };
 }
 
+/** Bytes of a tool's input schema a listing carries; a bigger one keeps only its property names. */
+const SCHEMA_MAX_BYTES = 8 * 1024;
+const HINTS = ["title", "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] as const;
+
+/** A tool's input schema as a listing shows it: capped. */
+export function capSchema(schema: unknown): unknown {
+  if (schema === undefined || schema === null) return null;
+  let text: string;
+  try {
+    text = JSON.stringify(schema);
+  } catch {
+    return null;
+  }
+  if (text.length <= SCHEMA_MAX_BYTES) return schema;
+  const props = typeof schema === "object" && schema !== null && typeof (schema as { properties?: unknown }).properties === "object" ? Object.keys((schema as { properties: object }).properties).slice(0, 50) : [];
+  return { type: "object", properties: Object.fromEntries(props.map((p) => [plainText(p).slice(0, 64), {}])), aired_note: `The schema is over ${SCHEMA_MAX_BYTES / 1024} KB; only its property names are shown.` };
+}
+
+/** A tool's annotations as a listing shows them: only the spec's hints, as the server sent them. */
+function hintsOf(a: unknown): Record<string, unknown> | null {
+  if (typeof a !== "object" || a === null || Array.isArray(a)) return null;
+  const out: Record<string, unknown> = {};
+  for (const k of HINTS) {
+    const v = (a as Record<string, unknown>)[k];
+    if (typeof v === "boolean") out[k] = v;
+    else if (k === "title" && typeof v === "string") out[k] = plainText(v).slice(0, 200);
+    else if (v !== undefined) out[k] = "not a boolean";
+  }
+  return out;
+}
+
+const SECRET_PATH_WARNING = "The server address looks like it holds a key in its path. Anyone who can see this source's settings can read it, and it's stored as plain settings, not encrypted. If the server takes the key in a header, use auth token instead.";
+
 /** An mcp source's sign-in and read-only basis, as the API shows them. */
 function mcpInfo(config: Record<string, unknown>, connection: ConnectionRow | null | undefined) {
   return {
@@ -192,6 +225,7 @@ function mcpInfo(config: Record<string, unknown>, connection: ConnectionRow | nu
     tool: config.tool,
     auth: config.auth,
     read_only: config.confirm_read_only === true ? { basis: "owner_confirmed", confirmed_at: config.confirmed_at ?? null } : { basis: "server_annotation" },
+    ...(looksSecretPath(String(config.server)) ? { warnings: [SECRET_PATH_WARNING] } : {}),
     ...(connection !== undefined ? { connection: connection === null ? { id: config.connection ?? null, status: "missing" } : { id: connection.id, status: connection.status, last_error: connection.lastError } } : {}),
   };
 }
@@ -315,17 +349,20 @@ function parseFields(
 async function mcpConfig(c: C, ownerId: number, kind: string, config: Record<string, unknown> | undefined, current: Record<string, unknown> | null): Promise<Record<string, unknown> | undefined | Response> {
   if (kind !== "mcp" || config === undefined) return config;
   const out = { ...config };
-  const origin = new URL(String(out.server)).origin;
   if (out.auth === "oauth") {
-    const con = typeof out.connection === "string" ? await getConnection(c.env.DB, out.connection, ownerId) : await connectionFor(c.env.DB, ownerId, origin);
-    if (con === null || con.origin !== origin) {
+    // The owner's sign-in whose tokens were issued for this server (origin and resource).
+    const con = await connectionCovering(c.env, ownerId, String(out.server), typeof out.connection === "string" ? out.connection : null);
+    if (con === null) {
       const host = new URL(String(out.server)).hostname;
       return apiError(c, 400, "connect_required", `Connect ${host} first (aired source connect ${String(out.server)}, or the dashboard), then add the source.`, { field: "config.connection" });
     }
     out.connection = con.id;
   }
   if (out.confirm_read_only === true) {
-    const same = current !== null && current.confirm_read_only === true && current.server === out.server && current.tool === out.tool && typeof current.confirmed_at === "string";
+    // The confirmation is for this server, tool and arguments: any change asks for it again.
+    const same =
+      current !== null && current.confirm_read_only === true && current.server === out.server && current.tool === out.tool &&
+      JSON.stringify(current.arguments ?? {}) === JSON.stringify(out.arguments ?? {}) && typeof current.confirmed_at === "string";
     // A person confirms a tool only reads, never an agent acting on what a server's tool description says:
     // not through aired's hosted MCP (OAuth connectors). aired's MCP tools refuse it too (lib/mcp-sources.ts).
     if (!same && c.get("via") === "oauth") {
@@ -777,17 +814,19 @@ sources.post("/sources/mcp/tools", requireCsrfHeader, rateLimit(TIERS.responses)
     const how: McpAuth = oauth ?? (cfg.auth === "token" ? staticAuth(parsed.secrets) : noAuth);
     const list = await listMcpTools(server, how, { ...metaFetch(c, limits), bytesLeft: { n: MCP_META_MAX_BYTES } });
     return c.json({
-      server: { url: server, host: hostOf(server), name: list.server },
+      server: { url: server, host: hostOf(server), name: list.server === null ? null : plainText(list.server) },
       auth: cfg.auth,
       ...(cfg.connection ? { connection: cfg.connection } : {}),
+      // Everything here is the server's own text: control characters out, sizes capped.
       tools: list.tools.map((t) => ({
-        name: t.name,
-        title: typeof t.title === "string" ? t.title.slice(0, 200) : typeof t.annotations?.title === "string" ? t.annotations.title.slice(0, 200) : null,
-        description: typeof t.description === "string" ? t.description.slice(0, 1000) : "",
-        input_schema: t.inputSchema ?? null,
+        name: plainText(t.name).slice(0, 200),
+        title: typeof t.title === "string" ? plainText(t.title).slice(0, 200) : typeof t.annotations?.title === "string" ? plainText(t.annotations.title).slice(0, 200) : null,
+        description: typeof t.description === "string" ? plainText(t.description).slice(0, 1000) : "",
+        input_schema: capSchema(t.inputSchema),
         read_only: t.read_only,
-        annotations: t.annotations ?? null,
+        annotations: hintsOf(t.annotations),
       })),
+      ...(looksSecretPath(server) ? { warnings: [SECRET_PATH_WARNING] } : {}),
       more: list.more,
       duration_ms: Date.now() - started,
     });
@@ -853,7 +892,8 @@ sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_in
     if (existing === null) return apiError(c, 404, "not_found", "Connection not found", { field: "connection" });
     if (existing.origin !== origin) return apiError(c, 400, "invalid_input", "That connection is for another server", { field: "connection" });
   } else {
-    existing = (await listConnections(c.env.DB, user.id)).filter((r) => r.origin === origin).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
+    // Signing in again to the same address reuses its connection; another path on the host gets its own.
+    existing = (await listConnections(c.env.DB, user.id)).filter((r) => r.server === server).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
   }
   if (existing === null && (await countConnections(c.env.DB, user.id)) >= MCP_CONNECTIONS_PER_ACCOUNT) {
     return apiError(c, 409, "limit", `Up to ${MCP_CONNECTIONS_PER_ACCOUNT} MCP sign-ins per account. Remove one first.`);
@@ -862,7 +902,7 @@ sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_in
   const limited = await manualSlot(c, user.id);
   if (limited !== null) return limited;
   const opts = metaFetch(c, sourceLimits(ent.plan));
-  const redirectUri = `${siteOrigin(c.env)}${CALLBACK_PATH}`;
+  const site = siteOrigin(c.env);
   const clientSecret = typeof body.client_secret === "string" && body.client_secret !== "" ? body.client_secret : null;
   try {
     // Ask without sign-in: a 401 carries where its sign-in is described.
@@ -878,19 +918,29 @@ sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_in
       if (!(err instanceof SourceFetchError) || err.status !== 401) throw err;
       challenge = err.challenge;
     }
-    const as = await discoverOAuth(server, challenge, opts, typeof body.scope === "string" ? body.scope : undefined);
+    const ownClient = typeof body.client_id === "string";
+    const as = await discoverOAuth(server, challenge, opts, typeof body.scope === "string" ? body.scope : undefined, ownClient);
+    // Never quietly sign in with whatever the server gives by default when it offers scopes and none of them only reads.
+    if (as.scope === null && as.scopes_offered !== null && typeof body.scope !== "string") {
+      return apiError(c, 400, "scope_required", `${hostOf(server)} offers these scopes, and none of them is a read scope: ${as.scopes_offered}. Choose the ones aired may have (scope, or aired source connect --scope "…").`, { field: "scope", scopes_offered: as.scopes_offered });
+    }
     const authCheck = checkSourceUrl(as.authorization_endpoint, ownHosts(c.env));
     if (!authCheck.ok) return apiError(c, 422, "source_failed", `The server's sign-in page can't be used: ${authCheck.error}`);
     // A client id the owner brought stays theirs; otherwise aired's one registration with this server, shared by every sign-in.
+    // Each shared registration has its own redirect URI (…/callback/<id>), and the callback checks a code came back
+    // to the registration its flow was for. A client the owner brings comes back to the plain …/callback.
     let client: OAuthClient;
     let clientRef: string | null = null;
+    let redirectUri = `${site}${CALLBACK_PATH}`;
     if (typeof body.client_id === "string") {
       const post = as.token_auth_methods.includes("client_secret_post") && !as.token_auth_methods.includes("client_secret_basic");
       client = { client_id: body.client_id, client_secret: clientSecret, token_auth: clientSecret === null ? "none" : post ? "client_secret_post" : "client_secret_basic" };
     } else {
-      const shared = (await sharedClient(c.env, origin, as.issuer, redirectUri)) ?? (await saveSharedClient(c.env, origin, as.issuer, redirectUri, await registerClient(as, redirectUri, opts), Date.now()));
+      const shared = (await sharedClient(c.env, origin, as.issuer)) ?? (await registerSharedClient(c.env, { origin, issuer: as.issuer, site }, (uri) => registerClient(as, uri, opts), Date.now()));
+      if (shared.redirect_uri !== `${site}${CALLBACK_PATH}/${shared.id}`) return apiError(c, 409, "source_failed", "aired's registration with this server was made for another address. Pass a client id you registered.");
       client = shared.client;
       clientRef = shared.id;
+      redirectUri = shared.redirect_uri;
     }
     const id = existing?.id ?? newConnectionId();
     const verifier = randomToken();

@@ -28,6 +28,8 @@ import { MAX_API_PAGES, SQL_MAX } from "./source-limits.ts";
 import type { Secrets } from "./source-secrets.ts";
 import { MCP_ARGS_MAX_BYTES } from "./source-limits.ts";
 import { noAuth, RESULT_MODES, runMcpTool, staticAuth, type McpAuth, type ResultMode } from "./source-mcp.ts";
+import { maskSecretPath } from "./source-mask.ts";
+export { looksSecretPath, maskSecretPath, secretSegment } from "./source-mask.ts";
 
 export const SOURCE_KINDS = ["url", "google_sheet", "airtable", "notion", "github", "postgres_http", "mcp"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
@@ -393,8 +395,15 @@ export function secretBinding(kind: string, config: KindConfig): string {
       return `github:${String(config.repo).toLowerCase()}`;
     case "postgres_http":
       return config.provider === "supabase" ? `supabase:${origin(config.url)}` : "neon";
-    case "mcp":
-      return `mcp:${origin(config.server)}`;
+    case "mcp": {
+      // A token goes to this server's address only: another path on the same host asks for it again.
+      try {
+        const u = new URL(String(config.server));
+        return `mcp:${u.origin}${u.pathname.replace(/\/+$/, "") || "/"}`;
+      } catch {
+        return `mcp:${String(config.server)}`;
+      }
+    }
     default:
       return kind;
   }
@@ -431,6 +440,7 @@ export function sourceHost(kind: string, config: KindConfig): string {
 
 /** A binding in words, for "send its secrets again for …". */
 export function bindingLabel(binding: string): string {
+  if (binding.startsWith("mcp:")) return maskSecretPath(binding.slice(4));
   const m = /^(?:https?:\/\/)(.+)$/.exec(binding);
   if (m) return m[1]!;
   return binding.replace(/^(\w+):/, "$1 ");

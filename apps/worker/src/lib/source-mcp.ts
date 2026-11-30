@@ -31,7 +31,7 @@
  * tests load it directly.
  */
 
-import { safeFetch, SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
+import { plainText, safeFetch, SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
 import { MCP_MAX_REQUESTS, MCP_SESSION_MS, MCP_TOOL_PAGES, MCP_TOOLS_LISTED } from "./source-limits.ts";
 import { csvToRows } from "./table-file.ts";
 
@@ -132,17 +132,39 @@ function replyFor(messages: unknown, id: number): RpcReply | null {
   return null;
 }
 
-/** A stop check for safeFetch: true once a complete event carries the reply to `id`. Each byte is looked at once. */
-function streamStop(id: number): (text: string) => boolean {
-  let scanned = 0;
-  return (text) => {
-    const fresh = text.slice(scanned);
-    const lf = fresh.lastIndexOf("\n\n");
-    const crlf = fresh.lastIndexOf("\r\n\r\n");
-    const cut = Math.max(lf < 0 ? -1 : lf + 2, crlf < 0 ? -1 : crlf + 4);
-    if (cut < 0) return false;
-    const complete = fresh.slice(0, cut);
-    scanned += cut;
+/** One event (or the unfinished end of a stream) without a blank line may be at most this long. */
+export const MCP_EVENT_MAX_CHARS = 1024 * 1024;
+
+/**
+ * The end of the last complete event in `s` that starts at or after `from`
+ * (a blank line: LF LF, or CRLF CRLF whose middle is LF CR LF), or -1.
+ * Searches forward from `from`, so text already searched isn't searched again.
+ */
+function lastEventEnd(s: string, from: number): number {
+  let end = -1;
+  for (let i = s.indexOf("\n\n", from); i >= 0; i = s.indexOf("\n\n", i + 1)) end = Math.max(end, i + 2);
+  for (let i = s.indexOf("\n\r\n", from); i >= 0; i = s.indexOf("\n\r\n", i + 1)) end = Math.max(end, i + 3);
+  return end;
+}
+
+/**
+ * A stop check for safeFetch: true once a complete event carries the reply
+ * to `id`. Linear in the stream's length: it keeps only the unfinished event
+ * and looks for a blank line in each new chunk (plus 2 characters back, for
+ * one split across chunks). An event over MCP_EVENT_MAX_CHARS fails.
+ */
+export function streamStop(id: number): (chunk: string) => boolean {
+  let pending = "";
+  return (chunk) => {
+    const from = Math.max(0, pending.length - 2);
+    pending += chunk;
+    const cut = lastEventEnd(pending, from);
+    if (cut < 0) {
+      if (pending.length > MCP_EVENT_MAX_CHARS) throw new SourceFetchError("http_error", "The MCP server sent an event over 1 MB.");
+      return false;
+    }
+    const complete = pending.slice(0, cut);
+    pending = pending.slice(cut);
     for (const ev of parseSse(complete)) {
       try {
         if (replyFor(JSON.parse(ev.data), id) !== null) return true;
@@ -238,7 +260,7 @@ export class McpClient {
     const id = this.nextId++;
     const { reply } = await this.post({ jsonrpc: "2.0", id, method, params }, id);
     if (reply!.error !== undefined) {
-      const msg = typeof reply!.error?.message === "string" ? reply!.error.message.slice(0, 300) : "an error";
+      const msg = typeof reply!.error?.message === "string" ? plainText(reply!.error.message).trim().slice(0, 300) : "an error";
       throw new SourceFetchError("http_error", `The MCP server answered ${method} with: ${msg}`);
     }
     return reply!.result;
@@ -254,7 +276,10 @@ export class McpClient {
     return { name: typeof r?.serverInfo?.name === "string" ? r.serverInfo.name.slice(0, 100) : null, version: this.version };
   }
 
-  /** The server's tools, page by page, until `want` is found (or every page when want is null). */
+  /**
+   * The server's tools, every page up to maxPages (also when looking for one
+   * tool, so a second tool by the same name on a later page is seen).
+   */
   async listTools(want: string | null, maxPages = MCP_TOOL_PAGES): Promise<{ tools: McpTool[]; more: boolean }> {
     const tools: McpTool[] = [];
     let cursor: string | null = null;
@@ -264,7 +289,7 @@ export class McpClient {
         if (typeof t === "object" && t !== null && typeof (t as McpTool).name === "string") tools.push(t as McpTool);
       }
       cursor = typeof r?.nextCursor === "string" && r.nextCursor !== "" ? r.nextCursor : null;
-      if (cursor === null || (want !== null && tools.some((t) => t.name === want)) || tools.length >= MCP_TOOLS_LISTED) break;
+      if (cursor === null || (want === null && tools.length >= MCP_TOOLS_LISTED)) break;
     }
     return { tools, more: cursor !== null };
   }
@@ -317,7 +342,7 @@ export function resultData(result: unknown, mode: ResultMode, opts: { maxRows: n
   if (typeof result !== "object" || result === null) throw new SourceFetchError("http_error", "The tool's answer was empty.");
   const r = result as CallResult;
   if (r.isError === true) {
-    const why = (firstText(r) ?? "no details").replace(/\s+/g, " ").slice(0, 300);
+    const why = plainText(firstText(r) ?? "no details").replace(/\s+/g, " ").trim().slice(0, 300);
     throw new SourceFetchError("tool_error", `The tool answered with an error: ${why}`);
   }
   const structured = typeof r.structuredContent === "object" && r.structuredContent !== null ? r.structuredContent : null;
@@ -355,8 +380,11 @@ export async function runMcpTool(
   try {
     await client.initialize();
     const { tools } = await client.listTools(cfg.tool);
-    const tool = tools.find((t) => t.name === cfg.tool);
-    if (tool === undefined) throw new SourceFetchError("not_read_only", `The server has no tool named ${cfg.tool} (any more).`);
+    const named = tools.filter((t) => t.name === cfg.tool);
+    if (named.length === 0) throw new SourceFetchError("not_read_only", `The server has no tool named ${cfg.tool} (any more).`);
+    // Two tools by one name: aired can't tell which annotations belong to the one tools/call would run.
+    if (named.length > 1) throw new SourceFetchError("not_read_only", `The server lists more than one tool named ${cfg.tool}, so aired can't tell which one it would call.`);
+    const tool = named[0]!;
     const verdict = readOnlyVerdict(tool, cfg.confirmReadOnly);
     if (!verdict.ok) throw new SourceFetchError("not_read_only", verdict.message);
     const result = await client.callTool(cfg.tool, cfg.arguments);

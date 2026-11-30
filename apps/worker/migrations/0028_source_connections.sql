@@ -59,9 +59,15 @@ CREATE UNIQUE INDEX source_connections_flow ON source_connections (flow_state) W
 CREATE UNIQUE INDEX source_connections_finish ON source_connections (finish_hash) WHERE finish_hash IS NOT NULL;
 
 -- aired's client registration with an MCP server's authorization server
--- (dynamic client registration), one per server origin, issuer and redirect
--- URI, shared by every sign-in to it: one app, many accounts, as with any
--- OAuth app. Kept apart from the tokens, which are per principal.
+-- (dynamic client registration), one per server origin and issuer, shared by
+-- every sign-in to it: one app, many accounts, as with any OAuth app. Kept
+-- apart from the tokens, which are per principal.
+--   redirect_uri: this registration's own redirect URI,
+--     <site>/connect/mcp/callback/<id>, so a code for one registration can't
+--     come back as another's (the callback refuses a flow whose client
+--     doesn't match the path).
+--   client_id_hash: SHA-256 of the client id, so a registration answer
+--     naming a client id aired already holds for another issuer is refused.
 --   registration: ciphertext (the row id as additional data, bound to the
 --     issuer) of { client_id, client_secret, token_auth }.
 CREATE TABLE source_oauth_clients (
@@ -69,8 +75,10 @@ CREATE TABLE source_oauth_clients (
   origin TEXT NOT NULL,
   issuer TEXT NOT NULL,
   redirect_uri TEXT NOT NULL,
+  client_id_hash TEXT NOT NULL,
   registration TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
 
-CREATE UNIQUE INDEX source_oauth_clients_key ON source_oauth_clients (origin, issuer, redirect_uri);
+CREATE UNIQUE INDEX source_oauth_clients_key ON source_oauth_clients (origin, issuer);
+CREATE INDEX source_oauth_clients_client ON source_oauth_clients (client_id_hash);

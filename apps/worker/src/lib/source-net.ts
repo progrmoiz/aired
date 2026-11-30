@@ -118,6 +118,14 @@ export function publicIpv6(host: string): boolean {
   return true;
 }
 
+/**
+ * Text from a remote server made safe to store and show: control characters
+ * (C0, DEL and C1, so ESC sequences too) become spaces, so an error or a
+ * description can't move a terminal's cursor or rewrite its screen.
+ */
+// eslint-disable-next-line no-control-regex
+export const plainText = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ");
+
 export type UrlCheck = { ok: true; url: URL; ip: boolean } | { ok: false; error: string };
 
 /**
@@ -197,10 +205,11 @@ export type SafeFetchOptions = {
   fetcher?: typeof fetch;
   /**
    * Stop reading once this says the answer is complete (an MCP server's
-   * event stream, which may stay open after its reply). Gets the text read
-   * so far; the byte cap and deadline still apply.
+   * event stream, which may stay open after its reply). Gets each new chunk
+   * of text once, so it can keep its own state in linear time; the byte cap
+   * and deadline still apply. It may throw to fail the read.
    */
-  stopWhen?: (text: string) => boolean;
+  stopWhen?: (chunk: string) => boolean;
 };
 
 /**
@@ -220,7 +229,7 @@ function redirectHeaders(headers: HeadersInit | undefined): Record<string, strin
 
 export type SafeResponse = { status: number; headers: Headers; text: string; bytes: number; url: string };
 
-async function readCapped(res: Response, maxBytes: number, stopWhen?: (text: string) => boolean): Promise<{ text: string; bytes: number }> {
+async function readCapped(res: Response, maxBytes: number, stopWhen?: (chunk: string) => boolean): Promise<{ text: string; bytes: number }> {
   const declared = Number(res.headers.get("Content-Length") ?? "NaN");
   if (Number.isFinite(declared) && declared > maxBytes) throw new SourceFetchError("too_large", `The answer is over ${Math.round(maxBytes / 1024)} KB.`);
   if (res.body === null) return { text: "", bytes: 0 };
@@ -245,8 +254,16 @@ async function readCapped(res: Response, maxBytes: number, stopWhen?: (text: str
         await reader.cancel().catch(() => {});
         throw new SourceFetchError("too_large", `The answer is over ${Math.round(maxBytes / 1024)} KB.`);
       }
-      text += decoder.decode(chunk.value, { stream: true });
-      if (stopWhen(text)) {
+      const piece = decoder.decode(chunk.value, { stream: true });
+      text += piece;
+      let done: boolean;
+      try {
+        done = stopWhen(piece);
+      } catch (err) {
+        await reader.cancel().catch(() => {});
+        throw err;
+      }
+      if (done) {
         await reader.cancel().catch(() => {});
         return { text, bytes };
       }

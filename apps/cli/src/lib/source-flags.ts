@@ -18,6 +18,7 @@ export type SourceView = {
   next_run_at: string | null
   secrets: string[]
   columns: string[]
+  mcp?: { warnings?: string[] }
 }
 
 export const KINDS = ['url', 'google_sheet', 'airtable', 'notion', 'github', 'postgres_http', 'mcp'] as const
@@ -228,8 +229,8 @@ export function sourceRows(list: SourceView[]): Record<string, string>[] {
   return list.map((s) => ({
     name: s.name,
     id: s.id,
-    from: s.summary,
-    status: s.status === 'error' ? `error: ${(s.last_error ?? '').slice(0, 60)}` : s.status,
+    from: clean(s.summary),
+    status: s.status === 'error' ? `error: ${clean(s.last_error ?? '').slice(0, 60)}` : s.status,
     rows: s.rows === null ? '' : String(s.rows),
     updated: ago(s.last_ok_at),
     schedule: s.schedule_text,

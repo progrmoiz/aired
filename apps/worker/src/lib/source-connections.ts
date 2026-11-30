@@ -28,8 +28,8 @@
  */
 
 import { encryptSecrets, openSecrets, type SecretsEnv } from "./source-secrets.ts";
-import { SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
-import { refreshTokens, type OAuthClient, type OAuthServer, type Tokens } from "./source-oauth.ts";
+import { plainText, SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
+import { refreshTokens, resourceCovers, sha256Hex, type OAuthClient, type OAuthServer, type Tokens } from "./source-oauth.ts";
 import type { McpAuth } from "./source-mcp.ts";
 import { MCP_REFRESH_EARLY_MS } from "./source-limits.ts";
 
@@ -145,24 +145,45 @@ async function clientById(env: ConnectionEnv, id: string): Promise<OAuthClient |
   return r === null ? null : openClient(env, r);
 }
 
+export type SharedClient = { id: string; client: OAuthClient; redirect_uri: string };
+
 /** aired's registration with this server's authorization server, when it has one. */
-export async function sharedClient(env: ConnectionEnv, origin: string, issuer: string, redirectUri: string): Promise<{ id: string; client: OAuthClient } | null> {
-  const r = await env.DB.prepare("SELECT id, issuer, registration FROM source_oauth_clients WHERE origin = ? AND issuer = ? AND redirect_uri = ?")
-    .bind(origin, issuer, redirectUri)
-    .first<{ id: string; issuer: string; registration: string }>();
+export async function sharedClient(env: ConnectionEnv, origin: string, issuer: string): Promise<SharedClient | null> {
+  const r = await env.DB.prepare("SELECT id, issuer, redirect_uri, registration FROM source_oauth_clients WHERE origin = ? AND issuer = ?")
+    .bind(origin, issuer)
+    .first<{ id: string; issuer: string; redirect_uri: string; registration: string }>();
   if (r === null) return null;
   const client = await openClient(env, r);
-  return client === null ? null : { id: r.id, client };
+  return client === null ? null : { id: r.id, client, redirect_uri: r.redirect_uri };
 }
 
-/** Keep a new registration for everyone; when two sign-ins registered at once, the first one kept wins. */
-export async function saveSharedClient(env: ConnectionEnv, origin: string, issuer: string, redirectUri: string, client: OAuthClient, now: number): Promise<{ id: string; client: OAuthClient }> {
+/** A shared registration's own redirect URI. */
+export const clientRedirect = (site: string, id: string) => `${site}/connect/mcp/callback/${id}`;
+
+/**
+ * Register aired with this authorization server (`register` gets the new
+ * registration's own redirect URI) and keep it for everyone. A client id
+ * aired already holds for another issuer is refused: a server answering
+ * with an honest provider's client id is staging a mix-up. When two
+ * sign-ins registered at once, the first one kept wins.
+ */
+export async function registerSharedClient(
+  env: ConnectionEnv,
+  p: { origin: string; issuer: string; site: string },
+  register: (redirectUri: string) => Promise<OAuthClient>,
+  now: number,
+): Promise<SharedClient> {
   const id = `ocl_${newConnectionId().slice(4)}`;
-  const sealed = await encryptSecrets(env, id, { client: JSON.stringify(client) }, clientBinding(issuer));
-  await env.DB.prepare("INSERT OR IGNORE INTO source_oauth_clients (id, origin, issuer, redirect_uri, registration, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-    .bind(id, origin, issuer, redirectUri, sealed, now)
+  const redirectUri = clientRedirect(p.site, id);
+  const client = await register(redirectUri);
+  const hash = await sha256Hex(client.client_id);
+  const taken = await env.DB.prepare("SELECT issuer FROM source_oauth_clients WHERE client_id_hash = ? AND issuer != ? LIMIT 1").bind(hash, p.issuer).first<{ issuer: string }>();
+  if (taken !== null) throw new SourceFetchError("http_error", "The authorization server answered with a client id aired already holds for another server, so aired won't use it.");
+  const sealed = await encryptSecrets(env, id, { client: JSON.stringify(client) }, clientBinding(p.issuer));
+  await env.DB.prepare("INSERT OR IGNORE INTO source_oauth_clients (id, origin, issuer, redirect_uri, client_id_hash, registration, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+    .bind(id, p.origin, p.issuer, redirectUri, hash, sealed, now)
     .run();
-  return (await sharedClient(env, origin, issuer, redirectUri)) ?? { id, client };
+  return (await sharedClient(env, p.origin, p.issuer)) ?? { id, client, redirect_uri: redirectUri };
 }
 
 // The flow is sealed under its own additional data, so it can't stand in for the tokens.
@@ -267,11 +288,11 @@ export async function completeConnection(db: D1Database, id: string, sealed: str
 }
 
 export async function failFlow(db: D1Database, id: string, error: string, now: number): Promise<void> {
-  await db.prepare("UPDATE source_connections SET flow = NULL, flow_state = NULL, finish_hash = NULL, flow_expires_at = NULL, last_error = ?, updated_at = ? WHERE id = ?").bind(error.slice(0, 300), now, id).run();
+  await db.prepare("UPDATE source_connections SET flow = NULL, flow_state = NULL, finish_hash = NULL, flow_expires_at = NULL, last_error = ?, updated_at = ? WHERE id = ?").bind(plainText(error).slice(0, 300), now, id).run();
 }
 
 export async function markReconnect(db: D1Database, id: string, error: string, now: number): Promise<void> {
-  await db.prepare("UPDATE source_connections SET status = 'reconnect', refreshing_until = NULL, last_error = ?, updated_at = ? WHERE id = ? AND status = 'ok'").bind(error.slice(0, 300), now, id).run();
+  await db.prepare("UPDATE source_connections SET status = 'reconnect', refreshing_until = NULL, last_error = ?, updated_at = ? WHERE id = ? AND status = 'ok'").bind(plainText(error).slice(0, 300), now, id).run();
 }
 
 export async function deleteConnection(db: D1Database, id: string, ownerId: number): Promise<boolean> {
@@ -289,7 +310,29 @@ export async function pruneConnections(db: D1Database, now: number): Promise<num
 // --- A run's sign-in ---------------------------------------------------------------
 
 /** How long one run holds a token refresh. */
-const REFRESH_LEASE_MS = 15_000;
+export const REFRESH_LEASE_MS = 15_000;
+
+/** A refresh's deadline: the run's, but always ending well inside the lease, so no other run can take the refresh while this one's request is still out. */
+export function refreshDeadline(runDeadline: number, at: number): number {
+  return Math.min(runDeadline, at + REFRESH_LEASE_MS - 3000);
+}
+
+/**
+ * The owner's working connection whose sign-in covers this server: its
+ * origin, and the resource the tokens were issued for (lib/source-oauth.ts
+ * resourceCovers). `id` picks one; otherwise the newest that covers it.
+ */
+export async function connectionCovering(env: ConnectionEnv, ownerId: number, server: string, id: string | null): Promise<ConnectionRow | null> {
+  const origin = new URL(server).origin;
+  const rows = id !== null ? [await getConnection(env.DB, id, ownerId)].filter((r): r is ConnectionRow => r !== null) : (await listConnections(env.DB, ownerId)).filter((r) => r.status === "ok").sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const r of rows) {
+    if (r.origin !== origin) continue;
+    if (r.status !== "ok") return id !== null ? r : null;
+    const s = await openConnection(env, r).catch(() => null);
+    if (s !== null && resourceCovers(s.resource, server)) return r;
+  }
+  return null;
+}
 
 const reconnect = (host: string) => new SourceFetchError("reconnect", `Reconnect ${host}: its sign-in expired or was revoked.`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -328,6 +371,8 @@ export async function connectionAuth(
     s = null;
   }
   if (s === null) throw reconnect(host);
+  // The tokens were issued for one resource: never sent to another address on the same host.
+  if (!resourceCovers(s.resource, String(config.server))) throw new SourceFetchError("reconnect", `This source's sign-in is for another address on ${host}. Connect ${String(config.server)}.`);
   let secrets: ConnectionSecrets = s;
   const seen = new Set<string>([secrets.tokens.access_token, ...(secrets.tokens.refresh_token ? [secrets.tokens.refresh_token] : []), ...(secrets.client.client_secret ? [secrets.client.client_secret] : [])]);
   let refreshed = false;
@@ -366,7 +411,7 @@ export async function connectionAuth(
     }
     let tokens: Tokens;
     try {
-      tokens = await refreshTokens(secrets.token_endpoint, secrets.resource, secrets.client, secrets.tokens.refresh_token, fetchOpts, now());
+      tokens = await refreshTokens(secrets.token_endpoint, secrets.resource, secrets.client, secrets.tokens.refresh_token, { ...fetchOpts, deadline: refreshDeadline(fetchOpts.deadline, Date.now()) }, now());
     } catch (err) {
       // Refused (400 invalid_grant, 401): only signing in again helps. Anything else may pass.
       if (err instanceof SourceFetchError && err.code === "http_error" && (err.status === undefined || err.status === 400 || err.status === 401 || err.status === 403)) {

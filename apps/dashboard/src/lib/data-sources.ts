@@ -64,10 +64,10 @@ export type McpConnection = { id: string; server: string; host: string; status: 
  * page in a new tab, and wait (polling) until it comes back. The new tab
  * finishes on aired's own callback, in this browser's session.
  */
-export async function connectMcp(server: string, opts: { connection?: string; onWaiting?: () => void } = {}): Promise<{ ok: true; connection: McpConnection } | { ok: false; error: ApiFailure }> {
+export async function connectMcp(server: string, opts: { connection?: string; scope?: string; onWaiting?: () => void } = {}): Promise<{ ok: true; connection: McpConnection } | { ok: false; error: ApiFailure }> {
   // Open the tab first, from the click, so the browser doesn't block it.
   const tab = window.open('about:blank', '_blank')
-  const res = await send<{ connection: McpConnection; authorize_url: string; expires_at: string }>('POST', '/api/sources/connections', { server, ...(opts.connection ? { connection: opts.connection } : {}) })
+  const res = await send<{ connection: McpConnection; authorize_url: string; expires_at: string }>('POST', '/api/sources/connections', { server, ...(opts.connection ? { connection: opts.connection } : {}), ...(opts.scope ? { scope: opts.scope } : {}) })
   if (!res.ok) { tab?.close(); return res }
   if (!/^https:\/\//.test(res.data.authorize_url)) { tab?.close(); return { ok: false, error: { message: 'The server’s sign-in page isn’t an https address.', status: 0 } } }
   if (tab) { tab.opener = null; tab.location.href = res.data.authorize_url }
@@ -115,7 +115,7 @@ export type Run = { id: number; trigger: string; started_at: string; duration_ms
 export type TestResult = { ok: true; summary: string; columns: string[]; row_count: number; rows: Record<string, unknown>[]; bytes: number; duration_ms: number; note?: string }
 
 /** A failed call, flat: the message to show and, when the API names one, the field. */
-export type ApiFailure = { message: string; field?: string; code?: string; status: number }
+export type ApiFailure = { message: string; field?: string; code?: string; status: number; scopes_offered?: string }
 
 export const sourcesPath = (pageId: string, rest = '') => `/api/pages/${encodeURIComponent(pageId)}/sources${rest}`
 
@@ -132,6 +132,7 @@ export async function send<T>(method: string, path: string, body?: unknown): Pro
           field: typeof data.field === 'string' ? data.field : undefined,
           code: typeof data.code === 'string' ? data.code : undefined,
           status: res.status,
+          ...(typeof data.scopes_offered === 'string' ? { scopes_offered: data.scopes_offered } : {}),
         },
       }
     }
