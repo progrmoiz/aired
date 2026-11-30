@@ -46,7 +46,7 @@ export function injectAiredBar(html: string, opts: AiredBarOptions): string {
   if (opts.embed === true) {
     return injectHeadAndBody(html, embedHeadTags(opts.origin, opts.id), opts.badge === false ? "" : renderEmbedBadge(opts.origin));
   }
-  const ogTags = renderOgTags(opts);
+  const ogTags = renderOgTags(opts, html);
   let out = html.replace(/<\/head>/i, `${ogTags}\n</head>`);
   if (out === html) out = ogTags + "\n" + html;
   const bar = opts.badge === false ? (opts.pdfHref ? renderPdfButton(opts.pdfHref) : "") : renderAiredBar(opts);
@@ -63,20 +63,77 @@ function injectHeadAndBody(html: string, head: string, body: string): string {
   return bodyOut === out ? out + body : bodyOut;
 }
 
-export function renderOgTags({ origin, id, title, imageVersion }: AiredBarOptions): string {
+/** The longest page description aired copies into og:description. */
+export const OG_DESCRIPTION_MAX = 200;
+
+/**
+ * The link-preview tags aired adds. With the page's HTML, it fills only
+ * what the page leaves out: a page's own og:title, og:description,
+ * og:image, og:type or twitter:card wins, so crawlers never see two
+ * conflicting sets. og:description falls back to the page's
+ * <meta name="description">, then to aired's line.
+ */
+export function renderOgTags({ origin, id, title, imageVersion }: AiredBarOptions, html = ""): string {
+  const own = pageMeta(html);
   const ogImageUrl =
     `${origin}/og/${encodeURIComponent(id)}` +
     (imageVersion ? `?v=${encodeURIComponent(imageVersion)}` : "");
-  return `
-  <!-- aired OG tags -->
-  <meta property="og:title" content="${escapeAttr(title)}" />
-  <meta property="og:description" content="${OG_DESCRIPTION}" />
-  <meta property="og:type" content="website" />
-  <meta property="og:image" content="${ogImageUrl}" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:image" content="${ogImageUrl}" />`;
+  const description = own.description ? escapeAttr(clip(own.description, OG_DESCRIPTION_MAX)) : OG_DESCRIPTION;
+  const tags: string[] = [];
+  if (!own.has.has("og:title")) tags.push(`<meta property="og:title" content="${escapeAttr(title)}" />`);
+  if (!own.has.has("og:description")) tags.push(`<meta property="og:description" content="${description}" />`);
+  if (!own.has.has("og:type")) tags.push(`<meta property="og:type" content="website" />`);
+  if (!own.has.has("og:image")) {
+    tags.push(
+      `<meta property="og:image" content="${ogImageUrl}" />`,
+      `<meta property="og:image:width" content="1200" />`,
+      `<meta property="og:image:height" content="630" />`,
+    );
+    if (!own.has.has("twitter:image")) tags.push(`<meta name="twitter:image" content="${ogImageUrl}" />`);
+  }
+  if (!own.has.has("twitter:card")) tags.push(`<meta name="twitter:card" content="summary_large_image" />`);
+  return `\n  <!-- aired OG tags -->${tags.map((t) => `\n  ${t}`).join("")}`;
+}
+
+const META_KEYS = new Set(["og:title", "og:description", "og:image", "og:type", "twitter:card", "twitter:image", "description"]);
+
+/** The preview-related <meta> tags a page already has, read from its head. */
+export function pageMeta(html: string): { has: Set<string>; description?: string } {
+  const has = new Set<string>();
+  let description: string | undefined;
+  const headEnd = html.search(/<\/head>|<body[\s>]/i);
+  const head = html.slice(0, headEnd === -1 ? 65536 : headEnd);
+  for (const tag of head.match(/<meta\b[^>]*>/gi) ?? []) {
+    const key = (attr(tag, "property") ?? attr(tag, "name"))?.trim().toLowerCase();
+    if (!key || !META_KEYS.has(key)) continue;
+    const content = attr(tag, "content");
+    if (content === undefined || content.trim() === "") continue;
+    if (key === "description") {
+      description ??= decodeEntities(content).replace(/\s+/g, " ").trim();
+    } else {
+      has.add(key);
+    }
+  }
+  return { has, description: description || undefined };
+}
+
+function attr(tag: string, name: string): string | undefined {
+  const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i"));
+  return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
+}
+
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+function clip(s: string, max: number): string {
+  const chars = Array.from(s);
+  return chars.length <= max ? s : chars.slice(0, max - 1).join("").trimEnd() + "…";
 }
 
 const PDF_ICON = `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>`;

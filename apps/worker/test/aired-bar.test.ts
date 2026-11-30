@@ -67,3 +67,52 @@ test("the badge, report link and OG image follow the deploy's origin", () => {
   assert.ok(out.includes('content="http://localhost:8787/og/abc123"'));
   assert.ok(!out.includes("https://aired.sh"));
 });
+
+const count = (s: string, needle: string) => s.split(needle).length - 1;
+
+test("og:description uses the page's own meta description, escaped and clipped", () => {
+  const out = injectAiredBar(
+    `<html><head><meta name="description" content="Q3 numbers &amp; &quot;wins&quot; <b>"></head><body></body></html>`.replace("<b>", "&lt;b&gt;"),
+    opts,
+  );
+  assert.ok(out.includes(`<meta property="og:description" content="Q3 numbers &amp; &quot;wins&quot; &lt;b&gt;" />`));
+  assert.ok(!out.includes(OG_DESCRIPTION));
+  const long = "x".repeat(400);
+  const clipped = injectAiredBar(`<head><meta content='${long}' name=description></head>`, opts);
+  const m = clipped.match(/og:description" content="([^"]*)"/);
+  assert.ok(m && Array.from(m[1]).length === 200 && m[1].endsWith("…"));
+});
+
+test("no description: aired's line; empty description: aired's line", () => {
+  assert.ok(injectAiredBar("<head><title>t</title></head>", opts).includes(`content="${OG_DESCRIPTION}"`));
+  assert.ok(injectAiredBar(`<head><meta name="description" content="  "></head>`, opts).includes(`content="${OG_DESCRIPTION}"`));
+});
+
+test("a page with its own OG tags gets one set only", () => {
+  const html = `<html><head>
+    <meta property="og:title" content="Mine">
+    <meta property="og:description" content="My words">
+    <meta property="og:image" content="https://example.com/a.png">
+    <meta name="twitter:card" content="summary">
+  </head><body></body></html>`;
+  const out = injectAiredBar(html, opts);
+  for (const key of ["og:title", "og:description", "og:image", "twitter:card"]) {
+    assert.equal(count(out, `"${key}"`), 1, key);
+  }
+  assert.ok(!out.includes("/og/abc123"));
+  assert.ok(!out.includes("twitter:image"));
+  assert.ok(out.includes(`property="og:type" content="website"`));
+});
+
+test("a page with only og:title keeps aired's image and description", () => {
+  const out = injectAiredBar(`<head><meta property="og:title" content="Mine"></head>`, opts);
+  assert.equal(count(out, `"og:title"`), 1);
+  assert.ok(!out.includes('content="Q3 report"'));
+  assert.ok(out.includes("https://aired.sh/og/abc123"));
+  assert.ok(out.includes(`content="${OG_DESCRIPTION}"`));
+});
+
+test("meta tags in the body don't count as the page's own", () => {
+  const out = injectAiredBar(`<html><head></head><body><meta property="og:title" content="Nope"></body></html>`, opts);
+  assert.ok(out.includes('content="Q3 report"'));
+});

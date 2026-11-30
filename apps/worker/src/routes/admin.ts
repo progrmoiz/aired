@@ -6,6 +6,7 @@ import { log } from "../lib/log.js";
 import { FEEDBACK_KINDS, listFeedback } from "../lib/feedback.ts";
 import { analyticsConfig, runQuery } from "../lib/analytics.ts";
 import { siteEventQuery } from "../lib/site-event.ts";
+import { publishSourceQuery } from "../lib/publish-source.ts";
 
 /**
  * Operator-only endpoints. Off unless the ADMIN_TOKEN secret is set
@@ -92,6 +93,28 @@ admin.get("/site-events", async (c) => {
   if (config === null) return c.json({ error: "Analytics isn't set up: CF_ACCOUNT_ID and CF_ANALYTICS_TOKEN" }, 503);
   const rows = await runQuery((url, init) => fetch(url, init), config, siteEventQuery(days));
   return c.json({ days, clicks: rows.map((r) => ({ page: String(r.page ?? ""), item: String(r.item ?? ""), clicks: Number(r.clicks ?? 0) })) });
+});
+
+// GET /api/admin/publish-sources — publishes and updates per day, source,
+// OS family, kind and signed in (lib/publish-source.ts) over ?days= (1 to
+// 90, default 14).
+admin.get("/publish-sources", async (c) => {
+  const raw = Number(c.req.query("days") ?? 14);
+  const days = Number.isInteger(raw) && raw >= 1 && raw <= 90 ? raw : 14;
+  const config = analyticsConfig(c.env);
+  if (config === null) return c.json({ error: "Analytics isn't set up: CF_ACCOUNT_ID and CF_ANALYTICS_TOKEN" }, 503);
+  const rows = await runQuery((url, init) => fetch(url, init), config, publishSourceQuery(days));
+  return c.json({
+    days,
+    rows: rows.map((r) => ({
+      day: String(r.day ?? ""),
+      source: String(r.source ?? ""),
+      os: String(r.os ?? ""),
+      kind: String(r.kind ?? ""),
+      signed_in: r.signed_in === "yes",
+      publishes: Number(r.publishes ?? 0),
+    })),
+  });
 });
 
 export { admin };

@@ -103,6 +103,14 @@ dataset = "aired_slides"
 binding = "SITE_EVENTS"
 dataset = "aired_site_events"
 
+# Publishes and updates by where they came from (src/lib/publish-source.ts):
+# source (home page, viewer, guide, CLI, MCP, plain HTTP), OS family, kind,
+# size bucket, signed in or not, and day. Never the IP or the User-Agent.
+# GET /api/admin/publish-sources reads the totals.
+[[analytics_engine_datasets]]
+binding = "PUBLISHES"
+dataset = "aired_publishes"
+
 # Link-preview screenshots (src/lib/og-render.ts): after a publish or update,
 # a 1200x630 JPEG of the page goes to R2 next to its HTML and /og/:id serves
 # it. Browser Rendering needs no setup on the account beyond this binding and

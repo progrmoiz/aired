@@ -15,7 +15,7 @@ Source: https://aired.sh/tiiny-host-alternative
 |  | Tiiny Host | aired |
 | --- | --- | --- |
 | Sign-up to publish | Email verification | None |
-| Free projects | 1 | No fixed limit (5 publishes an hour without an account) |
+| Free projects | 1 | No fixed limit (20 publishes an hour without an account) |
 | Free upload size | 3 MB | 2 MB per page |
 | Free visits | 5,000 a month | No platform cap |
 | Branding on free pages | Tiiny banner | Small corner badge |
