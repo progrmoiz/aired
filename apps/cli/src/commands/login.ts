@@ -5,8 +5,10 @@ import { Command } from 'commander'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
 import type { AuthTokenResult } from '../core/client.js'
-import { cliExchangeCode, requestDeviceCode, pollDeviceToken } from '../core/client.js'
+import { cliExchangeCode, requestDeviceCode, pollDeviceToken, claimBatch } from '../core/client.js'
 import { saveSession } from '../core/session.js'
+import { listTokens, replaceToken } from '../core/store.js'
+import { claimStoredPages } from '../core/auto-claim.js'
 
 // Use node:crypto directly since the CLI supports Node 20+ and crypto global is available,
 // but using randomUUID from node:crypto is more explicit and avoids any global resolution issues.
@@ -33,10 +35,25 @@ function openBrowser(url: string, quiet = false): void {
   })
 }
 
-/** What a first-time user needs after signing in: who, and where the pages go. */
-function signedIn(baseUrl: string, user: { login: string; email?: string | null }): void {
+/**
+ * What a first-time user needs after signing in: who, and where the pages
+ * go. Pages published from this computer before signing in are added to
+ * the account now (core/auto-claim.ts).
+ */
+async function signedIn(baseUrl: string, jwt: string, user: { login: string; email?: string | null }): Promise<void> {
   const who = user.email ? `${user.email} (@${user.login})` : `@${user.login}`
   process.stdout.write(`Signed in as ${who}.\n`)
+  const claimed = await claimStoredPages({
+    listTokens,
+    replaceToken,
+    claimBatch: (items) => claimBatch(baseUrl, jwt, items),
+  })
+  if (claimed.added > 0) {
+    process.stderr.write(`Added ${claimed.added} ${claimed.added === 1 ? 'page' : 'pages'} you published from this computer to your account.\n`)
+  }
+  if (claimed.incomplete) {
+    process.stderr.write("Some pages published from this computer couldn't be added yet. Run `aired claim --all` to try again.\n")
+  }
   process.stderr.write(`Pages you publish from this computer now go to your account. See them at ${baseUrl}/dashboard\n`)
 }
 
@@ -140,7 +157,7 @@ async function browserFlow(baseUrl: string): Promise<void> {
       const html = `<!DOCTYPE html>
 <html><head><title>aired</title></head>
 <body style="font-family:sans-serif;text-align:center;padding:4rem;">
-<h2>You can close this tab. The CLI is finishing up.</h2>
+<h2>You're signed in.</h2><p>You can close this tab and go back to your terminal.</p>
 </body></html>`
       res.writeHead(200, { 'Content-Type': 'text/html' })
       res.end(html)
@@ -150,9 +167,9 @@ async function browserFlow(baseUrl: string): Promise<void> {
 
       // Exchange code for token
       cliExchangeCode(baseUrl, code, state)
-        .then((result) => {
+        .then(async (result) => {
           saveSession(result.jwt, result.user)
-          signedIn(baseUrl, result.user)
+          await signedIn(baseUrl, result.jwt, result.user)
           resolve()
         })
         .catch((err: Error) => {
@@ -199,7 +216,7 @@ async function deviceFlow(baseUrl: string, browser: boolean): Promise<void> {
     if (result.status === 200) {
       const data = result.data as AuthTokenResult
       saveSession(data.jwt, data.user)
-      signedIn(baseUrl, data.user)
+      await signedIn(baseUrl, data.jwt, data.user)
       return
     }
 
