@@ -11,7 +11,7 @@ import { usePlan } from '@/hooks/use-plan'
 import { PagesView } from '@/views/pages-view'
 import { ConnectView } from '@/views/connect-view'
 import { BillingView } from '@/views/billing-view'
-import { AccountView } from '@/views/account-view'
+import { AccountView, SignOutEverywhereDialog } from '@/views/account-view'
 import { ResponsesView } from '@/views/responses-view'
 import { DataView } from '@/views/data-view'
 import { HistoryView } from '@/views/history-view'
@@ -54,6 +54,7 @@ export default function App() {
   // was never asked and has no pages yet, on the Pages view. Accounts that
   // already publish aren't interrupted; anyone can reopen it.
   const [setupOpen, setSetupOpen] = useState(false)
+  const [everywhereOpen, setEverywhereOpen] = useState(false)
   const asked = useRef(false)
   useEffect(() => {
     if (asked.current || user === null || user.onboarding !== null || view !== 'pages') return
@@ -99,10 +100,12 @@ export default function App() {
             theme={theme}
             onTheme={setTheme}
             onSignOut={signOut}
+            onSignOutEverywhere={() => setEverywhereOpen(true)}
             onSetup={openSetup}
           />
         </>}
       />
+      <SignOutEverywhereDialog open={everywhereOpen} onOpenChange={setEverywhereOpen} />
       <main id="main" className="mx-auto w-full max-w-(--aired-page-max) min-w-0 flex-1 px-6 pt-8 pb-20 sm:pt-10">
         {view === 'pages' && <PagesView pages={pages} reload={reloadPages} removePage={removePage} patchPage={patchPage} email={user?.email ?? null} isPro={plan.loaded && plan.isPro} />}
         {view === 'views' && <Suspense fallback={<div aria-busy="true" className="min-h-[60vh]" />}><ViewsView pageId={sub} pages={pages} /></Suspense>}
