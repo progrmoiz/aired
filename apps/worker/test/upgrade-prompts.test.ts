@@ -163,19 +163,51 @@ test("dismiss keeps a place quiet for a week, then it can show again", async () 
 
 // --- /go/pro ----------------------------------------------------------------------
 
-test("/go/pro counts the click and goes to the pricing page; Pro and unknown places count nothing", async () => {
+/** What a browser sends for a person's click: from the terminal (none) or a link on aired (same-origin). */
+const CLICK = { "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-User": "?1" };
+
+test("/go/pro counts real clicks and goes to the pricing page; anonymous clicks are their own event", async () => {
   const s = setup();
-  const anon = await s.call("/go/pro?from=cli");
+  const anon = await s.call("/go/pro?from=cli", { headers: CLICK });
   assert.equal(anon.status, 302);
   assert.equal(anon.headers.get("Location"), "/pricing?ref=prompt-cli");
-  const signedIn = await s.call("/go/pro?from=cli", { headers: s.web(FREE) });
+  const signedIn = await s.call("/go/pro?from=cli", { headers: { ...s.web(FREE), ...CLICK } });
   assert.equal(signedIn.status, 302);
-  await s.call("/go/pro?from=cli", { headers: s.web(FREE) }); // once a day per account
-  await s.call("/go/pro?from=cli", { headers: s.web(PRO) });
-  const odd = await s.call("/go/pro?from=<script>");
+  await s.call("/go/pro?from=cli", { headers: { ...s.web(FREE), ...CLICK, "Sec-Fetch-Site": "same-origin" } }); // once a day per account
+  const odd = await s.call("/go/pro?from=<script>", { headers: CLICK });
   assert.equal(odd.headers.get("Location"), "/pricing");
-  assert.deepEqual(s.counts().map((r) => [r.place, r.event, r.n]), [["cli", "clicked", 2]], "one anonymous, one Free account");
+  assert.deepEqual(s.counts().map((r) => [r.place, r.event, r.n]), [["cli", "clicked", 1], ["cli", "clicked_anon", 1]], "the Free account's click apart from the anonymous one");
   assert.deepEqual(s.marks(), [{ user_id: FREE, place: "cli", event: "clicked" }]);
+});
+
+test("/go/pro never counts prefetches, scanners, scripts, or another site clicking for a signed-in account", async () => {
+  const s = setup();
+  const tries: Array<[string, Record<string, string>]> = [
+    ["no Fetch Metadata at all (curl, a link scanner, an unfurler)", {}],
+    ["anonymous without a user activation", { "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate" }],
+    ["Chrome prefetch", { ...CLICK, "Sec-Purpose": "prefetch" }],
+    ["Chrome prerender", { ...CLICK, "Sec-Purpose": "prefetch;prerender" }],
+    ["older prefetch header", { ...CLICK, Purpose: "prefetch" }],
+    ["signed in, linked from another site", { ...s.web(FREE), ...CLICK, "Sec-Fetch-Site": "cross-site" }],
+    ["signed in, from a sibling subdomain", { ...s.web(FREE), ...CLICK, "Sec-Fetch-Site": "same-site" }],
+    ["signed in, no Fetch Metadata", { ...s.web(FREE) }],
+    ["signed in, prefetch", { ...s.web(FREE), ...CLICK, "Sec-Purpose": "prefetch" }],
+  ];
+  for (const [why, headers] of tries) {
+    const res = await s.call("/go/pro?from=publish", { headers });
+    assert.equal(res.status, 302, why);
+    assert.equal(res.headers.get("Location"), "/pricing?ref=prompt-publish", `${why}: still redirects`);
+  }
+  assert.deepEqual(s.counts(), [], "nothing counted");
+  assert.deepEqual(s.marks(), []);
+});
+
+test("a Pro account's /go/pro clicks and prompt events write nothing", async () => {
+  const s = setup();
+  for (const site of ["none", "same-origin"]) await s.call("/go/pro?from=opens", { headers: { ...s.web(PRO), ...CLICK, "Sec-Fetch-Site": site } });
+  for (const ev of ["shown", "dismissed", "clicked", "alert_on"]) assert.equal((await s.event(PRO, "recipient_link", ev)).status, 204);
+  assert.deepEqual(s.counts(), []);
+  assert.deepEqual(s.marks(), []);
 });
 
 // --- Attribution: checkout and paid ------------------------------------------------
@@ -200,6 +232,17 @@ test("a checkout or payment is credited to the last prompt clicked within 14 day
   await P.notePaid(db, FREE, Date.now());
   assert.ok(s.marks().some((m) => m.place === "direct" && m.event === "paid"), "a click over 14 days old doesn't count");
   skew = 0;
+});
+
+test("marks keep the day only; clicks on the same day credit the place closest to the paid feature", async () => {
+  skew = 0;
+  const s = setup();
+  await s.event(FREE, "cli", "clicked");
+  await s.event(FREE, "recipient_link", "clicked");
+  await s.event(FREE, "publish", "clicked");
+  assert.equal(await P.attributedPlace(s.env.DB, FREE, Date.now()), "recipient_link");
+  const cols = (s.raw.prepare("SELECT name FROM pragma_table_info('upgrade_prompt_marks')").all() as Json[]).map((r) => r.name);
+  assert.deepEqual(cols, ["user_id", "place", "event", "day"], "no time of day stored");
 });
 
 test("the Stripe webhook counts a new Pro subscription once, credited to the prompt clicked", async () => {
@@ -253,20 +296,42 @@ test("the funnel report needs ADMIN_TOKEN and sums each place: shown, clicked, c
   await P.notePaid(s.env.DB, FREE, Date.now());
   await s.event(FREE, "opens", "shown");
   await s.event(FREE, "opens", "dismissed");
-  await s.call("/go/pro?from=cli");
+  await s.call("/go/pro?from=cli", { headers: CLICK });
 
   const f = await s.funnel();
   assert.equal(f.days, 14);
   const row = (p: string) => f.places.find((r: Json) => r.place === p);
-  assert.deepEqual(row("publish"), { place: "publish", shown: 1, dismissed: 0, clicked: 1, alert_on: 1, checkout: 1, paid: 1, click_rate: 1 });
+  assert.deepEqual(row("publish"), { place: "publish", shown: 1, dismissed: 0, clicked: 1, clicked_anon: 0, alert_on: 1, checkout: 1, paid: 1, click_rate: 1 });
   assert.deepEqual([row("opens").shown, row("opens").dismissed, row("opens").clicked, row("opens").click_rate], [1, 1, 0, 0]);
-  assert.deepEqual([row("cli").clicked, row("cli").click_rate], [1, null]);
+  assert.deepEqual([row("cli").clicked, row("cli").clicked_anon, row("cli").click_rate], [0, 1, null], "anonymous clicks stay out of the signed-in rate");
   assert.equal(row("direct").paid, 0);
-  assert.deepEqual([f.totals.shown, f.totals.clicked, f.totals.checkout, f.totals.paid], [2, 2, 1, 1]);
+  assert.deepEqual([f.totals.shown, f.totals.clicked, f.totals.clicked_anon, f.totals.checkout, f.totals.paid], [2, 1, 1, 1, 1]);
   assert.ok(f.by_day.every((d: Json) => d.day === f.to));
   assert.equal(typeof f.signed_in_publishes, "number");
   // Nothing in the report names an account.
   assert.doesNotMatch(JSON.stringify(f), /user|email|"7"/);
+});
+
+test("the funnel report is a 404 when ADMIN_TOKEN is unset, too short, or doesn't match", async () => {
+  const s = setup();
+  const get = (token?: string) => s.call("/api/admin/upgrade-funnel", { headers: token === undefined ? {} : { "X-Admin-Token": token } });
+  delete s.env.ADMIN_TOKEN;
+  for (const token of [undefined, "", ADMIN]) assert.equal((await get(token)).status, 404, `unset, sent ${JSON.stringify(token)}`);
+  s.env.ADMIN_TOKEN = "short-secret";
+  assert.equal((await get("short-secret")).status, 404, "a secret under 32 characters turns the route off, even when it matches");
+  s.env.ADMIN_TOKEN = ADMIN;
+  for (const token of [undefined, "", ADMIN.slice(0, -1), ADMIN + "a", ADMIN.toUpperCase()]) assert.equal((await get(token)).status, 404, `wrong: ${JSON.stringify(token)}`);
+  assert.equal((await get(ADMIN)).status, 200);
+});
+
+test("prompt events are refused with only an API key, and from a signed-in browser without X-Aired-Request", async () => {
+  const s = setup();
+  const key = { "X-Test-User": String(FREE), Authorization: "Bearer aired_sk_test_0123456789" };
+  assert.equal((await s.event(FREE, "publish", "shown", key)).status, 403, "API key");
+  const noCsrf = { "X-Test-User": String(FREE), "X-Test-Via": "cookie", Cookie: "aired_session=x" };
+  assert.equal((await s.event(FREE, "publish", "shown", noCsrf)).status, 403, "cookie session without X-Aired-Request");
+  assert.equal((await s.event(FREE, "publish", "shown", { ...noCsrf, "X-Aired-Request": "1" })).status, 204, "with the header it's accepted");
+  assert.deepEqual(s.marks(), [{ user_id: FREE, place: "publish", event: "shown" }], "only the accepted one wrote");
 });
 
 // --- The CLI line ------------------------------------------------------------------
@@ -325,8 +390,8 @@ test("housekeeping drops marks after 30 days and totals after 400", async () => 
   const s = setup();
   const now = Date.now();
   const day = (n: number) => P.utcDay(now - n * DAY);
-  s.raw.prepare("INSERT INTO upgrade_prompt_marks (user_id, place, event, day, at) VALUES (?, 'publish', 'shown', ?, ?)").run(FREE, day(31), now);
-  s.raw.prepare("INSERT INTO upgrade_prompt_marks (user_id, place, event, day, at) VALUES (?, 'publish', 'shown', ?, ?)").run(FREE, day(29), now);
+  s.raw.prepare("INSERT INTO upgrade_prompt_marks (user_id, place, event, day) VALUES (?, 'publish', 'shown', ?)").run(FREE, day(31));
+  s.raw.prepare("INSERT INTO upgrade_prompt_marks (user_id, place, event, day) VALUES (?, 'publish', 'shown', ?)").run(FREE, day(29));
   s.raw.prepare("INSERT INTO upgrade_prompt_counts (day, place, event, n) VALUES (?, 'publish', 'shown', 3)").run(day(401));
   s.raw.prepare("INSERT INTO upgrade_prompt_counts (day, place, event, n) VALUES (?, 'publish', 'shown', 3)").run(day(399));
   assert.equal(await P.prunePromptData(s.env.DB, now), 2);

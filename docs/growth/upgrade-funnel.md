@@ -26,7 +26,7 @@ Rules (lib/upgrade-prompts.ts):
 ## What's counted
 
 D1, migration `0035_upgrade_prompts.sql`:
-- `upgrade_prompt_marks`: account id, place, event, UTC day. Used for the caps and for crediting a checkout or payment. Kept 30 days and deleted with the account.
+- `upgrade_prompt_marks`: account id, place, event, UTC day (no time of day). Used for the caps and for crediting a checkout or payment. Kept 30 days and deleted with the account.
 - `upgrade_prompt_counts`: day, place, event, count. No account id. Kept about 400 days.
 
 Events:
@@ -34,12 +34,13 @@ Events:
 |---|---|
 | `shown` | The prompt rendered (dashboard, home page) or the CLI line was sent |
 | `dismissed` | "Not now" or × |
-| `clicked` | "Get Pro" in a prompt, or `/go/pro` (a browser that isn't signed in counts as a bare number) |
+| `clicked` | "Get Pro" in a dashboard prompt, or `/go/pro` from a browser signed in on Free. `/go/pro` counts it only when the request isn't a prefetch and didn't come from another site (`Sec-Fetch-Site` is `same-origin` or `none`) |
+| `clicked_anon` | `/go/pro` from a browser that isn't signed in (most CLI clicks). Needs `Sec-Fetch-User: ?1` (a real click) and no prefetch, so scripts, link scanners and unfurlers don't count. No account. Kept out of `click_rate` |
 | `alert_on` | Ticked "Email me when it's opened" on the publish panel or home page |
 | `checkout` | A Stripe Checkout was created (`POST /api/billing/checkout` or `GET /upgrade`) |
 | `paid` | The Stripe webhook turned Pro on for an account that didn't have it (new or restarted subscription; renewals and `comp` plans don't count) |
 
-`checkout` and `paid` go to the place of the account's last `clicked` in the 14 days before. If there's none, they go to `direct`. A signed-in account counts once per place, event and day, so `shown` is "accounts that saw it that day", not page loads.
+`checkout` and `paid` go to the place of the account's last `clicked` in the 14 days before (the latest day wins; on the same day, recipient_link, then opens, publish, web_publish, cli). If there's none, they go to `direct`. A signed-in account counts once per place, event and day, so `shown` is "accounts that saw it that day", not page loads.
 
 ## How to read it
 
@@ -50,7 +51,7 @@ curl -s -H "X-Admin-Token: $ADMIN_TOKEN" "https://aired.sh/api/admin/upgrade-fun
 (`ADMIN_TOKEN` is the same operator secret as the other `/api/admin` reports. Without it the route answers 404. `days` is 1 to 90, default 14.)
 
 You get:
-- `places`: one row per place with `shown`, `dismissed`, `clicked`, `alert_on`, `checkout`, `paid` and `click_rate` (clicked ÷ shown). `direct` holds checkouts and payments with no prompt behind them.
+- `places`: one row per place with `shown`, `dismissed`, `clicked`, `clicked_anon`, `alert_on`, `checkout`, `paid` and `click_rate` (signed-in clicked ÷ shown; `clicked_anon` isn't in it, since those people may never have been counted as shown). `direct` holds checkouts and payments with no prompt behind them.
 - `totals`: the same summed.
 - `by_day`: one row per day and place.
 - `signed_in_publishes`: pages published to an account in the window (any plan). Use it as the base for the alert opt-in rate.
@@ -66,7 +67,7 @@ Read across a row: **shown → clicked → checkout → paid**. Where it drops t
 |---|---|
 | **3+ real Pro payments** (not `comp`) | `totals.paid`. Cross-check in Stripe: `comp` plans never reach the webhook, so they're never in this number. |
 | **5+ team waitlist sign-ups** with work emails | Not built yet. There's no team waitlist in the code. It needs its own form, and its count goes next to this report. |
-| **30+ clicks** on the who-opened prompts | `totals.clicked`, or the `publish` + `opens` + `recipient_link` + `web_publish` + `cli` rows. |
+| **30+ clicks** on the who-opened prompts | `totals.clicked + totals.clicked_anon`. The first is signed-in accounts (once a day each), the second real clicks from browsers that aren't signed in. |
 | **10%+ of publishers turn on the open alert** | `places[publish].alert_on + places[web_publish].alert_on` ÷ `signed_in_publishes`. A rough figure: the base counts every signed-in publish, CLI and MCP included, and Pro accounts too. |
 
 If nothing passes, the study's advice is that the issue is who reaches aired, not the price: put effort into the agency and ops-dashboard SEO pages and the directory listings before touching prices.

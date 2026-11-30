@@ -10,6 +10,7 @@ import { billingEnabled, getEntitlements } from "../lib/entitlements.js";
 import {
   PRO_PRICE_LINE,
   PROMPT_PLACES,
+  countableClick,
   foundingOffer,
   isClientEvent,
   isPromptPlace,
@@ -65,9 +66,11 @@ upgradePrompts.post("/upgrade-prompts/events", requireWebSession, requireCsrfHea
 
 /**
  * GET /go/pro?from=<place> — a prompt's "Get Pro" link outside the
- * dashboard (the CLI's line, the home page). Counts the click (by account
- * when the browser is signed in on Free; as a bare number otherwise), then
- * goes to the pricing page.
+ * dashboard (the CLI's line, the home page). Counts a real click
+ * (countableClick: no prefetches, no other site clicking for a signed-in
+ * account, no anonymous hit without a user activation): by account as
+ * `clicked` when the browser is signed in on Free, as a bare `clicked_anon`
+ * when it isn't signed in. Then goes to the pricing page either way.
  */
 const goPro = new Hono<AppBindings>();
 
@@ -77,8 +80,14 @@ goPro.get("/go/pro", rateLimit(TIERS.prompts), async (c) => {
   if (place !== null) {
     try {
       const user = c.get("user");
-      if (user === null) await recordAnonymousClick(c.env.DB, place, Date.now());
-      else if (await promptsApply(c)) await recordMark(c.env.DB, user.id, place, "clicked", Date.now());
+      const h = (name: string) => c.req.header(name);
+      if (!countableClick(h, user !== null)) {
+        // a prefetch, a scanner, or another site: redirect without counting
+      } else if (user === null) {
+        await recordAnonymousClick(c.env.DB, place, Date.now());
+      } else if (await promptsApply(c)) {
+        await recordMark(c.env.DB, user.id, place, "clicked", Date.now());
+      }
     } catch (err) {
       console.error({ event: "upgrade_funnel_write_failed", step: "go_pro", error: String(err) });
     }
