@@ -1,3 +1,4 @@
+import { pageBase } from "../lib/pages-origin.ts";
 import { Hono, type Context, type Next } from "hono";
 import type { AppBindings } from "../types.js";
 import { normalizeProject, type PublishBody } from "@aired/core";
@@ -247,7 +248,7 @@ library.get("/me/shared", signedIn, rateLimit(TIERS.shared_list), async (c) => {
     Promise.all([...new Set(rows.map((r) => r.ownerId))].map(async (id) => [id, await loadUserRecord(c.env.PAGES_KV, id).catch(() => null)] as const)),
   ]);
   const ownerOf = new Map(owners);
-  const origin = siteOrigin(c.env);
+  const origin = pageBase(c.env, siteOrigin(c.env));
   return c.json({
     pages: rows.map((r) => {
       const rec = ownerOf.get(r.ownerId) ?? null;

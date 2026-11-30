@@ -6,6 +6,7 @@ import { rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.ts";
 import { getEntitlements, planLimitError } from "../lib/entitlements.js";
 import { saasConfig, DEFAULT_CNAME_TARGET } from "../lib/cf-saas.ts";
+import { pagesOriginConfig } from "../lib/pages-origin.ts";
 import {
   CHECK_MIN_MS,
   MAX_PATHS,
@@ -55,6 +56,8 @@ const notFound = (c: C) => apiError(c, 404, "not_found", "No such domain on your
 const storeDown = (c: C) => apiError(c, 503, "unavailable", "Could not reach the domain store. Please try again.");
 
 const siteHost = (c: C) => new URL(siteOrigin(c.env)).host;
+/** The pages origin's host (lib/pages-origin.ts), never anyone's custom domain. */
+const pagesHosts = (c: C) => { const p = pagesOriginConfig(c.env); return p === null ? [] : [p.host]; };
 const limitFor = async (c: C, uid: number) => (await getEntitlements(c.env, uid)).customDomains;
 const needsPlan = (c: C) =>
   c.json({ ...planLimitError("custom_domains", siteOrigin(c.env), "custom-domains"), message: "Custom domains need Pro. Pro connects one domain." }, 402);
@@ -110,7 +113,7 @@ domains.post("/domains", rateLimit(TIERS.domains), async (c) => {
   if (!user) return signIn(c);
   const body = await readJson(c);
   if (body instanceof Response) return body;
-  const check = await checkHostname(body["hostname"], siteHost(c));
+  const check = await checkHostname(body["hostname"], siteHost(c), pagesHosts(c));
   if (!check.ok) return apiError(c, 400, "invalid_hostname", check.reason, { field: "hostname" });
   const limit = await limitFor(c, user.id);
   if (limit < 1) return needsPlan(c);

@@ -45,6 +45,8 @@ export interface AiredBarOptions {
   embed?: boolean;
   /** The page can be installed as an app (lib/app-install.ts): an "Install app" link in the badge's hover row. */
   appInstall?: boolean;
+  /** Where the page's own files are (lib/pages-origin.ts pageBase), for the install link. Default: origin. */
+  pagesOrigin?: string;
 }
 
 export const badgeHref = (origin: string): string => `${origin}/?ref=badge`;
@@ -214,7 +216,7 @@ export function renderDownloadMenu(links: DownloadLink[], standalone: boolean): 
   return standalone ? `\n<!-- aired downloads -->\n${css}\n${menu}\n${js}` : `${css}${menu}${js}`;
 }
 
-export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall }: AiredBarOptions): string {
+export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall, pagesOrigin }: AiredBarOptions): string {
   const views = `${readCount.toLocaleString("en-US")} view${readCount !== 1 ? "s" : ""}`;
   return `
 <!-- aired badge -->
@@ -285,7 +287,7 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
     <span class="__aired-sep"></span>
     <a href="${origin}/abuse?id=${encodeURIComponent(id)}" target="_blank" rel="noopener" class="__aired-report">Report</a>${appInstall === true ? `
     <span class="__aired-sep __aired-sep-app" hidden></span>
-    ${installHint(origin, id)}` : ""}
+    ${installHint(pagesOrigin ?? origin, id)}` : ""}
   </span>
 </div>
 <script>

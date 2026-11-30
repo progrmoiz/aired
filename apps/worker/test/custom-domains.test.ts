@@ -639,7 +639,9 @@ test("host routing: aired's own host, dev hosts and workers.dev go to the site; 
   assert.equal(isSiteHost("aired.sh", {}), true, "production default");
   // index.ts dispatches on it before the site's app (and its cookies) ever runs.
   const index = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
-  assert.match(index, /return customHostOf\(req, env\) !== null \? serveCustomHost\(req, env, ctx\) : app\.fetch\(req, env, ctx\);/);
+  assert.match(index, /return dispatch\(req, env, ctx, \(r, e, x\) => app\.fetch\(r, e, x\)\);/);
+  const dispatcher = readFileSync(new URL("../src/routes/host-dispatch.ts", import.meta.url), "utf8");
+  assert.match(dispatcher, /if \(customHostOf\(req, env\) !== null\) return serveCustomHost\(req, env, ctx\);/);
 });
 
 test("serving: an active domain shows its owner's pages by path, by id and at the root, with aired.sh's sandbox and CSP", async () => {

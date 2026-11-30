@@ -9,6 +9,7 @@ import { viewEvent, viewerCountry } from "../lib/view-event.ts";
 import { SANDBOX_SHIM, injectEarlyScript } from "../lib/sandbox-shim.js";
 import { injectAiredBar } from "../lib/aired-bar.js";
 import { siteOrigin } from "../lib/origin.ts";
+import { pageBase } from "../lib/pages-origin.ts";
 import { versionFromEtag } from "../lib/og-shot.js";
 import { imageVersion } from "../lib/thumbnail.ts";
 import { getEntitlements } from "../lib/entitlements.js";
@@ -368,7 +369,8 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
     const rec = await loadUserRecord(c.env.PAGES_KV, metadata.ownerId).catch(() => null);
     look = ownerNamed(look, rec?.name ?? (rec !== null && isGithubId(metadata.ownerId) ? rec.login : null), iconLetter);
   }
-  const appTags = look !== null ? appHeadTags(siteOrigin(c.env), id, look, html, { pro: plan === "pro" }) : "";
+  // The install files live on the page's own origin (lib/pages-origin.ts).
+  const appTags = look !== null ? appHeadTags(pageBase(c.env, siteOrigin(c.env)), id, look, html, { pro: plan === "pro" }) : "";
 
   // The shim must run before page scripts, so it goes in after the bar's
   // own <head> injection.
@@ -385,11 +387,12 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
       downloads,
       embed,
       appInstall: install === null,
+      pagesOrigin: pageBase(c.env, siteOrigin(c.env)),
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
+      appTags + (embed ? "" : standaloneNotice(pageBase(c.env, siteOrigin(c.env)), id)) + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

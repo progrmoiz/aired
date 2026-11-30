@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseMetadata } from "@aired/core";
 import { siteOrigin } from "../lib/origin.ts";
+import { pageBase } from "../lib/pages-origin.ts";
 import { getEntitlements } from "../lib/entitlements.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { isGithubId } from "../lib/user-link.ts";
@@ -111,7 +112,7 @@ app.get("/p/:id/app", async (c) => {
   }
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const publisher = publisherName(await ownerOf(c, page.ownerId));
-  return new Response(shellHtml({ id, look: page.look, nonce, origin: siteOrigin(c.env), publisher }), {
+  return new Response(shellHtml({ id, look: page.look, nonce, origin: pageBase(c.env, siteOrigin(c.env)), publisher }), {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": shellCsp(nonce),

@@ -1,3 +1,4 @@
+import { pageBase } from "./pages-origin.ts";
 import type { Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseRules, rulesOut, type Rules } from "./db-rules.ts";
@@ -314,7 +315,7 @@ export async function createFromPublish(
   const { ttl, pin, reads, permanent, project, message } = data;
   const { content, html, ent } = prepared;
   const user = c.get("user");
-  const origin = new URL(c.req.url).origin;
+  const origin = pageBase(c.env, new URL(c.req.url).origin);
 
   // aired.db rules at publish time (lib/db-rules.ts): checked before
   // anything is written; only a signed-in owner's page has a database.
@@ -395,7 +396,7 @@ export async function createFromPublish(
     update_token: token,
     expiresAt,
     version: 1,
-    ...contentFields(origin, id, content.sidecar),
+    ...contentFields(new URL(c.req.url).origin, id, content.sidecar),
     ...embedField(origin, id, metadata),
     ...(dbRules !== null && Object.keys(dbRules).length > 0 ? { db: { on: true, rules: rulesOut(dbRules) } } : {}),
     // Anonymous creates get a link to attach the page to an account later.
@@ -455,14 +456,14 @@ export async function replaceContent(
   c.executionCtx.waitUntil(refreshShot(c.env, id, updated, html, htmlEtag, { replacing: true }));
   recordPublish(c, id, "update", new TextEncoder().encode(html).byteLength);
 
-  const origin = new URL(c.req.url).origin;
+  const origin = pageBase(c.env, new URL(c.req.url).origin);
   return c.json({
     id,
     url: `${origin}/p/${id}`,
     ...(opts.token !== null ? { update_token: opts.token } : {}),
     expiresAt,
     ...(version !== null ? { version } : {}),
-    ...contentFields(origin, id, content.sidecar),
+    ...contentFields(new URL(c.req.url).origin, id, content.sidecar),
     ...embedField(origin, id, updated),
     ...(prepared.brand !== undefined ? { brand: prepared.brand } : {}),
     ...upgradeHint(c, prepared.ent),

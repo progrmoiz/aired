@@ -175,6 +175,11 @@ export type Env = {
   CF_SAAS_CNAME_TARGET?: string;
   /** Cloudflare's API origin; tests point it at a mock. */
   CF_API_BASE?: string;
+  /**
+   * Pages on their own domain (lib/pages-origin.ts, docs/plan/pages-domain-setup.md),
+   * e.g. https://aired.page. Unset: pages stay at aired.sh/p/<id>.
+   */
+  PAGES_ORIGIN?: string;
 };
 
 export type AppBindings = {

@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import type { AppBindings, Env } from "../types.js";
 import { parseMetadata } from "@aired/core";
 import { siteOrigin } from "../lib/origin.ts";
+import { pagesOriginConfig } from "../lib/pages-origin.ts";
 import { getEntitlements } from "../lib/entitlements.js";
 import { activeDomainForHost, isPageId, normalizePath, ownZones, pageForPath } from "../lib/custom-domains.ts";
 import { plainNotFound, servePage } from "./viewer.js";
@@ -59,7 +60,8 @@ app.use("*", async (c, next) => {
 async function serve(c: C, segment: string | null): Promise<Response> {
   const host = new URL(c.req.url).hostname.toLowerCase().replace(/\.$/, "");
   // aired's own zones are never anyone's domain (lib/custom-domains.ts refuses them too).
-  if (ownZones(new URL(siteOrigin(c.env)).host).some((z) => host === z || host.endsWith(`.${z}`))) return plainNotFound();
+  const pages = pagesOriginConfig(c.env);
+  if (ownZones(new URL(siteOrigin(c.env)).host, pages === null ? [] : [pages.host]).some((z) => host === z || host.endsWith(`.${z}`))) return plainNotFound();
   let domain;
   try {
     domain = await activeDomainForHost(c.env.DB, host);

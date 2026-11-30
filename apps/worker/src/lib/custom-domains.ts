@@ -81,8 +81,8 @@ export type HostnameCheck = { ok: true; hostname: string } | { ok: false; reason
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
 
 /** Hosts aired itself answers on, which nobody may add: the site's host and every subdomain of it. */
-export function ownZones(siteHost: string): string[] {
-  const zones = new Set(["aired.sh", siteHost.toLowerCase().replace(/:\d+$/, "")]);
+export function ownZones(siteHost: string, extra: string[] = []): string[] {
+  const zones = new Set(["aired.sh", "aired.page", siteHost.toLowerCase().replace(/:\d+$/, ""), ...extra.map((h) => h.toLowerCase().replace(/:\d+$/, ""))]);
   return [...zones].filter((z) => z !== "");
 }
 
@@ -133,11 +133,11 @@ async function parseHost(host: string): Promise<ReturnType<GetDomain>> {
 }
 
 /** normalizeHostname, then the rules that need the site's host and the public suffix list. */
-export async function checkHostname(raw: unknown, siteHost: string): Promise<HostnameCheck> {
+export async function checkHostname(raw: unknown, siteHost: string, extraZones: string[] = []): Promise<HostnameCheck> {
   const n = normalizeHostname(raw);
   if (!n.ok) return n;
   const host = n.hostname;
-  for (const zone of ownZones(siteHost)) {
+  for (const zone of ownZones(siteHost, extraZones)) {
     if (isUnder(host, zone)) return { ok: false, reason: `${zone} and its subdomains can't be custom domains.` };
   }
   if (isUnder(host, "workers.dev") || isUnder(host, "pages.dev")) return { ok: false, reason: "That hostname belongs to Cloudflare. Use your own domain." };

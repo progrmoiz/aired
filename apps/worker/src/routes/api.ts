@@ -1,3 +1,4 @@
+import { pageBase } from "../lib/pages-origin.ts";
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { loadStats, publicStats } from "../lib/stats.js";
@@ -183,7 +184,7 @@ api.get("/pages/:id/details", rateLimit(TIERS.page_options), async (c) => {
   if (!access.ok) return apiError(c, access.status, access.code, access.error);
   const allowed = await allowedFor(c, page.row);
   if (allowed instanceof Response) return allowed;
-  return c.json({ ...pageDetails(page.row, await viewCount(c, page), siteOrigin(c.env)), ...(await kindDetails(c, id)), ...(await versionCounts(c.env.DB, id)), ...(await commentsFor(c, page.row)), ...allowed });
+  return c.json({ ...pageDetails(page.row, await viewCount(c, page), siteOrigin(c.env), Date.now(), pageBase(c.env, siteOrigin(c.env))), ...(await kindDetails(c, id)), ...(await versionCounts(c.env.DB, id)), ...(await commentsFor(c, page.row)), ...allowed });
 });
 
 /**
@@ -322,7 +323,7 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
   }
   const allowed = await allowedFor(c, row);
   if (allowed instanceof Response) return allowed;
-  return c.json({ ...pageDetails(row, await viewCount(c, page), siteOrigin(c.env)), changed: changedSettings(change), ...allowed });
+  return c.json({ ...pageDetails(row, await viewCount(c, page), siteOrigin(c.env), Date.now(), pageBase(c.env, siteOrigin(c.env))), changed: changedSettings(change), ...allowed });
 });
 
 // POST /api/feedback — feedback from agents and people about aired itself
