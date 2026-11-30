@@ -112,6 +112,7 @@ import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING
 import { registerBrandTools } from "../lib/mcp-brand.ts";
 import { registerSourceTools } from "../lib/mcp-sources.ts";
 import { registerOpensTools } from "../lib/mcp-opens.ts";
+import { registerSiteTool } from "../lib/mcp-site.ts";
 import { registerTransferTools } from "../lib/mcp-transfer.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
 import { SKILL_FILES } from "../lib/skill-files.ts";
@@ -807,6 +808,8 @@ export function createAiredMcpServer(
   );
 
   registerTemplateTool(server);
+  // Multi-file sites: publish_site, a files map as one link (lib/mcp-site.ts).
+  registerSiteTool(server, { call: (method, path, body) => callApi(method, path, body), login: () => signedIn?.login ?? null });
   registerSourceTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // "See who opened it": recipient links and who opened a page (lib/mcp-opens.ts).
   registerOpensTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });

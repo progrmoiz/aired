@@ -18,6 +18,7 @@ const { versions } = await import("../../src/routes/versions.ts");
 const { pageTools } = await import("../../src/routes/page-tools.ts");
 const { me } = await import("../../src/routes/me.ts");
 const { library } = await import("../../src/routes/library.ts");
+const { sites } = await import("../../src/routes/sites.ts");
 const { applyApiContract } = await import("../../src/middleware/api-contract.ts");
 const { createAiredMcpServer } = await import("../../src/routes/mcp.ts");
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -75,6 +76,7 @@ function setup() {
   app.route("/api", pageTools as never);
   app.route("/api", versions as never);
   app.route("/api", api as never);
+  app.route("/api", sites as never);
   const ctx = { waitUntil() {}, passThroughOnException() {}, props: {} };
   let ip = 0;
   const call = (path: string, init: RequestInit = {}) =>

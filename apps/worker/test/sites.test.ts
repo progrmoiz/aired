@@ -766,3 +766,38 @@ test("a single-file page asked for as a folder goes to its own link; an embed of
   assert.match(page.headers.get("Content-Security-Policy") ?? "", /frame-ancestors \*/);
   assert.equal((await t.fetch(`/embed/${id}/assets/app.css`)).status, 200);
 });
+
+// --- The MCP tool ------------------------------------------------------------------
+
+test("publish_site on the hosted MCP: a files map becomes a site, and can be replaced by id", async () => {
+  const { setup: mcpSetup } = await import("./helpers/hosted-mcp.ts");
+  const s = mcpSetup();
+  const anon = await s.mcp();
+  const pub = await anon("publish_site", { files: { "index.html": "<!doctype html><title>Agent site</title><link rel=stylesheet href=style.css><h1>Hi</h1>", "style.css": "h1{color:red}", ".env": "x" }, title: "Agent site" });
+  assert.equal(pub.isError, undefined, pub.content[0]!.text);
+  const out = pub.structuredContent as Record<string, any>;
+  assert.match(out.url, /^https:\/\/aired\.sh\/p\/[A-Za-z0-9_-]+\/$/);
+  assert.equal(out.files, 2);
+  assert.deepEqual(out.skipped, [{ path: ".env", reason: "a hidden file" }]);
+  assert.equal(out.owner, null);
+  assert.match(pub.content[0]!.text, /^Published a 2-file site: https:\/\/aired\.sh\/p\//);
+  // Replace its files with the token.
+  const upd = await anon("publish_site", { id: out.id, update_token: out.update_token, files: { "index.html": "<h1>v2</h1>" } });
+  assert.equal(upd.isError, undefined, upd.content[0]!.text);
+  assert.equal(upd.structuredContent?.updated, true);
+  assert.equal(upd.structuredContent?.version, 2);
+  // No token, not signed in: refused before the API.
+  const nope = await anon("publish_site", { id: out.id, files: { "index.html": "x" } });
+  assert.equal(nope.isError, true);
+  // The API's own refusals come through.
+  const bad = await anon("publish_site", { files: { "index.html": "x", "run.sh": "echo" } });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0]!.text, /programs and server code/);
+  // Signed in: the site is in the account, and its own page updates without a token.
+  const owner = await s.mcp(7);
+  const mine = await owner("publish_site", { files: { "index.html": "<h1>mine</h1>" } });
+  assert.equal(mine.structuredContent?.owner, "u7");
+  const again = await owner("publish_site", { id: mine.structuredContent?.id, files: { "index.html": "<h1>mine v2</h1>" } });
+  assert.equal(again.isError, undefined, again.content[0]!.text);
+  assert.equal(again.structuredContent?.update_token, null);
+});
