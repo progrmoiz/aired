@@ -55,7 +55,7 @@ Tiiny Host's pricing page opens on yearly prices; monthly billing costs more. ai
 - **More file types.** PDFs, zips, PHP, images and office documents. aired hosts web pages only, so a PDF has to become HTML first.
 - **Bigger files.** Pro Max is built for large files. aired caps a page at 2 MB on Free and 10 MB on Pro.
 - **Email capture and team seats.** Both come with Tiiny's Pro plan. aired's Team plan isn't open yet.
-- **People know it.** Tiiny gets about 774,000 visits a month (Similarweb estimate, October 2026). Someone you send a link to may have seen the name before.
+- **People know it.** It's one of the best-known simple hosts, so someone you send a link to may have seen the name before.
 
 ## Where aired is better
 

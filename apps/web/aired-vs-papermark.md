@@ -14,7 +14,7 @@ Checked on 30 November 2026 against [Papermark's public pricing page](https://ww
 
 ## The short answer
 
-Papermark is an open-source DocSend alternative run by two founders. It's growing fast: it reported about $4 million in yearly recurring revenue in November 2026. It's built for documents and data rooms.
+Papermark is an open-source DocSend alternative, built for documents and data rooms.
 
 aired is built for web pages: HTML, Markdown docs and slide decks, often made by Claude or ChatGPT. Both have free plans, both are open source, and neither charges your viewers.
 

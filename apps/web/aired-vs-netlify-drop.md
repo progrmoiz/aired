@@ -14,7 +14,7 @@ Checked on 30 November 2026 against [Netlify's public pricing page](https://www.
 
 ## The short answer
 
-Netlify is a platform for developers. It hosts whole sites, runs your build on every deploy and says it serves more than 10 million developers. Drop is the quick way in: drag a folder onto a page and get a URL. That URL is meant to be claimed with an account.
+Netlify is a platform for developers. It hosts whole sites, runs your build on every deploy. Drop is the quick way in: drag a folder onto a page and get a URL. That URL is meant to be claimed with an account.
 
 aired is built for a different moment. You have one page, often made by an AI tool, and you want to send it to someone now. No claim step, no password wall, no clock.
 
@@ -56,7 +56,7 @@ Drop behaviour from Netlify's docs and blog, and aired's own test without an acc
 - **Builds on every deploy.** Netlify runs your project's build, which suits a site you keep changing.
 - **A free custom domain.** Even the free plan includes one, with SSL. aired doesn't offer custom domains yet.
 - **Team members.** Netlify Pro has unlimited members for $20 a month. aired's Team plan isn't open yet.
-- **Room to grow.** It's a full developer platform. Netlify says its yearly recurring revenue is approaching $130 million, and it keeps adding tools for people building apps with AI.
+- **Room to grow.** It's a full developer platform, and it keeps adding tools for people building apps with AI.
 
 ## Where aired is better
 

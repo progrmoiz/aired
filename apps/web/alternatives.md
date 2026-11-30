@@ -31,7 +31,7 @@ These put files online. They're good at hosting and fine for sharing, but they d
 
 ### Tiiny Host
 
-The best-known simple host, with about 774,000 visits a month (Similarweb estimate, October 2026). It takes HTML, zips, PDFs, images and office files. The free plan holds 1 project with a banner. A password and your own domain start on Solo, at $18 a month or $13 billed yearly. It has a Claude connector, and its API starts on Solo.
+One of the best-known simple hosts. It takes HTML, zips, PDFs, images and office files. The free plan holds 1 project with a banner. A password and your own domain start on Solo, at $18 a month or $13 billed yearly. It has a Claude connector, and its API starts on Solo.
 
 **Best for:** hosting PDFs, zips and mixed files, or putting a simple site on your own domain.
 
@@ -61,7 +61,7 @@ The name investors know, owned by Dropbox since 2021. It tracks PDFs and Office 
 
 ### Papermark
 
-An open-source DocSend alternative from two founders, reporting about $4 million in yearly recurring revenue. Its free plan shows page-by-page analytics for the last 20 views, which is more than aired's free plan shows. HTML files, custom domains and its API need Business, at $90 a month or $69 billed yearly.
+An open-source DocSend alternative. Its free plan shows page-by-page analytics for the last 20 views, which is more than aired's free plan shows. HTML files, custom domains and its API need Business, at $90 a month or $69 billed yearly.
 
 **Best for:** PDFs and data rooms on a budget, or free named tracking for documents.
 

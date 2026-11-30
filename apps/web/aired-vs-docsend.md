@@ -14,7 +14,7 @@ Checked on 30 November 2026 against [DocSend's public pricing page](https://www.
 
 ## The short answer
 
-DocSend is the best-known way to send a deck and see who read it. Dropbox bought it in 2021, when it had about 17,000 customers. It tracks PDFs, Office files and other documents page by page, and its higher plans add data rooms, NDAs and watermarks.
+DocSend is the best-known way to send a deck and see who read it. Dropbox bought it in 2021. It tracks PDFs, Office files and other documents page by page, and its higher plans add data rooms, NDAs and watermarks.
 
 aired tracks web pages: HTML, Markdown docs and slide decks, often made with Claude or ChatGPT. It costs less, has a free plan and doesn't charge per user. It doesn't do data rooms.
 
