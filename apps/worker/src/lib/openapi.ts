@@ -1513,7 +1513,7 @@ const OPERATIONS: Record<string, Op> = {
     description: "The website's session only.",
     tags: ["Billing"],
     auth: ["session"],
-    body: obj({ interval: { type: "string", enum: ["month", "year"] } }),
+    body: obj({ interval: { type: "string", enum: ["month", "year"] }, founding: { type: "boolean", description: "Ask for Founding Pro (yearly only). 409 founding_unavailable when it can't be had." } }),
     ok: { description: "Where to send the person.", schema: obj({ url: str() }, ["url"]) },
     errors: [400, 401, 403, 409, 429, 502, 503],
   },

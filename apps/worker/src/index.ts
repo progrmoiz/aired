@@ -12,6 +12,8 @@ import { pageDb } from "./routes/page-db.ts";
 import { openBeacon } from "./routes/opens.ts";
 import { pruneOpens } from "./lib/opens-store.ts";
 import { prunePromptData } from "./lib/upgrade-prompts.ts";
+import { pruneWaitlist } from "./lib/team-waitlist.ts";
+import { pruneFounding } from "./lib/founding.ts";
 import { goPro } from "./routes/upgrade-prompts.ts";
 import { runOpenAlerts } from "./lib/open-alerts.ts";
 import { viewerSources } from "./routes/viewer-sources.ts";
@@ -369,6 +371,16 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const opens = await pruneOpens(env.DB, now);
   // Upgrade prompt marks past 30 days, and their anonymous totals past 400.
   const prompts = await prunePromptData(env.DB, now);
+  // Team waitlist entries past 12 months (lib/team-waitlist.ts, privacy policy).
+  const waitlist = await pruneWaitlist(env.DB, now).catch((err) => {
+    log("error", "waitlist_prune_failed", { err: String(err) });
+    return 0;
+  });
+  // Founding Pro holds after the offer, and deleted accounts' hashes a year later (lib/founding.ts).
+  const founding = await pruneFounding(env.DB, now).catch((err) => {
+    log("error", "founding_prune_failed", { err: String(err) });
+    return 0;
+  });
   // Viewers' own sign-ins and rows: pages, sources or people gone, or unused for a month.
   const viewerSourceRows = await pruneViewerSources(env, now).catch((err) => {
     log("error", "viewer_sources_prune_failed", { err: String(err) });
@@ -384,7 +396,7 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "transfers_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
+  log("info", "housekeeping", { transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows });
 }
 
 /**

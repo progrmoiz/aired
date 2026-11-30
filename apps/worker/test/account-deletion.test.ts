@@ -34,6 +34,7 @@ function d1() {
     const stmt = {
       bind(...a: unknown[]) { args = a; return stmt; },
       run: () => db.prepare(sql).run(...(args as never[])),
+      all: async () => ({ results: db.prepare(sql).all(...(args as never[])) }),
     };
     return stmt;
   };

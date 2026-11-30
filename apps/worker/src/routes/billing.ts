@@ -62,12 +62,14 @@ import {
   claimFoundingPlace,
   foundingCheckoutOf,
   foundingCoupon,
+  foundingEmailHash,
   foundingOn,
   foundingState,
   holdFoundingPlace,
   releaseFoundingHold,
 } from '../lib/founding.ts';
 import { joinWaitlist, parseWaitlist } from '../lib/team-waitlist.ts';
+import { emailKey } from '../lib/email-key.ts';
 import { noteCheckout, notePaid } from '../lib/upgrade-prompts.ts';
 import {
   billingStatus,
@@ -93,6 +95,7 @@ const PROCESSING = 'Your payment is still processing. This can take a few minute
 const NO_ACCOUNT = 'No billing account yet';
 const PAYMENT_FAILED = 'Your last payment failed. Update your card in Manage billing.';
 const MISCONFIGURED = 'Billing is misconfigured';
+const FOUNDING_GONE = "The founding price isn't available to this account any more. Pro is $108 a year.";
 
 /** A setup problem that makes every Stripe call pointless (bad key type, conflicting flags), or null. */
 function configProblem(env: AppBindings['Bindings']): string | null {
@@ -106,6 +109,7 @@ type CheckoutResult =
   | { kind: 'pro' }
   | { kind: 'payment_failed' }
   | { kind: 'processing' }
+  | { kind: 'founding_unavailable' }
   | { kind: 'url'; url: string };
 
 /**
@@ -116,7 +120,7 @@ type CheckoutResult =
  * If Stripe no longer has the saved customer (deleted, or saved against another
  * Stripe account), the stale rows are dropped and it retries once on a new one.
  */
-async function startCheckout(c: Context<AppBindings>, user: User, interval: Interval): Promise<CheckoutResult> {
+async function startCheckout(c: Context<AppBindings>, user: User, interval: Interval, founding = false): Promise<CheckoutResult> {
   const db = c.env.DB;
   const existing = await getSubscription(db, user.id);
   if (isEntitled(existing, new Date())) return { kind: 'pro' };
@@ -127,13 +131,13 @@ async function startCheckout(c: Context<AppBindings>, user: User, interval: Inte
     existing?.customerId ?? (await getCustomerId(db, user.id)) ?? (await newCustomer(c, user, null));
 
   try {
-    return await checkoutOn(c, user, interval, customerId);
+    return await checkoutOn(c, user, interval, customerId, founding);
   } catch (err) {
     if (!isMissingCustomer(err)) throw err;
     console.warn({ event: 'billing_customer_missing', uid: user.id, customerId });
     await forgetCustomer(db, user.id, customerId);
     const fresh = await newCustomer(c, user, customerId);
-    return await checkoutOn(c, user, interval, fresh);
+    return await checkoutOn(c, user, interval, fresh, founding);
   }
 }
 
@@ -143,6 +147,7 @@ async function checkoutOn(
   user: User,
   interval: Interval,
   customerId: string,
+  founding: boolean,
 ): Promise<CheckoutResult> {
   const now = new Date();
   // Any live subscription on the user's own customer blocks a new one, whatever its price.
@@ -155,38 +160,52 @@ async function checkoutOn(
   }
   if (gate?.kind === 'processing') return { kind: 'processing' };
 
-  const url = await createCheckoutMaybeFounding(c, user, interval, customerId, Date.now());
+  const url = await createCheckoutMaybeFounding(c, user, interval, customerId, founding, Date.now());
+  if (url === null) return { kind: 'founding_unavailable' };
   // The upgrade funnel: a checkout started, credited to the last prompt clicked.
   await noteCheckout(c.env.DB, user.id, Date.now());
   return { kind: 'url', url };
 }
 
+/** The account's email: the session's, else the D1 users row's. */
+async function accountEmail(c: Context<AppBindings>, user: { id: number; email: string | null }): Promise<string | null> {
+  if (user.email) return user.email;
+  const row = await c.env.DB.prepare('SELECT email FROM users WHERE id = ?').bind(user.id).first<{ email: string | null }>();
+  return row?.email ?? null;
+}
+
 /**
- * Create the Checkout session. A yearly checkout gets Founding Pro when the
- * offer is on and a place can be held (lib/founding.ts); the session then
- * expires when the hold does. If Stripe refuses the coupon (wrong id, deleted
- * or expired in Stripe), the hold is given back and the checkout goes ahead
- * at the normal price rather than failing.
+ * Create the Checkout session. Founding Pro only when the person asked for it
+ * (`founding`, from POST /api/billing/checkout; never GET /upgrade), on the
+ * yearly price, with the offer on and a place held (lib/founding.ts); the
+ * session then expires when the hold does. Returns null when founding was
+ * asked for and can't be had, so the person sees why instead of a full-price
+ * checkout. If Stripe refuses the coupon (wrong id, deleted or expired in
+ * Stripe), this attempt's hold is given back and the checkout goes ahead at
+ * the normal price rather than failing.
  */
 async function createCheckoutMaybeFounding(
   c: Context<AppBindings>,
   user: User,
   interval: Interval,
   customerId: string,
+  wantFounding: boolean,
   nowMs: number,
-): Promise<string> {
+): Promise<string | null> {
   const base = { uid: user.id, interval, customerId, email: user.email, origin: siteOrigin(c.env) };
+  if (!wantFounding) return (await createCheckout(c.env, base)).url;
   const coupon = foundingCoupon(c.env);
-  const founding =
-    interval === 'year' && coupon !== null && foundingOn(c.env, nowMs) && (await holdFoundingPlace(c.env.DB, user.id, nowMs));
-  if (!founding) return (await createCheckout(c.env, base)).url;
+  if (interval !== 'year' || coupon === null || !foundingOn(c.env, nowMs)) return null;
+  const hash = await foundingEmailHash(await accountEmail(c, user));
+  const heldAt = await holdFoundingPlace(c.env.DB, user.id, hash, nowMs);
+  if (heldAt === null) return null;
   try {
     const expiresAt = Math.floor((nowMs + FOUNDING_HOLD_MS) / 1000);
     const { url } = await createCheckout(c.env, { ...base, founding: { coupon, expiresAt } });
     console.log({ event: 'billing_founding_checkout', uid: user.id });
     return url;
   } catch (err) {
-    await releaseFoundingHold(c.env.DB, user.id);
+    await releaseFoundingHold(c.env.DB, user.id, heldAt);
     const couponRefused = err instanceof StripeError && err.status === 400 && (err.param ?? '').startsWith('discounts');
     if (!couponRefused) throw err;
     console.error({ event: 'billing_founding_coupon_refused', uid: user.id, code: err.code, fix: 'check STRIPE_FOUNDING_COUPON names a live coupon' });
@@ -209,7 +228,8 @@ async function claimFoundingIfAny(c: Context<AppBindings>, evt: WebhookEvent): P
     console.warn({ event: 'billing_founding_no_uid', eventId: evt.id });
     return;
   }
-  await claimFoundingPlace(c.env.DB, uid, found.checkoutId, Date.now());
+  const email = (await c.env.DB.prepare('SELECT email FROM users WHERE id = ?').bind(uid).first<{ email: string | null }>())?.email ?? null;
+  await claimFoundingPlace(c.env.DB, uid, await foundingEmailHash(email), found.checkoutId, Date.now());
   console.log({ event: 'billing_founding_claimed', uid, eventId: evt.id });
 }
 
@@ -261,7 +281,8 @@ billing.get('/status', async (c) => {
   const entitled = isEntitled(row, new Date());
   let founding = null;
   try {
-    founding = await foundingState(c.env.DB, c.env, Date.now(), user && !entitled ? user.id : null);
+    const caller = user && !entitled ? { id: user.id, email: await accountEmail(c, user) } : null;
+    founding = await foundingState(c.env.DB, c.env, Date.now(), caller);
   } catch (err) {
     logBillingError('billing_founding_state_failed', user?.id ?? null, err);
   }
@@ -272,7 +293,8 @@ billing.get('/status', async (c) => {
 // Team isn't built yet; this collects who wants it (lib/team-waitlist.ts).
 // Works signed out. Signed in, the email defaults to the account's, and the
 // entry is deleted with the account. Same answer whether or not the email
-// was already on the list.
+// was already on the list, including when today's caps are full; only the
+// owner of an address (signed in with it) can change its entry.
 billing.post('/team-waitlist', rateLimit(TIERS.waitlist), async (c) => {
   let body: unknown;
   try {
@@ -281,11 +303,12 @@ billing.post('/team-waitlist', rateLimit(TIERS.waitlist), async (c) => {
     return c.json({ error: 'Invalid JSON body' }, 400);
   }
   const user = c.get('user');
-  const parsed = parseWaitlist(body, user?.email ?? null);
+  const parsed = parseWaitlist(body, user ? await accountEmail(c, user) : null);
   if (parsed.ok === 'trap') return c.json({ joined: true });
   if (!parsed.ok) return c.json({ error: parsed.error }, 400);
   try {
-    const result = await joinWaitlist(c.env.DB, parsed.input, user?.id ?? null, Date.now());
+    const caller = user ? { id: user.id, emailKey: emailKey(await accountEmail(c, user)) } : null;
+    const result = await joinWaitlist(c.env.DB, parsed.input, caller, Date.now());
     if (result === 'full') return c.json({ error: "The waitlist isn't taking more today. Try again tomorrow." }, 503);
     console.log({ event: 'team_waitlist_joined', signedIn: user !== null });
     return c.json({ joined: true });
@@ -295,7 +318,9 @@ billing.post('/team-waitlist', rateLimit(TIERS.waitlist), async (c) => {
   }
 });
 
-// POST /api/billing/checkout — {interval} → {url} of a Stripe Checkout session
+// POST /api/billing/checkout — {interval, founding?} → {url} of a Stripe Checkout
+// session. `founding: true` asks for Founding Pro (yearly only): 409
+// founding_unavailable when it can't be had.
 billing.post('/checkout', requireWebSession, requireCsrfHeader, rateLimit(TIERS.billing), async (c) => {
   if (!billingEnabled(c.env)) return c.json({ error: BILLING_OFF }, 503);
   const user = c.get('user')!;
@@ -311,17 +336,17 @@ billing.post('/checkout', requireWebSession, requireCsrfHeader, rateLimit(TIERS.
   } catch {
     return c.json({ error: 'Invalid JSON body' }, 400);
   }
-  const interval =
-    typeof body === 'object' && body !== null && !Array.isArray(body)
-      ? parseInterval((body as Record<string, unknown>)['interval'])
-      : null;
+  const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  const interval = fields ? parseInterval(fields['interval']) : null;
   if (interval === null) {
     return c.json({ error: "interval must be 'month' or 'year'" }, 400);
   }
+  const founding = fields?.['founding'] === true;
 
   try {
-    const result = await startCheckout(c, user, interval);
+    const result = await startCheckout(c, user, interval, founding);
     if (result.kind === 'pro') return c.json({ error: ALREADY_PRO, code: 'already_pro' }, 409);
+    if (result.kind === 'founding_unavailable') return c.json({ error: FOUNDING_GONE, code: 'founding_unavailable' }, 409);
     if (result.kind === 'payment_failed') {
       return c.json({ error: PAYMENT_FAILED, code: 'payment_failed' }, 409);
     }
@@ -619,6 +644,7 @@ upgrade.get('/upgrade', rateLimit(TIERS.billing), async (c) => {
     if (result.kind === 'pro') return c.redirect('/dashboard', 302);
     if (result.kind === 'payment_failed') return c.redirect('/dashboard?billing=payment_failed', 302);
     if (result.kind === 'processing') return c.redirect('/pricing?checkout=processing', 302);
+    if (result.kind === 'founding_unavailable') return c.redirect('/pricing', 302); // not asked for here; for the type
     return c.redirect(result.url, 303);
   } catch (err) {
     logBillingError('billing_upgrade_failed', user.id, err);

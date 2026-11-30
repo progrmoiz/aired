@@ -8,17 +8,27 @@
  * coupon; with it unset nothing changes anywhere. The cap and the end date
  * are enforced here, on the server, not by the coupon:
  *
- * - Starting a founding checkout holds a place (founding_pro.held_at) for as
- *   long as that Stripe Checkout can be paid (FOUNDING_HOLD_MS; the session's
- *   expires_at matches). The hold is taken in one statement that counts the
- *   places taken, so two checkouts racing for the 50th place can't both get it.
+ * - A place is held only when a signed-in person explicitly asks for the
+ *   founding price (POST /api/billing/checkout with `founding: true`, which
+ *   needs the website session and the CSRF header; never GET /upgrade, which
+ *   another site could link to). The hold lasts as long as that Stripe
+ *   Checkout can be paid (FOUNDING_HOLD_MS; the session's expires_at matches).
+ * - The hold is taken in one statement that counts the places taken, so two
+ *   checkouts racing for the 50th place can't both get it. One account can
+ *   start at most FOUNDING_MAX_HOLDS founding checkouts, so a handful of
+ *   accounts can't keep places held forever by starting checkouts again.
+ * - Places are per inbox: keyed by a hash of the account email's key
+ *   (lib/email-key.ts), and an account needs an email to get one. Making a
+ *   second account with the same inbox (or after deleting the first) doesn't
+ *   give a second place.
  * - checkout.session.completed with the founding marker claims the place
  *   (claimed_at). A claim is always recorded, even past the cap: the person
  *   paid the founding price, so they count.
  * - Places taken = claimed rows + holds younger than FOUNDING_HOLD_MS.
  *
- * No runtime imports, so tests run the real SQL over node:sqlite.
+ * No runtime imports beyond lib/email-key.ts, so tests run the real SQL over node:sqlite.
  */
+import { emailKey, emailKeyHash } from './email-key.ts';
 
 /** How many founding places there are. */
 export const FOUNDING_CAP = 50;
@@ -29,10 +39,13 @@ export const FOUNDING_PRICE_USD = 79;
 export const FOUNDING_RENEWS_USD = 108;
 /**
  * How long a started founding checkout holds its place: the Stripe Checkout
- * session is created with expires_at this far ahead (Stripe's minimum is 30
- * minutes), so it can't be paid after the hold lapses.
+ * session is created with expires_at this far ahead, so it can't be paid after
+ * the hold lapses. Stripe's minimum is 30 minutes from when it creates the
+ * session; one more minute covers the request's own time and clock skew.
  */
-export const FOUNDING_HOLD_MS = 60 * 60 * 1000;
+export const FOUNDING_HOLD_MS = 31 * 60 * 1000;
+/** Founding checkouts one account (inbox) can start before it's refused a hold. */
+export const FOUNDING_MAX_HOLDS = 3;
 /** Marker set on the founding Checkout session's and subscription's metadata. */
 export const FOUNDING_METADATA_KEY = 'founding';
 
@@ -50,7 +63,7 @@ export type FoundingState = {
   left: number;
   /** ISO end of the offer. */
   endsAt: string;
-  /** Whether this caller would get it at checkout: false when signed out or already claimed. */
+  /** Whether this caller can ask for it: false when signed out, without an email, already claimed or out of tries. */
   eligible: boolean;
 };
 
@@ -67,6 +80,12 @@ export function foundingOn(env: FoundingEnv, now: number): boolean {
   return env.BILLING_ENABLED === '1' && !!env.STRIPE_PRICE_YEARLY && foundingCoupon(env) !== null && now < FOUNDING_ENDS_AT;
 }
 
+/** The founding id of an account email: the hash of its key, or null when there's no usable email. */
+export async function foundingEmailHash(email: string | null | undefined): Promise<string | null> {
+  const key = emailKey(email);
+  return key === null ? null : emailKeyHash(key);
+}
+
 /** Places taken: claimed, plus holds still inside their checkout's lifetime. */
 export async function foundingTaken(db: D1Database, now: number): Promise<number> {
   const row = await db
@@ -76,13 +95,14 @@ export async function foundingTaken(db: D1Database, now: number): Promise<number
   return Number(row?.n ?? 0);
 }
 
-/** Whether this account has already claimed a founding place. */
-export async function hasClaimedFounding(db: D1Database, uid: number): Promise<boolean> {
+/** Whether this account could still hold a place: it has an email and no claim, and has tries left. */
+async function canHold(db: D1Database, uid: number, emailHash: string | null): Promise<boolean> {
+  if (emailHash === null) return false;
   const row = await db
-    .prepare('SELECT 1 AS x FROM founding_pro WHERE user_id = ? AND claimed_at IS NOT NULL')
-    .bind(uid)
-    .first();
-  return row !== null;
+    .prepare('SELECT claimed_at, holds, user_id FROM founding_pro WHERE email_hash = ? OR user_id = ?')
+    .bind(emailHash, uid)
+    .all<{ claimed_at: number | null; holds: number; user_id: number | null }>();
+  return (row.results ?? []).every((r) => r.claimed_at === null && r.holds < FOUNDING_MAX_HOLDS && (r.user_id === null || r.user_id === uid));
 }
 
 /** The public offer state, or null when it's off or every place is gone. */
@@ -90,12 +110,12 @@ export async function foundingState(
   db: D1Database,
   env: FoundingEnv,
   now: number,
-  uid: number | null,
+  caller: { id: number; email: string | null } | null,
 ): Promise<FoundingState | null> {
   if (!foundingOn(env, now)) return null;
   const left = Math.max(0, FOUNDING_CAP - (await foundingTaken(db, now)));
   if (left === 0) return null;
-  const eligible = uid !== null && !(await hasClaimedFounding(db, uid));
+  const eligible = caller !== null && (await canHold(db, caller.id, await foundingEmailHash(caller.email)));
   return {
     price: FOUNDING_PRICE_USD,
     renews: FOUNDING_RENEWS_USD,
@@ -108,40 +128,84 @@ export async function foundingState(
 
 /**
  * Hold a founding place for this account's checkout, in one statement:
- * granted when the places taken by everyone else are under the cap and this
- * account hasn't claimed one already. Holding again (a second checkout)
- * refreshes the hold. Returns whether the place is held.
+ * granted when the places taken by everyone else are under the cap, this
+ * inbox hasn't claimed one, belongs to no other account, and hasn't used up
+ * FOUNDING_MAX_HOLDS. Holding again refreshes the hold and counts a try.
+ * Returns the hold's id (its held_at) to release it with, or null.
  */
-export async function holdFoundingPlace(db: D1Database, uid: number, now: number): Promise<boolean> {
+export async function holdFoundingPlace(db: D1Database, uid: number, emailHash: string | null, now: number): Promise<number | null> {
+  if (emailHash === null) return null;
   const res = await db
     .prepare(
-      `INSERT INTO founding_pro (user_id, held_at)
-       SELECT ?, ?
+      `INSERT INTO founding_pro (email_hash, user_id, held_at, holds)
+       SELECT ?, ?, ?, 1
        WHERE (SELECT COUNT(*) FROM founding_pro
-              WHERE user_id != ? AND (claimed_at IS NOT NULL OR held_at > ?)) < ?
-       ON CONFLICT (user_id) DO UPDATE SET held_at = excluded.held_at
-       WHERE founding_pro.claimed_at IS NULL`,
+              WHERE email_hash != ? AND (claimed_at IS NOT NULL OR held_at > ?)) < ?
+         AND NOT EXISTS (SELECT 1 FROM founding_pro WHERE user_id = ? AND email_hash != ?)
+       ON CONFLICT (email_hash) DO UPDATE SET held_at = excluded.held_at, holds = founding_pro.holds + 1, user_id = excluded.user_id
+       WHERE founding_pro.claimed_at IS NULL AND founding_pro.holds < ?
+         AND (founding_pro.user_id IS NULL OR founding_pro.user_id = excluded.user_id)`,
     )
-    .bind(uid, now, uid, now - FOUNDING_HOLD_MS, FOUNDING_CAP)
+    .bind(emailHash, uid, now, emailHash, now - FOUNDING_HOLD_MS, FOUNDING_CAP, uid, emailHash, FOUNDING_MAX_HOLDS)
     .run();
-  return Number(res.meta?.changes ?? 0) > 0;
+  return Number(res.meta?.changes ?? 0) > 0 ? now : null;
 }
 
-/** Give back an unclaimed hold (the checkout couldn't be created). */
-export async function releaseFoundingHold(db: D1Database, uid: number): Promise<void> {
-  await db.prepare('DELETE FROM founding_pro WHERE user_id = ? AND claimed_at IS NULL').bind(uid).run();
+/**
+ * Give back the hold one checkout attempt took (its Stripe session couldn't
+ * be created). Only that attempt's hold: a newer one from another request is
+ * left alone, and the try still counts toward FOUNDING_MAX_HOLDS.
+ */
+export async function releaseFoundingHold(db: D1Database, uid: number, heldAt: number): Promise<void> {
+  await db
+    .prepare('UPDATE founding_pro SET held_at = 0 WHERE user_id = ? AND held_at = ? AND claimed_at IS NULL')
+    .bind(uid, heldAt)
+    .run();
 }
 
-/** Record a completed founding checkout. Idempotent: a retried webhook keeps the first claim. */
-export async function claimFoundingPlace(db: D1Database, uid: number, checkoutId: string, now: number): Promise<void> {
+/**
+ * Record a completed founding checkout. Idempotent: a retried webhook keeps
+ * the first claim. Finds the account's hold; without one (it was released, or
+ * the marker came without a hold), writes a claimed row under the account
+ * email's hash, or under the account id when it has no email.
+ */
+export async function claimFoundingPlace(
+  db: D1Database,
+  uid: number,
+  emailHash: string | null,
+  checkoutId: string,
+  now: number,
+): Promise<void> {
+  const updated = await db
+    .prepare('UPDATE founding_pro SET claimed_at = ?, checkout_id = ? WHERE user_id = ? AND claimed_at IS NULL')
+    .bind(now, checkoutId, uid)
+    .run();
+  if (Number(updated.meta?.changes ?? 0) > 0) return;
+  const hash = emailHash ?? `uid:${uid}`;
   await db
     .prepare(
-      `INSERT INTO founding_pro (user_id, held_at, claimed_at, checkout_id) VALUES (?, ?, ?, ?)
-       ON CONFLICT (user_id) DO UPDATE SET claimed_at = excluded.claimed_at, checkout_id = excluded.checkout_id
+      `INSERT INTO founding_pro (email_hash, user_id, held_at, holds, claimed_at, checkout_id)
+       SELECT ?, ?, ?, 1, ?, ?
+       WHERE NOT EXISTS (SELECT 1 FROM founding_pro WHERE user_id = ?)
+       ON CONFLICT (email_hash) DO UPDATE SET claimed_at = excluded.claimed_at, checkout_id = excluded.checkout_id
        WHERE founding_pro.claimed_at IS NULL`,
     )
-    .bind(uid, now, now, checkoutId)
+    .bind(hash, uid, now, now, checkoutId, uid)
     .run();
+}
+
+/**
+ * Housekeeping: once the offer has ended, unpaid holds are no use; 12 months
+ * after it ended, the email hashes of deleted accounts' claimed places go too
+ * (privacy policy). Live accounts' claimed rows stay with their billing records.
+ */
+export async function pruneFounding(db: D1Database, now: number): Promise<number> {
+  if (now < FOUNDING_ENDS_AT) return 0;
+  const holds = await db.prepare('DELETE FROM founding_pro WHERE claimed_at IS NULL').run();
+  const orphans = now >= FOUNDING_ENDS_AT + 365 * 86_400_000
+    ? await db.prepare('DELETE FROM founding_pro WHERE user_id IS NULL').run()
+    : { meta: { changes: 0 } };
+  return Number(holds.meta?.changes ?? 0) + Number(orphans.meta?.changes ?? 0);
 }
 
 const rec = (v: unknown): Record<string, unknown> | null =>
