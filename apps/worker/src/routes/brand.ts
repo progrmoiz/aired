@@ -22,7 +22,8 @@ import {
   type LogoRef,
   type LogoVariant,
 } from "../lib/brand-kit.ts";
-import { brandForPublish, clearKit, getDefaultKit, logoObject, removeLogo, saveKitSettings, saveLogo, type KitOwner } from "../lib/brand-store.ts";
+import { loadUserRecord } from "../lib/user-record.ts";
+import { brandForPublish, deleteOwnerKits, clearKit, getDefaultKit, logoObject, removeLogo, saveKitSettings, saveLogo, type KitOwner } from "../lib/brand-store.ts";
 import { renderMarkdownPage } from "../lib/doc-render.ts";
 
 /**
@@ -53,6 +54,18 @@ const owner = (c: C): KitOwner | null => {
   return u === null || u === undefined ? null : { kind: "user", id: u.id };
 };
 const signIn = (c: C) => apiError(c, 401, "unauthorized", "Sign in to use a brand kit: brand kits belong to an aired account.");
+
+/**
+ * Whether the caller's account still exists. Account deletion removes the
+ * kit rows, then the account's record (routes/me.ts), then sweeps kits again;
+ * a write checks before and after, and one that lands after the record is
+ * gone removes what it wrote, so no kit outlives its account.
+ */
+const accountExists = async (c: C, o: KitOwner): Promise<boolean> => (await loadUserRecord(c.env.PAGES_KV, o.id)) !== null;
+const gone = async (c: C, o: KitOwner): Promise<Response> => {
+  await deleteOwnerKits(c.env, o).catch((err) => console.error("brand kit cleanup after account deletion failed", err));
+  return signIn(c);
+};
 const newKitId = () => generateId(16);
 
 function logoOut(origin: string, kitId: string, variant: LogoVariant, ref: LogoRef | null) {
@@ -129,6 +142,7 @@ brand.put("/api/brand", rateLimit(TIERS.brand), async (c) => {
   }
 
   try {
+    if (!(await accountExists(c, o))) return signIn(c);
     const current = await getDefaultKit(c.env.DB, o);
     const merged = mergeSettings(current ?? DEFAULT_SETTINGS, b);
     if (!merged.ok) return apiError(c, 400, "invalid_input", merged.error, { field: merged.field });
@@ -137,6 +151,7 @@ brand.put("/api/brand", rateLimit(TIERS.brand), async (c) => {
       if (logo === null) await removeLogo(c.env, o, variant);
       else if (logo.ok) kit = await saveLogo(c.env, o, variant, logo, newKitId);
     }
+    if (!(await accountExists(c, o))) return gone(c, o);
     kit = (await getDefaultKit(c.env.DB, o)) ?? kit;
     return c.json({ kit: kitOut(siteOrigin(c.env), kit), warnings: merged.warnings, created: current === null });
   } catch (err) {
@@ -247,7 +262,9 @@ brand.put("/api/brand/logo/:variant", rateLimit(TIERS.brand), async (c) => {
   const checked = checkLogo(bytes);
   if (!checked.ok) return apiError(c, checked.error.includes("KB") ? 413 : 415, checked.error.includes("KB") ? "payload_too_large" : "unsupported_media_type", checked.error);
   try {
+    if (!(await accountExists(c, o))) return signIn(c);
     const kit = await saveLogo(c.env, o, variant, checked, newKitId);
+    if (!(await accountExists(c, o))) return gone(c, o);
     return c.json({ kit: kitOut(siteOrigin(c.env), kit) });
   } catch (err) {
     console.error("brand logo save failed", err);

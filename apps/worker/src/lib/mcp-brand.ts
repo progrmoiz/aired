@@ -126,7 +126,7 @@ export const SET_BRAND_KIT_DESCRIPTION =
   "Save the account's brand kit, used by every page published with brand: true. Send only what changes; the rest stays. " +
   "Colours are hex (#4f46e5 or #fff). Fonts are names from aired's list (Google Fonts like Inter, Lora, Playfair Display, DM Sans, JetBrains Mono, or system-sans, system-serif, system-mono). " +
   "Logos: PNG, JPEG, WebP or SVG up to 100 KB, as base64 or a data: URI" +
-  " (the local aired MCP also takes a file path); null removes one. Ask the user before changing a kit they already have. Needs sign-in.";
+  " (the local aired MCP also takes the path of an image file inside the folder it runs in); null removes one. Ask the user before changing a kit they already have. Needs sign-in.";
 
 const hex = z.string().describe("Hex colour, #rrggbb or #rgb");
 
@@ -166,7 +166,7 @@ export function registerBrandTools(server: McpServer, deps: BrandToolDeps): void
         footer: z.string().nullable().optional().describe("A short line under docs and on every slide (up to 120 characters, like \"© Acme 2026 · Confidential\"); null removes it"),
         radius: z.number().min(0).max(32).optional().describe("Corner radius in px, 0 to 32"),
         density: z.enum(["compact", "comfortable", "spacious"]).optional().describe("How much space around things"),
-        logo_light: z.string().nullable().optional().describe("Logo for light backgrounds: base64 or a data: URI (or a file path on the local aired MCP); null removes it"),
+        logo_light: z.string().nullable().optional().describe("Logo for light backgrounds: base64 or a data: URI (or, on the local aired MCP, the path of an image file inside the folder it runs in); null removes it"),
         logo_dark: z.string().nullable().optional().describe("Logo for dark backgrounds, same forms"),
       },
       outputSchema: brandOutputShapes.set_brand_kit,

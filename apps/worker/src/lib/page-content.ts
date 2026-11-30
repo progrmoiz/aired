@@ -1,6 +1,6 @@
 import { htmlIsDeck, injectDeckRuntime, parseHtmlDeck, splitFrontMatter } from "./deck.ts";
 import { renderMarkdownPage } from "./doc-render.ts";
-import { injectBrandHtml, type RenderBrand } from "./brand-kit.ts";
+import { brandMeta, injectBrandHtml, type RenderBrand } from "./brand-kit.ts";
 
 /**
  * What a publish or update turns into before it's stored
@@ -67,9 +67,9 @@ export function wantsBrand(input: ContentInput & { brand?: boolean }): boolean {
     const v = (splitFrontMatter(input.markdown).data.brand ?? "").toLowerCase();
     return v === "true" || v === "yes" || v === "on";
   }
-  const html = input.html ?? "";
-  const headEnd = html.search(/<\/head>|<body[\s>]/i);
-  return /<meta\b[^>]*\bname\s*=\s*["']?aired-brand\b/i.test(html.slice(0, headEnd === -1 ? 65536 : headEnd));
+  // The first 64 KB only, tag by tag with indexOf (lib/brand-kit.ts brandMeta): this runs on
+  // every publish, before the size check.
+  return brandMeta(input.html ?? "") !== null;
 }
 
 /** The publish body's content as a page. Markdown wins when both are sent. */

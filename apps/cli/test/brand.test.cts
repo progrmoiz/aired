@@ -148,9 +148,9 @@ test('aired new --brand writes a template that opts in by itself', async () => {
 })
 
 /** The bundled stdio MCP server (dist/mcp.cjs), spoken to as raw JSON-RPC lines. */
-async function stdioMcp(env: Record<string, string>, calls: Array<{ name: string; arguments: Record<string, unknown> }>): Promise<Array<Record<string, any>>> {
+async function stdioMcp(env: Record<string, string>, calls: Array<{ name: string; arguments: Record<string, unknown> }>, cwd?: string): Promise<Array<Record<string, any>>> {
   const { spawn } = await import('node:child_process')
-  const child = spawn(process.execPath, [join(__dirname, '..', 'dist', 'mcp.cjs')], { env: { PATH: process.env['PATH'] ?? '', ...env } })
+  const child = spawn(process.execPath, [join(__dirname, '..', 'dist', 'mcp.cjs')], { cwd: cwd ?? env['HOME'], env: { PATH: process.env['PATH'] ?? '', ...env } })
   let buf = ''
   const waiting = new Map<number, (v: Record<string, any>) => void>()
   child.stdout.on('data', (d) => {
@@ -222,4 +222,27 @@ test('the CLI image check is a plain scan: hostile comment runs finish at once',
   assert.ok(Date.now() - t0 < 200)
   const svg = Buffer.from('<?xml version="1.0"?><!-- a --><svg/>')
   assert.equal(readLogoFile('ok.svg', () => svg, () => svg.length), svg.toString('base64'))
+})
+
+test('the local MCP server reads a logo file only from inside the folder it runs in', async () => {
+  await withFakeApi(async (url, seen) => {
+    const project = mkdtempSync(join(tmpdir(), 'aired-project-'))
+    const elsewhere = mkdtempSync(join(tmpdir(), 'aired-elsewhere-'))
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+    writeFileSync(join(elsewhere, 'screenshot.svg'), svg)
+    writeFileSync(join(project, 'logo.svg'), svg)
+    const { symlinkSync } = await import('node:fs')
+    symlinkSync(join(elsewhere, 'screenshot.svg'), join(project, 'link.svg'))
+    const env = { HOME: project, AIRED_API_URL: url, AIRED_API_KEY: 'aired_sk_test_0123456789' }
+    const [, outside, viaLink, inside] = await stdioMcp(env, [
+      { name: 'set_brand_kit', arguments: { logo_light: join(elsewhere, 'screenshot.svg') } },
+      { name: 'set_brand_kit', arguments: { logo_light: join(project, 'link.svg') } },
+      { name: 'set_brand_kit', arguments: { logo_light: 'logo.svg' } },
+    ], project)
+    assert.equal(outside!.result.isError, true)
+    assert.match(outside!.result.content[0].text, /must be inside .* \(the folder the aired MCP server runs in\)/)
+    assert.equal(viaLink!.result.isError, true, 'a link that leaves the folder is refused too')
+    assert.ok(!inside!.result.isError, JSON.stringify(inside))
+    assert.equal(seen.filter((s) => s.method === 'PUT').length, 1)
+  })
 })

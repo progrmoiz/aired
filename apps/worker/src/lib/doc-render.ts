@@ -24,7 +24,7 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import { frontMatterIsDeck, injectDeckRuntime, slideNotes, splitFrontMatter, splitSlides, takeComments, SLIDE_HEIGHT, SLIDE_WIDTH } from "./deck.ts";
 import { DOC_TOKENS, tokenVars } from "./doc-tokens.ts";
-import { brandVars, densityScale, fontsHref, isDark, type RenderBrand } from "./brand-kit.ts";
+import { brandVars, densityScale, fontsHref, isDark, logoAspect, type RenderBrand } from "./brand-kit.ts";
 
 /**
  * Markdown to a published page: a clean reading page (a "doc"), or a slide
@@ -219,10 +219,31 @@ function brandHead(brand: RenderBrand | null): string {
   return href === null ? "" : `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link rel="stylesheet" href="${href}">\n`;
 }
 
-/** The logo as an image (alt: the kit's name), or "". The src is a data: URI aired made from a checked file. */
+/** The kit's logo if it's a data: URI aired made from a checked file (base64 only), else null. */
+function logoUri(brand: RenderBrand | null): string | null {
+  if (brand === null || brand.logo === null || !/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(brand.logo)) return null;
+  return brand.logo;
+}
+
+/** The logo as an image (alt: the kit's name), or "": a doc shows it once, above the text. */
 function brandLogo(brand: RenderBrand | null): string {
-  if (brand === null || brand.logo === null || !/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(brand.logo)) return "";
-  return `<img class="brand-logo" src="${brand.logo}" alt="${escapeHtml(brand.settings.name)}">`;
+  const uri = logoUri(brand);
+  return uri === null ? "" : `<img class="brand-logo" src="${uri}" alt="${escapeHtml(brand!.settings.name)}">`;
+}
+
+/**
+ * A deck's logo, on every slide without copying the image: the data: URI
+ * goes in the page once, as --brand-logo-img, and each slide's mark is a
+ * small element that shows it as its background (role img, the kit's name).
+ */
+function deckLogo(brand: RenderBrand | null): { mark: string; css: string } {
+  const uri = logoUri(brand);
+  if (uri === null) return { mark: "", css: "" };
+  const width = Math.min(200, Math.round(30 * logoAspect(uri)));
+  return {
+    mark: `<span class="brand-logo" role="img" aria-label="${escapeHtml(brand!.settings.name)}"></span>`,
+    css: `:root{--brand-logo-img:url("${uri}")}.slide .brand-mark .brand-logo{display:block;flex:none;width:${width}px;height:30px;background:var(--brand-logo-img) left center/contain no-repeat}`,
+  };
 }
 
 function renderDoc(body: string, data: Record<string, string>, brand: RenderBrand | null = null): RenderedMarkdown {
@@ -254,9 +275,9 @@ function renderDeck(body: string, data: Record<string, string>, brand: RenderBra
   if (parts.length === 0) parts.push({ body: "", notes: "" });
   const title = data.title?.trim() || parts.map((p) => firstMarkdownHeading(p.body)).find((t) => t !== null) || null;
   const theme = brand !== null ? brandTheme(brand) : themeOf(data.theme, "light");
-  const logo = brandLogo(brand);
+  const logo = deckLogo(brand);
   const footer = brand?.settings.footer ? `<span class="brand-text">${escapeHtml(brand.settings.footer)}</span>` : "";
-  const mark = logo !== "" || footer !== "" ? `<div class="brand-mark">${logo}${footer}</div>` : "";
+  const mark = logo.mark !== "" || footer !== "" ? `<div class="brand-mark">${logo.mark}${footer}</div>` : "";
   const sections = parts
     .map((p, i) => {
       // A slide that opens with a single # heading is a title slide: centred, bigger.
@@ -272,7 +293,7 @@ function renderDeck(body: string, data: Record<string, string>, brand: RenderBra
 <meta name="aired" content="deck">
 <title>${escapeHtml(title ?? "Slides")}</title>
 <meta name="generator" content="aired markdown">
-${brandHead(brand)}<style>${deckCss()}${brand !== null ? brandDeckCss(brand, mark !== "") : ""}</style>
+${brandHead(brand)}<style>${deckCss()}${brand !== null ? brandDeckCss(brand, mark !== "") + logo.css : ""}</style>
 </head>
 <body>
 <main class="deck">
@@ -454,5 +475,5 @@ export function brandDeckCss(brand: RenderBrand, mark: boolean): string {
 .slide input.task:checked{background:var(--brand-primary);border-color:var(--brand-primary)}
 .slide input.task:checked::after{border-color:var(--brand-on-primary)}
 .slide .brand-mark{position:absolute;left:${Math.round(96 * d)}px;bottom:30px;display:flex;align-items:center;gap:16px;font-size:16px;line-height:1;color:var(--aired-text-3)}
-.slide .brand-mark img.brand-logo{height:30px;max-height:30px;max-width:200px}`;
+`;
 }

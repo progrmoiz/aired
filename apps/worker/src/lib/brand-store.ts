@@ -166,6 +166,17 @@ export async function clearKit(env: Env, owner: KitOwner): Promise<boolean> {
   return true;
 }
 
+/**
+ * Every kit the owner has and their logo files: account deletion runs it
+ * once more after the account's record is gone (routes/me.ts), so a kit an
+ * in-flight request wrote meanwhile doesn't outlive the account.
+ */
+export async function deleteOwnerKits(env: Env, owner: KitOwner): Promise<void> {
+  const keys = await ownerLogoKeys(env.DB, owner);
+  await env.DB.prepare("DELETE FROM brand_kits WHERE owner_id = ?").bind(owner.id).run();
+  if (keys.length > 0) await env.PAGES_BUCKET.delete(keys);
+}
+
 /** A served logo: the R2 object of a kit's current logo, by kit id and variant. Public (it's on published pages). */
 export async function logoObject(env: Env, kitId: string, variant: LogoVariant): Promise<{ ref: LogoRef; body: ReadableStream | ArrayBuffer | string } | null> {
   const r = await env.DB.prepare("SELECT logo_light, logo_dark FROM brand_kits WHERE id = ?").bind(kitId).first<{ logo_light: string | null; logo_dark: string | null }>();

@@ -20,7 +20,7 @@ import { clearSessionCookie, readSessionCookie, readWorkosSessionCookie, clearWo
 import { billingEnabled, getEntitlements, isEntitled } from '../lib/entitlements.js';
 import { getCustomerId, getSubscription } from '../lib/billing/store.js';
 import { blocksAccountDeletion, deleteAccountRows } from '../lib/billing/forget.js';
-import { ownerLogoKeys } from '../lib/brand-store.ts';
+import { deleteOwnerKits, ownerLogoKeys } from '../lib/brand-store.ts';
 import { deleteRemovedVersions, removeOwnerVersionsStatement } from '../lib/page-versions.ts';
 import { identityEmails, workosUserIds } from '../lib/users.js';
 import { revokeMcpGrants } from './mcp-oauth.js';
@@ -719,6 +719,9 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
   try {
     const userRaw = await c.env.PAGES_KV.get(kvKeys.user(userId));
     await c.env.PAGES_KV.delete(kvKeys.user(userId));
+    // A brand kit an in-flight request wrote after the rows went: swept now
+    // that the record is gone (a later write sees no account and undoes itself).
+    await deleteOwnerKits(c.env, { kind: 'user', id: userId }).catch((err) => console.error('Failed to sweep brand kits during account deletion:', err));
 
     const emails = new Set(linkedEmails);
     if (userRaw !== null) {

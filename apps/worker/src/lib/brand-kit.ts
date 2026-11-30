@@ -29,6 +29,14 @@
  *   elements and attributes (sanitizeLogoSvg), and is only ever shown as an
  *   image (an <img> data: URI in pages, and served with a sandboxing CSP).
  *
+ * The aired badge (lib/aired-bar.ts) is not part of this: a kit never
+ * replaces or hides it. Free pages keep "Shared with aired", Pro pages have
+ * none as before, and no logo is floated over a page's HTML.
+ *
+ * Everything that reads a page or an upload here is a linear scan (indexOf,
+ * or regexes that can't backtrack across each other): these run on every
+ * branded publish and on uploads.
+ *
  * No imports, so tests load it directly.
  */
 
@@ -382,9 +390,81 @@ export function brandCss(s: BrandSettings, logo?: { light: string | null; dark: 
 
 // --- Into an HTML page -------------------------------------------------------------
 
-/** The meta tag a page adds to have aired set body and heading fonts from the kit. */
-export const FONT_OPT_IN = /<meta\b[^>]*\bname\s*=\s*["']?aired-brand["']?[^>]*\bcontent\s*=\s*["']?[^"'>]*\bfonts\b/i;
-const OLD_BLOCK = /<style id="aired-brand">[^<]*<\/style>\s*|<link id="aired-brand-fonts"[^>]*>\s*/g;
+/** How much of a page's start is searched for its <head> tags. */
+export const HEAD_SCAN_MAX = 65536;
+/** A <meta> tag longer than this isn't read. */
+const META_TAG_MAX = 2048;
+
+/** A page's <head> as lowercase text: up to </head> or <body, at most HEAD_SCAN_MAX characters. */
+function headText(html: string): string {
+  const lower = html.slice(0, HEAD_SCAN_MAX).toLowerCase();
+  const ends = [lower.indexOf("</head>"), lower.indexOf("<body")].filter((n) => n !== -1);
+  return ends.length === 0 ? lower : lower.slice(0, Math.min(...ends));
+}
+
+/** A tag's attributes, read from one short tag (linear: no part of the pattern can backtrack across another). */
+function tagAttrs(tag: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const a of tag.matchAll(/([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+    const name = a[1]!.toLowerCase();
+    if (!out.has(name)) out.set(name, a[2] ?? a[3] ?? a[4] ?? "");
+  }
+  return out;
+}
+
+/**
+ * The content of a page's `<meta name="aired-brand">` in its <head>, or null
+ * when it has none. Each `<meta` is found with indexOf and only that short
+ * tag is read, so no input makes this slow.
+ */
+export function brandMeta(html: string): string | null {
+  const head = headText(html);
+  for (let i = head.indexOf("<meta"); i !== -1; i = head.indexOf("<meta", i + 5)) {
+    const end = head.indexOf(">", i);
+    if (end === -1) break;
+    if (end - i > META_TAG_MAX) continue;
+    const attrs = tagAttrs(head.slice(i + 5, end));
+    if (attrs.get("name") === "aired-brand") return attrs.get("content") ?? "";
+  }
+  return null;
+}
+
+/** Whether the page asks for body and heading fonts too: `<meta name="aired-brand" content="fonts">`. */
+export function asksForBrandFonts(html: string): boolean {
+  const content = brandMeta(html);
+  return content !== null && content.split(/[\s,]+/).includes("fonts");
+}
+
+/** An earlier publish's block (the variables <style> and the font <link>), cut out with indexOf. */
+function withoutOldBlock(html: string): string {
+  let out = html;
+  for (const [open, close] of [['<style id="aired-brand">', "</style>"], ['<link id="aired-brand-fonts"', ">"]] as const) {
+    let from = 0;
+    for (;;) {
+      const i = out.indexOf(open, from);
+      if (i === -1) break;
+      const j = out.indexOf(close, i + open.length);
+      if (j === -1) break;
+      let k = j + close.length;
+      while (k < out.length && (out[k] === " " || out[k] === "\n" || out[k] === "\r" || out[k] === "\t")) k++;
+      out = out.slice(0, i) + out.slice(k);
+      from = i;
+    }
+  }
+  return out;
+}
+
+/** Where a tag like <head …> opens and ends in the first HEAD_SCAN_MAX characters, by indexOf; null if absent. */
+function findTag(html: string, name: string): { start: number; end: number } | null {
+  const lower = html.slice(0, HEAD_SCAN_MAX).toLowerCase();
+  for (let i = lower.indexOf("<" + name); i !== -1; i = lower.indexOf("<" + name, i + 1)) {
+    const next = lower[i + name.length + 1];
+    if (next !== ">" && next !== " " && next !== "\n" && next !== "\r" && next !== "\t" && next !== "/") continue;
+    const end = lower.indexOf(">", i);
+    return end === -1 ? null : { start: i, end: end + 1 };
+  }
+  return null;
+}
 
 /**
  * An HTML page with the kit: a `<style id="aired-brand">` of CSS variables
@@ -392,23 +472,26 @@ const OLD_BLOCK = /<style id="aired-brand">[^<]*<\/style>\s*|<link id="aired-bra
  * zero-specificity body and heading fonts) and the font stylesheet link, at
  * the top of <head> so the page's own CSS comes after and wins. Nothing else
  * in the page changes. Republishing replaces an earlier block instead of
- * adding a second.
+ * adding a second. Every search is a linear indexOf scan of the page's start.
  */
 export function injectBrandHtml(html: string, s: BrandSettings, logo?: { light: string | null; dark: string | null }): string {
-  const clean = html.replace(OLD_BLOCK, "");
-  const fonts = FONT_OPT_IN.test(clean)
+  const clean = withoutOldBlock(html);
+  const fonts = asksForBrandFonts(clean)
     ? `:where(body){font-family:var(--brand-font-body)}:where(h1,h2,h3,h4,h5,h6){font-family:var(--brand-font-heading)}`
     : "";
   const href = fontsHref([s.fonts.heading, s.fonts.body]);
   const block =
     (href !== null ? `<link id="aired-brand-fonts" rel="stylesheet" href="${href}">` : "") +
     `<style id="aired-brand">:root{${brandVars(s, logo)}}${fonts}</style>`;
-  const head = /<head\b[^>]*>/i.exec(clean);
-  if (head !== null) return clean.slice(0, head.index + head[0].length) + block + clean.slice(head.index + head[0].length);
-  const root = /<html\b[^>]*>/i.exec(clean);
-  if (root !== null) return clean.slice(0, root.index + root[0].length) + `<head>${block}</head>` + clean.slice(root.index + root[0].length);
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(clean);
-  if (doctype !== null) return clean.slice(0, doctype[0].length) + block + clean.slice(doctype[0].length);
+  const head = findTag(clean, "head");
+  if (head !== null) return clean.slice(0, head.end) + block + clean.slice(head.end);
+  const root = findTag(clean, "html");
+  if (root !== null) return clean.slice(0, root.end) + `<head>${block}</head>` + clean.slice(root.end);
+  const lead = clean.length - clean.trimStart().length;
+  if (clean.slice(lead, lead + 9).toLowerCase() === "<!doctype") {
+    const end = clean.indexOf(">", lead);
+    if (end !== -1) return clean.slice(0, end + 1) + block + clean.slice(end + 1);
+  }
   return block + clean;
 }
 
@@ -468,12 +551,6 @@ export function checkLogo(bytes: Uint8Array): LogoCheck {
   if (bytes.length > BRAND_LIMITS.logoMaxBytes) return { ok: false, error: `The logo is ${Math.ceil(bytes.length / 1024)} KB; the limit is ${BRAND_LIMITS.logoMaxBytes / 1024} KB. Export a smaller PNG or an SVG.` };
   const type = sniffLogo(bytes);
   if (type === null) return { ok: false, error: "The logo must be a PNG, JPEG, WebP or SVG file." };
-  if (type === "image/png") {
-    const w = ((bytes[16]! << 24) | (bytes[17]! << 16) | (bytes[18]! << 8) | bytes[19]!) >>> 0;
-    const h = ((bytes[20]! << 24) | (bytes[21]! << 16) | (bytes[22]! << 8) | bytes[23]!) >>> 0;
-    if (w === 0 || h === 0 || w > BRAND_LIMITS.logoMaxSide || h > BRAND_LIMITS.logoMaxSide) return { ok: false, error: `The PNG must be at most ${BRAND_LIMITS.logoMaxSide}×${BRAND_LIMITS.logoMaxSide} pixels.` };
-    return { ok: true, type, bytes, width: w, height: h };
-  }
   if (type === "image/svg+xml") {
     const svg = sanitizeLogoSvg(new TextDecoder().decode(bytes));
     if (svg === null) return { ok: false, error: "That SVG couldn't be used as a logo: it needs an <svg> root, no DOCTYPE or entities, and no CSS that loads other files (@import, url() to another file)." };
@@ -481,7 +558,69 @@ export function checkLogo(bytes: Uint8Array): LogoCheck {
     if (out.length > BRAND_LIMITS.logoMaxBytes) return { ok: false, error: `The logo is over ${BRAND_LIMITS.logoMaxBytes / 1024} KB.` };
     return { ok: true, type, bytes: out, width: null, height: null };
   }
-  return { ok: true, type, bytes, width: null, height: null };
+  // PNG, JPEG and WebP: their size in pixels, read from the header, capped like PNG's.
+  const size = imageSize(type, bytes);
+  const label = type === "image/png" ? "PNG" : type === "image/jpeg" ? "JPEG" : "WebP";
+  if (size === null) return { ok: false, error: `Couldn't read the ${label}'s size; export it again as a PNG or an SVG.` };
+  if (size.width === 0 || size.height === 0 || size.width > BRAND_LIMITS.logoMaxSide || size.height > BRAND_LIMITS.logoMaxSide) {
+    return { ok: false, error: `The ${label} must be at most ${BRAND_LIMITS.logoMaxSide}×${BRAND_LIMITS.logoMaxSide} pixels.` };
+  }
+  return { ok: true, type, bytes, width: size.width, height: size.height };
+}
+
+/**
+ * An image's size: PNG and WebP from their headers, JPEG from its first
+ * frame header (a linear walk over the segments), SVG from the root's
+ * viewBox or width and height. Null when it can't be read.
+ */
+export function imageSize(type: LogoType, b: Uint8Array): { width: number; height: number } | null {
+  const u16be = (i: number) => (b[i]! << 8) | b[i + 1]!;
+  if (type === "image/png") {
+    if (b.length < 24) return null;
+    return { width: ((b[16]! << 24) | (b[17]! << 16) | (b[18]! << 8) | b[19]!) >>> 0, height: ((b[20]! << 24) | (b[21]! << 16) | (b[22]! << 8) | b[23]!) >>> 0 };
+  }
+  if (type === "image/jpeg") {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) return null;
+      const marker = b[i + 1]!;
+      if (marker === 0xff) { i++; continue; }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      // Start of frame (baseline, progressive, ...), not DHT (C4), JPG (C8) or DAC (CC).
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { width: u16be(i + 7), height: u16be(i + 5) };
+      const len = u16be(i + 2);
+      if (len < 2) return null;
+      i += 2 + len;
+    }
+    return null;
+  }
+  if (type === "image/webp") {
+    if (b.length < 30) return null;
+    const chunk = String.fromCharCode(b[12]!, b[13]!, b[14]!, b[15]!);
+    if (chunk === "VP8 ") return { width: (b[26]! | (b[27]! << 8)) & 0x3fff, height: (b[28]! | (b[29]! << 8)) & 0x3fff };
+    if (chunk === "VP8L") return { width: 1 + (((b[22]! & 0x3f) << 8) | b[21]!), height: 1 + (((b[24]! & 0x0f) << 10) | (b[23]! << 2) | ((b[22]! & 0xc0) >> 6)) };
+    if (chunk === "VP8X") return { width: 1 + (b[24]! | (b[25]! << 8) | (b[26]! << 16)), height: 1 + (b[27]! | (b[28]! << 8) | (b[29]! << 16)) };
+    return null;
+  }
+  const text = new TextDecoder().decode(b.subarray(0, 4096));
+  const start = text.toLowerCase().indexOf("<svg");
+  const end = start === -1 ? -1 : text.indexOf(">", start);
+  if (end === -1) return null;
+  const attrs = tagAttrs(text.slice(start + 4, end));
+  const vb = (attrs.get("viewbox") ?? "").trim().split(/[\s,]+/).map(Number);
+  if (vb.length === 4 && vb[2]! > 0 && vb[3]! > 0) return { width: vb[2]!, height: vb[3]! };
+  const w = Number.parseFloat(attrs.get("width") ?? "");
+  const h = Number.parseFloat(attrs.get("height") ?? "");
+  return w > 0 && h > 0 ? { width: w, height: h } : null;
+}
+
+/** A logo data: URI's width over height, for laying it out; 4 when its size can't be read. */
+export function logoAspect(dataUri: string): number {
+  const m = /^data:(image\/(?:png|jpeg|webp|svg\+xml));base64,/.exec(dataUri);
+  const bytes = m === null ? null : logoFromBase64(dataUri);
+  const size = m === null || bytes === null ? null : imageSize(m[1] as LogoType, bytes);
+  const r = size === null ? 4 : size.width / size.height;
+  return Number.isFinite(r) && r > 0 ? Math.min(Math.max(r, 0.5), 8) : 4;
 }
 
 /** SVG elements a logo may use: shapes, text, gradients, clips and masks. Anything else goes, with its contents. */
@@ -525,15 +664,58 @@ const escText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").re
  */
 export function safeSvgCss(css: string): boolean {
   // Checked as written and with CSS comments taken out, so a comment can't split a word it hides.
-  return safeCssText(css) && safeCssText(css.replace(/\/\*[\s\S]*?\*\//g, ""));
+  return safeCssText(css) && safeCssText(withoutCssComments(css));
+}
+
+/** CSS with its comments removed, by indexOf (an unclosed comment runs to the end, as in CSS). */
+function withoutCssComments(css: string): string {
+  let out = "";
+  let i = 0;
+  for (;;) {
+    const open = css.indexOf("/*", i);
+    if (open === -1) return out + css.slice(i);
+    out += css.slice(i, open);
+    const close = css.indexOf("*/", open + 2);
+    if (close === -1) return out;
+    i = close + 2;
+  }
+}
+
+const isCssSpace = (ch: string | undefined) => ch === " " || ch === "\n" || ch === "\r" || ch === "\t" || ch === "\f";
+
+/**
+ * Every url( in lowercase CSS points inside the SVG: url(#id), url('#id')
+ * or url("#id"), and nothing else. A manual scan: skip spaces, an optional
+ * quote, the target, the same quote, spaces, then `)`. Linear, whatever the input.
+ */
+function urlsOnlyToFragments(c: string): boolean {
+  for (let i = c.indexOf("url"); i !== -1; i = c.indexOf("url", i + 3)) {
+    let j = i + 3;
+    while (isCssSpace(c[j])) j++;
+    if (c[j] !== "(") continue; // "url" as part of another word
+    j++;
+    while (isCssSpace(c[j])) j++;
+    const quote = c[j] === '"' || c[j] === "'" ? c[j]! : "";
+    if (quote !== "") j++;
+    if (c[j] !== "#") return false;
+    let k = j + 1;
+    while (k < c.length && /[a-z0-9_.:-]/.test(c[k]!)) k++;
+    if (k === j + 1) return false;
+    if (quote !== "") {
+      if (c[k] !== quote) return false;
+      k++;
+    }
+    while (isCssSpace(c[k])) k++;
+    if (c[k] !== ")") return false;
+    i = k - 2;
+  }
+  return true;
 }
 
 function safeCssText(css: string): boolean {
   const c = css.toLowerCase();
   if (/[\\<]|@import|@font-face|@namespace|expression\s*\(|image-set\s*\(|\bsrc\s*\(|javascript:|behavior\s*:|-moz-binding/.test(c)) return false;
-  for (const m of c.matchAll(/url\s*\(\s*(['"]?)([^)'"]*)\1\s*\)/g)) if (!m[2]!.trim().startsWith("#")) return false;
-  // A url( this didn't match (odd quoting) is refused too.
-  return (c.match(/url\s*\(/g) ?? []).length === [...c.matchAll(/url\s*\(\s*(['"]?)([^)'"]*)\1\s*\)/g)].length;
+  return urlsOnlyToFragments(c);
 }
 
 function safeAttr(name: string, value: string): boolean {

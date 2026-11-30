@@ -50,6 +50,8 @@ function setup() {
   const env = api.env as Record<string, any>;
   env.PAGES_BUCKET = r2.bucket;
   env.SITE_ORIGIN = "https://aired.test";
+  // The accounts' records, as sign-in writes them (a kit write checks the account still exists).
+  for (const uid of [OWNER, OTHER]) void env.PAGES_KV.put(`user:${uid}`, JSON.stringify({ login: `u${uid}`, createdAt: "2026-11-01T00:00:00Z" }));
   const as = (user?: number): Record<string, string> => (user === undefined ? {} : { "X-Test-User": String(user) });
   const put = async (user: number | undefined, body: unknown) => {
     const res = await api.post("/api/brand", body, as(user), "PUT");
@@ -230,7 +232,9 @@ test("a branded Markdown deck and doc pick up the kit: colours, fonts, logo, foo
   assert.match(deck.html, /--aired-bg:#0b1020/);
   assert.match(deck.html, /family=Playfair\+Display/);
   assert.equal((deck.html.match(/class="brand-mark"/g) ?? []).length, 2, "the mark is on every slide");
-  assert.ok(deck.html.includes(`<img class="brand-logo" src="${logo}" alt="Acme &quot;&lt;b&gt;&quot;">`));
+  assert.equal(deck.html.split(logo).length - 1, 1, "the logo is in the page once");
+  assert.ok(deck.html.includes(`--brand-logo-img:url("${logo}")`));
+  assert.equal((deck.html.match(/<span class="brand-logo" role="img" aria-label="Acme &quot;&lt;b&gt;&quot;"><\/span>/g) ?? []).length, 2);
   assert.ok(deck.html.includes("&lt;script&gt;alert(1)&lt;/script&gt; © Acme"));
   assert.ok(!deck.html.includes("<script>alert(1)"));
   const doc = renderMarkdownPage("# Report\n\nText", { brand: { settings: r.settings, logo: null } });
@@ -380,7 +384,8 @@ test("publish injects the kit only when asked: a Markdown deck is drawn in it, H
   assert.equal(deck.body.kind, "deck");
   assert.match(deck.html, /--brand-primary:#e11d48/);
   assert.match(deck.html, /family=DM\+Sans/);
-  assert.match(deck.html, /<img class="brand-logo" src="data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+" alt="Acme">/);
+  assert.match(deck.html, /--brand-logo-img:url\("data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+"\)/);
+  assert.match(deck.html, /<span class="brand-logo" role="img" aria-label="Acme"><\/span>/);
   assert.match(deck.html, /<span class="brand-text">© Acme 2026<\/span>/);
 
   const plain = await s.publish(OWNER, { markdown: "# Q3" });
@@ -509,4 +514,98 @@ test("two logo uploads at once leave exactly one file in R2, the one the kit poi
   const kit = (await s.get(OWNER)).body.kit;
   assert.equal(files.length, 1, files.join(", "));
   assert.ok(files[0]!.endsWith(`-${new URL(kit.logo.light.url).searchParams.get("v")}.png`));
+});
+
+// --- Second review: linear scans, one logo per deck, sizes, deletion ---------------
+
+/** Runs fn and fails if it takes longer than ms. */
+function fast<T>(ms: number, fn: () => T): T {
+  const t0 = performance.now();
+  const out = fn();
+  const took = performance.now() - t0;
+  assert.ok(took < ms, `took ${Math.round(took)} ms (limit ${ms})`);
+  return out;
+}
+
+test("CSS url() checks are a linear scan: long whitespace runs and many url( finish at once", () => {
+  const spaces = " ".repeat(100_000);
+  fast(300, () => assert.equal(B.safeSvgCss(`fill:url(${spaces}`), false));
+  fast(300, () => assert.equal(B.safeSvgCss(`fill:url(#a${spaces}`), false));
+  fast(300, () => assert.equal(B.safeSvgCss("url(".repeat(25_000)), false));
+  fast(300, () => assert.equal(B.safeSvgCss("/*".repeat(50_000)), true));
+  fast(300, () => B.sanitizeLogoSvg(`<svg><rect style="fill:url(${spaces}"/></svg>`));
+  // What it allows and refuses is unchanged.
+  assert.equal(B.safeSvgCss("fill:url(#g)"), true);
+  assert.equal(B.safeSvgCss("fill: url( '#g' ) ; stroke:url(\"#h\")"), true);
+  assert.equal(B.safeSvgCss("fill:url(https://evil.example/x)"), false);
+  assert.equal(B.safeSvgCss("fill:url('#g)"), false);
+  assert.equal(B.safeSvgCss("fill:url()"), false);
+  assert.equal(B.safeSvgCss("curly:1"), true);
+});
+
+test("the fonts opt-in, the old-block cut and the <head> search are linear on crafted pages", () => {
+  const s = B.DEFAULT_SETTINGS;
+  const metas = '<meta name="aired-brand" '.repeat(4000);
+  fast(300, () => B.injectBrandHtml(`<html><head>${metas}</head><body></body></html>`, s));
+  fast(300, () => B.injectBrandHtml("<head".repeat(20_000), s));
+  fast(300, () => B.injectBrandHtml('<style id="aired-brand">'.repeat(20_000), s));
+  fast(300, () => B.injectBrandHtml('<link id="aired-brand-fonts"'.repeat(20_000) + "<head>", s));
+  fast(300, () => B.asksForBrandFonts(`<head><meta ${"name=x ".repeat(10_000)}>`));
+  fast(300, () => wantsBrand({ html: "<meta name=aired-brand ".repeat(200_000) }));
+  // Only the <head>, only real meta tags, any attribute order.
+  assert.equal(B.asksForBrandFonts('<head><meta content="vars fonts" name="aired-brand"></head>'), true);
+  assert.equal(B.asksForBrandFonts('<head><meta name="aired-brand" content="vars"></head>'), false);
+  assert.equal(B.asksForBrandFonts('<head></head><body><meta name="aired-brand" content="fonts"></body>'), false);
+  assert.equal(B.asksForBrandFonts('<head><meta name="aired-brandx" content="fonts"></head>'), false);
+  assert.equal(B.brandMeta(`<head>${" ".repeat(70_000)}<meta name="aired-brand"></head>`), null, "past the first 64 KB isn't read");
+});
+
+test("a 300-slide branded deck carries the logo once, not per slide", () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 40"><desc>${"x".repeat(90_000)}</desc><rect width="40" height="40"/></svg>`;
+  const logo = B.logoDataUri("image/svg+xml", new TextEncoder().encode(svg));
+  const md = Array.from({ length: 300 }, (_, i) => `## Slide ${i + 1}\n\n- point`).join("\n\n---\n\n");
+  const deck = renderMarkdownPage(md, { deck: true, brand: { settings: B.DEFAULT_SETTINGS, logo } });
+  assert.equal(deck.notes.length, 300);
+  assert.equal(deck.html.split(logo).length - 1, 1);
+  assert.ok(deck.html.length < logo.length + 300 * 1500, `${deck.html.length} bytes`);
+  assert.match(deck.html, /\.brand-logo\{display:block;flex:none;width:150px;height:30px;/, "laid out at the logo's aspect ratio (200×40 → 150×30)");
+});
+
+test("JPEG and WebP logos are capped in pixels like PNGs; sizes are read from their headers", () => {
+  const jpeg = (w: number, h: number) => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 0, 0, 0, 0]);
+  const ok = B.checkLogo(jpeg(640, 160));
+  assert.ok(ok.ok && ok.width === 640 && ok.height === 160);
+  assert.match((B.checkLogo(jpeg(5000, 100)) as { error: string }).error, /JPEG must be at most 4096/);
+  assert.match((B.checkLogo(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 1])) as { error: string }).error, /Couldn't read the JPEG's size/);
+  const webpX = (w: number, h: number) => {
+    const b = new Uint8Array(30);
+    b.set(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8X"));
+    const W = w - 1, H = h - 1;
+    b.set([W & 255, (W >> 8) & 255, W >> 16, H & 255, (H >> 8) & 255, H >> 16], 24);
+    return b;
+  };
+  const w = B.checkLogo(webpX(800, 200));
+  assert.ok(w.ok && w.width === 800 && w.height === 200);
+  assert.match((B.checkLogo(webpX(9000, 10)) as { error: string }).error, /WebP must be at most 4096/);
+  // A long run of 0xff bytes in a JPEG walks forward, linearly.
+  fast(300, () => B.checkLogo(new Uint8Array([0xff, 0xd8, ...new Array(90_000).fill(0xff)])));
+  assert.deepEqual(B.imageSize("image/svg+xml", new TextEncoder().encode('<svg width="120" height="30"></svg>')), { width: 120, height: 30 });
+});
+
+test("a kit written while the account is being deleted removes itself; deletion sweeps kits again at the end", async () => {
+  const s = setup();
+  // The account's record is gone (deletion is under way): a first save doesn't leave a row.
+  await s.env.PAGES_KV.delete(`user:${OWNER}`);
+  const put = await s.put(OWNER, { name: "Late" });
+  assert.equal(put.status, 401);
+  const up = await s.call("/api/brand/logo/light", { method: "PUT", headers: s.as(OWNER), body: png(10, 10) });
+  assert.equal(up.status, 401);
+  assert.equal((s.raw.prepare("SELECT count(*) AS n FROM brand_kits WHERE owner_id = ?").get(OWNER) as { n: number }).n, 0);
+  assert.equal([...s.r2.m.keys()].filter((k) => k.startsWith("brand/")).length, 0);
+  // The final sweep takes rows and files.
+  await s.call("/api/brand/logo/light", { method: "PUT", headers: s.as(OTHER), body: png(10, 10) });
+  const { deleteOwnerKits } = await import("../src/lib/brand-store.ts");
+  await deleteOwnerKits(s.env as never, { kind: "user", id: OTHER });
+  assert.equal((s.raw.prepare("SELECT count(*) AS n FROM brand_kits WHERE owner_id = ?").get(OTHER) as { n: number }).n, 0);
+  assert.equal([...s.r2.m.keys()].filter((k) => k.startsWith("brand/")).length, 0);
 });

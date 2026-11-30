@@ -1,8 +1,8 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readFileSync, statSync, accessSync, constants } from "node:fs";
+import { readFileSync, statSync, accessSync, constants, realpathSync } from "node:fs";
 import { readFile, access } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { join, dirname, relative, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AUTH_HEADER, CSRF_HEADER } from "@aired/core";
@@ -275,7 +275,8 @@ async function publishHTML(
 
 /**
  * A logo for set_brand_kit: a data: URI or base64 passes through; anything
- * else is a local file path, read here. Only an image file is ever sent:
+ * else is a local file path, read here. Only a file inside the server's
+ * working folder (the project) is read, and only an image file is ever sent:
  * the extension must be .png, .jpg, .jpeg, .webp or .svg, it must be at
  * most 100 KB, and its first bytes must be that kind of image (the API
  * checks them again), so a path to any other file (a key, a config) is
@@ -294,6 +295,14 @@ async function readLogoArg(value: string): Promise<string> {
   if (size === null) {
     if (/^[A-Za-z0-9+/\s]+={0,2}$/.test(v) && v.length >= 16) return v;
     throw new Error(`Couldn't read the logo ${JSON.stringify(v.slice(0, 120))}: pass an image file path, base64 or a data: URI.`);
+  }
+  // Only files inside the folder this server runs in (the project), after
+  // following links: a prompt can't point it at ~/Desktop or ~/.ssh.
+  const root = realpathSync(process.cwd());
+  const real = realpathSync(v);
+  const rel = relative(root, real);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`The logo file must be inside ${root} (the folder the aired MCP server runs in). Copy it there, or pass it as base64 or a data: URI.`);
   }
   if (!/\.(png|jpe?g|webp|svg)$/i.test(v)) throw new Error("The logo file must be a .png, .jpg, .webp or .svg image.");
   if (size > 100 * 1024) throw new Error(`The logo file is ${Math.ceil(size / 1024)} KB; the limit is 100 KB.`);
