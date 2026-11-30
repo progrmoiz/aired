@@ -52,7 +52,7 @@ import { emailViewerId } from "./viewer-identity.ts";
 import { encryptSecrets, openSecrets, redact, type Secrets, type SecretsEnv } from "./source-secrets.ts";
 import { dohResolver, SourceFetchError } from "./source-net.ts";
 import { sha256Hex } from "./source-oauth.ts";
-import { pendingRevoke, sendRevokes } from "./source-revoke.ts";
+import { pendingOrphanViewerRevokes, pendingRevoke, sendRevokes } from "./source-revoke.ts";
 import { connectionAuth, getViewerConnection, type ConnectionRow } from "./source-connections.ts";
 import { datasetMeta, fetchRows, ownHosts, runError, type RunDeps } from "./source-runner.ts";
 import { sourceHost } from "./source-kinds.ts";
@@ -418,6 +418,8 @@ export async function pruneViewerSources(env: ViewerSourcesEnv, now: number, max
   const pages = await env.DB.prepare("SELECT page_id FROM (SELECT DISTINCT page_id FROM viewer_sources) ORDER BY RANDOM() LIMIT ?").bind(max).all<{ page_id: string }>();
   for (const p of pages.results) n += await pruneViewersOffList(env, p.page_id).catch(() => 0);
   // A viewer's sign-in whose row is gone (a flow started and abandoned, or a row deleted before its connection).
+  // Working ones are revoked first, a few per run (lib/source-revoke.ts); the rest die with aired's copy.
+  const orphans = await pendingOrphanViewerRevokes(env, now).catch(() => []);
   await env.DB
     .prepare(
       `DELETE FROM source_connections WHERE principal_kind = 'viewer' AND (flow_expires_at IS NULL OR flow_expires_at < ?)
@@ -425,6 +427,7 @@ export async function pruneViewerSources(env: ViewerSourcesEnv, now: number, max
     )
     .bind(now)
     .run();
+  if (orphans.length > 0) await sendRevokes(env, orphans);
   return n;
 }
 

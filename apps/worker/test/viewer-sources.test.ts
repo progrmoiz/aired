@@ -1193,3 +1193,31 @@ test("removing an MCP sign-in from the dashboard revokes its access token at the
   assert.ok(!as.revoked.includes("at_notmine_0123456789"));
   assert.ok(!as.revoked.some((tok) => tok.startsWith("rt_")));
 });
+
+test("scheduled cleanup revokes too: viewers of a page that expired, and sign-ins whose row is gone, a few per run", async () => {
+  const t = await setup();
+  await addSource(t, { viewer_rows: "page" });
+  await t.connect(ALICE);
+  await t.connect(BOB);
+  // The page expires: the hourly cleanup drops its viewers and revokes their access tokens.
+  t.raw.prepare("UPDATE pages SET expires_at = ? WHERE id = 'team'").run(Date.now() - 1000);
+  let before = as.revoked.length;
+  assert.equal(await pruneViewerSources(t.env as never, Date.now()), 2);
+  let sent = as.revoked.slice(before);
+  assert.equal(sent.length, 2);
+  assert.ok(sent.every((tok) => tok.startsWith("at_")));
+
+  // A sign-in whose viewer row was deleted before it: revoked, then deleted.
+  t.raw.prepare("UPDATE pages SET expires_at = NULL WHERE id = 'team'").run();
+  await t.connect(CAROL);
+  t.raw.prepare("DELETE FROM viewer_sources").run();
+  before = as.revoked.length;
+  await pruneViewerSources(t.env as never, Date.now());
+  sent = as.revoked.slice(before);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!, /^at_carol_/);
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE principal_kind = 'viewer'").get() as { n: number }).n, 0);
+  // Bounded: at most REVOKE_MAX_ORPHANS a run.
+  const { REVOKE_MAX_ORPHANS } = await import("../src/lib/source-revoke.ts");
+  assert.equal(REVOKE_MAX_ORPHANS, 10);
+});

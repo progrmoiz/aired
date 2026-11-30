@@ -65,6 +65,23 @@ export function pendingAccountRevokes(env: RevokeEnv, ownerId: number, max = REV
   return pendingWhere(env, "owner_id = ?", [ownerId], max);
 }
 
+/** How many orphaned viewer sign-ins one cleanup run revokes. */
+export const REVOKE_MAX_ORPHANS = 10;
+
+/**
+ * Viewers' sign-ins whose row is gone (lib/viewer-sources.ts pruneViewerSources
+ * deletes them): the same condition as that delete, working ones only.
+ */
+export function pendingOrphanViewerRevokes(env: RevokeEnv, now: number, max = REVOKE_MAX_ORPHANS): Promise<PendingRevoke[]> {
+  return pendingWhere(
+    env,
+    `principal_kind = 'viewer' AND (flow_expires_at IS NULL OR flow_expires_at < ?)
+       AND NOT EXISTS (SELECT 1 FROM viewer_sources v WHERE v.connection_id = source_connections.id)`,
+    [now],
+    max,
+  );
+}
+
 /** Send the revocations. Never throws; answers how many the providers took. */
 export async function sendRevokes(env: RevokeEnv, pending: readonly PendingRevoke[], fetcher?: typeof fetch): Promise<number> {
   let ok = 0;
