@@ -527,7 +527,10 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
-    if (self.registration.navigationPreload) { try { await self.registration.navigationPreload.enable(); } catch (_) {} }
+    // No navigation preload: the worker ignores most navigations in its
+    // scope (downloads, other pages whose id starts with this one), and an
+    // unused preload makes the browser fetch them twice.
+    if (self.registration.navigationPreload) { try { await self.registration.navigationPreload.disable(); } catch (_) {} }
     await self.clients.claim();
   })());
 });
@@ -545,7 +548,7 @@ self.addEventListener("fetch", (event) => {
 async function serve(event, key, isPage) {
   let res;
   try {
-    res = (await event.preloadResponse) || (await fetch(event.request));
+    res = await fetch(event.request);
   } catch (_) {
     return offline(key, isPage);
   }

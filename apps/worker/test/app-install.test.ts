@@ -261,6 +261,8 @@ test("the worker: scope /p/<id> through Service-Worker-Allowed, no-cache, and it
   assert.match(code, /"page":"\/p\/pubpage01"/);
   assert.match(code, /"cache":"aired-app-pubpage01"/);
   assert.doesNotMatch(code, /pubpage02/);
+  assert.doesNotMatch(code, /navigationPreload\.enable|preloadResponse/, "no preload: ignored navigations (downloads, other pages) would be fetched twice");
+  assert.match(code, /navigationPreload\.disable\(\)/);
   assert.equal(t.views("pubpage01"), 0);
 });
 
