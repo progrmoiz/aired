@@ -5,7 +5,7 @@ import { TIERS } from "../lib/rate-limit-tiers.js";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { getEntitlements, planLimitError } from "../lib/entitlements.ts";
-import { emailSenderFor, transferDecidedEmail, transferOfferEmail } from "../lib/email-sender.ts";
+import { emailSenderFor, transferDecidedEmail, transferMadeEmail, transferOfferEmail } from "../lib/email-sender.ts";
 import { loadPage, refreshCache, type LoadedPage } from "../lib/page-write.ts";
 import { releasedRows, transferPagesStatement } from "../lib/pages-store.ts";
 import { pendingPageRevokes, sendRevokes, type PendingRevoke } from "../lib/source-revoke.ts";
@@ -167,6 +167,14 @@ transfers.post("/transfers", rateLimit(TIERS.transfer_offer), async (c) => {
       return apiError(c, 503, "email_unavailable", "The offer email couldn't be sent, so nothing was offered. Please try again.");
     }
     console.log({ event: "transfer_offered", transfer: id, from: uid, pages: pages.length, via: c.get("via") });
+    // Made without the website (an API key, the CLI, a connected app): the owner hears at once, to cancel if it wasn't them.
+    const via = c.get("via");
+    if (via !== "cookie" && from.email !== null) {
+      const by = via === "key" ? "an API key" : via === "oauth" ? "a connected app (MCP)" : "the aired CLI";
+      c.executionCtx.waitUntil(
+        mailer.send(transferMadeEmail({ to: from.email, recipient: email, count: pages.length, via: by, dashboard: `${siteOrigin(c.env)}/dashboard#pages` })).catch((err) => console.error({ event: "transfer_notice_failed", transfer: id, err: String(err) })),
+      );
+    }
     const items: TransferItem[] = pages.map((p) => ({ pageId: p.row.id, title: p.row.title, size: p.row.size, moved: false }));
     // The same answer whether or not the address has an aired account.
     return c.json(

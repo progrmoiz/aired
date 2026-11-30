@@ -329,7 +329,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     const hasData = flags.sources > 0 || flags.hasData;
     const panel = hasData && (flags.dataPanel === "everyone" || (flags.dataPanel === "owner" && isOwner));
     dataPanel = await dataPanelFor({
-      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), panel, tables: flags.allowTables, owner: isOwner, nowMs: now,
+      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), panel, tables: flags.allowTables, owner: isOwner, ownerId: metadata.ownerId, nowMs: now,
     }).catch((err) => {
       console.error("data panel token failed", { id, err: String(err) });
       return "";

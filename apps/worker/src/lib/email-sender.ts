@@ -196,3 +196,28 @@ export function transferDecidedEmail(opts: { to: string; recipient: string; acce
 </div></body></html>`;
   return { to: opts.to, subject: line(opts.accepted ? `Transfer accepted by ${opts.recipient}` : `Transfer declined by ${opts.recipient}`, 120), text, html };
 }
+
+/**
+ * To the owner, when an offer of their pages was made from an API key, the
+ * CLI or a connected app rather than the website: a leaked key or an agent
+ * acting on something it read could give pages away, and the owner has 7
+ * days to cancel. Names only what the owner needs: the address, the count
+ * and where to cancel.
+ */
+export function transferMadeEmail(opts: { to: string; recipient: string; count: number; via: string; dashboard: string }): EmailMessage {
+  const what = opts.count === 1 ? "a page" : `${opts.count} pages`;
+  const text = [
+    `An offer to give ${what} from your aired account to ${opts.recipient} was just made with ${opts.via}.`,
+    ``,
+    `Nothing moves until they accept. If this wasn't you, cancel it now: ${opts.dashboard} (Pages → Transfer → Open offers), or run: aired transfer list, then aired transfer cancel <offer>. Then revoke the API key or app that made it.`,
+    ``,
+    `aired · aired.sh`,
+  ].join("\n");
+  const html = `<!DOCTYPE html><html><body style="margin:0;padding:32px 16px;background:#f6f6f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b">
+<div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px">
+<p style="margin:0 0 16px;font-size:14px;font-weight:500">aired</p>
+<p style="margin:0 0 12px;font-size:15px;line-height:1.5">An offer to give ${esc(what)} from your aired account to <b>${esc(line(opts.recipient, 254))}</b> was just made with ${esc(opts.via)}.</p>
+<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">Nothing moves until they accept. If this wasn't you, <a href="${esc(opts.dashboard)}" style="color:#18181b">cancel it now</a> (Pages → Transfer → Open offers), then revoke the API key or app that made it.</p>
+</div></body></html>`;
+  return { to: opts.to, subject: line(`You offered ${what} to ${opts.recipient}`, 120), text, html };
+}

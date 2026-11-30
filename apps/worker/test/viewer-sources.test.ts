@@ -285,7 +285,7 @@ async function setup() {
     const back = await fetchApp(`${a.cb}?code=${a.code}&state=${a.state}`, { cookie: opts.browserCookie ? opts.browserCookie(m[1]!, m[2]!) : `aired_vf_${m[1]}=${m[2]}` });
     return { started, back, cid: m[1]!, binding: m[2]!, setCookie };
   };
-  const panelToken = async (owner = false) => mintPanelToken(SECRET, "team", nowSec() + 3600, await gate(), owner, "p");
+  const panelToken = async (owner = false) => mintPanelToken(SECRET, "team", nowSec() + 3600, await gate(), owner ? 7 : null, "p");
   return { db, raw, env, fetchApp, owner, dbToken, acc, vid, vsource, viewerPage, post, connect, panelToken, pushes, room, gate };
 }
 
@@ -449,7 +449,7 @@ test("viewers: each connects their own account and gets only their own rows; nob
   noSecrets(JSON.stringify(panelJson), "the owner's Data panel");
   const viewerPanel = await t.fetchApp("/c/team/sources", { method: "POST", body: JSON.stringify({ token: await t.panelToken(false) }) });
   noSecrets(await viewerPanel.text(), "a viewer's Data panel");
-  const dlToken = await mintPanelToken(SECRET, "team", Math.floor(Date.now() / 1000) + 600, await t.gate(), true, "d");
+  const dlToken = await mintPanelToken(SECRET, "team", Math.floor(Date.now() / 1000) + 600, await t.gate(), 7, "d");
   const dl = await t.fetchApp(`/c/team/dl/issues.csv?t=${encodeURIComponent(dlToken)}`);
   assert.equal(dl.status, 404, "no CSV of anyone's rows");
   const { mintViewerToken } = await import("../src/lib/collect-token.ts");

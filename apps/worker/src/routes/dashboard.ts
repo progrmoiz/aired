@@ -12,7 +12,14 @@ dashboard.get('/dashboard', async (c) => {
   }
 
   if (c.env.ASSETS) {
-    return c.env.ASSETS.fetch(c.req.raw);
+    // Never in a frame: the dashboard has buttons that give pages away
+    // (Transfer) or take them (Accept), and a framing site could trick a
+    // click onto them.
+    const res = await c.env.ASSETS.fetch(c.req.raw);
+    const out = new Response(res.body, res);
+    out.headers.set('X-Frame-Options', 'DENY');
+    out.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+    return out;
   }
 
   return c.text('Not found', 404);

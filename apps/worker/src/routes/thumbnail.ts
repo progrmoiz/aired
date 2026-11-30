@@ -71,7 +71,11 @@ thumbnail.get("/pages/:id/thumbnail", rateLimit(TIERS.page_options), async (c) =
 thumbnail.put("/pages/:id/thumbnail", rateLimit(TIERS.thumbnail), async (c) => {
   let bytes: Uint8Array | null;
   let bodyToken: unknown;
-  if ((c.req.header("Content-Type") ?? "").toLowerCase().startsWith("application/json")) {
+  const asJson = (c.req.header("Content-Type") ?? "").toLowerCase().startsWith("application/json");
+  // A raw upload's credentials are all in its headers: check them before reading megabytes of body.
+  let page: LoadedPage | Response | null = asJson ? null : await owned(c);
+  if (page instanceof Response) return page;
+  if (asJson) {
     let body: unknown;
     try {
       body = await c.req.json();
@@ -86,7 +90,7 @@ thumbnail.put("/pages/:id/thumbnail", rateLimit(TIERS.thumbnail), async (c) => {
   } else {
     bytes = new Uint8Array(await c.req.arrayBuffer());
   }
-  const page = await owned(c, bodyToken);
+  page ??= await owned(c, bodyToken);
   if (page instanceof Response) return page;
   const checked = checkThumb(bytes);
   if (!checked.ok) return apiError(c, checked.status, checked.code, checked.error);

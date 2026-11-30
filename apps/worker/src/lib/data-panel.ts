@@ -63,24 +63,30 @@ function sameText(a: string, b: string): boolean {
 
 export type PanelPurpose = "p" | "d";
 
-export async function mintPanelToken(secret: string, pageId: string, expSec: number, gate: string, owner: boolean, purpose: PanelPurpose = "p"): Promise<string> {
-  const body = `d1.${pageId}.${expSec}.${gate}.${owner ? "o" : "v"}.${purpose}`;
+/**
+ * `owner`: the page owner's account id when the token is for them, else null.
+ * The id is in the token, so it counts as the owner's only while that account
+ * still owns the page (routes/data-panel.ts): after a transfer, the old
+ * owner's open tab is a viewer's.
+ */
+export async function mintPanelToken(secret: string, pageId: string, expSec: number, gate: string, owner: number | null, purpose: PanelPurpose = "p"): Promise<string> {
+  const body = `d1.${pageId}.${expSec}.${gate}.${owner !== null ? `o${owner}` : "v"}.${purpose}`;
   return `${body}.${await mac(secret, body)}`;
 }
 
-export type PanelCheck = { ok: true; gate: string; owner: boolean } | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" | "wrong_purpose" };
+export type PanelCheck = { ok: true; gate: string; ownerId: number | null } | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" | "wrong_purpose" };
 
 export async function verifyPanelToken(secret: string, pageId: string, token: unknown, nowSec: number, purpose: PanelPurpose = "p"): Promise<PanelCheck> {
   if (typeof token !== "string" || token.length > 220) return { ok: false, reason: "malformed" };
   const parts = token.split(".");
   if (parts.length !== 7 || parts[0] !== "d1") return { ok: false, reason: "malformed" };
   const [, page, exp, gate, who, use, sig] = parts as [string, string, string, string, string, string, string];
-  if (!PAGE_ID.test(page) || !/^\d{1,12}$/.test(exp) || !/^[A-Za-z0-9_-]{11}$/.test(gate) || (who !== "o" && who !== "v") || (use !== "p" && use !== "d")) return { ok: false, reason: "malformed" };
+  if (!PAGE_ID.test(page) || !/^\d{1,12}$/.test(exp) || !/^[A-Za-z0-9_-]{11}$/.test(gate) || (who !== "v" && !/^o\d{1,16}$/.test(who)) || (use !== "p" && use !== "d")) return { ok: false, reason: "malformed" };
   if (!sameText(sig, await mac(secret, parts.slice(0, 6).join(".")))) return { ok: false, reason: "bad_signature" };
   if (page !== pageId) return { ok: false, reason: "wrong_page" };
   if (use !== purpose) return { ok: false, reason: "wrong_purpose" };
   if (Number(exp) <= nowSec) return { ok: false, reason: "expired" };
-  return { ok: true, gate, owner: who === "o" };
+  return { ok: true, gate, ownerId: who === "v" ? null : Number(who.slice(1)) };
 }
 
 export type PanelConfig = {
@@ -260,9 +266,9 @@ if(doc.readyState==="loading")doc.addEventListener("DOMContentLoaded",start);els
 }
 
 /** The panel script for a page being served, or "" when there's nothing to show or no secret to sign with. */
-export async function dataPanelFor(opts: { secret: string; origin: string; id: string; gate: string | null; panel: boolean; tables: boolean; owner: boolean; nowMs: number }): Promise<string> {
+export async function dataPanelFor(opts: { secret: string; origin: string; id: string; gate: string | null; panel: boolean; tables: boolean; owner: boolean; ownerId: number | null; nowMs: number }): Promise<string> {
   if ((!opts.panel && !opts.tables) || !usableSecret(opts.secret)) return "";
   const gate = await pageGate(opts.secret, opts.id, opts.gate);
-  const token = await mintPanelToken(opts.secret, opts.id, Math.floor(opts.nowMs / 1000) + PANEL_TOKEN_SECONDS, gate, opts.owner);
+  const token = await mintPanelToken(opts.secret, opts.id, Math.floor(opts.nowMs / 1000) + PANEL_TOKEN_SECONDS, gate, opts.owner ? opts.ownerId : null);
   return dataPanelScript({ origin: opts.origin, id: opts.id, token, panel: opts.panel, tables: opts.tables, owner: opts.owner });
 }

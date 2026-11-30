@@ -47,7 +47,8 @@ async function setup(opts: { billing?: boolean } = {}) {
   const offer = (pages: string[], email: string, user = OWNER, via = "cookie") => api.post("/api/transfers", { pages, email }, as(user, via));
   /** The code from the last offer email. */
   const lastCode = () => {
-    const m = /aired transfer accept (tr_[A-Za-z0-9_-]{43})/.exec(sent.at(-1)?.text ?? "");
+    const offerMail = [...sent].reverse().find((x) => /aired transfer accept tr_/.test(x.text ?? ""));
+    const m = /aired transfer accept (tr_[A-Za-z0-9_-]{43})/.exec(offerMail?.text ?? "");
     assert.ok(m, "the email carries the code");
     return m[1]!;
   };
@@ -504,4 +505,44 @@ test("an MCP OAuth caller (via oauth) can offer as the owner, and can't accept",
   await add("pg1", OWNER);
   assert.equal((await offer(["pg1"], "client@acme.com", OWNER, "oauth")).status, 201);
   assert.equal((await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT, "oauth"))).status, 403);
+});
+
+test("the dashboard is never framed: its Transfer and Accept buttons can't be clickjacked", async () => {
+  const { dashboard } = await import("../src/routes/dashboard.ts");
+  const { Hono } = await import("hono");
+  const app = new Hono();
+  app.use("*", async (c, next) => { c.set("user" as never, { id: 1 } as never); await next(); });
+  app.route("/", dashboard as never);
+  const env = { ASSETS: { fetch: async () => new Response("<html>dashboard</html>", { headers: { "Content-Type": "text/html" } }) } };
+  const res = await app.request("https://aired.test/dashboard", {}, env);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("X-Frame-Options"), "DENY");
+  assert.equal(res.headers.get("Content-Security-Policy"), "frame-ancestors 'none'");
+  assert.equal(await res.text(), "<html>dashboard</html>");
+  // And the email link's hand-off page.
+  const { transferPage } = await import("../src/routes/transfers.ts");
+  const page = await (transferPage as any).request("https://aired.test/transfer");
+  assert.equal(page.headers.get("X-Frame-Options"), "DENY");
+  assert.match(page.headers.get("Content-Security-Policy")!, /frame-ancestors 'none'/);
+  assert.match(page.headers.get("Content-Security-Policy")!, /script-src 'nonce-/);
+  const html = await page.text();
+  assert.match(html, /sessionStorage\.setItem\("aired\.transfer"/);
+  assert.ok(!/fetch\(|XMLHttpRequest/.test(html), "the hand-off page sends the code nowhere");
+});
+
+test("an offer made with an API key, the CLI or an agent is emailed to the owner too, to cancel if it wasn't them", async () => {
+  const { add, offer, sent } = await setup();
+  await add("pg1", OWNER);
+  await add("pg2", OWNER);
+  await offer(["pg1"], "client@acme.com", OWNER, "cookie");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(sent.filter((m) => m.to === "owner@agency.com").length, 0, "made on the website: no second email");
+  await offer(["pg2"], "client@acme.com", OWNER, "key");
+  await new Promise((r) => setTimeout(r, 20));
+  const notice = sent.find((m) => m.to === "owner@agency.com")!;
+  assert.ok(notice, "the owner is told");
+  assert.match(notice.subject, /You offered a page to client@acme\.com/);
+  assert.match(notice.text!, /with an API key/);
+  assert.match(notice.text!, /cancel it now/);
+  assert.ok(!/tr_[A-Za-z0-9_-]{43}/.test(notice.text!), "never the code: the owner's copy can't accept");
 });

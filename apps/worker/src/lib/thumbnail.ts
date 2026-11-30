@@ -35,8 +35,8 @@ export const THUMB_LIMITS = {
   minWidth: 200,
   minHeight: 100,
   maxSide: 6000,
-  /** Largest image, in pixels (a 6000×6000 PNG would decode to 144 MB in every browser that draws it). */
-  maxPixels: 25_000_000,
+  /** Largest image, in pixels: 4096×4096 (a 6000×6000 PNG would decode to 144 MB in every browser that draws it). */
+  maxPixels: 4096 * 4096,
   /** Furthest scroll position a moment may ask for, in CSS pixels. */
   maxScroll: 50_000,
   /** Highest slide number a moment may ask for. */
@@ -82,7 +82,7 @@ export function checkThumb(bytes: Uint8Array): ThumbCheck {
     return fail(422, "invalid_image", `The image is ${width}×${height}; a thumbnail needs at least ${THUMB_LIMITS.minWidth}×${THUMB_LIMITS.minHeight} pixels (1200×630 is ideal).`);
   }
   if (width > THUMB_LIMITS.maxSide || height > THUMB_LIMITS.maxSide || width * height > THUMB_LIMITS.maxPixels) {
-    return fail(422, "invalid_image", `The image is ${width}×${height}; the most is ${THUMB_LIMITS.maxSide} pixels a side and ${THUMB_LIMITS.maxPixels / 1_000_000} million pixels (1200×630 is ideal).`);
+    return fail(422, "invalid_image", `The image is ${width}×${height}; the most is ${THUMB_LIMITS.maxSide} pixels a side and ${(THUMB_LIMITS.maxPixels / 1_000_000).toFixed(1)} million pixels (1200×630 is ideal).`);
   }
   return { ok: true, type, bytes: cleaned, width, height };
 }
