@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
-import { hashToHex, kvKeys, parseMetadata, type PageMetadata } from "@aired/core";
+import { kvKeys, parseMetadata, type PageMetadata } from "@aired/core";
 import { pageGate, usableSecret, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
@@ -18,7 +18,7 @@ import { durableSlotStatements, takeDurableSlots, type DurableSlot } from "../li
 import { getEntitlements, type Entitlements } from "../lib/entitlements.js";
 import { loadPage } from "../lib/page-write.ts";
 import { ensurePageRow, getPageRow, isLive, type PageRow } from "../lib/pages-store.ts";
-import { visitorNetwork } from "../lib/pin-guess.js";
+import { networkKey } from "../lib/visitor-key.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
 import { pageViewCounts, viewCountOf, viewsUsedUp } from "../lib/view-counts.ts";
 import { pushToRoom, connectRoom, WS_PROTOCOL } from "../lib/room-push.ts";
@@ -105,7 +105,7 @@ const NO_TIMER: Timer = { lap() {}, header: () => "", total: () => 0 };
 const timerOf = (c: Context<AppBindings>): Timer => timers.get(c.req.raw) ?? NO_TIMER;
 
 async function network(c: Context<AppBindings>): Promise<string> {
-  return hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  return networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
 }
 
 async function readBody(c: Context<AppBindings>): Promise<Record<string, unknown> | Response> {

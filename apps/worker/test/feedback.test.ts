@@ -122,8 +122,9 @@ test("everyone together is capped per day", async () => {
 test("wiring: the route checks the limit before writing, keys it by account or IP, and answers the id", () => {
   const api = readFileSync(new URL("../src/routes/api.ts", import.meta.url), "utf8");
   const route = api.slice(api.indexOf('api.post("/feedback"'), api.indexOf('// GET /api/pages/:id — public metadata'));
-  // IPv6 senders count by /64; the in-memory limit stops floods before D1.
-  assert.match(route, /hashToHex\(user !== null \? `user:\$\{user\.id\}` : `ip:\$\{visitorNetwork\(ip\)\}`, 16\)/);
+  // IPv6 senders count by /64 (networkKey), keyed by the server secret so the stored
+  // rate_key can't be reversed; the in-memory limit stops floods before D1.
+  assert.match(route, /const rateKey = user !== null \? await hashToHex\(`user:\$\{user\.id\}`, 16\) : `net:\$\{await networkKey\(c\.env\.SESSION_SECRET, ip\)\}`;/);
   assert.match(api, /api\.post\("\/feedback", rateLimit\(TIERS\.feedback\), async/);
   assert.match(route, /if \(!\(await insertFeedback\([\s\S]*?429/);
   assert.match(route, /return c\.json\(\{ id, message: `\$\{NOT_SUPPORT\} Tell the user you sent feedback \$\{id\}\.` \}\);/);

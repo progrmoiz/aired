@@ -15,9 +15,9 @@ import { notFoundPage } from "../lib/not-found.js";
 import { viewWrite } from "../lib/view-write.js";
 import { hashPin, isPinHash, pinCookieValue, verifyPin, verifyPinCookie } from "../lib/pin-hash.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
-import { pinGuessKeys, visitorNetwork } from "../lib/pin-guess.js";
+import { pinGuessKeys } from "../lib/pin-guess.js";
+import { networkKey } from "../lib/visitor-key.js";
 import { releasePinAttempt, reservePinAttempt } from "../lib/pin-failures.js";
-import { hashToHex } from "@aired/core";
 import { dataLayerFor, VIEWER_COOKIE } from "../lib/collect-page.ts";
 import { usesDataLayer } from "../lib/collect-runtime.ts";
 import { accessGate, logVisit } from "./access.ts";
@@ -409,9 +409,8 @@ viewer.post("/p/:id/verify-pin", async (c) => {
   }
 
   // Limit guesses per page and visitor, and per page in all (lib/pin-guess.ts).
-  // The address is only hashed into the key, never stored.
-  const ip = c.req.header("CF-Connecting-IP") ?? "unknown";
-  const keys = pinGuessKeys(id, await hashToHex(visitorNetwork(ip), 16));
+  // The address only goes into the key through a keyed hash, never stored.
+  const keys = pinGuessKeys(id, await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown"));
   if (
     !(await underBurstLimit(c.env.PIN_GUESS, keys.visitor)) ||
     !(await underBurstLimit(c.env.PIN_GUESS_PAGE, keys.page))

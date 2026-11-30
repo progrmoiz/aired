@@ -80,8 +80,8 @@ test("publish, MCP and the viewer store hashes and check cookie tokens", () => {
 
 test("verify-pin limits guesses, and the rehash and view-count writes don't undo each other", () => {
   const viewer = readFileSync(new URL("../src/routes/viewer.ts", import.meta.url), "utf8");
-  // Guess limit keyed by page and hashed IP, checked before any PIN work.
-  assert.match(viewer, /const keys = pinGuessKeys\(id, await hashToHex\(visitorNetwork\(ip\), 16\)\);/);
+  // Guess limit keyed by page and the keyed network hash, checked before any PIN work.
+  assert.match(viewer, /const keys = pinGuessKeys\(id, await networkKey\(c\.env\.SESSION_SECRET, c\.req\.header\("CF-Connecting-IP"\) \?\? "unknown"\)\);/);
   assert.match(viewer, /underBurstLimit\(c\.env\.PIN_GUESS, keys\.visitor\)/);
   assert.match(viewer, /underBurstLimit\(c\.env\.PIN_GUESS_PAGE, keys\.page\)/);
   assert.ok(viewer.indexOf("c.env.PIN_GUESS") < viewer.indexOf("await verifyPin(pin, metadata.pin)"));

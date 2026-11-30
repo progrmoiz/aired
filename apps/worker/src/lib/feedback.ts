@@ -157,6 +157,19 @@ export async function insertFeedback(
   return result.meta.changes === 1;
 }
 
+/**
+ * Blank the rate key of feedback older than the hour it limits: after that it
+ * counts nothing, so there's no reason to keep a per-network key next to the
+ * message. Also clears the plain-hash keys rows had before keys were HMAC'd.
+ */
+export async function forgetFeedbackRateKeys(db: D1Database, now: number): Promise<number> {
+  const res = await db
+    .prepare("UPDATE agent_feedback SET rate_key = '' WHERE created_at <= ? AND rate_key != ''")
+    .bind(now - 3600_000)
+    .run();
+  return res.meta.changes ?? 0;
+}
+
 export type FeedbackRow = {
   id: string;
   kind: string;

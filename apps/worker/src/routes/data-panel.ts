@@ -1,12 +1,11 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppBindings } from "../types.js";
-import { hashToHex } from "@aired/core";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { loadPage, type LoadedPage } from "../lib/page-write.ts";
-import { visitorNetwork } from "../lib/pin-guess.js";
+import { networkKey } from "../lib/visitor-key.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { siteOrigin } from "../lib/origin.ts";
@@ -70,7 +69,7 @@ type Visit = { page: LoadedPage; owner: boolean; gate: string; viewLimited: bool
 async function visit(c: C, token: unknown, purpose: PanelPurpose): Promise<Visit | Response> {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return problem(c, 404, "not_found", "Page not found");
-  const network = await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   if (!(await underBurstLimit(c.env.COLLECT_BURST, network))) {
     c.header("Retry-After", "60");
     return problem(c, 429, "rate_limited", "Too many requests. Wait a minute and try again.");
@@ -105,7 +104,7 @@ async function visit(c: C, token: unknown, purpose: PanelPurpose): Promise<Visit
 }
 
 async function downloadSlot(c: C, id: string): Promise<Response | null> {
-  const network = await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   try {
     if (await takeDurableSlot(c.env.DB, `dl:${id}:${network}`, DOWNLOADS_PER_HOUR, Date.now())) return null;
   } catch {

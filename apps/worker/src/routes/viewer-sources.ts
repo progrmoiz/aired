@@ -1,14 +1,13 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
-import { hashToHex } from "@aired/core";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
 import { gateMaterial, onList } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { accessCookieName, verifyAccessCookie } from "../lib/access-code.ts";
 import { verifyDbToken, cleanName, type Viewer } from "../lib/viewer-identity.ts";
 import { loadPage, type LoadedPage } from "../lib/page-write.ts";
-import { visitorNetwork } from "../lib/pin-guess.js";
+import { networkKey } from "../lib/visitor-key.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
 import { viewsUsedUp } from "../lib/view-counts.ts";
 import { siteOrigin } from "../lib/origin.ts";
@@ -112,7 +111,7 @@ async function cors(c: C, next: () => Promise<void>): Promise<void> {
 }
 
 async function network(c: C): Promise<string> {
-  return hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  return networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
 }
 
 async function readBody(c: C): Promise<Record<string, unknown> | Response> {

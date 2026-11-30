@@ -38,6 +38,7 @@ import { apiNotFound, applyApiContract } from "./middleware/api-contract.ts";
 import { apiError, codeForStatus } from "./lib/errors.ts";
 import { pruneBillingEvents, pruneRateLimits } from "./lib/durable-limit.ts";
 import { pruneIdempotencyKeys } from "./lib/idempotency.ts";
+import { forgetFeedbackRateKeys } from "./lib/feedback.ts";
 import { log, logError } from "./lib/log.js";
 import { cachedHealth, checkHealth, publicReport, storageProbes } from "./lib/health.js";
 import { countMcpToolCalls, isMcpToolCall } from "./lib/mcp-rpc.js";
@@ -363,7 +364,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "viewer_sources_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, viewerSourceRows });
+  // Feedback rate keys past the hour they count (lib/feedback.ts).
+  const feedbackKeys = await forgetFeedbackRateKeys(env.DB, now).catch((err) => {
+    log("error", "feedback_keys_prune_failed", { err: String(err) });
+    return 0;
+  });
+  log("info", "housekeeping", { feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, viewerSourceRows });
 }
 
 /**

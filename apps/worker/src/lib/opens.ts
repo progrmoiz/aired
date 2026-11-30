@@ -234,17 +234,8 @@ export async function verifyOpenToken(secret: string, pageId: string, token: unk
   return { ok: true, loadId: load, recipient, gate, exp: Number(exp) };
 }
 
-/**
- * A short keyed hash for rate-limit bucket names: a visitor's network or a recipient, HMAC'd
- * with the server secret, so a stored bucket name can't be turned back into an address or an
- * email by trying every value.
- */
-export async function keyedHash(secret: string, purpose: string, value: string): Promise<string> {
-  if (typeof secret !== "string" || secret.length < 16) throw new Error("SESSION_SECRET is missing or too short");
-  const key = await crypto.subtle.importKey("raw", enc.encode(`aired-opens:${purpose}:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(value)));
-  return [...bytes.subarray(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+/** Keyed hashes for bucket names live in lib/visitor-key.ts; re-exported for the opens routes. */
+export { keyedHash } from "./visitor-key.ts";
 
 // --- The beacon's fields --------------------------------------------------------
 

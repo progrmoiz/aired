@@ -1,7 +1,6 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
-import { hashToHex } from "@aired/core";
 import { rateLimit } from "../middleware/rate-limit.js";
 import { requireCsrfHeader } from "../middleware/csrf.js";
 import { TIERS } from "../lib/rate-limit-tiers.js";
@@ -12,7 +11,7 @@ import { loadPage, type LoadedPage } from "../lib/page-write.ts";
 import { readSidecar, type DocSidecar } from "../lib/page-content.ts";
 import { getEntitlements } from "../lib/entitlements.js";
 import { verifyPinCookie } from "../lib/pin-hash.js";
-import { visitorNetwork } from "../lib/pin-guess.js";
+import { networkKey } from "../lib/visitor-key.js";
 import { renderPdf } from "../lib/og-render.js";
 import { BrowserUnavailable } from "../lib/browser-budget.ts";
 import { versionFromEtag } from "../lib/og-shot.ts";
@@ -83,7 +82,7 @@ export async function callerOf(c: Context<AppBindings>, fallbackTier: PdfCallerT
     const plan = await getEntitlements(c.env, user.id).then((e) => e.plan).catch(() => "free" as const);
     return { key: `u:${user.id}`, tier: plan === "pro" ? "pro" : "free" };
   }
-  return { key: `ip:${await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16)}`, tier: fallbackTier };
+  return { key: `ip:${await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown")}`, tier: fallbackTier };
 }
 
 /** Free and anonymous pages carry the small aired line; Pro owners' don't. A failed lookup keeps it. */

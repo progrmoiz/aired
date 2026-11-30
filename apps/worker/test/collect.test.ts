@@ -318,9 +318,10 @@ test("one network is limited across pages too", async () => {
   const ip = "203.0.113.60";
   const { db } = t;
   const { takeDurableSlot } = await import("../src/lib/durable-limit.ts");
-  const { hashToHex } = await import("@aired/core");
+  const { networkKey } = await import("../src/lib/visitor-key.ts");
   // Use up the network's hourly budget across pages, then a save anywhere is refused.
-  const bucket = `collect:ip:${await hashToHex(ip, 16)}`;
+  // The bucket is the keyed network hash (lib/visitor-key.ts), not a plain hash of the address.
+  const bucket = `collect:ip:${await networkKey(SECRET, ip)}`;
   for (let i = 0; i < COLLECT_WRITE_LIMITS.ip.limit; i++) await takeDurableSlot(db, bucket, COLLECT_WRITE_LIMITS.ip, Date.now());
   const { token } = (await t.open("trainer")).config!;
   assert.equal((await t.page("trainer", "save", { token, record: { a: 1 } }, ip)).status, 429);

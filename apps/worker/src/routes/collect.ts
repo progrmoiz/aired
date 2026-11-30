@@ -1,6 +1,5 @@
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
-import { hashToHex } from "@aired/core";
 import { pageGate, usableSecret, verifySlideToken, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
@@ -23,7 +22,7 @@ import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { viewsUsedUp } from "../lib/view-counts.ts";
 import { getEntitlements } from "../lib/entitlements.js";
 import { loadPage } from "../lib/page-write.ts";
-import { visitorNetwork } from "../lib/pin-guess.js";
+import { networkKey } from "../lib/visitor-key.js";
 import { log } from "../lib/log.ts";
 import { underBurstLimit } from "../lib/burst-limit.js";
 
@@ -100,7 +99,7 @@ async function caller(c: Context<AppBindings>): Promise<Caller | Response> {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return problem(c, { status: 404, code: "not_found", error: "Page not found" });
   // A per-minute flood guard on every call, reads included (wrangler.toml COLLECT_BURST).
-  const network = await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   if (!(await underBurstLimit(c.env.COLLECT_BURST, `${network}`))) {
     c.header("Retry-After", "60");
     return problem(c, { status: 429, code: "rate_limited", error: "Too many requests. Wait a minute and try again." });
@@ -150,7 +149,7 @@ async function ownedPage(c: Context<AppBindings>, who: Caller): Promise<{ ownerI
 
 /** The three write limits; a Response when one is used up or can't be checked. */
 async function writeAllowed(c: Context<AppBindings>, id: string, viewer: string): Promise<Response | null> {
-  const ip = await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  const ip = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   const now = Date.now();
   try {
     for (const [bucket, rule] of [
@@ -287,7 +286,7 @@ collect.post("/c/:id/data", async (c) => {
 collect.post("/c/:id/live", async (c) => {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return problem(c, { status: 404, code: "not_found", error: "Page not found" });
-  const network = await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   if (!(await underBurstLimit(c.env.LIVE_BURST, network))) {
     c.header("Retry-After", "60");
     return problem(c, { status: 429, code: "rate_limited", error: "Too many requests. Wait a minute and try again." });
@@ -330,7 +329,7 @@ collect.post("/c/:id/live", async (c) => {
 collect.post("/c/:id/slide", async (c) => {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return problem(c, { status: 404, code: "not_found", error: "Page not found" });
-  const network = await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   if (!(await underBurstLimit(c.env.SLIDE_BURST, network))) {
     c.header("Retry-After", "60");
     return problem(c, { status: 429, code: "rate_limited", error: "Too many requests. Wait a minute and try again." });

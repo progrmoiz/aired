@@ -11,7 +11,7 @@ import { authorizePageWrite } from "../lib/claim-decision.js";
 import { deletePage, PageGone, setPageOptions, type LoadedPage } from "../lib/page-write.ts";
 import { changedSettings, pageDetails, parseOptions, settingsChange } from "../lib/page-options.ts";
 import { feedbackAllowed, feedbackId, insertFeedback, NOT_SUPPORT, parseFeedback } from "../lib/feedback.ts";
-import { visitorNetwork } from "../lib/pin-guess.ts";
+import { networkKey } from "../lib/visitor-key.ts";
 import { getEntitlements, planLimitError } from "../lib/entitlements.js";
 import { siteOrigin } from "../lib/origin.ts";
 import { apiError } from "../lib/errors.ts";
@@ -343,8 +343,9 @@ api.post("/feedback", rateLimit(TIERS.feedback), async (c) => {
 
   const user = c.get("user");
   const ip = c.req.header("CF-Connecting-IP") ?? c.req.header("X-Forwarded-For") ?? "unknown";
-  // An IPv6 sender counts by their /64, which one connection usually controls.
-  const rateKey = await hashToHex(user !== null ? `user:${user.id}` : `ip:${visitorNetwork(ip)}`, 16);
+  // An IPv6 sender counts by their /64, which one connection usually controls. Keyed, so
+  // the stored rate_key can't be turned back into an address.
+  const rateKey = user !== null ? await hashToHex(`user:${user.id}`, 16) : `net:${await networkKey(c.env.SESSION_SECRET, ip)}`;
   const now = Date.now();
   try {
     const id = feedbackId();

@@ -1,6 +1,5 @@
 import type { Context, Next } from "hono";
 import type { AppBindings } from "../types.js";
-import { hashToHex } from "@aired/core";
 import { TIERS, publishTier, type RateLimitTier } from "../lib/rate-limit-tiers.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
 import { billingEnabled, getEntitlements, planLimitError } from "../lib/entitlements.js";
@@ -8,7 +7,7 @@ import { siteOrigin } from "../lib/origin.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { apiError } from "../lib/errors.ts";
 import { log } from "../lib/log.js";
-import { visitorNetwork } from "../lib/pin-guess.ts";
+import { addressKey, networkKey } from "../lib/visitor-key.ts";
 
 type RateLimitOptions = {
   /**
@@ -83,7 +82,7 @@ async function durableAllowed(c: Context<AppBindings>, key: string, tier: RateLi
  * Factory: create a Hono middleware that applies the given rate-limit tier.
  *
  * Bucket key strategy:
- *   - rl:ip  → hashed IP (anonymous)
+ *   - rl:ip  → the IP, keyed hash (lib/visitor-key.ts; anonymous)
  *   - rl:user, rl:pro, rl:claim, rl:delete → user.id (requires authMiddleware to run first)
  *
  * Fallback: when a user tier is requested but user is null (unauthenticated),
@@ -104,9 +103,9 @@ export function rateLimit(
 
     if (tier.network === true) {
       // One bucket per network, signed in or not (an IPv6 /64, not each address in it).
-      bucketSubKey = await hashToHex(visitorNetwork(ip), 16);
+      bucketSubKey = await networkKey(c.env.SESSION_SECRET, ip);
     } else if (tier.bucketPrefix === "rl:ip") {
-      bucketSubKey = await hashToHex(ip, 16);
+      bucketSubKey = await addressKey(c.env.SESSION_SECRET, ip);
     } else {
       // User-keyed tiers (rl:user, rl:pro, rl:claim, rl:delete)
       const user = c.get("user");
@@ -114,7 +113,7 @@ export function rateLimit(
         bucketSubKey = String(user.id);
       } else {
         // Fall back to anonymous IP bucket with same tier limits
-        bucketSubKey = await hashToHex(ip, 16);
+        bucketSubKey = await addressKey(c.env.SESSION_SECRET, ip);
       }
     }
 

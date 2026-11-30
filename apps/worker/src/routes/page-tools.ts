@@ -10,6 +10,7 @@ import { checkPage, deleteCheckShots } from "../lib/og-render.js";
 import { buildReport, CheckUnavailable, CHECK_SHOT_TTL_MS, checkShotKey, parseViewport, SHOT_URL_KEY, shotUnexpired, type CheckCaller } from "../lib/page-check.ts";
 import { ownerAccess, pageFor, sentUpdateToken } from "../lib/pages-service.ts";
 import { hashToHex } from "@aired/core";
+import { addressKey } from "../lib/visitor-key.ts";
 import { apiError } from "../lib/errors.ts";
 import { kindOf, readSidecar } from "../lib/page-content.ts";
 import { versionCounts } from "../lib/page-versions.ts";
@@ -32,7 +33,7 @@ const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 async function checkCaller(c: Context<AppBindings>): Promise<CheckCaller> {
   const user = c.get("user");
   if (user) return { key: `u:${user.id}`, signedIn: true };
-  return { key: `ip:${await hashToHex(c.req.header("CF-Connecting-IP") ?? "unknown", 16)}`, signedIn: false };
+  return { key: `ip:${await addressKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown")}`, signedIn: false };
 }
 
 const UNAVAILABLE: Record<CheckUnavailable["reason"], { status: 429 | 503; code: string; error: string }> = {

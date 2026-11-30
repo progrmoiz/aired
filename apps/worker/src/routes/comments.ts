@@ -1,6 +1,5 @@
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
-import { hashToHex } from "@aired/core";
 import { rateLimit } from "../middleware/rate-limit.ts";
 import { requireCsrfHeader } from "../middleware/csrf.ts";
 import { TIERS } from "../lib/rate-limit-tiers.ts";
@@ -11,7 +10,7 @@ import { pageGate, usableSecret, verifyCommentToken } from "../lib/collect-token
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { underBurstLimit } from "../lib/burst-limit.ts";
-import { visitorNetwork } from "../lib/pin-guess.ts";
+import { networkKey } from "../lib/visitor-key.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { viewsUsedUp } from "../lib/view-counts.ts";
 import {
@@ -254,7 +253,7 @@ type Visit = {
 async function visit(c: Ctx): Promise<Visit | Response> {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return notFound(c);
-  const network = await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   if (!(await underBurstLimit(c.env.COMMENT_BURST, network))) {
     c.header("Retry-After", "60");
     return apiError(c, 429, "rate_limited", "Too many requests. Wait a minute and try again.");

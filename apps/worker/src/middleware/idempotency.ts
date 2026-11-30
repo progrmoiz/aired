@@ -1,8 +1,7 @@
 import type { Context, Next } from "hono";
 import type { AppBindings } from "../types.js";
-import { hashToHex } from "@aired/core";
 import { apiError } from "../lib/errors.ts";
-import { visitorNetwork } from "../lib/pin-guess.ts";
+import { networkKey } from "../lib/visitor-key.ts";
 import { logError } from "../lib/log.js";
 import { keyRef, releaseKey, reserveKey, saveAnswer, sha256Hex, validIdempotencyKey, type KeyRef } from "../lib/idempotency.ts";
 
@@ -30,7 +29,7 @@ export async function idempotentPublish(c: Context<AppBindings>, next: Next): Pr
 
   const user = c.get("user");
   const ip = c.req.header("CF-Connecting-IP") ?? c.req.header("X-Forwarded-For") ?? "unknown";
-  const scope = user !== null ? `user:${user.id}` : `net:${await hashToHex(visitorNetwork(ip), 16)}`;
+  const scope = user !== null ? `user:${user.id}` : `net:${await networkKey(c.env.SESSION_SECRET, ip)}`;
   let ref: KeyRef;
   let state: Awaited<ReturnType<typeof reserveKey>>;
   try {

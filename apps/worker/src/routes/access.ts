@@ -1,13 +1,13 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
-import { hashToHex, parseMetadata } from "@aired/core";
+import { parseMetadata } from "@aired/core";
 import { siteOrigin } from "../lib/origin.ts";
 import { apiError } from "../lib/errors.ts";
 import { rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
-import { visitorNetwork } from "../lib/pin-guess.js";
+import { networkKey as keyedNetwork } from "../lib/visitor-key.js";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { getEntitlements } from "../lib/entitlements.js";
 import { isEmail, normalizeEmail, onList, fromEntries } from "../lib/access-list.ts";
@@ -62,9 +62,9 @@ async function jsonBody(c: Context<AppBindings>): Promise<Record<string, unknown
   }
 }
 
-/** The visitor's address, hashed (IPv6 by /64): only ever a rate-limit key. */
+/** The visitor's address, keyed hash (IPv6 by /64): only ever a rate-limit key. */
 async function networkKey(c: Context<AppBindings>): Promise<string> {
-  return hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  return keyedNetwork(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
 }
 
 /** Count one request against each bucket. False when any is used up. Throws on a D1 error. */
