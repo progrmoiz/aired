@@ -158,6 +158,7 @@ Multi-user pages: `aired.db.collection(path)` (`add`, `set`, `update`, `delete`,
 - https://aired.sh/chatgpt-sites-alternative — guide: move a one-page ChatGPT Site to aired before Sites hosting charges start on 1 February 2027.
 - https://aired.sh/client-reports — guide: send a client report with a recipient link per person; see who opened it, how long and which slides (Pro), and get an open alert email.
 - https://aired.sh/proposals — guide: send a proposal or pitch deck, know when it's opened, and let viewers download a PDF or PowerPoint; expiry and view limits.
+- https://aired.sh/teams — aired for teams (waitlist): a shared workspace with five roles, a share dialog (people, groups, guests by email code) and viewers that never pay; $49/month for 5 editors.
 - https://aired.sh/docsend-alternative — comparison with DocSend and Papermark (prices and features, sourced and dated 30 November 2026) for decks and proposals.
 - Every guide above has a Markdown copy: add .md to its address, e.g. https://aired.sh/html-to-link.md.
 - https://aired.sh/docs — install and API reference.
