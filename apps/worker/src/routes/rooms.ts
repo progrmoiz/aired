@@ -3,6 +3,7 @@ import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
+import { pagesOriginConfig } from "../lib/pages-origin.ts";
 import { getEntitlements, planLimitError } from "../lib/entitlements.ts";
 import { rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.ts";
@@ -489,7 +490,7 @@ roomsApi.get("/rooms/:id/activity", async (c) => {
 
 export const roomsSite = new Hono<AppBindings>();
 
-const page = (status: number, html: string, nonce = newNonce()) => new Response(html, { status, headers: roomHeaders(nonce) });
+const page = (status: number, html: string, nonce = newNonce(), pagesOrigin: string | null = null) => new Response(html, { status, headers: roomHeaders(nonce, pagesOrigin) });
 
 /** Who the visitor is to this room, or the gate to show. The owner is always let in, and named as the owner. */
 async function roomVisitor(c: Ctx, room: RoomRow, gate: string, nowSec: number): Promise<{ owner: boolean; email: string | null } | "gate" | Response> {
@@ -549,13 +550,15 @@ roomsSite.get("/r/:id", async (c) => {
     return page(503, roomMessagePage("Try again in a minute", "This room can't be opened right now."));
   }
   const origin = siteOrigin(c.env);
+  // Items are framed from where pages are served: the pages origin when it's on (lib/pages-origin.ts).
+  const pages = pagesOriginConfig(c.env)?.origin ?? null;
   const expSec = nowSec + ROOM_TOKEN_SECONDS;
   const shell: ShellItem[] = await Promise.all(
     items.map(async (i) => ({
       id: i.id,
       title: i.title ?? "Untitled",
       kind: docs.has(i.id) ? ("pdf" as const) : ("page" as const),
-      url: itemUrl(origin, i.id, await mintItemGrant(c.env.SESSION_SECRET, { roomId: room.id, pageId: i.id, expSec, gate, email: who.email, download: room.allowDownload })),
+      url: itemUrl(pages ?? origin, i.id, await mintItemGrant(c.env.SESSION_SECRET, { roomId: room.id, pageId: i.id, expSec, gate, email: who.email, download: room.allowDownload })),
     })),
   );
   // Activity is recorded for real visitors: not the owner, not a bot or link preview.
@@ -563,7 +566,7 @@ roomsSite.get("/r/:id", async (c) => {
     ? null
     : { url: `${origin}/r/${room.id}/beat`, token: await mintBeatToken(c.env.SESSION_SECRET, { roomId: room.id, loadId: newRoomLoadId(), email: who.email, expSec, gate }) };
   const nonce = newNonce();
-  return page(200, roomShellPage({ name: room.name, items: shell, nonce, beat, ownerView: who.owner }), nonce);
+  return page(200, roomShellPage({ name: room.name, items: shell, nonce, beat, ownerView: who.owner }), nonce, pages);
 });
 
 async function liveRoomFor(c: Ctx, id: string): Promise<RoomRow | null> {

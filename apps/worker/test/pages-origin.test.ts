@@ -213,3 +213,24 @@ test("the code keeps the credential list in step: lib/cookies.ts's sign-in cooki
   for (const n of names) assert.ok(po.SITE_COOKIES.has(n), `${n} must be stripped on the pages origin`);
   assert.match(readFileSync(new URL("../src/lib/pages-origin.ts", import.meta.url), "utf8"), /KEEP THIS IN STEP/);
 });
+
+test("on: a multi-file site's pages and files, its signed grant paths and the gallery heart are served on the pages origin", async () => {
+  for (const path of [
+    "/p/abc123/assets/app.css", "/p/abc123/about.html", "/p/abc123/docs/", "/p/abc123/~1767225600.r0123456789abv.AAAAAAAAAAAAAAAAAAAAAAAA/about.html",
+    "/p/abc123/~1767225600.AAAAAAAAAAAAAAAAAAAAAAAA/assets/app.css", "/embed/abc123/", "/embed/abc123/assets/app.js", "/c/abc123/heart",
+  ]) {
+    const { res, seen } = await send(`https://aired.page${path}`, { headers: { Cookie: "aired_session=x" } });
+    assert.equal(res.status, 200, path);
+    assert.equal(seen!.headers.get("Cookie"), null, `${path}: no session`);
+  }
+  assert.equal((await send("https://aired.page/c/abc123/heart", { method: "POST", body: '{"on":true}' })).res.status, 200);
+  // What needs an aired session stays on aired.sh, at any depth.
+  for (const path of ["/p/abc123/presenter", "/p/abc123/as-me", "/p/abc123/as-me/other", "/c/abc123/collect"]) {
+    const { res, seen } = await send(`https://aired.page${path}`);
+    assert.equal(res.status, 302, path);
+    assert.equal(seen, null, path);
+  }
+  assert.equal(po.pagesOriginServes("GET", "/p/abc123/as-me/accept"), true);
+  assert.equal(po.pagesOriginServes("DELETE", "/p/abc123/assets/app.css"), false);
+  assert.equal(po.pagesOriginServes("POST", "/p/abc123/assets/app.css"), false);
+});

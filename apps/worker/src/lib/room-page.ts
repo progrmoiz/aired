@@ -80,11 +80,12 @@ export function roomGatePage(opts: { id: string; mode: "pin" | "email" | "people
 }
 
 /** A plain message page: the room is gone, expired, or can't be read right now. */
-export function roomMessagePage(title: string, text: string): string {
+export function roomMessagePage(title: string, text: string, link: { href: string; text: string } | null = null): string {
+  const more = link === null ? "" : `<p><a href="${esc(link.href)}" style="color:var(--text-1)">${esc(link.text)}</a></p>`;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow">
 <title>${esc(title)} · aired</title><link rel="stylesheet" href="/fonts/fonts.css"><style>${GATE_CSS}</style></head>
-<body><header><a class="logo" href="/">${MARK}aired</a></header><main><section class="card"><h1>${esc(title)}</h1><p>${esc(text)}</p></section></main></body></html>`;
+<body><header><a class="logo" href="/">${MARK}aired</a></header><main><section class="card"><h1>${esc(title)}</h1><p>${esc(text)}</p>${more}</section></main></body></html>`;
 }
 
 export type ShellItem = { id: string; title: string; kind: "pdf" | "page"; url: string };
@@ -158,11 +159,16 @@ export function roomShellPage(opts: { name: string; items: ShellItem[]; nonce: s
 </body></html>`;
 }
 
-/** Headers for the room's pages: never cached or framed, only its own scripts, frames from aired only. */
-export function roomHeaders(nonce: string): Headers {
+/**
+ * Headers for the room's pages: never cached or framed, only its own
+ * scripts, frames from aired only: its own origin, and the pages origin
+ * (lib/pages-origin.ts) when pages are served there.
+ */
+export function roomHeaders(nonce: string, pagesOrigin: string | null = null): Headers {
+  const frames = pagesOrigin === null ? "'self'" : `'self' ${pagesOrigin}`;
   return new Headers({
     "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline' 'self'; font-src 'self'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline' 'self'; font-src 'self'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; frame-src ${frames}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     "Cache-Control": "private, no-store",
     "X-Robots-Tag": "noindex, nofollow",
     "X-Frame-Options": "DENY",
@@ -171,10 +177,22 @@ export function roomHeaders(nonce: string): Headers {
   });
 }
 
-/** A page locked to its data rooms, opened at its plain address: says where to go, nothing about the page. */
-export function roomOnlyRefusal(): Response {
-  return new Response(roomMessagePage("This page opens in a data room", "Open it from the data room link you were sent, or ask the person who shared it."), {
-    status: 403,
-    headers: { ...Object.fromEntries(roomHeaders("none").entries()), "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline' 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'", "X-Frame-Options": "SAMEORIGIN" },
-  });
+/**
+ * A page locked to its data rooms, opened at its plain address: says where
+ * to go, nothing about the page. It can show in a room's frame (an item
+ * that no longer opens). `site`: pages are on the pages origin
+ * (lib/pages-origin.ts), where the room on aired.sh frames them and no aired
+ * session reaches, so even the owner lands here: the page points them to
+ * their rooms on aired.sh, where they open it as the owner.
+ */
+export function roomOnlyRefusal(site: string | null = null): Response {
+  const link = site === null ? null : { href: `${site}/dashboard#rooms`, text: "Your page? Open it from your data rooms on aired." };
+  // set, not a spread of roomHeaders' entries: those come back lowercased, and a second
+  // spelling would be appended to them (two CSPs, the stricter frame-ancestors winning).
+  const headers = roomHeaders("none");
+  headers.set("Content-Security-Policy", `default-src 'none'; style-src 'unsafe-inline' 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'${site === null ? "" : ` ${site}`}`);
+  // X-Frame-Options can't name another origin: on the pages origin frame-ancestors alone decides.
+  if (site === null) headers.set("X-Frame-Options", "SAMEORIGIN");
+  else headers.delete("X-Frame-Options");
+  return new Response(roomMessagePage("This page opens in a data room", "Open it from the data room link you were sent, or ask the person who shared it.", link), { status: 403, headers });
 }

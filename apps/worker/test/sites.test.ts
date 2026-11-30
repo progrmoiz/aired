@@ -1230,3 +1230,41 @@ test("a site on a custom domain is served in its own folder there, with the same
   const theirs = await t.publishZip(makeZip(BASIC), {}, { user: 8 });
   assert.equal((await get(`/${theirs.body.id}/assets/app.css`)).status, 404);
 });
+
+// --- With PAGES_ORIGIN on (lib/pages-origin.ts) ----------------------------------------------
+
+test("pages origin on: rooms frame their items from it, items there allow aired.sh as their frame, and a locked page points its owner to their rooms", async () => {
+  const t = await setup();
+  (t.env as Record<string, unknown>).PAGES_ORIGIN = "https://aired.page";
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = res.body.id as string;
+  // The room page: allowed to frame the pages origin, and its item links point there.
+  const made = await t.fetch("/api/rooms", { method: "POST", user: 7, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Deal", items: [id], access: "pin", pin: "2468" }) });
+  const room = (await made.json()) as Record<string, any>;
+  const pin = await t.fetch(`/r/${room.id}/pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: "2468" }) });
+  const shell = await t.fetch(`/r/${room.id}`, { headers: { Cookie: pin.headers.get("Set-Cookie")!.split(";")[0]! } });
+  assert.match(shell.headers.get("Content-Security-Policy") ?? "", /frame-src 'self' https:\/\/aired\.page;/);
+  const cfg = JSON.parse(/<script id="room-cfg" type="application\/json">([^<]*)<\/script>/.exec(await shell.text())![1]!);
+  const url = cfg.items[0].url as string;
+  assert.ok(url.startsWith(`https://aired.page/p/${id}?rk=`), url);
+  // The item (served here as the pages origin would): its pages allow aired.sh's room as their frame.
+  const { loc, base } = await enterSite(t, url.replace("https://aired.page", ""));
+  for (const path of [loc, `${base}about.html`]) {
+    const page = await t.fetch(path);
+    assert.equal(page.status, 200, path);
+    assert.match(page.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'self' https:\/\/aired\.sh;/, path);
+    assert.equal(page.headers.get("X-Frame-Options"), null, `${path}: X-Frame-Options can't name aired.sh`);
+  }
+  // Outside the room no session reaches the pages origin, so even the owner is refused there: the page says where to go.
+  const refused = await t.fetch(`/p/${id}`);
+  assert.equal(refused.status, 403);
+  assert.match(await refused.text(), /href="https:\/\/aired\.sh\/dashboard#rooms"/);
+  assert.equal(refused.headers.get("Content-Security-Policy"), "default-src 'none'; style-src 'unsafe-inline' 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' https://aired.sh");
+  assert.equal(refused.headers.get("X-Frame-Options"), null);
+  // Off again: one CSP and one X-Frame-Options, no owner hint.
+  delete (t.env as Record<string, unknown>).PAGES_ORIGIN;
+  const off = await t.fetch(`/p/${id}`);
+  assert.equal(off.headers.get("X-Frame-Options"), "SAMEORIGIN");
+  assert.match(off.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'self'$/);
+  assert.doesNotMatch(await off.text(), /dashboard#rooms/);
+});

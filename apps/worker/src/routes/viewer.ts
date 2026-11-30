@@ -218,7 +218,7 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
     }
   }
   if (rules.roomOnly && roomVisit === null && !pageOwner) {
-    return embed ? embedCard(origin, id, "refused") : roomOnlyRefusal();
+    return embed ? embedCard(origin, id, "refused") : roomOnlyRefusal(!custom && pagesOriginConfig(c.env) !== null ? origin : null);
   }
   const allowPdf = metadata.allowPdf === true && roomVisit?.download !== false && !(roomVisit === null && !pageOwner && rules.noDownload);
   // Every token this load gets is tied to the page's gate; a locked page's gate
@@ -347,10 +347,14 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   if (heart !== undefined) headers.set("Cache-Control", "private, no-store");
   // A private page is for this browser only: no shared cache keeps a copy.
   if (restricted) headers.set("Cache-Control", "private, no-store");
-  // Inside a data room the page sits in the room's frame on aired's own origin.
+  // Inside a data room the page sits in the room's frame on aired's own origin, which
+  // is another origin when pages are served from PAGES_ORIGIN (lib/pages-origin.ts).
   if (roomVisit !== null) {
-    headers.set("Content-Security-Policy", (headers.get("Content-Security-Policy") ?? "").replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
-    headers.set("X-Frame-Options", "SAMEORIGIN");
+    const onPagesOrigin = !custom && pagesOriginConfig(c.env) !== null;
+    headers.set("Content-Security-Policy", (headers.get("Content-Security-Policy") ?? "").replace("frame-ancestors 'none'", onPagesOrigin ? `frame-ancestors 'self' ${origin}` : "frame-ancestors 'self'"));
+    // X-Frame-Options can't name another origin: there, frame-ancestors alone decides.
+    if (onPagesOrigin) headers.delete("X-Frame-Options");
+    else headers.set("X-Frame-Options", "SAMEORIGIN");
     headers.set("Cache-Control", "private, no-store");
   }
 

@@ -9,10 +9,18 @@
  *     on PAGES_ORIGIN (302 until PAGES_REDIRECT_PERMANENT=1, then 301), so
  *     every link ever shared keeps working.
  *   - PAGES_ORIGIN serves only the page itself and what the page needs on
- *     its own origin: the viewer, embeds, the PIN and "only these people"
- *     gates, the install-as-app files and viewer downloads. Anything else
- *     there sends the visitor to the same path on aired.sh. aired's own
- *     session cookie and credentials are stripped there.
+ *     its own origin: the viewer, embeds, a multi-file site's pages and
+ *     files (signed grant paths too), the PIN and "only these people"
+ *     gates, the install-as-app files, viewer downloads and the gallery
+ *     heart. Anything else there sends the visitor to the same path on
+ *     aired.sh. aired's own session cookie and credentials are stripped there.
+ *   - Data rooms on aired.sh frame their items from PAGES_ORIGIN: the room
+ *     allows it as a frame source, and a page opened through a room allows
+ *     aired.sh as its frame ancestor (routes/viewer.ts, lib/room-page.ts).
+ *   - No aired session reaches PAGES_ORIGIN, so a page locked to data rooms
+ *     opens there only through a room, for its owner too: the refusal points
+ *     the owner to their rooms on aired.sh, where the room's owner view opens
+ *     it. (aired.sh can't show it instead: its /p/<id> moves here.)
  *   - New links (publish answers, details, lists) use PAGES_ORIGIN.
  *   - The data layer, comments, live channel and other page calls keep
  *     going to aired.sh, as they do today from a sandboxed page.
@@ -77,6 +85,29 @@ const PAGE_GETS = new RegExp(
 );
 /** POST paths: the PIN and "only these people" gates, and a person's own data source page, whose cookies live on the page's origin. */
 const PAGE_POSTS = new RegExp(`^/p/${ID}/(?:verify-pin|access/send|access/verify|source/[a-z][a-z0-9_]{0,39})$`);
+/**
+ * A multi-file site's pages and files (routes/site-serve.ts): anything under
+ * /p/<id>/ or /embed/<id>/, the signed /~<grant>/ form included. Not the
+ * routes there that need an aired session, which stay on aired.sh: the
+ * owner's presenter view and the start of "save as you" (its /accept is
+ * the pages origin's, above). A site can't have files by those names
+ * (lib/site-files.ts RESERVED_TOP).
+ */
+const SITE_PATH = new RegExp(`^/(?:p|embed)/${ID}/(.*)$`);
+const SITE_ONLY = new Set(["presenter", "as-me"]);
+/** The gallery heart (routes/gallery.ts): no credentials, open CORS, a token bound to the viewer's network. */
+const HEART = new RegExp(`^/c/${ID}/heart$`);
+
+/** Whether the pages origin answers this method and path itself. Linear: anchored patterns, no nested repeats. */
+export function pagesOriginServes(method: string, pathname: string): boolean {
+  if (method === "POST") return PAGE_POSTS.test(pathname) || HEART.test(pathname);
+  if (method !== "GET" && method !== "HEAD") return false;
+  if (PAGE_GETS.test(pathname) || HEART.test(pathname)) return true;
+  const site = SITE_PATH.exec(pathname);
+  if (site === null) return false;
+  const top = site[1]!.split("/", 1)[0]!;
+  return !SITE_ONLY.has(top);
+}
 /** What aired.sh redirects to the pages origin: the page and its embed. */
 const MOVED = new RegExp(`^/(?:p/${ID}/?|embed/${ID})$`);
 
@@ -99,7 +130,7 @@ export type PagesHostDecision = { kind: "serve"; request: Request } | { kind: "r
 export function pagesHostDecision(req: Request, env: PagesEnv): PagesHostDecision {
   const url = new URL(req.url);
   const method = req.method.toUpperCase();
-  const allowed = method === "GET" || method === "HEAD" ? PAGE_GETS.test(url.pathname) : method === "POST" ? PAGE_POSTS.test(url.pathname) : false;
+  const allowed = pagesOriginServes(method, url.pathname);
   if (!allowed) {
     if (method !== "GET" && method !== "HEAD") return { kind: "not_found" };
     return { kind: "redirect", location: `${siteOf(env)}${url.pathname.replace(/^\/+/, "/")}${url.search}` };

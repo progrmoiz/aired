@@ -421,7 +421,11 @@ test("a PIN room: the gate says nothing about the room; a wrong PIN fails; chang
   await t.post(`/api/rooms/${room.id}`, { pin: "1357" }, t.as(OWNER), "PATCH");
   assert.equal(itemLinks((await t.view(`/r/${room.id}`, { Cookie: cookie })).html).size, 0);
   const stale = await t.view(t.pathOf(link));
-  assert.match(stale.res.headers.get("Content-Security-Policy")!, /frame-ancestors 'none'/);
+  // Refused, with nothing of the page; it may show in the room's own frame, and nowhere else (one policy, not two).
+  assert.equal(stale.res.status, 403);
+  assert.doesNotMatch(stale.html, /Hello/);
+  assert.match(stale.res.headers.get("Content-Security-Policy")!, /^[^,]*frame-ancestors 'self'$/);
+  assert.equal(stale.res.headers.get("X-Frame-Options"), "SAMEORIGIN");
   // A room without a PIN answers a PIN like a wrong one.
   const pub = (await makeRoom(t, { name: "Open", items: [] }, OTHER));
   assert.equal(pub.res.status, 402, "Free: one room each");
