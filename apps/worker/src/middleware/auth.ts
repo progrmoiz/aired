@@ -4,7 +4,7 @@ import { API_KEY_PREFIX, AUTH_HEADER, hashToHex, kvKeys, parseApiKey, redactNore
 import { findActiveKey, lastUsedDue, touchKey } from '../lib/api-keys.js';
 import { bearerToken } from '../lib/page-token.js';
 import { verifySession, signSession, shouldReissue } from '../lib/jwt.js';
-import { readSessionCookie, setSessionCookie } from '../lib/cookies.js';
+import { readSessionCookie, readWorkosSessionCookie, setSessionCookie, setWorkosSessionCookie } from '../lib/cookies.js';
 import { loadUserRecord, signedInUser } from '../lib/user-record.js';
 import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
 
@@ -151,6 +151,9 @@ export async function authMiddleware(
       // If web context (cookie was present), set new cookie
       if (isWebContext) {
         setSessionCookie(c, newJwt);
+        // An AuthKit session id rides along, so sign-out can still end it.
+        const workosSid = readWorkosSessionCookie(c);
+        if (workosSid !== null && /^[A-Za-z0-9_]{1,128}$/.test(workosSid)) setWorkosSessionCookie(c, workosSid);
       }
 
       // Update claims from new token

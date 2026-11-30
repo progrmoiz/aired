@@ -395,8 +395,16 @@ test("email codes: limits per address and per network, counted before anything i
     const s = setup();
     for (let i = 0; i < SIGNIN_LIMITS.sendEmail.limit; i++) assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" })).status, 200);
     assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" })).status, 429);
-    // Another network can't ask for more for that address either.
-    assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": "198.51.100.1" })).status, 429);
+    // That network can't keep the address locked out for everyone: Kim, elsewhere, still gets codes.
+    assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": "198.51.100.1" })).status, 200);
+    // But the address has a daily cap across every network.
+    let day = SIGNIN_LIMITS.sendEmail.limit + 1;
+    for (let n = 2; day < SIGNIN_LIMITS.sendDay.limit; n++) {
+      for (let i = 0; i < SIGNIN_LIMITS.sendEmail.limit && day < SIGNIN_LIMITS.sendDay.limit; i++, day++) {
+        assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": `198.51.100.${n}` })).status, 200);
+      }
+    }
+    assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": "192.0.2.200" })).status, 429);
     // One network can't spray addresses.
     const net = { "CF-Connecting-IP": "2001:db8::1" };
     for (let i = 0; i < SIGNIN_LIMITS.sendNet.limit; i++) assert.equal((await s.postJson("/auth/email/send", { email: `p${i}@example.com` }, net)).status, 200);
@@ -446,10 +454,19 @@ test("email codes: a right code signs in; wrong codes and unknown addresses get 
     await t.postJson("/auth/email/send", { email: "lee@example.com" });
     await t.settle();
     const right = w.codes.get("lee@example.com")!;
+    const wrongCode = right === "999999" ? "999998" : "999999";
     for (let i = 0; i < SIGNIN_LIMITS.verifyEmail.limit; i++) {
-      assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: right === "999999" ? "999998" : "999999" }, { "CF-Connecting-IP": `198.51.100.${i}` })).status, 400);
+      assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: wrongCode }, { "CF-Connecting-IP": "198.51.100.7" })).status, 400);
     }
-    assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: right }, { "CF-Connecting-IP": "192.0.2.77" })).status, 429);
+    assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: right }, { "CF-Connecting-IP": "198.51.100.7" })).status, 429, "that network is done guessing");
+    // Guessing from many networks still hits the address's daily cap.
+    let tries = SIGNIN_LIMITS.verifyEmail.limit;
+    for (let n = 0; tries < SIGNIN_LIMITS.verifyDay.limit; n++) {
+      for (let i = 0; i < SIGNIN_LIMITS.verifyEmail.limit && tries < SIGNIN_LIMITS.verifyDay.limit; i++, tries++) {
+        assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: wrongCode }, { "CF-Connecting-IP": `2001:db8:${n}::1` })).status, 400);
+      }
+    }
+    assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: right }, { "CF-Connecting-IP": "192.0.2.77" })).status, 429, "even the right code, once the day's cap is used");
     assert.ok(!t.jar.has("aired_session"));
   } finally {
     w.restore();
@@ -538,4 +555,59 @@ test("session renewal keeps the sign-in time, so SESSION_VALID_SINCE and sign-ou
   s.jar.set("aired_session", fresh);
   s.env.SESSION_VALID_SINCE = new Date((now + 60) * 1000).toISOString();
   assert.equal(((await (await s.get("/who")).json()) as { user: unknown }).user, null);
+});
+
+test("Continue as keeps the website session's sign-in time, and a session signed out everywhere mints nothing", async () => {
+  const s = setup();
+  s.env.PAGES_KV.m.set("user:42", JSON.stringify({ id: 42, login: "kim", email: "kim@example.com", name: "Kim", createdAt: "2026-01-01T00:00:00Z" }));
+  const signedInAt = Math.floor(Date.now() / 1000) - 3 * 86400;
+  s.jar.set("aired_session", await signSession({ sub: 42, login: "kim", email: "kim@example.com", name: "Kim" }, SECRET, undefined, { kind: "web", authTime: signedInAt }));
+  const token = /data-t="([0-9a-f]+)"/.exec(await (await s.get("/auth/cli?port=50130&state=st")).text())![1]!;
+  const ok = await s.postJson("/auth/cli/continue", { t: token });
+  const code = new URL(((await ok.json()) as { redirect: string }).redirect).searchParams.get("code")!;
+  const { jwt } = JSON.parse(s.env.PAGES_KV.m.get(`cli_code:${code}`)!) as { jwt: string };
+  const cli = await verifySession(jwt, SECRET);
+  assert.ok(cli.ok && cli.claims.kind === "cli" && cli.claims.authTime === signedInAt, "the CLI token is as old as the sign-in it came from");
+  // Sign out everywhere after that sign-in: the marker retires the web session and stops a new CLI token.
+  const t2 = /data-t="([0-9a-f]+)"/.exec(await (await s.get("/auth/cli?port=50131&state=st")).text())![1]!;
+  s.env.PAGES_KV.m.set("svs:42", String(signedInAt + 60));
+  assert.equal((await s.postJson("/auth/cli/continue", { t: t2 })).status, 400);
+});
+
+test("the AuthKit fallback: its session id is kept for sign-out (CLI sign-ins too); unticked, it's ended at once", async () => {
+  const w = fakeWorkos();
+  try {
+    const sid = Buffer.from(JSON.stringify({ sid: "session_01ABC" })).toString("base64url");
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await real(input, init);
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/user_management/authenticate") && res.ok) {
+        const body = (await res.json()) as Record<string, unknown>;
+        return Response.json({ ...body, access_token: `h.${sid}.s` });
+      }
+      return res;
+    }) as typeof fetch;
+    try {
+      const s = setup();
+      await s.get("/auth/cli?port=50140&state=st");
+      const start = await s.get("/auth/start/authkit");
+      assert.equal(new URL(start.headers.get("Location")!).searchParams.get("provider"), "authkit");
+      await s.get(`/auth/workos/callback?code=good-code&state=${new URL(start.headers.get("Location")!).searchParams.get("state")}`);
+      assert.equal(s.jar.get("aired_workos_sid"), "session_01ABC");
+
+      const t = setup();
+      await t.get("/auth/login");
+      const st = await t.get("/auth/start/authkit?remember=0");
+      await t.get(`/auth/workos/callback?code=good-code&state=${new URL(st.headers.get("Location")!).searchParams.get("state")}`);
+      await t.settle();
+      assert.ok(!t.jar.has("aired_workos_sid"));
+      const revoke = w.calls.find((c) => c.path === "/user_management/sessions/revoke");
+      assert.equal(revoke?.body.session_id, "session_01ABC");
+    } finally {
+      globalThis.fetch = real;
+    }
+  } finally {
+    w.restore();
+  }
 });

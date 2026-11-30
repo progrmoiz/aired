@@ -183,6 +183,24 @@ export async function createMagicAuth(
   return { ok: true, code: typeof data?.code === 'string' && /^\d{6}$/.test(data.code) ? data.code : null };
 }
 
+/**
+ * End a WorkOS session from the server. Used for an AuthKit sign-in on a
+ * shared computer ("Keep me signed in" unticked): aired's cookie ends with
+ * the browser, and nothing at WorkOS should outlive it. Best effort.
+ */
+export async function revokeWorkosSession(env: WorkosEnv, sessionId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${base(env)}/user_management/sessions/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${env.WORKOS_API_KEY!.trim()}` },
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function authenticate(env: WorkosEnv, grant: Record<string, string>): Promise<AuthenticateOutcome> {
   let res: Response;
   try {

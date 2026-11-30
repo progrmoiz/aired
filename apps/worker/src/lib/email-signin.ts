@@ -11,20 +11,26 @@
 
 /**
  * Durable limits (D1 rate_limits), on top of WorkOS's own (3 codes a minute
- * per address, 10 sign-in tries a minute per address).
+ * per address, 10 sign-in tries a minute per address). Network = the IP,
+ * IPv6 by /64. The tight per-address windows are per address and network,
+ * so a stranger's network can't keep someone else locked out; the daily
+ * per-address caps are the bound on guessing from many networks.
  *
- *   sendEmail   codes asked for one address
- *   sendNet     codes asked for from one network (IPv6 by /64)
- *   verifyEmail tries at one address's code, right or wrong
- *   verifyDay   the same, per day: at most 30 guesses a day at 1 in 1,000,000
+ *   sendNet     codes asked for from one network, any address
+ *   sendEmail   codes asked for one address from one network
+ *   sendDay     codes asked for one address, from anywhere, per day
  *   verifyNet   tries from one network, any address
+ *   verifyEmail tries at one address's code from one network, right or wrong
+ *   verifyDay   tries at one address's code from anywhere, per day: at most
+ *               60 guesses a day at 1 in 1,000,000 each
  */
 export const SIGNIN_LIMITS = {
-  sendEmail: { limit: 5, windowSeconds: 15 * 60 },
   sendNet: { limit: 20, windowSeconds: 60 * 60 },
-  verifyEmail: { limit: 6, windowSeconds: 15 * 60 },
-  verifyDay: { limit: 30, windowSeconds: 24 * 60 * 60 },
+  sendEmail: { limit: 5, windowSeconds: 15 * 60 },
+  sendDay: { limit: 30, windowSeconds: 24 * 60 * 60 },
   verifyNet: { limit: 30, windowSeconds: 15 * 60 },
+  verifyEmail: { limit: 6, windowSeconds: 15 * 60 },
+  verifyDay: { limit: 60, windowSeconds: 24 * 60 * 60 },
 } as const;
 
 export const SENT_MESSAGE = 'Check your email for a 6-digit code.';

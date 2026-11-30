@@ -74,13 +74,14 @@ export function clearOAuthStateCookie(c: Context<AppBindings>): void {
   });
 }
 
-export function setWorkosSessionCookie(c: Context<AppBindings>, sessionId: string): void {
+/** Lives as long as the aired session it came with, so signing out of that ends the AuthKit session too. */
+export function setWorkosSessionCookie(c: Context<AppBindings>, sessionId: string, remember = true): void {
   setCookie(c, WORKOS_SESSION_COOKIE_NAME, sessionId, {
     secure: true,
     httpOnly: true,
     sameSite: 'Lax',
     path: '/',
-    maxAge: 30 * 24 * 60 * 60,
+    ...(remember ? { maxAge: WEB_SESSION_SECONDS } : {}),
   });
 }
 

@@ -43,7 +43,15 @@ export async function completeSignIn(
   c: Context<AppBindings>,
   user: SignedInAccount,
   authState: AuthState,
-  opts: { keepWebSession?: boolean } = {},
+  opts: {
+    keepWebSession?: boolean;
+    /**
+     * When the person actually signed in, if not just now: "Continue as"
+     * mints a CLI token from an existing website session, and the token
+     * keeps that session's sign-in time so sign-out-everywhere retires it.
+     */
+    authTime?: number;
+  } = {},
 ): Promise<{ ok: true; location: string } | { ok: false }> {
   const isCliFlow = typeof authState.port === 'number';
   const remember = authState.remember !== false;
@@ -64,7 +72,10 @@ export async function completeSignIn(
   if (isCliFlow) {
     let cliJwt: string;
     try {
-      cliJwt = await signSession(claims, c.env.SESSION_SECRET, CLI_SESSION_MAX_AGE_SECONDS, { kind: 'cli' });
+      cliJwt = await signSession(claims, c.env.SESSION_SECRET, CLI_SESSION_MAX_AGE_SECONDS, {
+        kind: 'cli',
+        ...(typeof opts.authTime === 'number' ? { authTime: opts.authTime } : {}),
+      });
     } catch (err) {
       console.error('Failed to mint CLI JWT:', err);
       return { ok: false };

@@ -12,6 +12,7 @@ import {
   authorizeUrl,
   createMagicAuth,
   pkcePair,
+  revokeWorkosSession,
   workosEnabled,
   type WorkosAuthResult,
   type WorkosProvider,
@@ -23,6 +24,7 @@ import { clearIntent, createIntent, readIntent, type SignInIntent } from '../lib
 import { purposeFor, signInHeaders, signInPage } from '../lib/sign-in-page.ts';
 import { newNonce } from '../lib/access-page.ts';
 import { loadUserRecord } from '../lib/user-record.js';
+import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
 import { takeDurableSlot } from '../lib/durable-limit.ts';
 import { visitorNetwork } from '../lib/pin-guess.js';
 import { siteOrigin } from '../lib/origin.ts';
@@ -213,8 +215,15 @@ authWorkos.get('/workos/callback', rateLimit(TIERS.oauth_init), async (c) => {
   const intent: AuthState = { port: authState.port, client_state: authState.client_state, return: authState.return, remember: authState.remember };
   // Only AuthKit's hosted page keeps a WorkOS session that could sign the
   // next visitor straight back in; remember it so signing out ends it too.
-  if (authState.method === 'authkit' && typeof intent.port !== 'number' && auth.result.sessionId) {
-    setWorkosSessionCookie(c, auth.result.sessionId);
+  // CLI sign-ins included, since they now sign the browser in as well.
+  if (authState.method === 'authkit' && auth.result.sessionId) {
+    if (intent.remember === false) {
+      // A shared computer: end the AuthKit session now, so closing the browser really signs out.
+      const sid = auth.result.sessionId;
+      c.executionCtx.waitUntil(revokeWorkosSession(c.env, sid).then((ok) => { if (!ok) console.warn('WorkOS session revoke failed'); }));
+    } else {
+      setWorkosSessionCookie(c, auth.result.sessionId);
+    }
   }
   await clearIntent(c, authState.intentId);
   return finishSignIn(c, user, intent);
@@ -271,9 +280,14 @@ authWorkos.post('/email/send', async (c) => {
   const now = Date.now();
   const key = await signInEmailKey(c.env.SESSION_SECRET, email);
   try {
+    // Network first, so a network that's used up can't spend an address's
+    // allowance; the tight per-address limit is per network too, so one
+    // network can't keep someone else's address locked out.
+    const net = await networkKey(c);
     const ok = await underLimits(c.env.DB, [
-      [`si:se:${key}`, SIGNIN_LIMITS.sendEmail],
-      [`si:sn:${await networkKey(c)}`, SIGNIN_LIMITS.sendNet],
+      [`si:sn:${net}`, SIGNIN_LIMITS.sendNet],
+      [`si:se:${key}:${net}`, SIGNIN_LIMITS.sendEmail],
+      [`si:sd:${key}`, SIGNIN_LIMITS.sendDay],
     ], now);
     if (!ok) return c.json({ error: SLOW_DOWN_MESSAGE }, 429);
   } catch (err) {
@@ -316,9 +330,10 @@ authWorkos.post('/email/verify', async (c) => {
   const key = await signInEmailKey(c.env.SESSION_SECRET, email);
   try {
     // Every try counts, right or wrong: the code can't be guessed at.
+    const net = await networkKey(c);
     const ok = await underLimits(c.env.DB, [
-      [`si:vn:${await networkKey(c)}`, SIGNIN_LIMITS.verifyNet],
-      [`si:ve:${key}`, SIGNIN_LIMITS.verifyEmail],
+      [`si:vn:${net}`, SIGNIN_LIMITS.verifyNet],
+      [`si:ve:${key}:${net}`, SIGNIN_LIMITS.verifyEmail],
       [`si:vd:${key}`, SIGNIN_LIMITS.verifyDay],
     ], now);
     if (!ok) return c.json({ error: SLOW_DOWN_MESSAGE }, 429);
@@ -370,7 +385,13 @@ authWorkos.post('/cli/continue', rateLimit(TIERS.signin_start), async (c) => {
   if (!constantTimeEqual(given, want)) return c.json({ error: EXPIRED }, 400);
   const record = await loadUserRecord(c.env.PAGES_KV, user.id);
   if (record === null) return c.json({ error: EXPIRED }, 400);
-  const done = await completeSignIn(c, record, found.intent, { keepWebSession: true });
+  // The token keeps the website session's sign-in time, and a session just
+  // signed out everywhere (read fresh, not the edge cache) mints nothing.
+  const authTime = c.get('authTime');
+  if (typeof authTime !== 'number' || retiredBy(await sessionsValidSince(c.env.PAGES_KV, user.id, { fresh: true }), authTime)) {
+    return c.json({ error: EXPIRED }, 400);
+  }
+  const done = await completeSignIn(c, record, found.intent, { keepWebSession: true, authTime });
   if (!done.ok) return c.json({ error: 'Something went wrong signing in. Try again.' }, 500);
   await clearIntent(c, found.id);
   c.header('Cache-Control', 'no-store');
