@@ -1,7 +1,7 @@
 // The avatar and its menu: account, plan, AI tools, the theme, sign out (here or everywhere).
 // Used by the real dashboard and the mockups (which pass no handlers).
 import { useState } from 'react'
-import { CompassIcon, CreditCardIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MonitorSmartphoneIcon, MoonIcon, PlugIcon, SunIcon, UserIcon } from 'lucide-react'
+import { CompassIcon, CreditCardIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MonitorSmartphoneIcon, MoonIcon, PaletteIcon, PlugIcon, SunIcon, UserIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
@@ -35,6 +35,7 @@ export function AccountMenu({ name, plan, initial, defaultOpen, theme, onTheme, 
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem render={<a href="#account" />}><UserIcon />Account</DropdownMenuItem>
+        <DropdownMenuItem render={<a href="#brand" />}><PaletteIcon />Brand kit</DropdownMenuItem>
         <DropdownMenuItem render={<a href="#billing" />}><CreditCardIcon />Plan &amp; billing</DropdownMenuItem>
         <DropdownMenuItem render={<a href="#connect" />}><PlugIcon />Connect your AI tools</DropdownMenuItem>
         <DropdownMenuItem render={<a href="#connect" />}><KeyRoundIcon />Developer keys</DropdownMenuItem>

@@ -1,8 +1,8 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readFileSync, statSync, accessSync, constants } from "node:fs";
+import { readFileSync, statSync, accessSync, constants, realpathSync } from "node:fs";
 import { readFile, access } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { join, dirname, relative, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AUTH_HEADER, CSRF_HEADER } from "@aired/core";
@@ -34,6 +34,7 @@ import {
   feedbackInput,
   feedbackOut,
   outputShapes,
+  brandOut,
   getPageOut,
   getPageText,
   pageText,
@@ -95,7 +96,8 @@ import {
   writePageDataText,
 } from "../../worker/src/lib/mcp-db-shapes.ts";
 import { carded, cardTitle, cardToolMeta, registerCard, withCard } from "../../worker/src/lib/mcp-card.ts";
-import { CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../../worker/src/lib/mcp-templates.ts";
+import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../../worker/src/lib/mcp-templates.ts";
+import { registerBrandTools } from "../../worker/src/lib/mcp-brand.ts";
 import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
 import { registerOpensTools } from "../../worker/src/lib/mcp-opens.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
@@ -244,7 +246,7 @@ function signedIn(): boolean {
 }
 
 async function publishHTML(
-  content: { html?: string; markdown?: string; deck?: boolean },
+  content: { html?: string; markdown?: string; deck?: boolean; brand?: boolean },
   options: {
     title?: string;
     pin?: string;
@@ -271,6 +273,69 @@ async function publishHTML(
   return api<PublishResult>("POST", "/api/publish", body, { "Idempotency-Key": randomUUID() }, true);
 }
 
+/**
+ * A logo for set_brand_kit: a data: URI or base64 passes through; anything
+ * else is a local file path, read here. Only a file inside the server's
+ * working folder (the project) is read, and only an image file is ever sent:
+ * the extension must be .png, .jpg, .jpeg, .webp or .svg, it must be at
+ * most 100 KB, and its first bytes must be that kind of image (the API
+ * checks them again), so a path to any other file (a key, a config) is
+ * refused before a byte of it leaves this machine.
+ */
+async function readLogoArg(value: string): Promise<string> {
+  const v = value.trim();
+  if (v.startsWith("data:")) return v;
+  let size: number | null = null;
+  try {
+    const st = statSync(v);
+    if (st.isFile()) size = st.size;
+  } catch {
+    size = null;
+  }
+  if (size === null) {
+    if (/^[A-Za-z0-9+/\s]+={0,2}$/.test(v) && v.length >= 16) return v;
+    throw new Error(`Couldn't read the logo ${JSON.stringify(v.slice(0, 120))}: pass an image file path, base64 or a data: URI.`);
+  }
+  // Only files inside the folder this server runs in (the project), after
+  // following links: a prompt can't point it at ~/Desktop or ~/.ssh.
+  const root = realpathSync(process.cwd());
+  const real = realpathSync(v);
+  const rel = relative(root, real);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`The logo file must be inside ${root} (the folder the aired MCP server runs in). Copy it there, or pass it as base64 or a data: URI.`);
+  }
+  if (!/\.(png|jpe?g|webp|svg)$/i.test(v)) throw new Error("The logo file must be a .png, .jpg, .webp or .svg image.");
+  if (size > 100 * 1024) throw new Error(`The logo file is ${Math.ceil(size / 1024)} KB; the limit is 100 KB.`);
+  const bytes = await readFile(v);
+  if (!looksLikeImage(bytes)) throw new Error("That file isn't a PNG, JPEG, WebP or SVG image, so it wasn't sent.");
+  return bytes.toString("base64");
+}
+
+/** Whether text opens with <svg> after any BOM, whitespace, XML declaration, comments and DOCTYPE (a plain scan, no backtracking regex). */
+function opensAsSvg(text: string): boolean {
+  const s = text.replace(/^\uFEFF/, "");
+  let i = 0;
+  for (let n = 0; n < 100; n++) {
+    while (i < s.length && " \n\r\t".includes(s[i]!)) i++;
+    let end = -1;
+    if (s.startsWith("<!--", i)) end = s.indexOf("-->", i + 4) + 3;
+    else if (s.startsWith("<?", i)) end = s.indexOf("?>", i + 2) + 2;
+    else if (s.slice(i, i + 9).toLowerCase() === "<!doctype") end = s.indexOf(">", i) + 1;
+    else return s.slice(i, i + 4).toLowerCase() === "<svg" && " \n\r\t>/".includes(s[i + 4] ?? "x");
+    if (end <= 0) return false;
+    i = end;
+  }
+  return false;
+}
+
+/** The first bytes of a PNG, JPEG, WebP or SVG (the API sniffs them again, lib/brand-kit.ts sniffLogo). */
+function looksLikeImage(b: Buffer): boolean {
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return true;
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return true;
+  if (b.length >= 12 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return true;
+  return opensAsSvg(b.toString("utf8", 0, 4096));
+}
+
 const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const toolError = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true });
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -290,6 +355,7 @@ server.registerTool(
     inputSchema: {
       html: z.string().optional().describe("HTML content to publish"),
       ...CONTENT_INPUT,
+      ...BRAND_INPUT,
       file_path: z.string().optional().describe("Path to an HTML or Markdown (.md) file, or a folder with index.html (alternative to html)"),
       title: z.string().optional().describe("Page title"),
       pin: z.string().optional().describe("PIN to protect access"),
@@ -304,7 +370,7 @@ server.registerTool(
     annotations: { title: "Publish HTML", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     _meta: cardToolMeta("publish_html"),
   },
-  async ({ html, markdown, deck, file_path, title, pin, ttl_seconds, permanent, project, update_token, id, message }) => {
+  async ({ html, markdown, deck, brand, file_path, title, pin, ttl_seconds, permanent, project, update_token, id, message }) => {
     // Resolve the content: HTML, or Markdown (a .md file counts as Markdown)
     let content: string;
     let isMarkdown = false;
@@ -382,7 +448,7 @@ server.registerTool(
 
     try {
       const sent = isMarkdown ? { markdown: content } : { html: content };
-      const result = await publishHTML({ ...sent, ...(deck !== undefined ? { deck } : {}) }, {
+      const result = await publishHTML({ ...sent, ...(deck !== undefined ? { deck } : {}), ...(brand !== undefined ? { brand } : {}) }, {
         title,
         pin,
         ttl: ttl_seconds,
@@ -407,6 +473,8 @@ server.registerTool(
       lines.push("");
       lines.push("Pass update_token and id to update the same URL.");
       if (result.claim_url) lines.push(`To keep this page in an aired account, open: ${result.claim_url}`);
+      const brandResult = brandOut(result);
+      if (brandResult !== undefined) lines.push(brandResult.applied ? `Brand kit applied: ${JSON.stringify(brandResult.kit ?? "")}.` : (brandResult.message ?? "Published without the brand kit."));
       if (result.kind === "deck") {
         lines.push(`Slides: ${result.slides ?? 0}. Link to one with #/N, e.g. ${result.url}#/2`);
         if (result.presenter_url) lines.push(`Speaker view (notes, only for the signed-in owner): ${result.presenter_url}`);
@@ -816,6 +884,8 @@ const SIGN_IN_FIRST = "Sign in first: run `aired login`, or set AIRED_API_KEY.";
 registerSourceTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // "See who opened it": recipient links and who opened a page.
 registerOpensTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
+// Brand kits: get_brand_kit and set_brand_kit; a logo can be a local file here.
+registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg });
 
 server.registerTool(
   "set_db_rules",

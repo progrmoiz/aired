@@ -1,5 +1,6 @@
-import { htmlIsDeck, injectDeckRuntime, parseHtmlDeck } from "./deck.ts";
+import { htmlIsDeck, injectDeckRuntime, parseHtmlDeck, splitFrontMatter } from "./deck.ts";
 import { renderMarkdownPage } from "./doc-render.ts";
+import { brandMeta, injectBrandHtml, type RenderBrand } from "./brand-kit.ts";
 
 /**
  * What a publish or update turns into before it's stored
@@ -42,12 +43,39 @@ export type PageContent = {
 
 export type ContentInput = { html?: string; markdown?: string; deck?: boolean };
 
+/**
+ * The account's brand kit, for a publish that asked for it (`brand: true`,
+ * lib/pages-service.ts). Markdown is drawn in it (lib/doc-render.ts); HTML
+ * gets only its CSS variables and font link (lib/brand-kit.ts injectBrandHtml).
+ * `logoUrls` are the kit's public logo links, for --brand-logo in HTML.
+ */
+export type ContentBrand = RenderBrand & { logoUrls: { light: string | null; dark: string | null } };
+
 export const sidecarKey = (id: string): string => `pages/${id}/doc.json`;
 
-/** The publish body's content as a page. Markdown wins when both are sent. */
-export function buildContent(input: ContentInput): PageContent {
+/**
+ * Whether a publish wants the account's brand kit: `brand: true` in the
+ * body, or (unless the body says `brand: false`) the content asks for it
+ * itself, so a page keeps its brand across updates without the flag:
+ * Markdown front matter `brand: true`, or an HTML page whose <head> has
+ * `<meta name="aired-brand" ...>`.
+ */
+export function wantsBrand(input: ContentInput & { brand?: boolean }): boolean {
+  if (input.brand === true) return true;
+  if (input.brand === false) return false;
   if (typeof input.markdown === "string") {
-    const r = renderMarkdownPage(input.markdown, { deck: input.deck === true });
+    const v = (splitFrontMatter(input.markdown).data.brand ?? "").toLowerCase();
+    return v === "true" || v === "yes" || v === "on";
+  }
+  // The first 64 KB only, tag by tag with indexOf (lib/brand-kit.ts brandMeta): this runs on
+  // every publish, before the size check.
+  return brandMeta(input.html ?? "") !== null;
+}
+
+/** The publish body's content as a page. Markdown wins when both are sent. */
+export function buildContent(input: ContentInput, brand: ContentBrand | null = null): PageContent {
+  if (typeof input.markdown === "string") {
+    const r = renderMarkdownPage(input.markdown, { deck: input.deck === true, brand });
     return {
       html: r.html,
       title: r.title,
@@ -55,7 +83,7 @@ export function buildContent(input: ContentInput): PageContent {
       sidecar: { v: 1, kind: r.kind, format: "markdown", source: input.markdown, slides: r.kind === "deck" ? r.notes.length : 0, notes: r.notes, titles: r.titles },
     };
   }
-  const html = input.html ?? "";
+  const html = brand === null ? (input.html ?? "") : injectBrandHtml(input.html ?? "", brand.settings, brand.logoUrls);
   if (input.deck === true || htmlIsDeck(html)) {
     const deck = parseHtmlDeck(html);
     if (deck.notes.length > 0) {
@@ -63,7 +91,7 @@ export function buildContent(input: ContentInput): PageContent {
         html: injectDeckRuntime(deck.html),
         title: null,
         kind: "deck",
-        sidecar: { v: 1, kind: "deck", format: "html", source: html, slides: deck.notes.length, notes: deck.notes, titles: deck.titles },
+        sidecar: { v: 1, kind: "deck", format: "html", source: input.html ?? "", slides: deck.notes.length, notes: deck.notes, titles: deck.titles },
       };
     }
     // Asked for a deck but no <section> slides: an ordinary page, but still no notes.

@@ -32,6 +32,9 @@ import { buildContent, contentFields, type PageContent } from "./page-content.ts
 import { embedUrlFor, type EmbedPage } from "./embed.ts";
 import { versionAuthor, type VersionAuthor } from "./page-versions.ts";
 import { publishOrigin, publishPoint, type PublishOrigin } from "./publish-source.ts";
+import { brandForPublish } from "./brand-store.ts";
+import { logoUrl } from "./brand-kit.ts";
+import { wantsBrand, type ContentBrand } from "./page-content.ts";
 
 /**
  * The pages service: the rules every page write and owner read follows,
@@ -191,8 +194,43 @@ export async function ownerAccess(c: C, page: LoadedPage, token: string | null) 
   });
 }
 
+/**
+ * What happened to `brand: true` (lib/brand-kit.ts), for the publish answer:
+ * applied, or why not. Never refuses the publish: a page without the kit is
+ * better than no page, and the answer says how to fix it.
+ */
+export type BrandOutcome = { applied: true; kit: string } | { applied: false; reason: "sign_in_required" | "no_brand_kit" | "unavailable"; message: string };
+
 /** Content ready to store: the HTML, its sidecar, the title it gets, and the caller's plan (null when anonymous). */
-export type PreparedContent = { content: PageContent; html: string; title: string | null; ent: Entitlements | null };
+export type PreparedContent = { content: PageContent; html: string; title: string | null; ent: Entitlements | null; brand?: BrandOutcome };
+
+/**
+ * The caller's brand kit for a publish that asked for it. Signed-in callers
+ * only (a kit belongs to an account); Markdown gets the logo too, read from
+ * R2 once here and carried in the page. A D1 or R2 failure publishes
+ * without the kit and says so.
+ */
+async function brandFor(c: C, wantsLogo: boolean): Promise<{ brand: ContentBrand | null; outcome: BrandOutcome }> {
+  const user = c.get("user");
+  const origin = siteOrigin(c.env);
+  if (user === null || user === undefined) {
+    return { brand: null, outcome: { applied: false, reason: "sign_in_required", message: "Published without a brand kit: brand kits belong to an aired account. Sign in (aired login, or connect aired with an API key) and save one." } };
+  }
+  try {
+    const found = await brandForPublish(c.env, { kind: "user", id: user.id }, wantsLogo);
+    if (found === null) {
+      return { brand: null, outcome: { applied: false, reason: "no_brand_kit", message: `Published without a brand kit: this account has none yet. Save one with set_brand_kit, aired brand set, or at ${origin}/dashboard#brand.` } };
+    }
+    const { kit, render } = found;
+    return {
+      brand: { ...render, logoUrls: { light: logoUrl(origin, kit.id, "light", kit.logo.light), dark: logoUrl(origin, kit.id, "dark", kit.logo.dark) } },
+      outcome: { applied: true, kit: kit.name },
+    };
+  } catch (err) {
+    console.error("brand kit read failed on publish", { err: String(err) });
+    return { brand: null, outcome: { applied: false, reason: "unavailable", message: "Published without the brand kit: it couldn't be read just now. Publish again to apply it." } };
+  }
+}
 
 /**
  * A publish or update's content, rendered (Markdown, decks: lib/page-content.ts)
@@ -202,7 +240,8 @@ export type PreparedContent = { content: PageContent; html: string; title: strin
  * else the Markdown's, else the HTML's <title>, cut to 200 characters.
  */
 export async function prepareContent(c: C, data: PublishBody | UpdateBody): Promise<PreparedContent | Response> {
-  const content = buildContent(data);
+  const branding = wantsBrand(data) ? await brandFor(c, typeof data.markdown === "string") : null;
+  const content = buildContent(data, branding?.brand ?? null);
   const html = content.html;
   const user = c.get("user");
   const ent = user !== null ? await getEntitlements(c.env, user.id) : null;
@@ -216,7 +255,7 @@ export async function prepareContent(c: C, data: PublishBody | UpdateBody): Prom
     return apiError(c, 400, "invalid_html", validation.error);
   }
   const title = capTitle(data.title) ?? capTitle(content.title) ?? capTitle(extractTitle(html));
-  return { content, html, title, ent };
+  return { content, html, title, ent, ...(branding !== null ? { brand: branding.outcome } : {}) };
 }
 
 /**
@@ -333,6 +372,7 @@ export async function createFromPublish(
     ...(dbRules !== null && Object.keys(dbRules).length > 0 ? { db: { on: true, rules: rulesOut(dbRules) } } : {}),
     // Anonymous creates get a link to attach the page to an account later.
     ...(user === null ? { claim_url: claimUrl(siteOrigin(c.env), id, token) } : {}),
+    ...(prepared.brand !== undefined ? { brand: prepared.brand } : {}),
     ...upgradeHint(c, ent),
   });
 }
@@ -373,6 +413,7 @@ export async function replaceContent(
     ...(version !== null ? { version } : {}),
     ...contentFields(origin, id, content.sidecar),
     ...embedField(origin, id, updated),
+    ...(prepared.brand !== undefined ? { brand: prepared.brand } : {}),
     ...upgradeHint(c, prepared.ent),
   });
 }

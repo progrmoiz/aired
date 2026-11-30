@@ -24,6 +24,7 @@ import { makeEmbedCommand } from './commands/embed.js'
 import { makeCommentsCommand } from './commands/comments.js'
 import { makeLinksCommand, makeOpensCommand, makeAlertsCommand } from './commands/links.js'
 import { makeNewCommand } from './commands/new.js'
+import { makeBrandCommand } from './commands/brand.js'
 import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
 import { makeDataCommand } from './commands/data.js'
 import { makeListCommand } from './commands/list.js'
@@ -108,6 +109,7 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeAlertsCommand(getGlobalOpts))
   program.addCommand(makeFeedbackCommand(getGlobalOpts))
   program.addCommand(makeNewCommand(getGlobalOpts))
+  program.addCommand(makeBrandCommand(getGlobalOpts))
   program.addCommand(makeVersionsCommand(getGlobalOpts))
   program.addCommand(makeRestoreCommand(getGlobalOpts))
   program.addCommand(makeDataCommand(getGlobalOpts))

@@ -108,7 +108,8 @@ import {
   writePageDataText,
 } from "../lib/mcp-db-shapes.ts";
 import { carded, cardTitle, cardToolMeta, registerCard } from "../lib/mcp-card.ts";
-import { CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../lib/mcp-templates.ts";
+import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../lib/mcp-templates.ts";
+import { registerBrandTools } from "../lib/mcp-brand.ts";
 import { registerSourceTools } from "../lib/mcp-sources.ts";
 import { registerOpensTools } from "../lib/mcp-opens.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
@@ -167,6 +168,7 @@ export function createAiredMcpServer(
       inputSchema: {
       html: z.string().optional().describe("HTML content to publish (or send markdown instead)"),
       ...CONTENT_INPUT,
+      ...BRAND_INPUT,
       title: z.string().optional().describe("Page title"),
       pin: z.string().max(PAGE_INPUT_LIMITS.pinMax).optional().describe("PIN to protect access"),
       ttl_seconds: z
@@ -192,7 +194,7 @@ export function createAiredMcpServer(
       annotations: { title: "Publish HTML", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       _meta: cardToolMeta("publish_html"),
     },
-    carded(origin, async ({ html, markdown, deck, title, pin, ttl_seconds, permanent, update_token, id: existingId, message }) => {
+    carded(origin, async ({ html, markdown, deck, brand, title, pin, ttl_seconds, permanent, update_token, id: existingId, message }) => {
       if (html === undefined && markdown === undefined) return errorText(MISSING_CONTENT);
       if (typeof update_token === "string" && typeof existingId !== "string") {
         return errorText("When providing update_token, you must also provide the page id.");
@@ -205,6 +207,7 @@ export function createAiredMcpServer(
         ...(html !== undefined ? { html } : {}),
         ...(markdown !== undefined ? { markdown } : {}),
         ...(deck !== undefined ? { deck } : {}),
+        ...(brand !== undefined ? { brand } : {}),
         ...(message !== undefined ? { message } : {}),
       };
       // Your own page by id: no token needed. Anonymous callers need its token.
@@ -513,6 +516,7 @@ export function createAiredMcpServer(
         id: z.string().describe("Page id, from publish_html or list_pages"),
         html: z.string().optional().describe("The new HTML (or send markdown instead)"),
         ...CONTENT_INPUT,
+        ...BRAND_INPUT,
         title: z.string().optional().describe("New title"),
         ...MESSAGE_INPUT,
       },
@@ -520,7 +524,7 @@ export function createAiredMcpServer(
       annotations: { title: "Update a page", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       _meta: cardToolMeta("update_page"),
     },
-    carded(origin, async ({ id, html, markdown, deck, title, message }) => {
+    carded(origin, async ({ id, html, markdown, deck, brand, title, message }) => {
       if (signedIn === null) return signInRequired(origin);
       if (!PAGE_ID.test(id)) return badId();
       if (html === undefined && markdown === undefined) return errorText(MISSING_CONTENT);
@@ -528,6 +532,7 @@ export function createAiredMcpServer(
         ...(html !== undefined ? { html } : {}),
         ...(markdown !== undefined ? { markdown } : {}),
         ...(deck !== undefined ? { deck } : {}),
+        ...(brand !== undefined ? { brand } : {}),
         ...(message !== undefined ? { message } : {}),
         title,
       });
@@ -804,6 +809,8 @@ export function createAiredMcpServer(
   registerSourceTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // "See who opened it": recipient links and who opened a page (lib/mcp-opens.ts).
   registerOpensTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
+  // Brand kits: get_brand_kit and set_brand_kit (lib/mcp-brand.ts).
+  registerBrandTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   registerPrompts(server);
   registerCard(server, origin);
   registerResources(server, {

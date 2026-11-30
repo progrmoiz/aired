@@ -24,6 +24,7 @@ function d1() {
   db.exec(migration("0028_source_connections.sql"));
   db.exec(migration("0029_recipient_opens.sql"));
   db.exec(migration("0031_viewer_sources.sql"));
+  db.exec(migration("0032_brand_kits.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {
@@ -61,9 +62,11 @@ function seed(raw: DatabaseSync, uid: number, cus: string) {
   raw.prepare("INSERT INTO page_data_settings (page_id, owner_id, updated_at) VALUES (?, ?, 1)").run(`page${uid}`, uid);
   // A sign-in to a remote MCP server (its encrypted OAuth tokens).
   raw.prepare("INSERT INTO source_connections (id, owner_id, principal_id, server, origin, status, secrets, created_at, updated_at) VALUES (?, ?, ?, 'https://mcp.example.com/mcp', 'https://mcp.example.com', 'ok', 'v1.x.y', 1, 1)").run(`con_${uid}`, uid, String(uid));
+  // A brand kit.
+  raw.prepare("INSERT INTO brand_kits (id, owner_id, name, is_default, tokens, created_at, updated_at) VALUES (?, ?, 'Acme', 1, '{}', 1, 1)").run(`kit${uid}`, uid);
 }
 
-const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id", page_pins: "owner_id", page_sources: "owner_id", source_runs: "owner_id", page_data_settings: "owner_id", source_connections: "owner_id" };
+const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id", page_pins: "owner_id", page_sources: "owner_id", source_runs: "owner_id", page_data_settings: "owner_id", source_connections: "owner_id", brand_kits: "owner_id" };
 const count = (raw: DatabaseSync, table: string, uid: number) =>
   (raw.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${OWNER_COLUMN[table] ?? "user_id"} = ?`).get(uid) as { n: number }).n;
 
@@ -72,7 +75,7 @@ test("account deletion removes the user's billing, sign-in and response rows, an
   seed(raw, 1, "cus_1");
   seed(raw, 2, "cus_2");
   await deleteAccountRows(db, 1);
-  for (const table of ["subscriptions", "billing_customers", "identities", "users", "api_keys", "responses", "page_data", "page_access", "access_log", "page_pins", "page_sources", "source_runs", "page_data_settings", "source_connections"]) {
+  for (const table of ["subscriptions", "billing_customers", "identities", "users", "api_keys", "responses", "page_data", "page_access", "access_log", "page_pins", "page_sources", "source_runs", "page_data_settings", "source_connections", "brand_kits"]) {
     assert.equal(count(raw, table, 1), 0, table);
     assert.equal(count(raw, table, 2), 1, table);
   }

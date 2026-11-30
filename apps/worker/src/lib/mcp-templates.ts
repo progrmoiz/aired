@@ -25,6 +25,16 @@ export const CONTENT_INPUT = {
     ),
 };
 
+/** publish_html and update_page: the account's brand kit (get_brand_kit, set_brand_kit). */
+export const BRAND_INPUT = {
+  brand: z
+    .boolean()
+    .optional()
+    .describe(
+      "Apply your saved brand kit (signed in). Markdown docs and decks come out in its colours, fonts, logo and footer. HTML pages get only its CSS variables (--brand-primary, --brand-font-body, …) and the font link in <head>, so write the page with var(--brand-…) (get_brand_kit has the list); add <meta name=\"aired-brand\" content=\"fonts\"> to also set body and heading fonts",
+    ),
+};
+
 export const MISSING_CONTENT = "Send html or markdown.";
 
 /** get_page, the same on both servers. */

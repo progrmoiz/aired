@@ -49,6 +49,8 @@ const html = z.string({ required_error: HTML_REQUIRED, invalid_type_error: HTML_
 const markdown = ifType("string", z.string());
 /** Show the content as slides: Markdown split on `---`, or HTML's top-level <section>s. */
 const deck = ifType("boolean", z.boolean());
+/** Apply the account's brand kit (signed-in publishers): CSS variables in HTML, the full look in Markdown. */
+const brand = ifType("boolean", z.boolean());
 
 /** html is required unless markdown is sent instead. */
 const htmlOrMarkdown = (b: { html?: unknown; markdown?: unknown }, ctx: z.RefinementCtx) => {
@@ -72,6 +74,7 @@ export const publishBody = z
     html: html.optional(),
     markdown,
     deck,
+    brand,
     title,
     pin,
     ttl,
@@ -91,6 +94,7 @@ export const updateBody = z
     html: html.optional(),
     markdown,
     deck,
+    brand,
     title,
     update_token: ifType("string", z.string()),
     message,

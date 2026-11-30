@@ -18,6 +18,7 @@ type Schema = Record<string, unknown>;
  * other /api route needs an operation below.
  */
 export const INTERNAL_ROUTES: Record<string, string> = {
+  "POST /api/brand/preview": "The dashboard's brand kit preview: a sample deck or doc drawn in draft settings, for the Brand kit page only.",
   "POST /api/admin/pages-backfill": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/feedback": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/site-events": "Operator only (ADMIN_TOKEN); off unless set.",
@@ -90,6 +91,7 @@ const PUBLISH_BODY = obj(
     html: str("The page's HTML. Required unless markdown is sent. Up to 2 MB (10 MB on Pro)."),
     markdown: str("Markdown instead of html, rendered as a doc (or a deck with deck: true)."),
     deck: bool("Show as slides: Markdown split on --- lines, or HTML <section> slides."),
+    brand: bool("Apply your brand kit (GET /api/brand). Markdown docs and decks are drawn in it (colours, fonts, logo, footer); HTML gets only a <style id=\"aired-brand\"> of --brand-* CSS variables and the font link in <head>. Signed in only; the answer's brand says whether it was applied."),
     title: str("Page title, else the Markdown's or the HTML's <title>. Cut to 200 characters."),
     ttl: int("Seconds until it expires (default 604800, 7 days), at most 31536000."),
     permanent: bool("Never expires. Signed-in publishes default to permanent unless ttl or permanent: false is sent."),
@@ -118,6 +120,7 @@ const PUBLISH_ANSWER = obj(
     claim_url: str("Anonymous publishes only: open it signed in to keep the page in an account."),
     db: obj({ on: bool(), rules: { type: "object", additionalProperties: true, description: "The aired.db rules set with db_rules." } }),
     embed_url: str("Where other sites can frame it (/embed/<id>). Absent when the page has a PIN or a view limit."),
+    brand: obj({ applied: bool(), kit: str("The kit's name, when applied."), reason: { type: "string", enum: ["sign_in_required", "no_brand_kit", "unavailable"] }, message: str() }, ["applied"], { description: "Only when brand: true was sent." }),
     upgrade: obj({ reason: str(), url: str() }),
   },
   ["id", "url", "expiresAt"],
@@ -353,9 +356,95 @@ const OPENS_OPERATIONS: Record<string, Op> = {
 };
 
 /** Every public /api operation, by "METHOD /api/path" with Hono's :params. */
+// Brand kits (routes/brand.ts): one per account for now.
+const BRAND_LOGO = nullable(obj({ url: str("Public link to the file (/brand/<kit>/<variant>?v=<hash>)."), type: str(), bytes: int(), width: nullable(int()), height: nullable(int()) }, ["url", "type", "bytes"]));
+const BRAND_KIT = obj(
+  {
+    id: str(),
+    name: str("1 to 60 characters."),
+    colors: obj({ primary: str("#rrggbb"), accent: str("#rrggbb"), background: str("#rrggbb"), text: str("#rrggbb"), chart: arr(str("#rrggbb")) }, ["primary", "accent", "background", "text", "chart"]),
+    fonts: obj({ heading: str("A name from GET /api/brand/fonts."), body: str() }, ["heading", "body"]),
+    footer: nullable(str("Up to 120 characters, plain text.")),
+    radius: int("Corner radius in px, 0 to 32."),
+    density: { type: "string", enum: ["compact", "comfortable", "spacious"] },
+    logo: obj({ light: BRAND_LOGO, dark: BRAND_LOGO }, ["light", "dark"], { description: "light: drawn on light backgrounds; dark: on dark ones." }),
+    css: str("A ready :root { --brand-primary: … } block to put in a page's <style>."),
+    fonts_href: nullable(str("The Google Fonts stylesheet to <link>, or null for system fonts.")),
+    updated_at: str(),
+  },
+  ["id", "name", "colors", "fonts", "footer", "radius", "density", "logo", "css", "fonts_href", "updated_at"],
+);
+const BRAND_BODY = obj(
+  {
+    name: str(),
+    colors: obj({ primary: str("#rgb or #rrggbb"), accent: str(), background: str(), text: str(), chart: arr(str()) }),
+    fonts: obj({ heading: str(), body: str() }),
+    footer: nullable(str("null removes it.")),
+    radius: int(),
+    density: { type: "string", enum: ["compact", "comfortable", "spacious"] },
+    logo_light: nullable(str("The image as base64 or a data: URI (PNG, JPEG, WebP or SVG, up to 100 KB); null removes it.")),
+    logo_dark: nullable(str()),
+  },
+  [],
+  { description: "Fields left out keep their value. Flat keys work too: primary, accent, background, text, chart, heading_font, body_font, font." },
+);
+const BRAND_AUTH: Auth[] = ["apiKey", "cliSession", "session"];
+const BRAND_OPERATIONS: Record<string, Op> = {
+  "GET /api/brand": {
+    summary: "Your brand kit",
+    description: "The account's brand kit, with ready CSS variables, or kit: null (and defaults) when there's none yet. Read it before writing a page so the HTML uses the brand's colours and fonts.",
+    tags: ["Brand"],
+    auth: BRAND_AUTH,
+    ok: { description: "The kit.", schema: obj({ kit: nullable(BRAND_KIT), defaults: looseObject("The starting settings, when there's no kit yet.") }, ["kit"]) },
+    errors: [401, 429, 503],
+  },
+  "PUT /api/brand": {
+    summary: "Set your brand kit",
+    description: "Creates the kit the first time, then changes it. Colours are checked hex, fonts must be on the allow-list, the footer is plain text. Low text contrast comes back as warnings, not errors.",
+    tags: ["Brand"],
+    auth: BRAND_AUTH,
+    body: BRAND_BODY,
+    ok: { description: "The kit.", schema: obj({ kit: BRAND_KIT, warnings: arr(str()), created: bool() }, ["kit", "warnings", "created"]) },
+    errors: [400, 401, 413, 429, 503],
+  },
+  "DELETE /api/brand": {
+    summary: "Delete your brand kit",
+    description: "Deletes the kit and its logo files. Pages already published with it keep their look.",
+    tags: ["Brand"],
+    auth: BRAND_AUTH,
+    ok: { description: "Done.", schema: obj({ ok: bool(), cleared: bool("false when there was no kit.") }, ["ok", "cleared"]) },
+    errors: [401, 429, 503],
+  },
+  "PUT /api/brand/logo/:variant": {
+    summary: "Upload a logo",
+    description: "variant is light (for light backgrounds) or dark. Send the file as the raw body, or JSON {\"data\": \"<base64 or data: URI>\"}. PNG, JPEG, WebP or SVG by its bytes, up to 100 KB; a PNG at most 4096 px a side. SVGs are rebuilt from an allow-list (no scripts, links, external references or foreign content).",
+    tags: ["Brand"],
+    auth: BRAND_AUTH,
+    body: { type: "string", format: "binary", description: "The image file." },
+    ok: { description: "The kit.", schema: obj({ kit: BRAND_KIT }, ["kit"]) },
+    errors: [400, 401, 404, 413, 415, 429, 503],
+  },
+  "DELETE /api/brand/logo/:variant": {
+    summary: "Remove a logo",
+    tags: ["Brand"],
+    auth: BRAND_AUTH,
+    ok: { description: "Done.", schema: obj({ ok: bool(), removed: bool(), kit: nullable(BRAND_KIT) }, ["ok", "removed", "kit"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/brand/fonts": {
+    summary: "Fonts a brand kit may use",
+    description: "Google Fonts families (loaded from fonts.googleapis.com on branded pages) and system stacks (load nothing), plus the densities and size limits.",
+    tags: ["Brand"],
+    auth: ["none"],
+    ok: { description: "The lists.", schema: obj({ fonts: arr(looseObject("name, category, source")), system: arr(looseObject("name, category, source")), densities: arr(str()), limits: looseObject("name, footer, chart, radius, logo_bytes") }, ["fonts", "system", "densities", "limits"]) },
+    errors: [],
+  },
+};
+
 const OPERATIONS: Record<string, Op> = {
   ...COMMENT_OPERATIONS,
   ...OPENS_OPERATIONS,
+  ...BRAND_OPERATIONS,
   "POST /api/publish": {
     summary: "Publish a page",
     description:
@@ -417,6 +506,7 @@ const OPERATIONS: Record<string, Op> = {
       html: str("Required unless markdown is sent."),
       markdown: str(),
       deck: bool(),
+      brand: bool("Apply your brand kit, as on publish."),
       title: str(),
       message: str("A label for the new version."),
       update_token: str(),
@@ -1225,6 +1315,7 @@ const PARAM_TEXT: Record<string, string> = {
   cid: "The connection id (con_…), from POST or GET /api/sources/connections.",
   name: "A project's name (URL-encoded), or a dataset's name, by the path.",
   thread: "The comment thread's id (cm_…), from GET /api/pages/:id/comments.",
+  variant: "light (the logo for light backgrounds) or dark.",
 };
 
 function operation(key: string, op: Op): Schema {
@@ -1305,7 +1396,7 @@ export function openApiDocument(origin: string): Schema {
     },
     servers: [{ url: origin }],
     externalDocs: { url: `${origin}/docs#api` },
-    tags: ["Pages", "History", "Data", "Sources", "Comments", "Opens", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
+    tags: ["Pages", "History", "Data", "Sources", "Comments", "Opens", "Brand", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
     paths,
     components: {
       securitySchemes: {

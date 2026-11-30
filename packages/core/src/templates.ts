@@ -94,19 +94,22 @@ const DECK_HTML = `<!DOCTYPE html>
 <title>Product launch</title>
 <style>
   /* Each top-level <section> is one slide, designed at 1280 × 720. aired scales it to fit. */
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; color: #111113; background: #ffffff; }
+  /* var(--brand-…, fallback): published with brand: true, the account's brand kit fills these in. */
+  body { margin: 0; font-family: var(--brand-font-body, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif); color: var(--brand-text, #111113); background: var(--brand-background, #ffffff); }
   section { padding: 80px 96px; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 24px; }
+  h1, h2 { font-family: var(--brand-font-heading, inherit); }
   h1 { font-size: 84px; font-weight: 500; letter-spacing: -0.03em; line-height: 1.05; margin: 0; }
   h2 { font-size: 54px; font-weight: 500; letter-spacing: -0.02em; margin: 0 0 8px; }
-  p, li { font-size: 30px; line-height: 1.45; color: #3f3f46; margin: 0; }
+  p, li { font-size: 30px; line-height: 1.45; color: var(--brand-muted, #3f3f46); margin: 0; }
   ul { margin: 0; padding-left: 1.1em; display: grid; gap: 10px; }
-  .muted { color: #6b6b73; }
-  .dark { background: #0a0a0b; color: #ededef; }
-  .dark p { color: #a1a1a6; }
+  li::marker { color: var(--brand-primary, currentColor); }
+  .muted { color: var(--brand-subtle, #6b6b73); }
+  .dark { background: var(--brand-primary, #0a0a0b); color: var(--brand-on-primary, #ededef); }
+  .dark p, .dark .muted { color: var(--brand-on-primary, #a1a1a6); opacity: 0.8; }
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
-  .stat { border: 1px solid #e4e4e7; border-radius: 16px; padding: 28px; }
-  .stat b { display: block; font-size: 64px; font-weight: 500; letter-spacing: -0.02em; }
-  .stat span { font-size: 22px; color: #6b6b73; }
+  .stat { border: 1px solid var(--brand-border, #e4e4e7); border-radius: calc(var(--brand-radius, 8px) * 2); padding: 28px; }
+  .stat b { display: block; font-size: 64px; font-weight: 500; letter-spacing: -0.02em; color: var(--brand-primary, inherit); }
+  .stat span { font-size: 22px; color: var(--brand-subtle, #6b6b73); }
 </style>
 </head>
 <body>
@@ -198,24 +201,26 @@ const ONE_PAGER_HTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Relay · one-pager</title>
 <style>
-  :root { --bg: #ffffff; --text: #111113; --muted: #52525b; --line: #e4e4e7; --soft: #f4f4f5; color-scheme: light; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #0a0a0b; --text: #ededef; --muted: #a1a1a6; --line: #222225; --soft: #111113; color-scheme: dark; } }
+  /* With brand: true, aired adds the brand kit's --brand-* variables and these pick them up; without, aired's own light and dark. */
+  :root { --bg: var(--brand-background, #ffffff); --text: var(--brand-text, #111113); --muted: var(--brand-muted, #52525b); --line: var(--brand-border, #e4e4e7); --soft: var(--brand-surface, #f4f4f5); --accent: var(--brand-primary, var(--text)); --on-accent: var(--brand-on-primary, var(--bg)); color-scheme: light; }
+  @media (prefers-color-scheme: dark) { :root:not(:has(#aired-brand)) { --bg: #0a0a0b; --text: #ededef; --muted: #a1a1a6; --line: #222225; --soft: #111113; color-scheme: dark; } }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--brand-font-body, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif); }
+  h1, h2 { font-family: var(--brand-font-heading, inherit); }
   main { max-width: 760px; margin: 0 auto; padding: 72px 24px 96px; }
   .eyebrow { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
   h1 { font-size: clamp(34px, 6vw, 48px); font-weight: 500; letter-spacing: -0.03em; line-height: 1.1; margin: 12px 0 16px; }
   .lede { font-size: 19px; color: var(--muted); margin: 0 0 40px; }
   h2 { font-size: 22px; font-weight: 500; margin: 48px 0 12px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-  .card { border: 1px solid var(--line); border-radius: 12px; padding: 18px; background: var(--soft); }
+  .card { border: 1px solid var(--line); border-radius: calc(var(--brand-radius, 8px) * 1.5); padding: 18px; background: var(--soft); }
   .card b { display: block; font-weight: 500; margin-bottom: 4px; }
   .card p { margin: 0; color: var(--muted); font-size: 15px; }
   .numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: center; }
-  .numbers b { display: block; font-size: 34px; font-weight: 500; letter-spacing: -0.02em; }
+  .numbers b { display: block; font-size: 34px; font-weight: 500; letter-spacing: -0.02em; color: var(--accent); }
   .numbers span { color: var(--muted); font-size: 14px; }
-  .cta { margin-top: 48px; padding: 24px; border: 1px solid var(--line); border-radius: 12px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-  .cta a { background: var(--text); color: var(--bg); text-decoration: none; padding: 10px 16px; border-radius: 8px; font-weight: 500; }
+  .cta { margin-top: 48px; padding: 24px; border: 1px solid var(--line); border-radius: calc(var(--brand-radius, 8px) * 1.5); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  .cta a { background: var(--accent); color: var(--on-accent); text-decoration: none; padding: 10px 16px; border-radius: var(--brand-radius, 8px); font-weight: 500; }
   @media (max-width: 560px) { .numbers { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -260,19 +265,21 @@ const DASHBOARD_LIVE_HTML = `<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sales this quarter</title>
   <style>
-    :root { color-scheme: light dark; --bg: #f7f7f8; --card: #fff; --text: #111113; --muted: #6b6b73; --line: #e4e4e7; --bar: #5b4bd0; }
-    @media (prefers-color-scheme: dark) { :root { --bg: #0a0a0b; --card: #111113; --text: #ededef; --muted: #a1a1a6; --line: #26262a; --bar: #8b7cf6; } }
+    /* With brand: true, aired adds the brand kit's --brand-* variables and these pick them up. */
+    :root { color-scheme: light dark; --bg: var(--brand-surface, #f7f7f8); --card: var(--brand-background, #fff); --text: var(--brand-text, #111113); --muted: var(--brand-muted, #6b6b73); --line: var(--brand-border, #e4e4e7); --bar: var(--brand-chart-1, var(--brand-primary, #5b4bd0)); }
+    @media (prefers-color-scheme: dark) { :root:not(:has(#aired-brand)) { --bg: #0a0a0b; --card: #111113; --text: #ededef; --muted: #a1a1a6; --line: #26262a; --bar: #8b7cf6; } }
     * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--brand-font-body, system-ui, -apple-system, "Segoe UI", sans-serif); }
+    h1, h2 { font-family: var(--brand-font-heading, inherit); }
     main { max-width: 960px; margin: 0 auto; padding: 32px 20px 80px; }
     header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 20px; }
     h1 { font-size: 24px; margin: 0; }
     .fresh { color: var(--muted); font-size: 13px; }
     .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-    .tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    .tile { background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--brand-radius, 8px) * 1.5); padding: 16px; }
     .tile span { color: var(--muted); font-size: 13px; }
     .tile b { display: block; font-size: 28px; font-variant-numeric: tabular-nums; margin-top: 4px; }
-    section { margin-top: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    section { margin-top: 24px; background: var(--card); border: 1px solid var(--line); border-radius: calc(var(--brand-radius, 8px) * 1.5); padding: 16px; }
     h2 { font-size: 15px; margin: 0 0 12px; }
     .bar { display: grid; grid-template-columns: 110px 1fr 90px; gap: 10px; align-items: center; margin: 6px 0; font-size: 14px; }
     .bar i { display: block; height: 10px; border-radius: 5px; background: var(--bar); }
@@ -335,6 +342,10 @@ const DASHBOARD_LIVE_HTML = `<!doctype html>
 </html>
 `;
 
+/** How a template takes the account's brand kit (get_brand_kit, set_brand_kit, aired brand). */
+const BRAND_MD = "Brand kit: call get_brand_kit first. To draw it in the account's brand (colours, fonts, logo, footer), add brand: true to the front matter or publish with brand: true; write no CSS.";
+const BRAND_HTML = "Brand kit: call get_brand_kit first. The CSS uses var(--brand-…, fallback), so publishing with brand: true (or keeping <meta name=\"aired-brand\" content=\"fonts\"> in <head>) puts it in the account's colours and fonts; use the kit's logo URL for an <img>.";
+
 const COMMON = [
   "Replace every example name, number, date and email with real content. Never invent figures: leave a clear placeholder like [number] if you don't have one.",
   "Leave out secrets, tokens, keys and personal data that shouldn't leave the conversation.",
@@ -354,6 +365,7 @@ export const TEMPLATES: Template[] = [
       "One idea per slide, at most 5 short bullets or a small table. Big type: no paragraphs.",
       "Speaker notes: a line starting with Note: at the end of a slide; everything after it is notes. Notes never show on the public page, only in the owner's speaker view.",
       "Publish with publish_html using markdown (not html). Link to one slide with #/N on the URL, e.g. /p/abc#/3.",
+      BRAND_MD,
       ...COMMON,
     ],
     content: DECK_MD,
@@ -371,6 +383,7 @@ export const TEMPLATES: Template[] = [
       'Speaker notes go in <aside class="notes"> inside a slide. aired removes them from the public page and shows them only to the owner.',
       "Self-contained: inline CSS, no build step. Scripts or fonts from a CDN only when needed.",
       "Publish with publish_html (html). Link to one slide with #/N on the URL.",
+      BRAND_HTML,
       ...COMMON,
     ],
     content: DECK_HTML,
@@ -389,6 +402,7 @@ export const TEMPLATES: Template[] = [
       "Next steps as a task list (- [ ] and - [x]).",
       "Raw HTML in Markdown shows as text; use Markdown only. Code blocks are highlighted.",
       "Publish with publish_html using markdown. It renders as a clean page that works in light and dark mode and on phones.",
+      BRAND_MD,
       ...COMMON,
     ],
     content: REPORT_MD,
@@ -405,6 +419,7 @@ export const TEMPLATES: Template[] = [
       "Self-contained HTML with inline CSS. It follows the reader's light or dark setting; keep both looking right.",
       "Readable on a phone: no fixed widths.",
       "Publish with publish_html (html).",
+      BRAND_HTML,
       ...COMMON,
     ],
     content: ONE_PAGER_HTML,
@@ -422,6 +437,7 @@ export const TEMPLATES: Template[] = [
       'Keep data-source="…" data-field="…" on every figure that comes from a source, so viewers can click it and see where it comes from, and keep data-aired-updated="…" so the page says how fresh the data is.',
       "Never put tokens or keys in the page; they go in the source's secrets. Escape text from the data before putting it in HTML, as the starter does.",
       "Self-contained HTML with inline CSS; it follows the reader's light or dark setting. Readable on a phone.",
+      BRAND_HTML,
       ...COMMON,
     ],
     content: DASHBOARD_LIVE_HTML,
@@ -433,4 +449,17 @@ export const TEMPLATE_NAMES = TEMPLATES.map((t) => t.name) as [string, ...string
 export function getTemplate(name: string): Template | null {
   const n = name.trim().toLowerCase();
   return TEMPLATES.find((t) => t.name === n || t.name.replace("-", "") === n.replace(/[-_ ]/g, "")) ?? null;
+}
+
+/**
+ * A template's content set to take the account's brand kit when published
+ * (`aired new <name> --brand`): Markdown gets `brand: true` in its front
+ * matter, HTML gets `<meta name="aired-brand" content="fonts">` in <head>.
+ */
+export function brandedContent(t: Template): string {
+  if (t.format === "markdown") {
+    if (/^---[ \t]*\r?\n/.test(t.content)) return t.content.replace(/^---[ \t]*\r?\n/, "---\nbrand: true\n");
+    return `---\nbrand: true\n---\n\n${t.content}`;
+  }
+  return t.content.replace(/<head>/i, '<head>\n<meta name="aired-brand" content="fonts">');
 }

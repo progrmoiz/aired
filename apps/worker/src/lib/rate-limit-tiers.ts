@@ -95,6 +95,9 @@ export const TIERS = {
   // APP_BURST counts per minute across Cloudflare; the hourly count is the
   // isolate's own backstop.
   app_shell:     { bucketPrefix: 'rl:app',    limit: 300, windowSeconds: 3600, burst: 'APP_BURST', network: true },
+  // Brand kit reads and changes (routes/brand.ts), per account. A change
+  // writes D1, a logo upload R2 too. Durable, so the limit holds across isolates.
+  brand:         { bucketPrefix: 'rl:brand',  limit: 120, windowSeconds: 3600, durable: true },
   // CLI device sign-in polls: one every 5 seconds for up to 10 minutes.
   device_poll:   { bucketPrefix: 'rl:devpoll', limit: 400, windowSeconds: 3600 },
 } as const satisfies Record<string, RateLimitTier>;

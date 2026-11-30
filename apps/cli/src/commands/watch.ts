@@ -30,9 +30,10 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
     .option('--id <id>', 'Update this existing page instead of publishing a new one')
     .option('-t, --title <title>', 'Title')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
+    .option('--brand', 'Apply your brand kit (aired brand) on every save')
     .option('--markdown', 'Treat the file as Markdown (automatic for .md files)')
     .option('--no-build', "For a project folder: don't build; watch its last build output instead (run your own build --watch)")
-    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; markdown?: boolean; build?: boolean }) => {
+    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; brand?: boolean; markdown?: boolean; build?: boolean }) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
       let path = resolve(target)
@@ -67,7 +68,9 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
       }
 
       let firstBuild = project !== null
-      const read = async (): Promise<PageContent> => {
+      const brand = cmdOpts.brand === true ? { brand: true } : {}
+      const read = async (): Promise<PageContent> => ({ ...(await readContent()), ...brand })
+      const readContent = async (): Promise<PageContent> => {
         if (project !== null) {
           // The first read uses the build resolveFolder just ran.
           if (firstBuild) firstBuild = false

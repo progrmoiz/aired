@@ -7,6 +7,10 @@ description: Makes slide decks with aired and shares them as a link you can pres
 
 A deck is one Markdown or HTML file. aired adds the slide viewer: arrow keys, Space, Page Up/Down, swipe on phones, **F** or the Present button for full screen, and **S** for the speaker view.
 
+## Use the brand first
+
+Call `get_brand_kit` (or run `aired brand`) before writing slides. With a kit saved, publish the Markdown deck with `brand: true` (or put `brand: true` in its front matter, as `aired new deck --brand` does): every slide comes out in the brand's colours and fonts, with a bar in the primary colour and the logo and footer at the bottom. In an HTML deck, use the kit's variables (`var(--brand-primary)`, `var(--brand-font-heading)`, …) and publish with `brand: true`. No kit: aired's own look.
+
 ## Start from the template
 
 ```bash
@@ -53,7 +57,7 @@ Note: Start with checkout. It's the change customers noticed most.
 
 Rules:
 
-- Front matter `type: deck` makes it a deck; `theme` is `light` or `dark`.
+- Front matter `type: deck` makes it a deck; `theme` is `light` or `dark` (with `brand: true` the kit's background decides).
 - Slides split on lines that are only `---`. A slide that starts with `# ` is a title slide; the rest start with `## `.
 - One idea per slide, at most five short bullets or a small table. No paragraphs.
 - Speaker notes: a line starting with `Note:` (everything after it on that slide), or an `<!-- comment -->`.

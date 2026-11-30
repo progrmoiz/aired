@@ -20,6 +20,7 @@ import { clearSessionCookie, readSessionCookie, readWorkosSessionCookie, clearWo
 import { billingEnabled, getEntitlements, isEntitled } from '../lib/entitlements.js';
 import { getCustomerId, getSubscription } from '../lib/billing/store.js';
 import { blocksAccountDeletion, deleteAccountRows } from '../lib/billing/forget.js';
+import { deleteOwnerKits, ownerLogoKeys } from '../lib/brand-store.ts';
 import { deleteRemovedVersions, removeOwnerVersionsStatement } from '../lib/page-versions.ts';
 import { identityEmails, workosUserIds } from '../lib/users.js';
 import { revokeMcpGrants } from './mcp-oauth.js';
@@ -619,6 +620,13 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     console.error('Failed to set the revocation marker during account deletion:', err);
     return c.json({ error: 'Could not delete your account. Please try again.' }, 503);
   }
+  // Its brand kit's logo files, read before the rows go and deleted after.
+  let brandLogoKeys: string[] = [];
+  try {
+    brandLogoKeys = await ownerLogoKeys(c.env.DB, { kind: 'user', id: userId });
+  } catch (err) {
+    console.error('Failed to read brand kit logos during account deletion:', err);
+  }
   // The account's pages become anonymous pages in D1 (the source of truth)
   // in the same batch as the account rows: both commit or neither, so a
   // failure leaves the account and its pages as they were, to retry. Their
@@ -655,6 +663,13 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     await c.env.PAGES_KV.delete(`ent:${userId}`);
   } catch (err) {
     console.error('Failed to delete entitlement during account deletion:', err);
+  }
+  if (brandLogoKeys.length > 0) {
+    try {
+      await c.env.PAGES_BUCKET.delete(brandLogoKeys);
+    } catch (err) {
+      console.error('Failed to delete brand kit logos during account deletion:', err);
+    }
   }
 
   // Step 1: Revoke current JWT by writing revoked_jti to KV
@@ -713,6 +728,9 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
   try {
     const userRaw = await c.env.PAGES_KV.get(kvKeys.user(userId));
     await c.env.PAGES_KV.delete(kvKeys.user(userId));
+    // A brand kit an in-flight request wrote after the rows went: swept now
+    // that the record is gone (a later write sees no account and undoes itself).
+    await deleteOwnerKits(c.env, { kind: 'user', id: userId }).catch((err) => console.error('Failed to sweep brand kits during account deletion:', err));
 
     const emails = new Set(linkedEmails);
     if (userRaw !== null) {

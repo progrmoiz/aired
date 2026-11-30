@@ -88,9 +88,18 @@ function expiryLine(expiresAt: unknown): string {
 /** For a deck: its slide count and where its owner sees the speaker notes. */
 export function deckLines(body: unknown): string[] {
   const c = contentOut(body);
-  if (c.kind === 'doc') return ['Rendered from Markdown.'];
-  if (c.kind !== 'deck') return [];
-  return [`Slides: ${c.slides ?? 0}. Link to one with #/N, e.g. ${String((body as Obj).url ?? '')}#/2`, ...(c.presenter_url ? [`Speaker view (notes, only you): ${c.presenter_url}`] : [])];
+  const brand = brandLines(body);
+  if (c.kind === 'doc') return ['Rendered from Markdown.', ...brand];
+  if (c.kind !== 'deck') return brand;
+  return [...brand, `Slides: ${c.slides ?? 0}. Link to one with #/N, e.g. ${String((body as Obj).url ?? '')}#/2`, ...(c.presenter_url ? [`Speaker view (notes, only you): ${c.presenter_url}`] : [])];
+}
+
+/** Whether brand: true took: the kit's name, or why not and how to fix it. */
+export function brandLines(body: unknown): string[] {
+  const b = contentOut(body).brand;
+  if (b === undefined) return [];
+  if (b.applied) return [`Brand kit applied: ${JSON.stringify(b.kit ?? '')}.`];
+  return [b.message ?? 'Published without the brand kit.'];
 }
 
 function upgradeLines(body: Obj): string[] {
@@ -122,6 +131,7 @@ export function anonymousPublishResult(body: unknown, origin: string): ToolResul
     '',
     'Pass update_token and id to update the same URL.',
     `To keep this page in an aired account, open: ${String(b.claim_url)}`,
+    ...brandLines(b),
   ];
   if (c.kind === 'deck') {
     lines.push(`Slides: ${c.slides ?? 0}. Speaker notes stay out of the public page; the owner sees them at ${origin}/p/${String(b.id)}/presenter once the page is in their account.`);
