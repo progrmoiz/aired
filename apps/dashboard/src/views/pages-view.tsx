@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react'
+import { useContext, useMemo, useState } from 'react'
 import {
   type ColumnDef, type SortingState, flexRender, getCoreRowModel, getSortedRowModel, useReactTable,
 } from '@tanstack/react-table'
 import { toast } from 'sonner'
-import { DatabaseIcon,
+import { ArrowRightLeftIcon, DatabaseIcon,
   ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, ChartColumnIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, DownloadIcon, EllipsisIcon,
   ExternalLinkIcon, EyeIcon, FileDownIcon, FileTextIcon, FileUpIcon, PinIcon, QrCodeIcon, SlidersHorizontalIcon, FlagIcon, FolderIcon, GlobeIcon, HistoryIcon, InboxIcon, LayoutGridIcon, ListIcon, LockIcon, SearchIcon, Share2Icon, Trash2Icon, UsersIcon,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { TransferContext, TransferDialog } from '@/components/transfer-dialog'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -85,6 +86,7 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
   const [layout, setLayoutState] = useState<'grid' | 'list'>(() => { try { return localStorage.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'grid' } catch { return 'grid' } })
   const setLayout = (l: 'grid' | 'list') => { setLayoutState(l); try { localStorage.setItem(LAYOUT_KEY, l) } catch { /* private mode */ } }
   const [deleting, setDeleting] = useState<Page | null>(null)
+  const [transfer, setTransfer] = useState<{ ids: string[] } | null>(null)
 
   const ready = pages.status === 'ready' ? pages : null
   const all = ready?.pages ?? []
@@ -107,6 +109,7 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
 
   return (
     <LibraryProvider projects={ready?.projects ?? []} reload={reload} patchPage={patchPage}>
+    <TransferContext.Provider value={(ids) => setTransfer({ ids })}>
     <div className="grid min-w-0 gap-8">
       {claim.visible && <ClaimBanner claim={claim} />}
 
@@ -165,6 +168,7 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
                   <InputGroupInput type="search" aria-label="Search pages" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
                 </InputGroup>
                 <SortMenu value={sort} onChange={setSort} />
+                <Button variant="outline" shape="pill" size="lg" className="shrink-0 border-hairline-strong" onClick={() => setTransfer({ ids: [] })} aria-label="Transfer pages to another account"><ArrowRightLeftIcon /><span className="hidden lg:inline">Transfer</span></Button>
                 <ToggleGroup aria-label="Layout" spacing={0} value={[layout]} onValueChange={(v: unknown[]) => { if (v.length) setLayout(v[0] as 'grid' | 'list') }} className="rounded-full border border-hairline-strong p-0.5">
                   <ToggleGroupItem value="grid" aria-label="Grid" size="sm" className="rounded-full"><LayoutGridIcon /></ToggleGroupItem>
                   <ToggleGroupItem value="list" aria-label="List" size="sm" className="rounded-full"><ListIcon /></ToggleGroupItem>
@@ -225,8 +229,10 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
         </>
       )}
 
+      <TransferDialog open={transfer !== null} onOpenChange={(o) => { if (!o) setTransfer(null) }} pages={all} initial={transfer?.ids ?? []} />
       <DeleteDialog page={deleting} onClose={() => setDeleting(null)} onDeleted={(p) => { forgetPreview(p.id); forgetTile(p.id); removePage(p.id); setDeleting(null) }} />
     </div>
+    </TransferContext.Provider>
     </LibraryProvider>
   )
 }
@@ -296,6 +302,7 @@ function RealTile({ page: p, onDelete }: { page: Page; onDelete: (p: Page) => vo
 }
 
 function PageMenu({ page, onDelete }: { page: Page; onDelete: (p: Page) => void }) {
+  const openTransfer = useContext(TransferContext)
   const name = page.title || page.id
   return (
     <DropdownMenu>
@@ -314,6 +321,7 @@ function PageMenu({ page, onDelete }: { page: Page; onDelete: (p: Page) => void 
         <DropdownMenuItem render={<a href={`#responses/${page.id}`} />}><InboxIcon /> See responses</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#data/${page.id}`} />}><DatabaseIcon /> Data</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#history/${page.id}`} />}><HistoryIcon /> See history</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => openTransfer([page.id])}><ArrowRightLeftIcon /> Transfer…</DropdownMenuItem>
         <DownloadMenu page={page} />
         <DropdownMenuItem render={<a href={`/abuse?id=${encodeURIComponent(page.id)}`} />}><FlagIcon /> Report a problem</DropdownMenuItem>
         <DropdownMenuSeparator />

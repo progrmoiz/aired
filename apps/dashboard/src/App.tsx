@@ -19,6 +19,7 @@ import { HistoryView } from '@/views/history-view'
 import { SourcesView } from '@/views/sources-view'
 import { PageView } from '@/views/page-view'
 import { DesignSystemsView } from '@/views/design-systems-view'
+import { TransferView } from '@/views/transfer-view'
 
 // The Views page (charts, flags, brand icons) loads only when it's opened.
 const ViewsView = lazy(() => import('@/views/views-view').then((m) => ({ default: m.ViewsView })))
@@ -40,6 +41,13 @@ export default function App() {
   const reloadPages = useCallback(() => {
     setPages((p) => (p.status === 'ready' ? p : { status: 'loading' }))
     loadAllPages().then((r) => setPages({ status: 'ready', ...r })).catch(() => setPages({ status: 'error' }))
+  }, [])
+
+  // A transfer offer handed over by /transfer (or kept through signing in): show it.
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('aired.transfer') && !window.location.hash.startsWith('#transfer')) window.location.hash = 'transfer'
+    } catch { /* private mode */ }
   }, [])
 
   useEffect(() => {
@@ -126,6 +134,7 @@ export default function App() {
         {view === 'billing' && <BillingView {...planApi} />}
         {view === 'account' && <AccountView user={user} />}
         {view === 'brand' && <DesignSystemsView sub={sub} />}
+        {view === 'transfer' && <TransferView onAccepted={reloadPages} />}
       </main>
       <SiteFooter />
       <Onboarding open={setupOpen} onOpenChange={setSetupOpen} current={user?.onboarding?.choice ?? null} onSaved={onboardingSaved} />
