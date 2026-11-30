@@ -24,6 +24,7 @@ export const INTERNAL_ROUTES: Record<string, string> = {
   "GET /api/admin/feedback": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/site-events": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/publish-sources": "Operator only (ADMIN_TOKEN); off unless set.",
+  "POST /api/admin/pages/:id/takedown": "Operator only (ADMIN_TOKEN); off unless set.",
   "POST /api/billing/webhook": "Stripe's webhook, verified by its signature; not for clients.",
   "POST /api/site-event": "The website's own click counter for guide pages.",
   "POST /api/me/pages/shots": "The dashboard asking for missing tile screenshots.",
