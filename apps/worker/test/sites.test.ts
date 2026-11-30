@@ -1172,3 +1172,61 @@ test("a site in a room it isn't locked to keeps the room's frame on its other pa
   assert.equal(after.status, 302);
   assert.equal(after.headers.get("Location"), `/p/${id}/about.html`);
 });
+
+// --- Sites on custom domains (routes/custom-host.ts) -------------------------------------
+
+test("a site on a custom domain is served in its own folder there, with the same checks; a gated one goes to aired.sh", async () => {
+  const t = await setup();
+  const site = await t.publishZip(makeZip([...BASIC, { name: "logo.svg", data: "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>" }]), {}, { user: 7 });
+  const pinned = await t.publishZip(makeZip(BASIC), { pin: "4321" }, { user: 7 });
+  const id = site.body.id as string;
+  const pinId = pinned.body.id as string;
+  // The owner is on Pro, which serves custom domains.
+  (t.env as Record<string, unknown>).BILLING_ENABLED = "1";
+  t.kv.set("ent:7", JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString() }));
+  t.raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, verify_token, cf_id, status, status_at, default_page_id, created_at, verified_at) VALUES ('dom_s', 7, 'share.acme.com', 't', 'ch', 'active', 1, ?, 1, 1)").run(id);
+  t.raw.prepare("INSERT INTO custom_domain_paths (domain_id, path, page_id, created_at) VALUES ('dom_s', 'docs', ?, 1), ('dom_s', 'secret', ?, 1)").run(id, pinId);
+  const { serveCustomHost } = await import("../src/routes/custom-host.ts");
+  const { PAGE_CSP } = await import("../src/middleware/security.ts");
+  const pending: Promise<unknown>[] = [];
+  const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); }, passThroughOnException() {}, props: {} };
+  const get = async (path: string, headers: Record<string, string> = {}) => {
+    const res = await serveCustomHost(new Request(`https://share.acme.com${path}`, { headers: { "CF-Connecting-IP": "203.0.113.9", ...headers } }), t.env as never, ctx as never);
+    while (pending.length) await pending.shift();
+    assert.equal(res.headers.get("Set-Cookie"), null, `no cookie on ${path}`);
+    return res;
+  };
+  // /docs goes to /docs/ without counting; the folder counts once.
+  const into = await get("/docs?r=x");
+  assert.equal(into.status, 302);
+  assert.equal(into.headers.get("Location"), "/docs/?r=x");
+  assert.equal(t.views(id), 0);
+  const entry = await get("/docs/");
+  assert.equal(entry.status, 200);
+  assert.match(await entry.text(), /<h1>Hello<\/h1>/);
+  assert.equal(entry.headers.get("Content-Security-Policy"), PAGE_CSP);
+  assert.equal(t.views(id), 1);
+  // Its pages and files, relative to the folder, with nosniff and the sandbox.
+  assert.match(await (await get("/docs/about.html")).text(), /About us/);
+  assert.equal(t.views(id), 2, "a sub-page opened on its own counts, as on aired.sh");
+  const css = await get("/docs/assets/app.css");
+  assert.equal(css.status, 200);
+  assert.equal(css.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.equal(css.headers.get("Content-Security-Policy"), PAGE_CSP);
+  const svg = await get("/docs/logo.svg", { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate" });
+  assert.match(svg.headers.get("Content-Disposition") ?? "", /^attachment/, "an SVG opened as a page downloads");
+  assert.equal((await get("/docs/nothing.css")).status, 404);
+  assert.equal((await get("/docs/../x")).status, 404);
+  // The root page is the site: its folder is its id.
+  const root = await get("/");
+  assert.equal(root.headers.get("Location"), `/${id}/`);
+  assert.equal((await get(`/${id}/assets/bg.png`)).status, 200);
+  // A PIN site: the gate is on aired.sh, and its files refuse here without a grant.
+  const gate = await get("/secret/");
+  assert.equal(gate.status, 302);
+  assert.equal(gate.headers.get("Location"), `${SITE}/p/${pinId}`);
+  assert.equal((await get("/secret/assets/app.css")).status, 403);
+  // Another account's site, by id: nothing.
+  const theirs = await t.publishZip(makeZip(BASIC), {}, { user: 8 });
+  assert.equal((await get(`/${theirs.body.id}/assets/app.css`)).status, 404);
+});

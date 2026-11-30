@@ -113,6 +113,8 @@ export type SiteDoc = {
    * now: the room context its relative links can't carry as ?rk=.
    */
   roomVisit?: RoomVisit | null;
+  /** The site's folder when it isn't /p/<id>/ (a custom domain's /<path>/: routes/custom-host.ts). */
+  folder?: string;
 };
 
 /**
@@ -287,6 +289,8 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
       // The list as the gate just read it; a view limit's grant is also tied to the visitor's network (lib/site-links.ts).
       entries, headers: c.req.raw.headers,
       room: siteRoom,
+      // On a custom domain the site lives under the path it was opened at, or its id (routes/custom-host.ts).
+      folder: site?.folder ?? (custom ? `/${id}/` : undefined),
     });
   }
   const etag = site?.entryEtag ?? obj.etag;

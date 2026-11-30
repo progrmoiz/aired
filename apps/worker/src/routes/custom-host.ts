@@ -6,6 +6,8 @@ import { pagesOriginConfig } from "../lib/pages-origin.ts";
 import { getEntitlements } from "../lib/entitlements.js";
 import { activeDomainForHost, isPageId, normalizePath, ownZones, pageForPath } from "../lib/custom-domains.ts";
 import { plainNotFound, servePage } from "./viewer.js";
+import { serveSiteAt } from "./site-serve.ts";
+import { setOf } from "../lib/site-store.ts";
 
 /**
  * Requests that arrive on an owner's custom domain (lib/custom-domains.ts).
@@ -14,6 +16,13 @@ import { plainNotFound, servePage } from "./viewer.js";
  *
  *   - only pages are served: GET (and HEAD) of /, /<path> and /<page-id>.
  *     No API, dashboard, sign-in, assets or anything else: plain 404.
+ *   - a multi-file site lives in a folder, /<path>/ or /<page-id>/, where its
+ *     relative links work: /<path> and the root send the visitor there
+ *     (uncounted; the folder counts the view), and its pages and files are
+ *     served under it by the same code and checks as on aired.sh
+ *     (routes/site-serve.ts: grants, room locks, download-only types,
+ *     nosniff, the sandbox CSP). A gated site's gate is on aired.sh, as a
+ *     page's is.
  *   - no cookie is ever read or set, and no credential accepted: Cookie and
  *     Authorization are stripped from the request, Set-Cookie from the
  *     response. A page with a PIN or a list of people sends its visitor to
@@ -57,7 +66,8 @@ app.use("*", async (c, next) => {
   c.res.headers.delete("Set-Cookie");
 });
 
-async function serve(c: C, segment: string | null): Promise<Response> {
+/** The domain owner's live page a request on this host names: the root page, a mapped path or a page id. */
+async function resolve(c: C, segment: string | null): Promise<{ pageId: string; host: string } | Response> {
   const host = new URL(c.req.url).hostname.toLowerCase().replace(/\.$/, "");
   // aired's own zones are never anyone's domain (lib/custom-domains.ts refuses them too).
   const pages = pagesOriginConfig(c.env);
@@ -88,12 +98,44 @@ async function serve(c: C, segment: string | null): Promise<Response> {
   const raw = await c.env.PAGES_KV.get(`page:${pageId}`);
   const meta = raw === null ? null : parseMetadata(raw);
   if (meta === null || meta.ownerId !== ownerId) return plainNotFound();
-  return servePage(c, false, pageId, host);
+  return { pageId, host };
 }
+
+/** Whether a page is a multi-file site (lib/site-store.ts). */
+async function isSite(c: C, pageId: string): Promise<boolean> {
+  return setOf(await c.env.PAGES_BUCKET.head(`pages/${pageId}/index.html`)) !== null;
+}
+
+const toFolder = (location: string) => new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+
+/** / and /<segment>: the page, or a site's folder. */
+async function serve(c: C, segment: string | null): Promise<Response> {
+  const r = await resolve(c, segment);
+  if (r instanceof Response) return r;
+  if (await isSite(c, r.pageId)) {
+    const url = new URL(c.req.url);
+    const raw = segment === null ? encodeURIComponent(r.pageId) : url.pathname.split("/")[1]!;
+    return toFolder(`/${raw}/${url.search}`);
+  }
+  return servePage(c, false, r.pageId, r.host);
+}
+
+/** /<segment>/ and below: a site's pages and files; /<segment>/ alone is also a single page's address. */
+async function serveFolder(c: C, segment: string): Promise<Response> {
+  const r = await resolve(c, segment);
+  if (r instanceof Response) return r;
+  const url = new URL(c.req.url);
+  const folder = `/${url.pathname.split("/")[1]!}/`;
+  const rest = url.pathname.slice(folder.length);
+  if (await isSite(c, r.pageId)) return serveSiteAt(c, { id: r.pageId, folder, embed: false, customHost: r.host }, rest);
+  return rest === "" ? servePage(c, false, r.pageId, r.host) : plainNotFound();
+}
+
+
 
 app.on(["GET", "HEAD"], "/", (c) => serve(c, null));
 app.on(["GET", "HEAD"], "/:segment", (c) => serve(c, c.req.param("segment")));
-app.on(["GET", "HEAD"], "/:segment/", (c) => serve(c, c.req.param("segment")));
+app.on(["GET", "HEAD"], "/:segment/*", (c) => serveFolder(c, c.req.param("segment")));
 app.all("*", (c) => (c.req.method === "GET" || c.req.method === "HEAD" ? plainNotFound() : new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD", "Content-Type": "text/plain; charset=utf-8" } })));
 
 /** Serve a request for a custom host: credentials stripped, then the page router above. */

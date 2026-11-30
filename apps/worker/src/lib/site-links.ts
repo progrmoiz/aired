@@ -47,11 +47,13 @@ export async function siteRedirect(input: {
   headers: Headers;
   /** A site locked to data rooms: its lock material and how the visitor came in (lib/site-grant.ts). */
   room?: GrantRoom | null;
+  /** The site's folder when it isn't siteFolder(id, embed): a custom domain's /<path>/. */
+  folder?: string;
   path: string;
   search: string;
   nowSec: number;
 }): Promise<Response> {
-  const folder = siteFolder(input.id, input.embed);
+  const folder = input.folder ?? siteFolder(input.id, input.embed);
   const headers = new Headers({ "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" });
   const room = input.room ?? null;
   if (siteNeedsGrant(input.gate, room !== null)) {

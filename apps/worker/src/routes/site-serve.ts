@@ -9,7 +9,7 @@ import { contentTypeOf, extensionOf, isHtmlPath } from "../lib/site-files.ts";
 import { setOf, siteFileKey } from "../lib/site-store.ts";
 import { checkCountedMark, parseGrant, siteNeedsGrant, verifyGrant, type GrantRoom, type GrantVia } from "../lib/site-grant.ts";
 import { countedCookie, encodeSitePath, grantNetwork, siteFolder } from "../lib/site-links.ts";
-import { servePage } from "./viewer.js";
+import { plainNotFound, servePage } from "./viewer.js";
 import { embedCard, embedRefusal } from "../lib/embed.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
@@ -89,12 +89,28 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
   // /p/<id> itself (no slash) is the viewer's.
   if (!url.pathname.startsWith(folderUrl)) return next();
   if (!PAGE_ID.test(id)) return notFoundPage(c.env.ASSETS, c.req.url);
-  const parsed = sitePathOf(url.pathname.slice(folderUrl.length));
-  if (parsed === null) return notFoundPage(c.env.ASSETS, c.req.url);
+  return serveSiteAt(c, { id, folder: folderUrl, embed, customHost: null }, url.pathname.slice(folderUrl.length));
+}
+
+/**
+ * Where a site is served from: aired.sh's /p/<id>/ or /embed/<id>/, or a
+ * folder on its owner's custom domain (routes/custom-host.ts: /<path>/ or
+ * /<page-id>/, no cookies there).
+ */
+export type SiteMount = { id: string; folder: string; embed: boolean; customHost: string | null };
+
+/** Serve `rest` (the request path after the mount's folder) of the site at this mount. */
+export async function serveSiteAt(c: C, m: SiteMount, rest: string): Promise<Response> {
+  const { id, embed } = m;
+  const url = new URL(c.req.url);
+  const folderUrl = m.folder;
+  const missing = (): Response | Promise<Response> => (m.customHost !== null ? plainNotFound() : notFoundPage(c.env.ASSETS, c.req.url));
+  const parsed = sitePathOf(rest);
+  if (parsed === null) return missing();
 
   const raw = await c.env.PAGES_KV.get(`page:${id}`);
   const meta = raw === null ? null : parseMetadata(raw);
-  if (meta === null || viewWrite(meta, Date.now()).expired) return notFoundPage(c.env.ASSETS, c.req.url);
+  if (meta === null || viewWrite(meta, Date.now()).expired) return missing();
   // /embed/<id>/…: only a page that may be embedded, files included (lib/embed.ts).
   if (embed) {
     const refusal = embedRefusal(meta, Date.now());
@@ -103,11 +119,11 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
 
   const head = await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`);
   const set = setOf(head);
-  if (head === null) return notFoundPage(c.env.ASSETS, c.req.url);
+  if (head === null) return missing();
   // A single-file page asked for as a folder: its own link.
   if (set === null) {
-    if (parsed.path === "" && parsed.grant === null) return c.redirect(`/${embed ? "embed" : "p"}/${id}${url.search}`, 308);
-    return notFoundPage(c.env.ASSETS, c.req.url);
+    if (parsed.path === "" && parsed.grant === null) return c.redirect(`${folderUrl.slice(0, -1)}${url.search}`, 308);
+    return missing();
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -171,7 +187,7 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
     if (path === "index.html") return c.redirect(`${base}${url.search}`, 301);
     const visit = roomVisit !== undefined ? roomVisit : await grantRoomVisit(c, id, meta.ownerId, via);
     if (visit instanceof Response) return visit;
-    return entryPage(c, embed, id, granted, head.etag, granted ? visit : null);
+    return entryPage(c, m, granted, head.etag, granted ? visit : null);
   }
   let key = siteFileKey(id, set, path);
   if (!isHtmlPath(path) && path.lastIndexOf(".") <= path.lastIndexOf("/")) {
@@ -182,21 +198,21 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
     } else if ((await c.env.PAGES_BUCKET.head(siteFileKey(id, set, `${path}/index.html`))) !== null) {
       return c.redirect(`${base}${encodeSitePath(path)}/${url.search}`, 301);
     } else {
-      return notFoundPage(c.env.ASSETS, c.req.url);
+      return missing();
     }
   }
 
   if (isHtmlPath(path)) {
     // A page of the site: checked it's there before the viewer counts a view for it.
-    if ((await c.env.PAGES_BUCKET.head(key)) === null) return notFoundPage(c.env.ASSETS, c.req.url);
+    if ((await c.env.PAGES_BUCKET.head(key)) === null) return missing();
     const visit = roomVisit !== undefined ? roomVisit : await grantRoomVisit(c, id, meta.ownerId, via);
     if (visit instanceof Response) return visit;
-    return servePage(c, embed, id, null, { key, entryEtag: head.etag, granted, counted: false, path, roomVisit: granted ? visit : null });
+    return servePage(c, embed, id, m.customHost, { key, entryEtag: head.etag, granted, counted: false, path, roomVisit: granted ? visit : null, folder: folderUrl });
   }
 
   // A file. A gated site's need its grant (the gate and the view count happen on its pages).
   if (gated && !granted) return plain(403, "This file belongs to a protected page. Open the page first.");
-  return serveFile(c, key, path, embed, gated);
+  return serveFile(c, key, path, embed, gated, missing);
 }
 
 /**
@@ -215,12 +231,16 @@ async function grantRoomVisit(c: C, id: string, ownerId: number | null, via: Gra
   }
 }
 
-/** The entry page, through the viewer; skips the count the redirect from /p/<id> already made. */
-async function entryPage(c: C, embed: boolean, id: string, granted: boolean, etag: string, roomVisit: RoomVisit | null): Promise<Response> {
-  const name = countedCookie(id);
-  const counted = !granted && (await checkCountedMark(c.env.SESSION_SECRET, id, getCookie(c, name), Math.floor(Date.now() / 1000)));
-  const res = await servePage(c, embed, id, null, { key: null, entryEtag: etag, granted, counted, path: "", roomVisit });
-  if (counted) res.headers.append("Set-Cookie", `${name}=; Path=${siteFolder(id, embed)}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
+/**
+ * The entry page, through the viewer; skips the count the redirect from
+ * /p/<id> already made. A custom domain has no cookie, so its /<path> sends
+ * the visitor to /<path>/ without counting and the count happens here.
+ */
+async function entryPage(c: C, m: SiteMount, granted: boolean, etag: string, roomVisit: RoomVisit | null): Promise<Response> {
+  const name = countedCookie(m.id);
+  const counted = !granted && m.customHost === null && (await checkCountedMark(c.env.SESSION_SECRET, m.id, getCookie(c, name), Math.floor(Date.now() / 1000)));
+  const res = await servePage(c, m.embed, m.id, m.customHost, { key: null, entryEtag: etag, granted, counted, path: "", roomVisit, folder: m.folder });
+  if (counted) res.headers.append("Set-Cookie", `${name}=; Path=${m.folder}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
   return res;
 }
 
@@ -245,9 +265,9 @@ export function downloadOnly(path: string, dest: string | undefined, mode: strin
 }
 
 /** One stored file, with its type, conditional requests and byte ranges. */
-async function serveFile(c: C, key: string, path: string, embed: boolean, gated: boolean): Promise<Response> {
+async function serveFile(c: C, key: string, path: string, embed: boolean, gated: boolean, missing: () => Response | Promise<Response>): Promise<Response> {
   const obj = await c.env.PAGES_BUCKET.get(key, { onlyIf: c.req.raw.headers, range: c.req.raw.headers });
-  if (obj === null) return notFoundPage(c.env.ASSETS, c.req.url);
+  if (obj === null) return missing();
   const headers = new Headers({
     "Content-Type": contentTypeOf(path),
     "X-Content-Type-Options": "nosniff",
