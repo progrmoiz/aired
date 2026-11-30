@@ -32,6 +32,8 @@ import { consentCookieName, verifyConsentCookie } from "../lib/viewer-identity.t
 import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
 import { openBeaconForRequest } from "./opens.ts";
+import { roomVisitFor } from "./rooms.ts";
+import { docViewFor } from "../lib/doc-serve.ts";
 import { commentPanelFor } from "../lib/comment-panel.ts";
 import { commentCounts } from "../lib/comments-store.ts";
 import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
@@ -139,6 +141,15 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     entries = gate.entries;
   }
 
+  // Opened through a data room (?rk=, routes/rooms.ts): after the page's own
+  // PIN and list, never instead of them. The room only names the visitor
+  // and can turn downloads off; a bad or stale link is just ignored.
+  const roomVisit = embed ? null : await roomVisitFor(c, id, metadata.ownerId).catch((err) => {
+    console.error("room visit check failed", { id, err: String(err) });
+    return null;
+  });
+  const allowPdf = metadata.allowPdf === true && roomVisit?.download !== false;
+
   // Count the view while R2 fetches the HTML: one D1 write (lib/view-counts.ts),
   // atomic, so a view limit holds. No KV write. If D1 fails, the page still
   // opens and the view goes uncounted.
@@ -199,9 +210,15 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   if (visitor !== null && metadata.ownerId !== null) logVisit(c, id, metadata.ownerId, visitor);
 
   const headers = new Headers();
-  applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted, embed });
+  applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted && roomVisit === null, embed });
   // A private page is for this browser only: no shared cache keeps a copy.
   if (restricted) headers.set("Cache-Control", "private, no-store");
+  // Inside a data room the page sits in the room's frame on aired's own origin.
+  if (roomVisit !== null) {
+    headers.set("Content-Security-Policy", (headers.get("Content-Security-Policy") ?? "").replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
+    headers.set("X-Frame-Options", "SAMEORIGIN");
+    headers.set("Cache-Control", "private, no-store");
+  }
 
   // Extract title from HTML for OG tags (linear: a crafted page can't make this slow).
   const pageTitle = extractTitle(html) || metadata.title || "Shared page";
@@ -245,9 +262,18 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // The owner's "let viewers download a PDF" (lib/pdf-export.ts). A PIN
   // page's link carries a grant, so the response is never cached. Not in
   // an embed: the frame is for looking at the page.
-  const pdfHref = embed ? null : await viewerPdfHref(
+  // A PDF document (lib/doc-serve.ts): its viewer gets signed links to the
+  // file, and its own Download button instead of the exports below.
+  const docView = await docViewFor({
+    db: c.env.DB, secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, html, gate: gateMaterial(metadata.pin, metadata.access, entries), download: allowPdf, plan, nowMs: now,
+  }).catch((err) => {
+    console.error("document config failed", { id, err: String(err) });
+    return { isDoc: false, script: "" };
+  });
+  if (docView.script !== "") headers.set("Cache-Control", "private, no-store");
+  const pdfHref = embed || docView.isDoc ? null : await viewerPdfHref(
     siteOrigin(c.env),
-    { id, pin: metadata.pin, allowPdf: metadata.allowPdf === true, reads: metadata.reads },
+    { id, pin: metadata.pin, allowPdf, reads: metadata.reads },
     c.env.SESSION_SECRET,
     Math.floor(now / 1000),
   ).catch(() => null);
@@ -256,7 +282,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // and the Markdown or HTML (lib/export-formats.ts).
   const downloads = pdfHref === null ? [] : await viewerDownloadLinks(
     siteOrigin(c.env),
-    { id, pin: metadata.pin, allowPdf: metadata.allowPdf === true, reads: metadata.reads },
+    { id, pin: metadata.pin, allowPdf, reads: metadata.reads },
     servedKind(html),
     c.env.SESSION_SECRET,
     Math.floor(now / 1000),
@@ -299,7 +325,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // owner or a bot reports an open once it has been on screen a moment,
   // under the visitor's confirmed email or recipient link (?r=) if any.
   const openBeacon = await openBeaconForRequest(c, {
-    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
+    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor ?? roomVisit?.email ?? null, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
   }).catch((err) => {
     console.error("open beacon failed", { id, err: String(err) });
     return { script: "", recipient: false };
@@ -376,7 +402,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
+      appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + docView.script + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

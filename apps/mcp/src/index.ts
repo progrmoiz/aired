@@ -100,6 +100,7 @@ import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING
 import { registerBrandTools } from "../../worker/src/lib/mcp-brand.ts";
 import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
 import { registerOpensTools } from "../../worker/src/lib/mcp-opens.ts";
+import { registerRoomTools } from "../../worker/src/lib/mcp-rooms.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
 import { SKILL_FILES } from "../../worker/src/lib/skill-files.ts";
 
@@ -282,6 +283,33 @@ async function publishHTML(
  * checks them again), so a path to any other file (a key, a config) is
  * refused before a byte of it leaves this machine.
  */
+/**
+ * publish_document's file_path: a .pdf inside the folder this server runs in
+ * (after following links, so a prompt can't point it at ~/Desktop or ~/.ssh),
+ * at most 15 MB (what the API takes as base64), starting like a PDF.
+ */
+async function readPdfArg(path: string): Promise<{ base64: string; name: string }> {
+  const v = path.trim();
+  let real: string;
+  try {
+    real = realpathSync(v);
+    if (!statSync(real).isFile()) throw new Error("not a file");
+  } catch {
+    throw new Error(`Couldn't read ${JSON.stringify(v.slice(0, 120))}: pass the path of a .pdf file.`);
+  }
+  const root = realpathSync(process.cwd());
+  const rel = relative(root, real);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`The PDF must be inside ${root} (the folder the aired MCP server runs in). Copy it there, or pass it as pdf_base64.`);
+  }
+  if (!/\.pdf$/i.test(real)) throw new Error("The file must be a .pdf. Export slides or documents as PDF first.");
+  const size = statSync(real).size;
+  if (size > 15 * 1024 * 1024) throw new Error(`The PDF is ${Math.ceil(size / 1024 / 1024)} MB; through the MCP the limit is 15 MB. Use \`aired publish file.pdf\` for bigger ones (up to 50 MB on Pro).`);
+  const bytes = await readFile(real);
+  if (!bytes.subarray(0, 1024).toString("latin1").includes("%PDF-")) throw new Error("That file isn't a PDF, so it wasn't sent.");
+  return { base64: bytes.toString("base64"), name: real.split(/[\\/]/).pop() ?? "document.pdf" };
+}
+
 async function readLogoArg(value: string): Promise<string> {
   const v = value.trim();
   if (v.startsWith("data:")) return v;
@@ -884,6 +912,8 @@ const SIGN_IN_FIRST = "Sign in first: run `aired login`, or set AIRED_API_KEY.";
 registerSourceTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // "See who opened it": recipient links and who opened a page.
 registerOpensTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
+// PDF documents and data rooms; a PDF can be a local file here.
+registerRoomTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readPdf: readPdfArg });
 // Brand kits: get_brand_kit and set_brand_kit; a logo can be a local file here.
 registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg });
 

@@ -8,7 +8,8 @@ import { resolveApiUrl } from '../lib/config.js'
 import { wantTip, tipLine } from '../lib/upgrade-tip.js'
 import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
 import { withSpinner } from '../lib/spinner.js'
-import { publishHTML, validateSession } from '../core/client.js'
+import { publishHTML, uploadDocument, validateSession } from '../core/client.js'
+import { isPdfPath, needsPdfExport, readPdf } from '../lib/pdf-file.js'
 import { saveToken } from '../core/store.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { getSession, clearSession } from '../core/session.js'
@@ -34,11 +35,69 @@ function formatExpiry(expiresAt: string | null): string {
   return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
 }
 
+/** `aired publish file.pdf`: the PDF as a document page. Signed in only: documents live in an account. */
+async function publishPdf(file: string, cmdOpts: Record<string, unknown>, opts: GlobalOpts, baseUrl: string): Promise<void> {
+  const session = getSession()
+  if (session === null && !apiKeyConfigured(opts)) {
+    outputError({ code: 'VALIDATION', message: "Publishing a PDF needs sign-in: documents live in your account. Run 'aired login' or set AIRED_API_KEY." }, opts)
+    process.exit(ExitCode.VALIDATION_ERROR)
+  }
+  const pdf = await readPdf(resolve(file))
+  if (typeof pdf === 'string') {
+    outputError({ code: 'VALIDATION', message: pdf }, opts)
+    process.exit(ExitCode.VALIDATION_ERROR)
+  }
+  const fields: Record<string, string> = {}
+  if (typeof cmdOpts.title === 'string') fields.title = cmdOpts.title
+  if (typeof cmdOpts.pin === 'string') fields.pin = cmdOpts.pin
+  if (cmdOpts.permanent === true) fields.permanent = 'true'
+  else if (typeof cmdOpts.ttl === 'string') {
+    const ttl = parseTtl(cmdOpts.ttl)
+    if (ttl === null || ttl <= 0) {
+      outputError({ code: 'VALIDATION', message: `Invalid --ttl value '${cmdOpts.ttl}'. Use formats like 1h, 24h, 7d, 30d` }, opts)
+      process.exit(ExitCode.VALIDATION_ERROR)
+    }
+    fields.ttl = String(ttl)
+  }
+  if (typeof cmdOpts.reads === 'string') {
+    const reads = parseInt(cmdOpts.reads, 10)
+    if (isNaN(reads) || reads <= 0) {
+      outputError({ code: 'VALIDATION', message: '--reads must be a positive integer' }, opts)
+      process.exit(ExitCode.VALIDATION_ERROR)
+    }
+    fields.reads = String(reads)
+  }
+  const project = cmdOpts.project === false ? null : typeof cmdOpts.project === 'string' ? cmdOpts.project.trim() || null : detectProject(process.cwd())
+  if (project !== null) fields.project = project
+  if (cmdOpts.download === true) fields.allow_download = 'true'
+  try {
+    const result = await withSpinner('Uploading the PDF...', () => uploadDocument(baseUrl, pdf.bytes, pdf.name, fields, session?.jwt), opts)
+    if (typeof result.update_token === 'string') saveToken(result.id, result.update_token, { title: typeof cmdOpts.title === 'string' ? cmdOpts.title : null, url: result.url })
+    if (shouldOutputJson(opts)) {
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+      return
+    }
+    process.stdout.write('\n' + pc.green('Published!') + ' ' + pc.bold(result.url) + '\n')
+    process.stdout.write(pc.dim('Document: ') + `${pdf.name}, ${(result.bytes / 1024 / 1024).toFixed(1)} MB${result.pages !== null ? `, ${result.pages} pages` : ''}${result.allow_download ? ', downloads on' : ''}\n`)
+    process.stdout.write(pc.dim('Expires:  ') + formatExpiry(result.expiresAt) + '\n')
+    process.stdout.write('\n' + pc.dim('Per person: ') + `npx aired links ${result.id} add "Acme – Sarah"` + pc.dim('  (then aired opens ' + result.id + ' shows the pages they read)') + '\n')
+    process.stdout.write(pc.dim('New file:   ') + `npx aired update ${result.id} new.pdf\n`)
+  } catch (err) {
+    const error = err as NodeJS.ErrnoException & Error
+    if (error.code === 'RATE_LIMITED') {
+      outputError({ code: 'RATE_LIMIT', message: error.message }, opts)
+      process.exit(ExitCode.RATE_LIMITED)
+    }
+    outputError({ code: 'API', message: error.message }, opts)
+    process.exit(ExitCode.API_ERROR)
+  }
+}
+
 export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('publish')
     .alias('p')
-    .description('Publish an HTML or Markdown file, or a directory (or pipe via stdin)')
-    .argument('[file]', 'Path to an HTML or .md file, or a directory (omit to read stdin)')
+    .description('Publish an HTML, Markdown or PDF file, or a directory (or pipe via stdin)')
+    .argument('[file]', 'Path to an HTML, .md or .pdf file, or a directory (omit to read stdin)')
     .option('-t, --title <title>', 'Custom title')
     .option('-p, --pin <pin>', 'PIN-protect the page')
     .option('--ttl <duration>', 'Expiry duration: 1h, 24h, 7d, 30d')
@@ -51,9 +110,20 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
     .option('--markdown', 'Treat the input as Markdown (automatic for .md files)')
     .option('--build', 'For a project folder (package.json with a build script): build it and publish the output, without asking')
     .option('--no-build', "For a project folder: don't build; publish the last build output, or the folder as it is")
+    .option('--download', 'PDF: let viewers save the original file (off by default)')
     .action(async (file, cmdOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
+
+      // A PDF becomes a document page: shown page by page, with per-page tracking (POST /api/documents).
+      if (typeof file === 'string' && needsPdfExport(file)) {
+        outputError({ code: 'VALIDATION', message: `aired takes slides and documents as PDF. Export '${file}' as PDF (File > Export in PowerPoint, Keynote or Google Slides), then run: aired publish ${file.replace(/\.[^.]+$/, '.pdf')}` }, opts)
+        process.exit(ExitCode.VALIDATION_ERROR)
+      }
+      if (typeof file === 'string' && isPdfPath(file)) {
+        await publishPdf(file, cmdOpts, opts, baseUrl)
+        return
+      }
 
       let html: string
       let source: FolderSource | null = null

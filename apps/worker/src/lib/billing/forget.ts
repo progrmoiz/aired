@@ -1,3 +1,4 @@
+import { accountRoomDeletes } from '../rooms-store.ts';
 /**
  * Account deletion: remove everything D1 holds about the user's billing and
  * sign-in, and the data-layer entries on their pages. Link (Stripe) keeps its own record of each sale. No imports, so
@@ -64,6 +65,10 @@ export async function deleteAccountRows(
     // address can accept one.
     db.prepare('DELETE FROM page_transfer_items WHERE transfer_id IN (SELECT id FROM page_transfers WHERE from_owner = ?)').bind(uid),
     db.prepare('DELETE FROM page_transfers WHERE from_owner = ?').bind(uid),
+    // Data rooms (lib/rooms-store.ts): the rooms, their lists, items, visits and codes.
+    // Visits this person made to other owners' rooms keep their time, without the address.
+    db.prepare(`UPDATE room_views SET visitor = '' WHERE visitor LIKE 'e:%' AND substr(visitor, 3) IN (${theirEmails})`).bind(uid, uid),
+    ...accountRoomDeletes(db, uid),
     // The account's dashboard pins (migrations/0023_dashboard_basics.sql).
     db.prepare('DELETE FROM page_pins WHERE owner_id = ?').bind(uid),
     // Comments on the account's pages: viewers' names and emails go with it.

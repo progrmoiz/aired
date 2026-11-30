@@ -438,6 +438,12 @@ export type OpensReport = {
     devices: Array<{ device: string; opens: number }> | null;
     /** Opens without a recipient link or confirmed email. */
     others: { opens: number; total_seconds: number | null };
+    /**
+     * Decks and PDF documents: how many opens saw each slide or page (on every
+     * plan: which page people reached; seconds per page are `slides`, Pro).
+     * Null for pages with no slides seen.
+     */
+    reached: Array<{ slide: number; opens: number }> | null;
   };
   recipients: RecipientOut[] | null;
   links: LinkOut[];
@@ -524,6 +530,8 @@ export function buildReport(input: { id: string; origin: string; days: number; r
     linkStats.set(r.recipient.slice(2), s);
   }
   const totalMs = rows.reduce((n, r) => n + r.ms, 0);
+  const reachedBy = new Map<number, number>();
+  for (const r of rows) if (r.slides !== null) for (const k of Object.keys(r.slides)) reachedBy.set(Number(k), (reachedBy.get(Number(k)) ?? 0) + 1);
   return {
     id: input.id,
     days: input.days,
@@ -542,6 +550,7 @@ export function buildReport(input: { id: string; origin: string; days: number; r
       countries: limits.timeOnPage ? tally(known.map((r) => r.country)).map((t) => ({ country: t.value, opens: t.opens })) : null,
       devices: limits.timeOnPage ? tally(known.map((r) => r.device)).map((t) => ({ device: t.value, opens: t.opens })) : null,
       others: { opens: others.length, total_seconds: limits.timeOnPage ? secs(others.reduce((n, r) => n + r.ms, 0)) : null },
+      reached: reachedBy.size === 0 ? null : [...reachedBy].sort((a, b) => a[0] - b[0]).map(([slide, opens]) => ({ slide, opens })),
     },
     recipients: limits.perRecipient ? recipients : null,
     links: input.links.map((l) => {

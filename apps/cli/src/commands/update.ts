@@ -7,8 +7,9 @@ import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
 import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
 import { withSpinner } from '../lib/spinner.js'
-import { updatePage } from '../core/client.js'
+import { updatePage, uploadDocument } from '../core/client.js'
 import { getToken, saveToken } from '../core/store.js'
+import { isPdfPath, readPdf } from '../lib/pdf-file.js'
 import { getSession } from '../core/session.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { inlineLocalImages, isMarkdownPath, type PageContent } from '../core/markdown.js'
@@ -24,7 +25,7 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('update')
     .description('Update an existing page using the stored token')
     .argument('<id>', 'Page ID')
-    .argument('<file>', 'Path to the new HTML or Markdown (.md) file')
+    .argument('<file>', 'Path to the new HTML, Markdown (.md) or PDF file (a PDF replaces a document\'s file)')
     .option('-t, --title <title>', 'New title')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
     .option('--brand [slug]', 'Apply a design system (aired brand list): --brand for your default, --brand <slug> for another. Markdown comes out in its theme colours, type, logo and footer; HTML gets its CSS variables')
@@ -46,6 +47,31 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
       // Precedence: local token wins; fallback to JWT-only path
       const effectiveToken = token ?? ''
       const jwt = session?.jwt
+
+      // A document's new PDF (PUT /api/documents/:id): same link, settings and opens.
+      if (isPdfPath(file)) {
+        const pdf = await readPdf(resolve(file))
+        if (typeof pdf === 'string') {
+          outputError({ code: 'VALIDATION', message: pdf }, opts)
+          process.exit(ExitCode.VALIDATION_ERROR)
+        }
+        try {
+          const fields: Record<string, string> = {}
+          if (typeof cmdOpts.title === 'string') fields.title = cmdOpts.title
+          if (typeof cmdOpts.message === 'string') fields.message = cmdOpts.message
+          const result = await withSpinner('Uploading the PDF...', () => uploadDocument(baseUrl, pdf.bytes, pdf.name, fields, jwt, { id, token }), opts)
+          if (shouldOutputJson(opts)) {
+            const { update_token: _t, ...shown } = result
+            process.stdout.write(JSON.stringify(shown, null, 2) + '\n')
+          } else {
+            process.stdout.write(pc.green('Updated!') + ' ' + pc.bold(result.url) + pc.dim(` (${pdf.name}${result.pages !== null ? `, ${result.pages} pages` : ''})`) + '\n')
+          }
+        } catch (err) {
+          outputError({ code: 'API', message: (err as Error).message }, opts)
+          process.exit(ExitCode.API_ERROR)
+        }
+        return
+      }
 
       let html: string
       const markdown = cmdOpts.markdown === true || isMarkdownPath(file)

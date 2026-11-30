@@ -281,7 +281,8 @@ export async function setPageOptions(
 async function removeContent(env: PageEnv, id: string): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
-      await Promise.all([env.PAGES_BUCKET.delete([`pages/${id}/index.html`, sidecarKey(id)]), env.PAGES_KV.delete(kvKeys.page(id))]);
+      // A PDF document's original file goes too (lib/documents.ts).
+      await Promise.all([env.PAGES_BUCKET.delete([`pages/${id}/index.html`, sidecarKey(id), `pages/${id}/file.pdf`]), env.PAGES_KV.delete(kvKeys.page(id))]);
       return;
     } catch (err) {
       if (attempt >= 3) throw err;

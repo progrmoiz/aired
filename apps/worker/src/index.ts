@@ -27,6 +27,11 @@ import { pruneLibraryData } from "./lib/library-store.ts";
 import { pruneComments } from "./lib/comments-store.ts";
 import { pruneTransfers } from "./lib/transfer.ts";
 import { transferPage } from "./routes/transfers.ts";
+import { documentsSite } from "./routes/documents.ts";
+import { roomsSite } from "./routes/rooms.ts";
+import { pruneRooms } from "./lib/rooms-store.ts";
+import { pruneDocFiles } from "./lib/docs-store.ts";
+import { ROOM_VIEWS_KEEP_DAYS } from "./lib/doc-limits.ts";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -240,6 +245,10 @@ app.route("/", collect);
 // whose /c/* middleware (body cap, CORS, no-store) they share (routes/comments.ts).
 app.route("/", pageComments);
 
+// PDF documents: the file behind a document (GET /p/:id/doc.pdf) and pdf.js
+// (/vendor/pdfjs/...), and data rooms (/r/:id and its gate and beacon).
+app.route("/", documentsSite);
+app.route("/", roomsSite);
 // Installable pages: manifest, app shell, service worker and icons under
 // /p/:id/ (routes/app.ts), before the viewer.
 app.route("/", appRoutes);
@@ -384,7 +393,16 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "transfers_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
+  // Data rooms: visits past 90 days, deleted rooms, items whose page is gone; document rows of gone pages.
+  const rooms = await pruneRooms(env.DB, now, ROOM_VIEWS_KEEP_DAYS * 86_400_000).catch((err) => {
+    log("error", "rooms_prune_failed", { err: String(err) });
+    return 0;
+  });
+  const docFiles = await pruneDocFiles(env.DB).catch((err) => {
+    log("error", "doc_files_prune_failed", { err: String(err) });
+    return 0;
+  });
+  log("info", "housekeeping", { rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
 }
 
 /**
