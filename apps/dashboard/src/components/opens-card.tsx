@@ -33,6 +33,8 @@ type Report = {
     total_seconds: number | null; average_visit_seconds: number | null
     countries: Array<{ country: string; opens: number }> | null; devices: Array<{ device: string; opens: number }> | null
     others: { opens: number; total_seconds: number | null }
+    /** Decks and PDFs: how many opens saw each slide or page (every plan). */
+    reached?: Array<{ slide: number; opens: number }> | null
   }
   recipients: Recipient[] | null
   links: Link[]
@@ -118,15 +120,66 @@ export function OpensCard({ pageId }: { pageId: string }) {
             {t.countries && t.countries.slice(0, 4).map((c) => <span key={c.country}>{country(c.country)} {c.opens}</span>)}
           </p>
         )}
+        {t.reached && t.reached.length > 0 && <Reached reached={t.reached} opens={t.opens} />}
         <p className="mt-2 text-xs text-subtle">An open is a real browser with the page on screen for a moment. Link previews, bots, email scanners and you don’t count.</p>
       </div>
 
       <AlertRow pageId={pageId} alert={pageAlert} digest={digest} email={report.alert_email} everyAllowed={report.plan.every_visit_alerts} upgrade={report.upgrade_url} onChange={load} />
 
       {report.plan.per_recipient
-        ? <Recipients report={report} base={base} onChange={load} />
+        ? <Recipients report={report} base={base} onChange={load} pages={lastPage(report)} />
         : <Locked report={report} />}
     </Card>
+  )
+}
+
+/** The highest slide or page anyone reached: how long the heat strips are. */
+function lastPage(report: Report): number {
+  let n = 0
+  for (const r of report.totals.reached ?? []) n = Math.max(n, r.slide)
+  for (const r of report.recipients ?? []) for (const s of r.slides ?? []) n = Math.max(n, s.slide)
+  return Math.min(n, 300)
+}
+
+/** How far people got: one bar per page, as tall as the share of opens that saw it. Every plan. */
+function Reached({ reached, opens }: { reached: Array<{ slide: number; opens: number }>; opens: number }) {
+  const last = Math.min(Math.max(...reached.map((r) => r.slide)), 300)
+  const by = new Map(reached.map((r) => [r.slide, r.opens]))
+  const top = Math.max(1, opens)
+  return (
+    <div className="mt-3">
+      <p className="text-xs text-muted-foreground">Pages reached <span className="text-subtle">· share of opens that saw each page</span></p>
+      <div className="mt-1.5 flex h-10 items-end gap-px" role="img" aria-label={`Pages reached: ${reached.map((r) => `page ${r.slide} ${r.opens} of ${opens}`).join(', ')}`}>
+        {Array.from({ length: last }, (_, i) => {
+          const n = by.get(i + 1) ?? 0
+          return <span key={i} title={`Page ${i + 1}: ${n} of ${opens} opens`} className="min-w-[3px] flex-1 rounded-t-sm bg-mark" style={{ height: `${Math.max(4, Math.round((n / top) * 100))}%`, opacity: n === 0 ? 0.15 : 0.85 }} />
+        })}
+      </div>
+      <div className="mt-0.5 flex justify-between text-[10px] tabular-nums text-subtle"><span>1</span><span>{last}</span></div>
+    </div>
+  )
+}
+
+/**
+ * One person's pages as a strip: a cell per page, darker the longer they
+ * spent on it, empty where they never got to. Pro (the report's slides).
+ */
+function HeatStrip({ slides, pages }: { slides: Slide[]; pages: number }) {
+  const len = Math.max(pages, ...slides.map((s) => s.slide))
+  if (len <= 0) return null
+  const by = new Map(slides.map((s) => [s.slide, s.seconds]))
+  const most = Math.max(1, ...slides.map((s) => s.seconds))
+  return (
+    <span className="mt-1.5 flex max-w-full gap-px" role="img" aria-label={`Time per page: ${slides.map((s) => `page ${s.slide} ${duration(s.seconds)}`).join(', ')}`}>
+      {Array.from({ length: len }, (_, i) => {
+        const sec = by.get(i + 1)
+        return (
+          <span key={i} title={sec === undefined ? `Page ${i + 1}: not seen` : `Page ${i + 1}: ${duration(sec)}`}
+            className={cn('h-3 min-w-[3px] max-w-4 flex-1 rounded-[2px]', sec === undefined ? 'bg-tint ring-1 ring-inset ring-border' : 'bg-mark')}
+            style={sec === undefined ? undefined : { opacity: 0.25 + 0.75 * (sec / most) }} />
+        )
+      })}
+    </span>
   )
 }
 
@@ -280,7 +333,7 @@ function LockedLinkForm({ quiet }: { quiet: boolean }) {
   )
 }
 
-function Recipients({ report, base, onChange }: { report: Report; base: string; onChange: () => void }) {
+function Recipients({ report, base, onChange, pages }: { report: Report; base: string; onChange: () => void; pages: number }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const recipients = report.recipients ?? []
@@ -314,13 +367,13 @@ function Recipients({ report, base, onChange }: { report: Report; base: string; 
       </form>
       {recipients.length === 0
         ? <p className="mt-3 text-xs text-muted-foreground">No recipients yet.</p>
-        : <ul className="mt-3 grid gap-2">{recipients.map((r) => <RecipientRow key={r.key} r={r} link={r.link_id ? links.get(r.link_id) : undefined} alert={report.alerts.find((a) => a.recipient === r.key) ?? null} canAlert={report.plan.recipient_alerts} base={base} onChange={onChange} />)}</ul>}
+        : <ul className="mt-3 grid gap-2">{recipients.map((r) => <RecipientRow key={r.key} r={r} link={r.link_id ? links.get(r.link_id) : undefined} alert={report.alerts.find((a) => a.recipient === r.key) ?? null} canAlert={report.plan.recipient_alerts} base={base} onChange={onChange} pages={pages} />)}</ul>}
       {report.totals.others.opens > 0 && <p className="mt-2 text-xs text-subtle">{plural(report.totals.others.opens, 'open')} through the plain link.</p>}
     </div>
   )
 }
 
-function RecipientRow({ r, link, alert, canAlert, base, onChange }: { r: Recipient; link?: Link; alert: Alert | null; canAlert: boolean; base: string; onChange: () => void }) {
+function RecipientRow({ r, link, alert, canAlert, base, onChange, pages }: { r: Recipient; link?: Link; alert: Alert | null; canAlert: boolean; base: string; onChange: () => void; pages: number }) {
   const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [draft, setDraft] = useState(r.name)
@@ -348,6 +401,7 @@ function RecipientRow({ r, link, alert, canAlert, base, onChange }: { r: Recipie
             <span className="block text-xs text-subtle">
               {r.opens === 0 ? 'Not opened yet' : `${plural(r.opens, 'open')} · ${plural(r.visits, 'visit')}${r.total_seconds !== null ? ` · ${duration(r.total_seconds)}` : ''} · last ${relativeAge(r.last_opened_at)}`}
             </span>
+            {r.slides && r.slides.length > 0 && <HeatStrip slides={r.slides} pages={pages} />}
           </span>
         </button>
         {canAlert && !r.revoked && (

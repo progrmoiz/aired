@@ -20,6 +20,7 @@ import { SourcesView } from '@/views/sources-view'
 import { PageView } from '@/views/page-view'
 import { DesignSystemsView } from '@/views/design-systems-view'
 import { TransferView } from '@/views/transfer-view'
+import { RoomsView } from '@/views/rooms-view'
 
 // The Views page (charts, flags, brand icons) loads only when it's opened.
 const ViewsView = lazy(() => import('@/views/views-view').then((m) => ({ default: m.ViewsView })))
@@ -88,6 +89,7 @@ export default function App() {
   const links = [
     { label: 'Pages', href: '#pages', current: view === 'pages' },
     { label: 'Views', href: '#views', current: view === 'views' },
+    { label: 'Rooms', href: '#rooms', current: view === 'rooms' },
     { label: 'AI tools', href: '#connect', current: view === 'connect' },
     { label: 'Design systems', href: '#brand', current: view === 'brand' },
     { label: 'Plan', href: '#billing', current: view === 'billing' },
@@ -135,6 +137,7 @@ export default function App() {
         {view === 'account' && <AccountView user={user} />}
         {view === 'brand' && <DesignSystemsView sub={sub} />}
         {view === 'transfer' && <TransferView onAccepted={reloadPages} />}
+        {view === 'rooms' && <RoomsView sub={sub} pages={pages} />}
       </main>
       <SiteFooter />
       <Onboarding open={setupOpen} onOpenChange={setSetupOpen} current={user?.onboarding?.choice ?? null} onSaved={onboardingSaved} />
