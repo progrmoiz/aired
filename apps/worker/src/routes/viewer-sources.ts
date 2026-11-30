@@ -42,6 +42,7 @@ import {
   getViewerSource,
   isKnownMcpHost,
   isPerViewer,
+  openViewerError,
   openViewerRows,
   isStale,
   linkConnection,
@@ -183,7 +184,7 @@ async function tokenViewer(c: C): Promise<TokenViewer | Response> {
 }
 
 /** What the page's code gets: rows only in rows mode "page"; never anyone else's, never the owner's view. */
-function stateView(origin: string, page: LoadedPage, s: SourceRow, row: ViewerSourceRow | null, run: ViewerRunResult | null, opened: { rows: unknown[]; meta: Record<string, unknown> | null } | null) {
+function stateView(origin: string, page: LoadedPage, s: SourceRow, row: ViewerSourceRow | null, run: ViewerRunResult | null, opened: { rows: unknown[]; meta: Record<string, unknown> | null } | null, lastError: string | null) {
   const mode = rowsMode(s.config);
   const connected = row !== null && row.connectionId !== null && row.status !== "reconnect";
   const out: Record<string, unknown> = {
@@ -202,7 +203,7 @@ function stateView(origin: string, page: LoadedPage, s: SourceRow, row: ViewerSo
   if (mode === "page") {
     out.rows = connected && opened !== null ? opened.rows : null;
     out.meta = connected && opened !== null ? opened.meta : null;
-    out.error = row !== null && (row.status === "error" || row.status === "reconnect") ? row.lastError : null;
+    out.error = row !== null && (row.status === "error" || row.status === "reconnect") ? lastError : null;
   } else {
     // Private: the page's code learns only whether this viewer is connected. aired's own page shows the rows.
     out.rows = null;
@@ -235,8 +236,10 @@ viewerSources.post("/c/:id/vsource", async (c) => {
     }
   }
   // Rows are opened only for this viewer, and only when the page's code may have them.
-  const opened = row !== null && rowsMode(s.config) === "page" ? await openViewerRows(c.env, row) : null;
-  return c.json(stateView(siteOrigin(c.env), who.page, s, row, run, opened));
+  const pageMode = row !== null && rowsMode(s.config) === "page";
+  const opened = pageMode && row !== null ? await openViewerRows(c.env, row) : null;
+  const lastError = pageMode && row !== null ? await openViewerError(c.env, row) : null;
+  return c.json(stateView(siteOrigin(c.env), who.page, s, row, run, opened, lastError));
 });
 
 viewerSources.post("/c/:id/vsource/disconnect", async (c) => {
@@ -435,7 +438,7 @@ viewerSources.get("/p/:id/source/:name", async (c) => {
   const fresh = (await getViewerSource(c.env.DB, id, s.id, who.viewerId)) ?? row!;
   await touchViewerSource(c.env.DB, id, s.id, who.viewerId, now).catch(() => {});
   const mineRows = await openViewerRows(c.env, fresh);
-  const status = fresh.status === "error" ? `<p class="warn">The last refresh failed: ${esc(fresh.lastError ?? "unknown error")}</p>` : "";
+  const status = fresh.status === "error" ? `<p class="warn">The last refresh failed: ${esc((await openViewerError(c.env, fresh)) ?? "unknown error")}</p>` : "";
   const when = fresh.lastOkAt !== null ? `Updated ${esc(new Date(fresh.lastOkAt).toISOString().replace("T", " ").slice(0, 16))} UTC · ${fresh.rowCount ?? 0} ${fresh.rowCount === 1 ? "row" : "rows"}` : "Not loaded yet";
   const justNow = c.req.query("connected") === "1" ? `<p class="lead">Connected. You can close this tab: the page shows your data now.</p>` : "";
   const domain = await serverDomain(s);

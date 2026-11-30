@@ -87,6 +87,29 @@ async function sealRows(env: SecretsEnv, principal: string, rows: string, meta: 
   return encryptSecrets(env, rowsAad(principal), { rows, meta }, rowsAad(principal));
 }
 
+const errorAad = (principal: string) => `verr:${principal}`;
+
+/** A failed run's message is sealed like the rows: a server's error text can repeat the viewer's data. */
+async function sealError(env: SecretsEnv, principal: string, error: string): Promise<string | null> {
+  try {
+    return await encryptSecrets(env, errorAad(principal), { error }, errorAad(principal));
+  } catch {
+    return null; // no key: keep no text at all
+  }
+}
+
+/** The viewer's own last error message, or null. */
+export async function openViewerError(env: SecretsEnv, row: ViewerSourceRow): Promise<string | null> {
+  if (row.sealedError === null) return null;
+  const principal = viewerPrincipal(row.pageId, row.sourceId, row.viewerId);
+  try {
+    const opened = await openSecrets(env, errorAad(principal), row.sealedError);
+    return opened.bound === errorAad(principal) && typeof opened.secrets.error === "string" ? opened.secrets.error : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A viewer's own rows and their facts, or null when there are none (or they can't be read as theirs). */
 export async function openViewerRows(env: SecretsEnv, row: ViewerSourceRow): Promise<{ rows: unknown[]; meta: Record<string, unknown> | null } | null> {
   if (row.sealed === null) return null;
@@ -164,7 +187,8 @@ export type ViewerSourceRow = {
   version: number;
   lastRunAt: number | null;
   lastOkAt: number | null;
-  lastError: string | null;
+  /** The last failed run's message, sealed (openViewerError). */
+  sealedError: string | null;
   failCount: number;
   leaseUntil: number | null;
   host: string;
@@ -213,7 +237,7 @@ function fromDb(r: DbRow): ViewerSourceRow {
     version: r.version,
     lastRunAt: r.last_run_at,
     lastOkAt: r.last_ok_at,
-    lastError: r.last_error,
+    sealedError: r.last_error,
     failCount: r.fail_count,
     leaseUntil: r.lease_until,
     host: r.host,
@@ -464,8 +488,17 @@ export async function runViewerSource(env: ViewerSourcesEnv, source: SourceRow, 
   } catch {
     underPage = true; // the per-viewer count above still holds
   }
-  const fairShare = underPage ? 0 : Math.floor(limits.pageViewerRunsPerHour / Math.max(1, (await connectedViewers(env.DB, source.pageId)).length));
-  if (!underPage && row.runsCount > fairShare) {
+  // A viewer's share is counted across every per-viewer source on the page, so being on more sources doesn't add shares.
+  let overShare = false;
+  if (!underPage) {
+    const fairShare = Math.floor(limits.pageViewerRunsPerHour / Math.max(1, (await connectedViewers(env.DB, source.pageId)).length));
+    const used = await env.DB
+      .prepare("SELECT COALESCE(SUM(CASE WHEN runs_hour = ? THEN runs_count ELSE 0 END), 0) AS n FROM viewer_sources WHERE page_id = ? AND viewer_id = ?")
+      .bind(hour, source.pageId, viewerId)
+      .first<{ n: number }>();
+    overShare = (used?.n ?? row.runsCount) > fairShare;
+  }
+  if (!underPage && overShare) {
     await release().catch(() => {});
     return { status: "skipped", reason: "page_limit" };
   }
@@ -507,7 +540,7 @@ export async function runViewerSource(env: ViewerSourcesEnv, source: SourceRow, 
     const status = code === "reconnect" ? "reconnect" : "error";
     await env.DB
       .prepare("UPDATE viewer_sources SET status = ?, last_error = ?, fail_count = fail_count + 1, lease_until = NULL, updated_at = ? WHERE page_id = ? AND source_id = ? AND viewer_id = ?")
-      .bind(status, error.slice(0, 500), now(), source.pageId, source.id, viewerId)
+      .bind(status, await sealError(env, principal, error.slice(0, 500)), now(), source.pageId, source.id, viewerId)
       .run()
       .catch(() => {});
     // The owner's logs get the code only: a viewer's error can carry their data.

@@ -33,7 +33,7 @@ const { PageRoom } = await import("../src/lib/page-room.ts");
 const { collectRuntime, usesDataLayer } = await import("../src/lib/collect-runtime.ts");
 const { BACKUP_SKIP_TABLES } = await import("../src/lib/backup.ts");
 const {
-  consentHash, dropPageViewers, isKnownMcpHost, openViewerRows, pruneViewersOffList, pruneViewerSources, runViewerSource, viewerCounts, getViewerSource,
+  consentHash, dropPageViewers, isKnownMcpHost, openViewerRows, openViewerError, pruneViewersOffList, pruneViewerSources, runViewerSource, viewerCounts, getViewerSource,
 } = await import("../src/lib/viewer-sources.ts");
 const { setLogSink } = await import("../src/lib/log.ts");
 
@@ -1034,4 +1034,53 @@ test("viewer B's token never gets viewer A's rows: not from /c/:id/vsource, not 
   await t.vsource(await t.dbToken(ALICE), { name: "issues", refresh: true });
   assert.equal(bSock.messages().length, 0, "Bob's socket hears nothing of Alice's run");
   assert.deepEqual(aSock.messages().map((m) => Object.keys(m).sort()), [["name", "t", "v"]], "Alice's socket gets a signal with no rows");
+});
+
+
+// --- Third review round -------------------------------------------------------------------
+
+test("consent: an unknown host shows the unverified-app warning, a look-alike of a known one included", async () => {
+  const t = await setup();
+  await addSource(t, { server: "https://mcp.linear.app.example.com/mcp" });
+  const page = await t.viewerPage(await t.acc(ALICE));
+  assert.match(page.html, /<p class="warn"><b>Unverified app\.<\/b> aired doesn't know who runs <b>mcp\.linear\.app\.example\.com<\/b>\. Olive Owner chose it, and whoever runs example\.com gets access to your account there/);
+  assert.ok(!page.html.includes("the provider's own MCP server"));
+});
+
+test("limits: a viewer's fair share of the page's runs counts every source on the page, not one share per source", async () => {
+  const t = await setup();
+  const saved = { ...SOURCE_LIMITS.free };
+  try {
+    SOURCE_LIMITS.free.viewerRunsPerHour = 100;
+    SOURCE_LIMITS.free.pageViewerRunsPerHour = 4;
+    await addSource(t, { viewer_rows: "page" });
+    const two = await t.owner("POST", "/api/pages/team/sources", { ...perViewer({ viewer_rows: "page" }), name: "more" });
+    assert.equal(two.status, 201);
+    await t.connect(ALICE); // page 1 of 4 (Alice: 1)
+    await t.connect(BOB); // 2 of 4 (Bob: 1)
+    await t.connect(ALICE, { name: "more" }); // 3 of 4 (Alice: 2)
+    const alice = await t.dbToken(ALICE);
+    assert.equal((await t.vsource(alice, { name: "more", refresh: true })).body.refresh, undefined); // 4 of 4 (Alice: 3)
+    // The budget is used; Alice's share is 4 / 2 viewers = 2 across both sources, and she has 3.
+    assert.deepEqual((await t.vsource(alice, { name: "issues", refresh: true })).body.refresh, { status: "skipped", reason: "page_limit" }, "her other source doesn't give her another share");
+    assert.equal((await t.vsource(await t.dbToken(BOB), { name: "issues", refresh: true })).body.refresh, undefined, "Bob still has his");
+  } finally {
+    Object.assign(SOURCE_LIMITS.free, saved);
+  }
+});
+
+test("storage: a failed run's message is sealed like the rows, and only that viewer reads it", async () => {
+  const t = await setup();
+  const s = await addSource(t, { viewer_rows: "page", tool: "search_unmarked" });
+  await t.connect(ALICE);
+  const raw = t.raw.prepare("SELECT status, last_error FROM viewer_sources").get() as { status: string; last_error: string };
+  assert.equal(raw.status, "error");
+  assert.match(raw.last_error, /^v1\./);
+  assert.ok(!raw.last_error.includes("search_unmarked"), "no readable text in D1");
+  const row = (await getViewerSource(t.db, "team", s.id, await t.vid(ALICE)))!;
+  assert.match((await openViewerError(t.env, row))!, /doesn't say whether search_unmarked only reads/);
+  assert.equal(await openViewerError(t.env, { ...row, viewerId: await t.vid(BOB) }), null);
+  // The viewer still sees it: on aired's page, and (rows mode page) through the page's API.
+  assert.match((await t.viewerPage(await t.acc(ALICE))).html, /The last refresh failed: The server doesn/);
+  assert.match((await t.vsource(await t.dbToken(ALICE), { name: "issues" })).body.error, /search_unmarked/);
 });

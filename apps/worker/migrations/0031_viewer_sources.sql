@@ -19,6 +19,8 @@
 --     result, transform, rows mode, scope). A run whose source no longer matches it
 --     never uses the token.
 --   status: pending (connecting), ok, error (last run failed) or reconnect.
+--   last_error: the last failed run's message, sealed like rows (a server's
+--     error text can repeat the viewer's data).
 --   rows: the viewer's last good rows and their facts, AES-GCM sealed with
 --     SOURCES_KEY under the viewer's principal (lib/viewer-sources.ts), so
 --     the table (and D1 exports) never hold them readable. meta: unused (NULL).
