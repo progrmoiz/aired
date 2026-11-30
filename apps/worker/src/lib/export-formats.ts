@@ -330,12 +330,19 @@ export function publicMarkdown(source: string, kind: "doc" | "deck"): string {
   const text = source.replace(/^﻿/, "");
   const { body } = splitFrontMatter(text);
   const front = text.slice(0, text.length - body.length);
-  const kept = front
-    .split(/\r?\n/)
-    .filter((line) => {
-      const key = /^([A-Za-z_][\w-]*)\s*:/.exec(line)?.[1]?.toLowerCase();
-      return key !== undefined && PUBLIC_FRONT_MATTER.has(key);
-    });
+  // Line by line, but a value that opens a quote without closing it may
+  // run on (YAML would read the next lines into it), so nothing from that
+  // line on is kept: a later "title:" could be part of a private value.
+  const kept: string[] = [];
+  for (const line of front.split(/\r?\n/)) {
+    if (/^-{3,}\s*$/.test(line) || line.trim() === "") continue;
+    const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line);
+    if (m === null) break;
+    const value = m[2]!.trim();
+    const q = value[0];
+    if ((q === '"' || q === "'") && (value.length < 2 || value[value.length - 1] !== q)) break;
+    if (PUBLIC_FRONT_MATTER.has(m[1]!.toLowerCase())) kept.push(line);
+  }
   if (kind === "deck" && !kept.some((l) => /^type\s*:/i.test(l))) kept.unshift("type: deck");
   const head = kept.length > 0 ? `---\n${kept.join("\n")}\n---\n` : "";
   if (kind === "doc") return head + takeComments(body).text;

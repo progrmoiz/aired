@@ -866,4 +866,8 @@ test("a viewer's Markdown keeps only the front matter the page shows; a deck sta
   assert.equal(ef.publicMarkdown("---\nsecret: x\n---\n# Doc\n", "doc"), "# Doc\n", "nothing public: no front matter at all");
   assert.equal(ef.publicMarkdown("---\nTitle: Hi\nLang: fr\ndescription: d\n---\nText\n", "doc"), "---\nTitle: Hi\nLang: fr\ndescription: d\n---\nText\n");
   assert.equal(ef.publicMarkdown("# No front matter\n<!-- c -->\n", "doc"), "# No front matter\n");
+  // A quoted value that runs onto the next line: what follows may be part of it, so none of it is kept.
+  assert.equal(ef.publicMarkdown('---\ntitle: Ok\nprivate: "x\ntitle: leaked"\ntheme: dark\n---\nText\n', "doc"), "---\ntitle: Ok\n---\nText\n");
+  assert.equal(ef.publicMarkdown("---\nnote: 'a\ndescription: leaked'\n---\nText\n", "doc"), "Text\n");
+  assert.equal(ef.publicMarkdown('---\ntitle: "Q3: plan"\nlang: \'en\'\n---\nText\n', "doc"), '---\ntitle: "Q3: plan"\nlang: \'en\'\n---\nText\n', "closed quotes are fine");
 });
