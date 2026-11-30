@@ -53,7 +53,7 @@ export type ConnectionRow = {
   updatedAt: number;
 };
 
-type DbRow = {
+export type DbRow = {
   id: string;
   owner_id: number;
   principal_kind: string;
@@ -73,7 +73,7 @@ type DbRow = {
   updated_at: number;
 };
 
-function fromDb(r: DbRow): ConnectionRow {
+export function fromDb(r: DbRow): ConnectionRow {
   return {
     id: r.id,
     ownerId: r.owner_id,

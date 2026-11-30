@@ -25,6 +25,7 @@ import { deletePageAccessData } from "./access-store.ts";
 import { deletePageOpens } from "./opens-store.ts";
 import { deletePageSources } from "./source-store.ts";
 import { dropPageViewers } from "./viewer-sources.ts";
+import { pendingPageRevokes, sendRevokes, type PendingRevoke } from "./source-revoke.ts";
 import { deletePageDb } from "./db-store.ts";
 import { pushToRoom } from "./room-push.ts";
 import { deletePageLibraryData, setPageForm } from "./library-store.ts";
@@ -44,7 +45,7 @@ import { deletePageComments } from "./comments-store.ts";
  * (docs/pages-in-d1.md, "Retiring the old copies").
  */
 
-type PageEnv = { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string; PAGE_ROOM?: DurableObjectNamespace };
+type PageEnv = { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string; PAGE_ROOM?: DurableObjectNamespace; SOURCES_KEY?: string; SITE_ORIGIN?: string };
 
 export const HTML_TYPE = { httpMetadata: { contentType: "text/html; charset=utf-8" } };
 
@@ -343,11 +344,20 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
   }
   // Its data sources (and their encrypted tokens). Housekeeping catches a failure here too.
   // Viewers' own sign-ins and rows go first, while their sources still say whose they are.
+  // Their access tokens are read before they go and revoked at the provider afterwards,
+  // in the background (lib/source-revoke.ts), so deleting never waits on a provider.
+  let revokes: PendingRevoke[] = [];
+  try {
+    revokes = await pendingPageRevokes(env, row.id);
+  } catch (err) {
+    console.error("viewer token revocation lookup failed on delete", { id: row.id, err });
+  }
   try {
     await dropPageViewers(env, row.id);
   } catch (err) {
     console.error("viewer source cleanup failed on delete", { id: row.id, err });
   }
+  if (revokes.length > 0) later(sendRevokes(env, revokes));
   try {
     await deletePageSources(env.DB, row.id);
   } catch (err) {

@@ -62,6 +62,7 @@ import {
   sealFlow,
   type ConnectionRow,
 } from "../lib/source-connections.ts";
+import { pendingRevoke, sendRevokes } from "../lib/source-revoke.ts";
 import { CALLBACK_PATH, OWN_CALLBACK_PATH } from "./source-connect.ts";
 import { deletePageDataset, writePageData } from "../lib/page-data-write.ts";
 import { consentHash, dropSourceViewers, isPerViewer, sourceConsent, viewerCounts } from "../lib/viewer-sources.ts";
@@ -929,7 +930,12 @@ sources.delete("/sources/connections/:cid", requireCsrfHeader, rateLimit(TIERS.r
   const user = c.get("user");
   if (user === null) return apiError(c, 401, "unauthorized", "Sign in to manage your MCP sign-ins.");
   const cid = c.req.param("cid") ?? "";
-  if (!CONNECTION_ID.test(cid) || !(await deleteConnection(c.env.DB, cid, user.id))) return apiError(c, 404, "not_found", "Connection not found");
+  if (!CONNECTION_ID.test(cid)) return apiError(c, 404, "not_found", "Connection not found");
+  // Read what revoking needs before the row goes; revoke the access token after (lib/source-revoke.ts).
+  const row = await getConnection(c.env.DB, cid, user.id);
+  const pending = row === null ? null : await pendingRevoke(c.env, row).catch(() => null);
+  if (!(await deleteConnection(c.env.DB, cid, user.id))) return apiError(c, 404, "not_found", "Connection not found");
+  if (pending !== null) c.executionCtx.waitUntil(sendRevokes(c.env, [pending]));
   return c.json({ id: cid, removed: true });
 });
 

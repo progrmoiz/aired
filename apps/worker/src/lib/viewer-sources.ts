@@ -51,8 +51,9 @@ import { getAccessEntries } from "./access-store.ts";
 import { emailViewerId } from "./viewer-identity.ts";
 import { encryptSecrets, openSecrets, redact, type Secrets, type SecretsEnv } from "./source-secrets.ts";
 import { dohResolver, SourceFetchError } from "./source-net.ts";
-import { revokeToken, sha256Hex } from "./source-oauth.ts";
-import { connectionAuth, getViewerConnection, openConnection, type ConnectionRow } from "./source-connections.ts";
+import { sha256Hex } from "./source-oauth.ts";
+import { pendingRevoke, sendRevokes } from "./source-revoke.ts";
+import { connectionAuth, getViewerConnection, type ConnectionRow } from "./source-connections.ts";
 import { datasetMeta, fetchRows, ownHosts, runError, type RunDeps } from "./source-runner.ts";
 import { sourceHost } from "./source-kinds.ts";
 import { takeDurableSlot } from "./durable-limit.ts";
@@ -330,13 +331,9 @@ export async function connectedViewers(db: D1Database, pageId: string): Promise<
 
 /** Ask the server to forget a sign-in's tokens (RFC 7009), when it offers that. Best effort. */
 export async function revokeConnection(env: ViewerSourcesEnv, row: ConnectionRow, fetcher?: typeof fetch): Promise<boolean> {
-  const s = await openConnection(env, row).catch(() => null);
-  if (s === null || !s.revocation_endpoint) return false;
-  const opts = { deadline: Date.now() + 5000, maxBytes: 64 * 1024, ownHosts: ownHosts(env), resolve: dohResolver(fetcher ?? fetch), ...(fetcher ? { fetcher } : {}) };
-  // Only the access token. Revoking the refresh token can end the person's whole grant to aired's
-  // shared app at that server: every page they connected and their own owner-mode sign-in. aired
-  // deletes its copy of the refresh token instead, which is what makes it unusable to aired.
-  return revokeToken(s.revocation_endpoint, s.client, s.tokens.access_token, "access_token", opts);
+  // Only the access token (lib/source-revoke.ts says why).
+  const p = await pendingRevoke(env, row);
+  return p !== null && (await sendRevokes(env, [p], fetcher)) === 1;
 }
 
 /** Delete viewer sign-ins by id (and revoke the first few), then their rows by the WHERE given. */

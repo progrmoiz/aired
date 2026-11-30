@@ -55,6 +55,7 @@ import { responseCounts } from '../lib/collect-store.ts';
 import { apiError } from '../lib/errors.ts';
 import { isOnboardingChoice, readOnboarding, saveOnboarding, type Onboarding } from '../lib/onboarding.ts';
 import { formsFor, kindsFor, pinsFor } from '../lib/library-store.ts';
+import { pendingAccountRevokes, sendRevokes, type PendingRevoke } from '../lib/source-revoke.ts';
 
 const me = new Hono<AppBindings>();
 
@@ -625,6 +626,14 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
   let releasedPages: PageRow[];
   // Old pages with no `pages` row yet, released in page_claims in the same batch.
   let claimIds: string[];
+  // The account's MCP sign-ins (its own, and viewers' on its pages): read before the
+  // batch deletes them, revoked at the provider after the response (lib/source-revoke.ts).
+  let revokes: PendingRevoke[] = [];
+  try {
+    revokes = await pendingAccountRevokes(c.env, userId);
+  } catch (err) {
+    console.error('Failed to read MCP sign-ins to revoke during account deletion:', err);
+  }
   try {
     const now = Date.now();
     // The pages' history goes with the account: marked removed before the
@@ -740,6 +749,7 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
 
   // Step 5: waitUntil — bring the released pages' KV records in line, and
   // delete this account's keys in the retired KV owner and project indexes.
+  if (revokes.length > 0) c.executionCtx.waitUntil(sendRevokes(c.env, revokes));
   c.executionCtx.waitUntil(
     (async () => {
       const kv = c.env.PAGES_KV;

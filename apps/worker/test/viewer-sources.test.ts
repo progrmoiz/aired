@@ -1084,3 +1084,112 @@ test("storage: a failed run's message is sealed like the rows, and only that vie
   assert.match((await t.viewerPage(await t.acc(ALICE))).html, /The last refresh failed: The server doesn/);
   assert.match((await t.vsource(await t.dbToken(ALICE), { name: "issues" })).body.error, /search_unmarked/);
 });
+
+// --- Revoking at the provider when aired deletes sign-ins (lib/source-revoke.ts) ----------------
+
+const { deletePage, loadPage } = await import("../src/lib/page-write.ts");
+const { pendingAccountRevokes, pendingPageRevokes, sendRevokes } = await import("../src/lib/source-revoke.ts");
+const { sealConnection } = await import("../src/lib/source-connections.ts");
+const { readFileSync: readSrc } = await import("node:fs");
+
+/** An owner's own working sign-in to SERVER, sealed as the connect flow seals it. */
+async function ownerConnection(t: T, ownerId: number, at: string): Promise<string> {
+  const id = `con_owner${ownerId}${Math.random().toString(36).slice(2, 8)}`;
+  const sealed = await sealConnection(t.env, id, "https://mcp.example.com", {
+    tokens: { access_token: at, refresh_token: `rt_owner_${ownerId}`, expires_at: null, scope: "read" },
+    client: { client_id: "cid_owner", client_secret: null, token_auth: "none" },
+    token_endpoint: "https://auth.example.com/token",
+    resource: SERVER,
+    issuer: "https://auth.example.com",
+    revocation_endpoint: "https://auth.example.com/revoke",
+  }, null);
+  t.raw.prepare("INSERT INTO source_connections (id, owner_id, principal_kind, principal_id, server, origin, status, secrets, created_at, updated_at) VALUES (?, ?, 'owner', ?, ?, 'https://mcp.example.com', 'ok', ?, ?, ?)")
+    .run(id, ownerId, String(ownerId), SERVER, sealed, Date.now(), Date.now());
+  return id;
+}
+
+const fakeBucket = () => ({
+  async delete() {}, async get() { return null; }, async head() { return null; }, async put() {},
+  async list() { return { objects: [], truncated: false, delimitedPrefixes: [] }; },
+});
+
+test("deleting a page revokes its viewers' access tokens at the provider, in the background after the delete", async () => {
+  const t = await setup();
+  await addSource(t, { viewer_rows: "page" });
+  await t.connect(ALICE);
+  await t.connect(BOB);
+  const before = as.revoked.length;
+  const env = { ...t.env, PAGES_BUCKET: fakeBucket() };
+  const page = await loadPage(env as never, "team");
+  assert.ok(page);
+  const later: Promise<unknown>[] = [];
+  await deletePage(env as never, page, (p) => later.push(p));
+  // The sign-ins are gone from aired as soon as the delete returns.
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE principal_kind = 'viewer'").get() as { n: number }).n, 0);
+  await Promise.all(later);
+  const sent = as.revoked.slice(before);
+  assert.equal(sent.length, 2);
+  assert.ok(sent.some((tok) => tok.startsWith("at_alice_")) && sent.some((tok) => tok.startsWith("at_bob_")), sent.join());
+  assert.ok(sent.every((tok) => tok.startsWith("at_")), "only access tokens: revoking a refresh token could end the person's grant to aired's shared app everywhere");
+  // Read before the rows go, sent after, through waitUntil (later).
+  const src = readSrc(new URL("../src/lib/page-write.ts", import.meta.url), "utf8");
+  assert.ok(src.indexOf("pendingPageRevokes(env, row.id)") < src.indexOf("await dropPageViewers(env, row.id)"));
+  assert.ok(src.indexOf("await dropPageViewers(env, row.id)") < src.indexOf("later(sendRevokes(env, revokes))"));
+});
+
+test("page revocations are capped, and a provider that fails or hangs never fails the delete", async () => {
+  const t = await setup();
+  await addSource(t, { viewer_rows: "page" });
+  await t.connect(ALICE);
+  await t.connect(BOB);
+  assert.equal((await pendingPageRevokes(t.env, "team", 1)).length, 1);
+  // Another page's id that LIKE would match without escaping finds nothing.
+  assert.equal((await pendingPageRevokes(t.env, "te_m")).length, 0);
+  const pending = await pendingPageRevokes(t.env, "team");
+  assert.equal(pending.length, 2);
+  const failing = (async (input: string | URL) => {
+    const url = String(input);
+    if (url.startsWith("https://cloudflare-dns.com/")) return Response.json({ Status: 0, Answer: url.endsWith("type=A") ? [{ type: 1, data: "93.184.216.34" }] : [] });
+    throw new Error("provider down");
+  }) as typeof fetch;
+  assert.equal(await sendRevokes(t.env, pending, failing), 0);
+});
+
+test("deleting an account revokes its own sign-ins and its viewers'; another account's stay", async () => {
+  const t = await setup();
+  await addSource(t, { viewer_rows: "page" });
+  await t.connect(ALICE);
+  await ownerConnection(t, 7, "at_owner7_0123456789");
+  await ownerConnection(t, 8, "at_owner8_0123456789");
+  const pending = await pendingAccountRevokes(t.env, 7);
+  assert.equal(pending.length, 2);
+  const before = as.revoked.length;
+  assert.equal(await sendRevokes(t.env, pending), 2);
+  const sent = as.revoked.slice(before);
+  assert.ok(sent.includes("at_owner7_0123456789"));
+  assert.ok(sent.some((tok) => tok.startsWith("at_alice_")));
+  assert.ok(!sent.includes("at_owner8_0123456789"), "another account's sign-in isn't touched");
+  assert.ok(sent.every((tok) => tok.startsWith("at_")));
+  // The route reads them before its batch deletes the rows, and sends them in waitUntil after it commits.
+  const me = readSrc(new URL("../src/routes/me.ts", import.meta.url), "utf8");
+  const read = me.indexOf("revokes = await pendingAccountRevokes(c.env, userId)");
+  const batch = me.indexOf("await deleteAccountRows(c.env.DB, userId");
+  const send = me.indexOf("c.executionCtx.waitUntil(sendRevokes(c.env, revokes))");
+  assert.ok(read > 0 && read < batch && batch < send, `${read} ${batch} ${send}`);
+});
+
+test("removing an MCP sign-in from the dashboard revokes its access token at the provider", async () => {
+  const t = await setup();
+  const id = await ownerConnection(t, 7, "at_dashboard_0123456789");
+  const other = await ownerConnection(t, 8, "at_notmine_0123456789");
+  // Someone else's sign-in: not found, and nothing is revoked.
+  assert.equal((await t.owner("DELETE", `/api/sources/connections/${other}`)).status, 404);
+  const res = await t.owner("DELETE", `/api/sources/connections/${id}`);
+  assert.equal(res.status, 200);
+  assert.equal(t.raw.prepare("SELECT id FROM source_connections WHERE id = ?").get(id), undefined);
+  // Sent in waitUntil (a no-op in this app), so wait for it to land.
+  for (let i = 0; i < 100 && !as.revoked.includes("at_dashboard_0123456789"); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(as.revoked.includes("at_dashboard_0123456789"));
+  assert.ok(!as.revoked.includes("at_notmine_0123456789"));
+  assert.ok(!as.revoked.some((tok) => tok.startsWith("rt_")));
+});
