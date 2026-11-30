@@ -27,7 +27,7 @@ import { extensionOf, isHtmlPath, vetSiteFiles, type SiteProblem, type SkippedFi
 import { planZip, unpackZip, type ZipPlan } from "../lib/site-unzip.ts";
 import { filesFromMap, optionsFromHeader, pickOptions, SITE_JSON_MAX_BYTES } from "../lib/site-input.ts";
 import { rewriteCss, rewriteHtml, siteIndex } from "../lib/site-rewrite.ts";
-import { dropSets, newSetId, readListing, SetWriter } from "../lib/site-store.ts";
+import { dropSet, dropSets, newSetId, readListing, setOf, SetWriter, STALE_SET_MS } from "../lib/site-store.ts";
 
 /**
  * Multi-file sites: a folder or .zip (index.html plus CSS, JS, images,
@@ -65,14 +65,33 @@ type Incoming =
   | { kind: "zip"; zip: Uint8Array; options: Record<string, unknown> }
   | { kind: "files"; files: unknown; options: Record<string, unknown> };
 
-/** Reads the request in whichever of the three forms it came. */
-async function readIncoming(c: C): Promise<Incoming | Response> {
+/** The most a zip upload may be for these limits: the site's size, plus room for zip headers and the form around it. */
+export const zipBodyCap = (limits: SiteLimits) => limits.bytes + 2 * 1024 * 1024;
+/** The same for a JSON files map: base64 makes binary a third bigger. */
+export const jsonBodyCap = (limits: SiteLimits) => Math.min(SITE_JSON_MAX_BYTES, Math.ceil((limits.bytes * 4) / 3) + 1024 * 1024);
+
+/** A body over the caller's plan: 402 when Pro would take it and they can upgrade, else 413. Checked before it's read. */
+class OverCap {
+  readonly length: number;
+  readonly json: boolean;
+  constructor(length: number, json: boolean) {
+    this.length = length;
+    this.json = json;
+  }
+}
+
+/**
+ * Reads the request in whichever of the three forms it came. A body over
+ * the caller's plan (by Content-Length, or as it's read) is refused before
+ * any of it is parsed; the route's bodyLimit holds every plan's ceiling.
+ */
+async function readIncoming(c: C, limits: SiteLimits): Promise<Incoming | OverCap | Response> {
   const type = (c.req.header("Content-Type") ?? "").toLowerCase();
+  const declared = Number(c.req.header("Content-Length") ?? "0");
   if (type.startsWith("application/json")) {
-    const length = Number(c.req.header("Content-Length") ?? "0");
-    if (length > SITE_JSON_MAX_BYTES) return apiError(c, 413, "payload_too_large", `A JSON site can be at most ${SITE_JSON_MAX_BYTES / 1024 / 1024} MB. Send a zip for bigger sites.`);
+    if (declared > jsonBodyCap(limits)) return new OverCap(declared, true);
     const text = await c.req.text();
-    if (text.length > SITE_JSON_MAX_BYTES) return apiError(c, 413, "payload_too_large", "Send a zip for sites this big.");
+    if (text.length > jsonBodyCap(limits)) return new OverCap(text.length, true);
     let body: unknown;
     try {
       body = JSON.parse(text);
@@ -82,6 +101,7 @@ async function readIncoming(c: C): Promise<Incoming | Response> {
     if (typeof body !== "object" || body === null || Array.isArray(body)) return apiError(c, 400, "invalid_input", "Request body must be a JSON object");
     return { kind: "files", files: (body as Record<string, unknown>).files, options: pickOptions(body) };
   }
+  if (declared > zipBodyCap(limits)) return new OverCap(declared, false);
   if (type.startsWith("multipart/form-data")) {
     let form: FormData;
     try {
@@ -101,12 +121,15 @@ async function readIncoming(c: C): Promise<Incoming | Response> {
         return apiError(c, 400, "invalid_input", "options must be JSON.", { field: "options" });
       }
     }
+    if (file.size > zipBodyCap(limits)) return new OverCap(file.size, false);
     return { kind: "zip", zip: new Uint8Array(await file.arrayBuffer()), options };
   }
   if (type === "" || type.startsWith("application/zip") || type.startsWith("application/x-zip") || type.startsWith("application/octet-stream")) {
     const options = optionsFromHeader(c.req.header("X-Aired-Options"));
     if (typeof options === "string") return apiError(c, 400, "invalid_input", options);
-    return { kind: "zip", zip: new Uint8Array(await c.req.arrayBuffer()), options };
+    const zip = new Uint8Array(await c.req.arrayBuffer());
+    if (zip.byteLength > zipBodyCap(limits)) return new OverCap(zip.byteLength, false);
+    return { kind: "zip", zip, options };
   }
   return apiError(c, 415, "unsupported_media_type", "Send a zip (Content-Type: application/zip), a form with the zip as `site`, or JSON with a `files` map.");
 }
@@ -137,6 +160,9 @@ function fileStore(writer: SetWriter, has: ReadonlySet<string>, limits: SiteLimi
   return async (path: string, bytes: Uint8Array, contentType: string) => {
     let out = bytes;
     const html = isHtmlPath(path);
+    // SVG and XML can be documents with links and scripts of their own: screened like pages.
+    const ext = extensionOf(path);
+    if (screened && (ext === "svg" || ext === "xml") && detectSpam(dec.decode(bytes), null).spam) throw new SpamFound();
     if (html || extensionOf(path) === "css") {
       const text = dec.decode(bytes);
       const rewritten = html ? rewriteHtml(text, path, has) : rewriteCss(text, path, has);
@@ -156,21 +182,15 @@ async function publishSite(c: C, existingId: string | null): Promise<Response> {
   const ent = user ? await getEntitlements(c.env, user.id) : null;
   const limits = ent?.sites ?? SITE_LIMITS.free;
 
-  // An update's page and credentials are checked before anything is uploaded.
+  // An update's page and credentials are checked before the body is read: the
+  // token comes in X-Update-Token or Authorization: Bearer, never the body.
   let page: LoadedPage | null = null;
-  let incoming: Incoming | Response;
+  let token: string | null = null;
   if (existingId !== null) {
     const found = await pageFor(c, existingId, "site_update");
     if (found instanceof Response) return found;
     page = found;
-  }
-  incoming = await readIncoming(c);
-  if (incoming instanceof Response) return incoming;
-  const options = incoming.options;
-
-  let token: string | null = null;
-  if (page !== null) {
-    token = sentUpdateToken(c, options.update_token);
+    token = sentUpdateToken(c);
     const sent = token;
     const auth = await authorizePageWrite({
       ownerId: page.row.ownerId,
@@ -185,6 +205,14 @@ async function publishSite(c: C, existingId: string | null): Promise<Response> {
     const refusal = await replaceRefusal(c, page);
     if (refusal !== null) return refusal;
   }
+
+  const incoming = await readIncoming(c, limits);
+  if (incoming instanceof Response) return incoming;
+  if (incoming instanceof OverCap) {
+    const pro = incoming.json ? jsonBodyCap(SITE_LIMITS.pro) : zipBodyCap(SITE_LIMITS.pro);
+    return refuse(c, { code: "site_too_large", message: `The upload is over ${Math.round((incoming.json ? jsonBodyCap(limits) : zipBodyCap(limits)) / 1024 / 1024)} MB, more than this plan's sites can be.` }, ent, () => incoming.length <= pro);
+  }
+  const options = incoming.options;
 
   // The options, checked as a publish's are (the HTML is filled in once index.html is read).
   const parsed = parseBody(publishBody, { ...options, html: "<!doctype html>", update_token: undefined });
@@ -267,6 +295,10 @@ async function publishSite(c: C, existingId: string | null): Promise<Response> {
     ent,
     site: { set: writer.set },
   };
+  // The set live right now: once the new one replaces it, only it goes. A set another
+  // update is still writing is left alone (the stale sweep below takes leftovers later).
+  let previous: string | null = null;
+  if (page !== null) previous = setOf(await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`).catch(() => null));
   let res: Response;
   try {
     res =
@@ -282,8 +314,14 @@ async function publishSite(c: C, existingId: string | null): Promise<Response> {
     return res;
   }
   const body = (await res.json()) as Record<string, unknown>;
-  // The new set is live: every other set of this page goes, after the answer.
-  c.executionCtx.waitUntil(dropSets(c.env.PAGES_BUCKET, id, writer.set).catch((err) => console.error("old site files cleanup failed", { id, err: String(err) })));
+  // The new set is live: the one it replaced goes after the answer, and sets left over from
+  // failed or replaced uploads once they're older than any upload could still be running.
+  c.executionCtx.waitUntil(
+    (async () => {
+      if (previous !== null && previous !== writer.set) await dropSet(c.env.PAGES_BUCKET, id, previous);
+      await dropSets(c.env.PAGES_BUCKET, id, writer.set, Date.now() - STALE_SET_MS);
+    })().catch((err) => console.error("old site files cleanup failed", { id, err: String(err) })),
+  );
   return c.json({
     ...body,
     url: typeof body.url === "string" ? `${body.url}/` : body.url,

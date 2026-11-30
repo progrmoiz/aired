@@ -131,11 +131,32 @@ async function deleteKeys(bucket: Pick<R2Bucket, "delete">, keys: string[]): Pro
 /** At most this many list pages per cleanup: 20,000 keys, far past any plan. */
 const MAX_LIST_PAGES = 20;
 
+/** How old a set that isn't live must be before the sweep takes it: longer than any upload runs. */
+export const STALE_SET_MS = 15 * 60 * 1000;
+
+/** Deletes one set's files and list. Throws on an R2 error. */
+export async function dropSet(bucket: Bucket, id: string, set: string): Promise<number> {
+  if (!SET_ID.test(set)) return 0;
+  let cursor: string | undefined;
+  let dropped = 0;
+  for (let page = 0; page < MAX_LIST_PAGES; page++) {
+    const res = await bucket.list({ prefix: `${sitePrefix(id)}${set}/`, limit: 1000, ...(cursor !== undefined ? { cursor } : {}) });
+    const keys = res.objects.map((o) => o.key);
+    if (keys.length > 0) await deleteKeys(bucket, keys);
+    dropped += keys.length;
+    if (!res.truncated) break;
+    cursor = res.cursor;
+  }
+  await bucket.delete(siteListKey(id, set));
+  return dropped;
+}
+
 /**
- * Deletes every file set of a page except `keep` (null: all of them).
- * Returns how many keys went. Throws on an R2 error.
+ * Deletes every file set of a page except `keep` (null: all of them), or
+ * with `before`, only files uploaded before then (so a set another upload
+ * is still writing survives). Returns how many keys went. Throws on an R2 error.
  */
-export async function dropSets(bucket: Bucket, id: string, keep: string | null): Promise<number> {
+export async function dropSets(bucket: Bucket, id: string, keep: string | null, before: number | null = null): Promise<number> {
   const prefix = sitePrefix(id);
   const keepDir = keep === null ? null : `${prefix}${keep}/`;
   const keepList = keep === null ? null : siteListKey(id, keep);
@@ -143,7 +164,10 @@ export async function dropSets(bucket: Bucket, id: string, keep: string | null):
   let dropped = 0;
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
     const res = await bucket.list({ prefix, limit: 1000, ...(cursor !== undefined ? { cursor } : {}) });
-    const doomed = res.objects.map((o) => o.key).filter((k) => !(keepDir !== null && k.startsWith(keepDir)) && k !== keepList);
+    const doomed = res.objects
+      .filter((o) => before === null || o.uploaded.getTime() < before)
+      .map((o) => o.key)
+      .filter((k) => !(keepDir !== null && k.startsWith(keepDir)) && k !== keepList);
     if (doomed.length > 0) await deleteKeys(bucket, doomed);
     dropped += doomed.length;
     if (!res.truncated) break;

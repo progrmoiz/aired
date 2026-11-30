@@ -129,11 +129,26 @@ export function planZip(zip: Uint8Array, limits: SiteLimitsLike): { ok: true; pl
       continue;
     }
     if (method === 0 && compressedSize !== size) return fail("invalid_zip", `The zip is damaged: ${name}'s sizes don't agree.`, name);
+    // Deflate adds at most a few bytes per 16 KB block: more compressed data than that can't be an honest file under the limit.
+    if (compressedSize > maxCompressed(limits.fileBytes)) return fail("site_too_large", `${name} is bigger than one file can be on this plan.`, name);
     if (size > limits.fileBytes) return fail("site_too_large", `${name} is ${mb(size)}; one file can be at most ${mb(limits.fileBytes)} on this plan.`, name);
     declared += size;
     if (declared > limits.bytes) return fail("site_too_large", `The site is over ${mb(limits.bytes)} unpacked, the most this plan allows.`);
     raw.push({ name, path: name, contentType: type.contentType, method, crc, compressedSize, size, localOffset });
     if (raw.length > limits.files) return fail("too_many_files", `The site has more than ${limits.files} files, the most this plan allows.`);
+  }
+
+  // Every kept entry's data in its own place: in order, inside the archive, none overlapping another
+  // (overlapping entries are how a small zip makes the inflater read the same bytes over and over).
+  const ranges: Array<{ start: number; end: number; name: string }> = [];
+  for (const f of raw) {
+    const r = dataRange(zip, f, cdOffset);
+    if (r === null) return fail("invalid_zip", `The zip is damaged: ${f.name}'s data is out of place.`, f.name);
+    ranges.push({ ...r, name: f.name });
+  }
+  ranges.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i]!.start < ranges[i - 1]!.end) return fail("invalid_zip", `The zip is damaged: ${ranges[i]!.name} overlaps another file.`, ranges[i]!.name);
   }
 
   const prefix = commonFolder(raw.map((f) => f.name));
@@ -153,8 +168,13 @@ export function planZip(zip: Uint8Array, limits: SiteLimitsLike): { ok: true; pl
   return { ok: true, plan: { files, skipped, centralOffset: cdOffset } };
 }
 
+/** The most compressed data a file of `fileBytes` can honestly be: deflate's worst case, plus a little. */
+export function maxCompressed(fileBytes: number): number {
+  return fileBytes + Math.ceil(fileBytes / 16384) * 5 + 1024;
+}
+
 /** Where an entry's data starts and ends, from its local header; null when it's out of bounds. */
-function dataRange(zip: Uint8Array, f: Planned, centralOffset: number): { start: number; end: number } | null {
+function dataRange(zip: Uint8Array, f: Pick<Planned, "localOffset" | "compressedSize">, centralOffset: number): { start: number; end: number } | null {
   if (f.localOffset + 30 > centralOffset) return null;
   const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   if (v.getUint32(f.localOffset, true) !== LOCAL) return null;

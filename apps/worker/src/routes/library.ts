@@ -7,7 +7,9 @@ import { TIERS } from "../lib/rate-limit-tiers.js";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { createFromPublish, pageFor, prepareContent, readJson, type PreparedContent } from "../lib/pages-service.ts";
-import { copySet, dropSets, setOf } from "../lib/site-store.ts";
+import { copySet, dropSets, readListing, setOf } from "../lib/site-store.ts";
+import { billingEnabled, getEntitlements, upgradeUrl, PRO_MAX_BYTES } from "../lib/entitlements.ts";
+import { SITE_LIMITS, type SiteLimits } from "../lib/site-limits.ts";
 import { generateId as newPageId } from "@aired/core";
 import { readSidecar, type DocSidecar } from "../lib/page-content.ts";
 import { TITLE_MAX, parseProject } from "../lib/page-options.ts";
@@ -116,6 +118,25 @@ library.post("/pages/:id/duplicate", requireCsrfHeader, signedIn, publishRateLim
   let prepared: PreparedContent | Response;
   let siteId: string | undefined;
   if (sourceSet !== null) {
+    // The copy is a new publish by this caller: it has to fit their plan's sites and page size.
+    let found;
+    try {
+      found = await readListing(c.env.PAGES_BUCKET, id);
+    } catch (err) {
+      console.error("site listing read failed on duplicate", { id, err: String(err) });
+      found = null;
+    }
+    if (found === null) return apiError(c, 503, "unavailable", "Could not read this site's files. Please try again.");
+    const ent = await getEntitlements(c.env, user.id);
+    const htmlBytes = new TextEncoder().encode(sourceHtml).byteLength;
+    const fits = (l: SiteLimits, maxBytes: number) =>
+      found.listing.files.length <= l.files && found.listing.bytes <= l.bytes && found.listing.files.every((f) => f.size <= l.fileBytes) && htmlBytes <= maxBytes;
+    if (!fits(ent.sites, ent.maxBytes)) {
+      if (ent.plan === "free" && billingEnabled(c.env) && fits(SITE_LIMITS.pro, PRO_MAX_BYTES)) {
+        return c.json({ error: "This needs Pro", code: "plan_limit", limit: "site_size", upgrade_url: upgradeUrl(siteOrigin(c.env), "site") }, 402);
+      }
+      return apiError(c, 413, "site_too_large", "This site is bigger than your plan's sites can be, so it can't be copied.");
+    }
     siteId = newPageId();
     let set: string;
     try {

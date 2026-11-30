@@ -9,6 +9,16 @@
  */
 
 import { countedMark, makeGrant, siteNeedsGrant, type GrantGate } from "./site-grant.ts";
+import { networkKey } from "./visitor-key.ts";
+
+/**
+ * The network a view-limited site's grant is tied to: a keyed hash of the
+ * visitor's address (lib/visitor-key.ts), never the address itself, and
+ * only for those grants. Null for every other site.
+ */
+export async function grantNetwork(secret: string, gate: GrantGate, headers: Headers): Promise<string | null> {
+  return gate.reads !== null ? await networkKey(secret, headers.get("CF-Connecting-IP") ?? "unknown") : null;
+}
 
 /** The name of a public site's "already counted" cookie. */
 export const countedCookie = (id: string) => `sc_${id}`;
@@ -31,6 +41,10 @@ export async function siteRedirect(input: {
   id: string;
   embed: boolean;
   gate: GrantGate;
+  /** The people list as the gate read it (people-only sites). */
+  entries: readonly string[];
+  /** The request's headers, for grantNetwork. */
+  headers: Headers;
   path: string;
   search: string;
   nowSec: number;
@@ -38,7 +52,7 @@ export async function siteRedirect(input: {
   const folder = siteFolder(input.id, input.embed);
   const headers = new Headers({ "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" });
   if (siteNeedsGrant(input.gate)) {
-    const grant = await makeGrant(input.secret, input.id, input.gate, input.nowSec);
+    const grant = await makeGrant(input.secret, input.id, input.gate, { entries: input.entries, net: await grantNetwork(input.secret, input.gate, input.headers) }, input.nowSec);
     headers.set("Location", `${folder}~${grant}/${encodeSitePath(input.path)}${input.search}`);
     return new Response(null, { status: 302, headers });
   }

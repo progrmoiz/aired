@@ -21,7 +21,8 @@ import type { SiteLimitsLike, SiteProblem } from "./site-files.ts";
 /** Most a JSON site body may be: base64 makes binary a third bigger, and JSON is parsed whole. */
 export const SITE_JSON_MAX_BYTES = 21 * 1024 * 1024;
 
-const OPTION_KEYS = ["title", "pin", "ttl", "reads", "permanent", "project", "message", "update_token"] as const;
+/** The update token never comes in the body: PUT checks X-Update-Token or Bearer before reading it. */
+const OPTION_KEYS = ["title", "pin", "ttl", "reads", "permanent", "project", "message"] as const;
 
 /** Only the publish options from a client's object. */
 export function pickOptions(raw: unknown): Record<string, unknown> {

@@ -675,7 +675,7 @@ const SITE_OPERATIONS: Record<string, Op> = {
   },
   "PUT /api/pages/:id/site": {
     summary: "Replace a page's files with a site",
-    description: `${SITE_BODY_DOC} The whole set is replaced at once: viewers see the old files until the new ones are all stored. By update token (X-Update-Token, Bearer, or update_token in the options) or as the signed-in owner. History keeps the previous index.html, not the previous files.`,
+    description: `${SITE_BODY_DOC} The whole set is replaced at once: viewers see the old files until the new ones are all stored. By update token (X-Update-Token or Bearer, checked before the body is read) or as the signed-in owner. History keeps the previous index.html, not the previous files.`,
     tags: ["Pages"],
     auth: ["updateToken", "apiKey", "cliSession", "session"],
     headers: [{ name: "X-Aired-Options", schema: { type: "string" }, description: "With a raw zip body: base64url of a JSON object of publish options." }],

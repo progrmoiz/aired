@@ -367,16 +367,38 @@ test("rewriting is linear on hostile input", () => {
 test("grants: valid for the page and gate they were made for, until they expire", async () => {
   const secret = "s".repeat(32);
   const gate = { pin: "pbkdf2$abc", access: null, reads: null };
+  const none = { entries: [], net: null };
   const now = 1_800_000_000;
-  const g = await makeGrant(secret, "abc", gate, now);
-  assert.equal(await checkGrant(secret, "abc", gate, g, now + 10), true);
-  assert.equal(await checkGrant(secret, "xyz", gate, g, now + 10), false, "another page");
-  assert.equal(await checkGrant(secret, "abc", { ...gate, pin: "pbkdf2$new" }, g, now + 10), false, "a new PIN ends it");
-  assert.equal(await checkGrant(secret, "abc", { ...gate, reads: 5 }, g, now + 10), false, "a new view limit ends it");
-  assert.equal(await checkGrant(secret, "abc", gate, g, now + 3601), false, "expired");
-  assert.equal(await checkGrant("t".repeat(32), "abc", gate, g, now + 10), false, "another secret");
-  assert.equal(await checkGrant(secret, "abc", gate, g.slice(0, -1) + (g.endsWith("A") ? "B" : "A"), now + 10), false, "tampered");
-  assert.equal(await checkGrant(secret, "abc", gate, `${now + 999_999}.${g.split(".")[1]}`, now + 10), false, "stretched");
+  const g = await makeGrant(secret, "abc", gate, none, now);
+  assert.equal(await checkGrant(secret, "abc", gate, none, g, now + 10), true);
+  assert.equal(await checkGrant(secret, "xyz", gate, none, g, now + 10), false, "another page");
+  assert.equal(await checkGrant(secret, "abc", { ...gate, pin: "pbkdf2$new" }, none, g, now + 10), false, "a new PIN ends it");
+  assert.equal(await checkGrant(secret, "abc", { ...gate, reads: 5 }, none, g, now + 10), false, "a new view limit ends it");
+  assert.equal(await checkGrant(secret, "abc", gate, none, g, now + 3601), false, "expired");
+  assert.equal(await checkGrant("t".repeat(32), "abc", gate, none, g, now + 10), false, "another secret");
+  assert.equal(await checkGrant(secret, "abc", gate, none, g.slice(0, -1) + (g.endsWith("A") ? "B" : "A"), now + 10), false, "tampered");
+  assert.equal(await checkGrant(secret, "abc", gate, none, `${now + 999_999}.${g.split(".")[1]}`, now + 10), false, "stretched");
+});
+
+test("grants: a people-only site's grant ends when the list changes", async () => {
+  const secret = "s".repeat(32);
+  const gate = { pin: null, access: "people" as const, reads: null };
+  const now = 1_800_000_000;
+  const g = await makeGrant(secret, "abc", gate, { entries: ["a@x.com", "@acme.com"], net: null }, now);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: ["a@x.com", "@acme.com"], net: null }, g, now + 10), true);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: ["a@x.com"], net: null }, g, now + 10), false, "someone taken off the list");
+});
+
+test("grants: a view-limited site's grant is short and tied to the visitor's network", async () => {
+  const { VIEW_LIMIT_GRANT_SECONDS } = await import("../src/lib/site-grant.ts");
+  const secret = "s".repeat(32);
+  const gate = { pin: null, access: null, reads: 3 };
+  const now = 1_800_000_000;
+  const g = await makeGrant(secret, "abc", gate, { entries: [], net: "net-a" }, now);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-a" }, g, now + 10), true);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-b" }, g, now + 10), false, "copied to another network");
+  assert.ok(VIEW_LIMIT_GRANT_SECONDS <= 900);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-a" }, g, now + VIEW_LIMIT_GRANT_SECONDS + 1), false, "minutes, not an hour");
 });
 
 test("files maps: text and base64, sized before decoding", () => {
@@ -513,7 +535,7 @@ async function setup(opts: { billing?: boolean } = {}) {
   let ip = 0;
   const fetch = async (path: string, init: RequestInit & { user?: number } = {}) => {
     const headers = new Headers(init.headers);
-    headers.set("CF-Connecting-IP", `198.51.100.${++ip % 250}`);
+    if (!headers.has("CF-Connecting-IP")) headers.set("CF-Connecting-IP", `198.51.100.${++ip % 250}`);
     if (!headers.has("X-Aired-Request")) headers.set("X-Aired-Request", "1");
     if (init.user !== undefined) headers.set("X-Test-User", String(init.user));
     const res = await app.fetch(new Request(`${SITE}${path}`, { ...init, headers }), env as never, ctx as never);
@@ -704,12 +726,21 @@ test("a view-limited site: the last view is still let in, then the site is gone"
   const t = await setup();
   const res = await t.publishZip(makeZip(BASIC), { reads: 1 });
   const id = res.body.id as string;
-  const into = await t.fetch(`/p/${id}/`);
+  const me = { "CF-Connecting-IP": "203.0.113.7" };
+  const into = await t.fetch(`/p/${id}/`, { headers: me });
   assert.equal(into.status, 302);
   const loc = into.headers.get("Location")!;
-  assert.equal((await t.fetch(`${loc}assets/app.css`)).status, 200);
+  assert.equal((await t.fetch(`${loc}assets/app.css`, { headers: me })).status, 200);
+  assert.equal((await t.fetch(`${loc}about.html`, { headers: me })).status, 200);
+  // The grant's link copied to someone elsewhere: back to the gate, which is now used up.
+  const elsewhere = await t.fetch(`${loc}about.html`, { headers: { "CF-Connecting-IP": "198.51.100.200" } });
+  assert.equal(elsewhere.status, 302);
+  assert.equal(elsewhere.headers.get("Location"), `/p/${id}/about.html`);
   assert.equal((await t.fetch(`/p/${id}/`)).status, 410);
   assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403);
+  // The D1 count decides under the grant: past the limit, the grant stops too.
+  t.raw.prepare("UPDATE page_views SET count = 5 WHERE page_id = ?").run(id);
+  assert.equal((await t.fetch(`${loc}assets/app.css`, { headers: me })).status, 410);
 });
 
 test("updating replaces the whole set at once and removes the old one", async () => {
@@ -837,4 +868,113 @@ test("duplicating a site copies its files to the new page", async () => {
   assert.match(await (await t.fetch(`/p/${copy}/`)).text(), /<h1>Hello<\/h1>/);
   // The original is untouched.
   assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
+});
+
+// --- Review follow-ups -------------------------------------------------------------
+
+test("SVG, XML and PDF opened as a page download instead of rendering; loaded by a page they're served as usual", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip([
+    { name: "index.html", data: "<h1>x</h1>" },
+    { name: "logo.svg", data: "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>" },
+    { name: "feed.xml", data: "<rss/>" },
+    { name: "doc.pdf", data: "%PDF-1.4" },
+    { name: "anim.riv", data: "RIVE" },
+  ]));
+  const id = res.body.id as string;
+  const opened = await t.fetch(`/p/${id}/logo.svg`, { headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate" } });
+  assert.match(opened.headers.get("Content-Disposition") ?? "", /^attachment; filename="logo\.svg"$/);
+  const framed = await t.fetch(`/p/${id}/doc.pdf`, { headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate" } });
+  assert.match(framed.headers.get("Content-Disposition") ?? "", /^attachment/);
+  const noHeaders = await t.fetch(`/p/${id}/feed.xml`);
+  assert.match(noHeaders.headers.get("Content-Disposition") ?? "", /^attachment/, "an old browser that says nothing: treated as opened");
+  const asImage = await t.fetch(`/p/${id}/logo.svg`, { headers: { "Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors" } });
+  assert.equal(asImage.headers.get("Content-Disposition"), null);
+  assert.equal(asImage.headers.get("Content-Type"), "image/svg+xml");
+  const fetched = await t.fetch(`/p/${id}/feed.xml`, { headers: { "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors" } });
+  assert.equal(fetched.headers.get("Content-Disposition"), null);
+  const riv = await t.fetch(`/p/${id}/anim.riv`, { headers: { "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors" } });
+  assert.match(riv.headers.get("Content-Disposition") ?? "", /^attachment/, "binary formats always download");
+});
+
+test("spam in an SVG or XML file is refused like a page's", async () => {
+  const { detectSpam } = await import("../src/lib/spam.ts");
+  const t = await setup();
+  const spammy = `<svg xmlns="http://www.w3.org/2000/svg">${'<a href="https://casino.example/x"><text>casino bonus free spins</text></a>'.repeat(80)}</svg>`;
+  const res = await t.publishZip(makeZip([{ name: "index.html", data: "<h1>fine</h1>" }, { name: "x.svg", data: spammy }]));
+  if (detectSpam(spammy, null).spam) {
+    assert.equal(res.status, 422);
+    assert.deepEqual([...t.r2.objects.keys()], []);
+  } else {
+    assert.equal(res.status, 200);
+  }
+});
+
+test("an embed of a gated site refuses its files too", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), { pin: "1234" });
+  const id = res.body.id as string;
+  const file = await t.fetch(`/embed/${id}/assets/app.css`);
+  const text = await file.text();
+  assert.doesNotMatch(text, /url\(\.\.\/assets\/bg\.png\)/, "not the stylesheet");
+  assert.match(text, /can't be shown here/);
+});
+
+test("zip: overlapping entries and oversized compressed data are refused before inflating", () => {
+  const data = new Uint8Array(1000);
+  const overlap = makeZip([{ name: "index.html", data: "x" }, { name: "a.png", data }, { name: "b.png", data, sameAs: 1 }]);
+  const res = planZip(overlap, PRO);
+  assert.equal(!res.ok && res.problem.code, "invalid_zip");
+  assert.match(!res.ok ? res.problem.message : "", /overlaps/);
+  // Compressed data far bigger than any honest file under the limit (declared small).
+  const big = makeZip([{ name: "index.html", data: "x" }, { name: "c.png", stored: new Uint8Array(FREE.fileBytes + 200_000), method: 8, declaredSize: 10 }]);
+  assert.equal((planZip(big, FREE) as { problem: { code: string } }).problem.code, "site_too_large");
+});
+
+test("a body over the caller's plan is refused before it's read; a free account gets the Pro offer", async () => {
+  const t = await setup({ billing: true });
+  const huge = new Uint8Array(FREE.bytes + 3 * 1024 * 1024);
+  const anon = await t.fetch("/api/sites", { method: "POST", body: huge, headers: { "Content-Type": "application/zip" } });
+  assert.equal(anon.status, 413);
+  const free = await t.fetch("/api/sites", { method: "POST", body: huge, headers: { "Content-Type": "application/zip" }, user: 41 });
+  assert.equal(free.status, 402);
+});
+
+test("PUT checks the update token before reading the body, and never takes it from the body", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC));
+  const id = first.body.id as string;
+  // A bad token with a body that isn't even a zip: the token is what's answered.
+  const bad = await t.fetch(`/api/pages/${id}/site`, { method: "PUT", body: "not a zip", headers: { "Content-Type": "application/zip", "X-Update-Token": "at_wrong" } });
+  assert.equal(bad.status, 403);
+  // The token inside the JSON body doesn't count.
+  const inBody = await t.fetch(`/api/pages/${id}/site`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ update_token: first.body.update_token, files: { "index.html": "x" } }) });
+  assert.equal(inBody.status, 401);
+});
+
+test("an update deletes only the set it replaced, not one another upload is still writing", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC));
+  const id = first.body.id as string;
+  const oldSet = t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site!;
+  // Another upload's files, mid-write (not live yet, just written).
+  await t.r2.put(`pages/${id}/site/aaaaaaaaaaaaaaaaaaaaaaaa/index.html`, "other");
+  const upd = await t.publishZip(makeZip([{ name: "index.html", data: "<h1>v2</h1>" }]), {}, { path: `/api/pages/${id}/site`, method: "PUT", headers: { "X-Update-Token": first.body.update_token } });
+  assert.equal(upd.status, 200);
+  assert.equal(t.siteKeys(id).filter((k) => k.includes(oldSet)).length, 0, "the replaced set is gone");
+  assert.ok(t.r2.objects.has(`pages/${id}/site/aaaaaaaaaaaaaaaaaaaaaaaa/index.html`), "the other upload's set is left alone");
+});
+
+test("duplicating a site that's over the caller's plan is refused before anything is copied", async () => {
+  const t = await setup({ billing: true });
+  t.kv.set("ent:42", JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 864e5 * 30).toISOString() }));
+  const many = makeZip([{ name: "index.html", data: "x" }, ...Array.from({ length: FREE.files }, (_, i) => ({ name: `f${i}.css`, data: "x" }))]);
+  const pro = await t.publishZip(many, {}, { user: 42 });
+  assert.equal(pro.status, 200);
+  // The page moves to a free account (as a transfer would), which then duplicates it.
+  t.raw.prepare("UPDATE pages SET owner_id = 41 WHERE id = ?").run(pro.body.id);
+  const before = t.r2.objects.size;
+  const dup = await t.fetch(`/api/pages/${pro.body.id}/duplicate`, { method: "POST", user: 41, headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(dup.status, 402);
+  assert.equal(t.r2.objects.size, before, "nothing copied");
 });

@@ -10,7 +10,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
  * only runtime import is zod, like lib/mcp-opens.ts.
  */
 
-export type SiteCall = (method: "POST" | "PUT", path: string, body: unknown) => Promise<{ status: number; body: unknown }>;
+export type SiteCall = (method: "POST" | "PUT", path: string, body: unknown, headers?: Record<string, string>) => Promise<{ status: number; body: unknown }>;
 
 export type SiteToolDeps = {
   call: SiteCall;
@@ -116,12 +116,13 @@ export function registerSiteTool(server: McpServer, deps: SiteToolDeps): void {
       if (id !== undefined) {
         if (!PAGE_ID.test(id)) return fail("That isn't a page id.");
         if (update_token === undefined && login === null) return fail("Pass the page's update_token with its id, or sign in.");
-        const res = await deps.call("PUT", `/api/pages/${encodeURIComponent(id)}/site`, {
-          files,
-          ...(title !== undefined ? { title } : {}),
-          ...(message !== undefined ? { message } : {}),
-          ...(update_token !== undefined ? { update_token } : {}),
-        });
+        // The token goes in X-Update-Token: the API checks it before reading the files.
+        const res = await deps.call(
+          "PUT",
+          `/api/pages/${encodeURIComponent(id)}/site`,
+          { files, ...(title !== undefined ? { title } : {}), ...(message !== undefined ? { message } : {}) },
+          update_token !== undefined ? { "X-Update-Token": update_token } : {},
+        );
         if (res.status !== 200) return apiFail(res.status, res.body);
         // A token update may be of a page the caller doesn't own: don't claim it's theirs.
         const out = siteOut(res.body, true, update_token === undefined ? login : null);

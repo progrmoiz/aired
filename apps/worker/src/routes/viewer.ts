@@ -193,6 +193,8 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, site?: 
   if ((site === undefined && setOf(obj) !== null) || (site !== undefined && !site.granted && siteNeedsGrant(metadata))) {
     return siteRedirect({
       secret: c.env.SESSION_SECRET, id, embed, gate: metadata, path: site?.path ?? "", search: new URL(c.req.url).search, nowSec: Math.floor(Date.now() / 1000),
+      // The list as the gate just read it; a view limit's grant is also tied to the visitor's network (lib/site-links.ts).
+      entries, headers: c.req.raw.headers,
     });
   }
   const etag = site?.entryEtag ?? obj.etag;

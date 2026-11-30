@@ -230,9 +230,9 @@ async function apiGet(path: string): Promise<{ status: number; body: unknown }> 
 }
 
 /** One aired API call: status and parsed JSON, never throwing on a non-2xx answer (data sources). */
-async function apiCall(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
+async function apiCall(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
   try {
-    const headers: Record<string, string> = { "User-Agent": USER_AGENT, ...authHeaders() };
+    const headers: Record<string, string> = { "User-Agent": USER_AGENT, ...authHeaders(), ...extra };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const resp = await fetch(`${apiBase()}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     return { status: resp.status, body: await resp.json().catch(() => null) };

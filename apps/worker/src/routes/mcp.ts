@@ -809,7 +809,7 @@ export function createAiredMcpServer(
 
   registerTemplateTool(server);
   // Multi-file sites: publish_site, a files map as one link (lib/mcp-site.ts).
-  registerSiteTool(server, { call: (method, path, body) => callApi(method, path, body), login: () => signedIn?.login ?? null });
+  registerSiteTool(server, { call: (method, path, body, headers) => callApi(method, path, body, headers), login: () => signedIn?.login ?? null });
   registerSourceTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // "See who opened it": recipient links and who opened a page (lib/mcp-opens.ts).
   registerOpensTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
