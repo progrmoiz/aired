@@ -1,0 +1,11 @@
+-- Page history (lib/page-versions.ts): what changed in each version, in
+-- plain words, made from a diff of the content it replaced
+-- (lib/version-diff.ts summarizeChange), like "2 sections changed, title
+-- changed, 1 image added". Written with the version's row when an update
+-- or a restore makes it; NULL for the first version, for versions from
+-- before this column, and when the two contents were too large to compare.
+--
+-- The version's name is the existing `message` column: the note sent with
+-- the update, and since this migration also editable later
+-- (PATCH /api/pages/:id/versions/:n). Readers show the name, else this.
+ALTER TABLE page_versions ADD COLUMN summary TEXT;

@@ -10,13 +10,17 @@ import { refreshShot } from "../lib/og-render.js";
 import { updatePage, type LoadedPage } from "../lib/page-write.ts";
 import { contentFields, kindOf, readSidecar } from "../lib/page-content.ts";
 import {
+  cleanMessage,
   getVersion,
   listVersions,
   nextVersionNumber,
   readVersionContent,
+  recordLiveRow,
+  setVersionMessage,
   versionOut,
   type PageVersion,
 } from "../lib/page-versions.ts";
+import { diffVersions, type DiffSide } from "../lib/version-diff.ts";
 import { ALWAYS_KEEP, MESSAGE_MAX, retentionText, VERSION_LIMITS } from "../lib/version-limits.ts";
 import { authorOf, ownerAccess, pageFor, replaceRefusal, sentUpdateToken } from "../lib/pages-service.ts";
 
@@ -24,6 +28,8 @@ import { authorOf, ownerAccess, pageFor, replaceRefusal, sentUpdateToken } from 
  * Page history, beside the page routes in api.ts (lib/page-versions.ts):
  * - GET  /api/pages/:id/versions              every version kept, newest first, and what the plan keeps
  * - GET  /api/pages/:id/versions/:n           one version, with its HTML (and Markdown or deck source)
+ * - PATCH /api/pages/:id/versions/:n          name a version (its message), or clear the name
+ * - GET  /api/pages/:id/versions/:a/diff/:b   what changed from version a to version b
  * - POST /api/pages/:id/versions/:n/restore   make version n's content the live one, as a new version
  *
  * Owner means the page's update token or its signed-in owner (session, CLI
@@ -75,6 +81,7 @@ async function versionsOf(c: Context<AppBindings>, page: LoadedPage): Promise<Pa
     actor: "unknown",
     client: null,
     message: null,
+    summary: null,
     restoredFrom: null,
     createdAt: null,
     replacedAt: null,
@@ -140,24 +147,107 @@ versions.get("/pages/:id/versions/:n", rateLimit(TIERS.versions), async (c) => {
   });
 });
 
+/** A JSON object body (an empty body is {}), or the error to answer. */
+async function objectBody(c: Context<AppBindings>): Promise<Record<string, unknown> | Response> {
+  const raw = await c.req.text();
+  if (raw.length > 16_384) return apiError(c, 413, "too_large", "Request body is too large");
+  if (raw.trim() === "") return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return apiError(c, 400, "invalid_input", "Request body must be a JSON object");
+    return parsed as Record<string, unknown>;
+  } catch {
+    return apiError(c, 400, "invalid_json", "Invalid JSON body");
+  }
+}
+
+const badMessage = (c: Context<AppBindings>) =>
+  apiError(c, 400, "invalid_input", `message must be a string of at most ${MESSAGE_MAX} characters`, { field: "message" });
+
+// PATCH /api/pages/:id/versions/:n — name a version, kept or live: its
+// message, as if it had been sent with the update. Body:
+// { message: string | null, update_token? }; null or "" clears it.
+versions.patch("/pages/:id/versions/:n", requireCsrfHeader, rateLimit(TIERS.page_options), async (c) => {
+  const body = await objectBody(c);
+  if (body instanceof Response) return body;
+  if (!("message" in body)) return apiError(c, 400, "invalid_input", "Send message: the version's new name, or null to clear it", { field: "message" });
+  if (body.message !== null && (typeof body.message !== "string" || body.message.length > MESSAGE_MAX)) return badMessage(c);
+  const owned = await ownedPage(c, "version_name", body.update_token);
+  if (owned instanceof Response) return owned;
+  const { page } = owned;
+  const n = versionParam(c);
+  if (n === null) return apiError(c, 404, "version_not_found", "That isn't a version number.");
+  const message = cleanMessage(body.message);
+  let v: PageVersion | null;
+  try {
+    let named = await setVersionMessage(c.env.DB, page.row.id, n, message);
+    if (!named) {
+      // The live version of a page published before history was kept has no row yet: add it, then name it.
+      const live = (await versionsOf(c, page))[0];
+      if (live !== undefined && live.current && live.version === n && (await getVersion(c.env.DB, page.row.id, n)) === null) {
+        await recordLiveRow(c.env.DB, page.row.id, { size: live.size, title: live.title, kind: live.kind });
+        named = await setVersionMessage(c.env.DB, page.row.id, n, message);
+      }
+    }
+    v = named ? await getVersion(c.env.DB, page.row.id, n) : null;
+  } catch (err) {
+    console.error("version name failed", { id: page.row.id, n, err });
+    return historyUnavailable(c);
+  }
+  if (v === null) return apiError(c, 404, "version_not_found", `Version ${n} isn't in this page's history.`);
+  return c.json({ id: page.row.id, url: `${siteOrigin(c.env)}/p/${page.row.id}`, ...versionOut(v) });
+});
+
+// GET /api/pages/:id/versions/:a/diff/:b — what changed from version a to
+// version b (either order; a = b compares a version with itself): a
+// summary, counts, the visible text word by word and the source line by
+// line (lib/version-diff.ts). ?view=text or ?view=source for one of them.
+// The page content is only ever data here: plain strings, never HTML to
+// render. Bounded: past the limits a view says "too_large".
+versions.get("/pages/:id/versions/:a/diff/:b", rateLimit(TIERS.versions), async (c) => {
+  const owned = await ownedPage(c, "version_diff");
+  if (owned instanceof Response) return owned;
+  const { page } = owned;
+  const a = c.req.param("a") ?? "";
+  const b = c.req.param("b") ?? "";
+  if (!VERSION_N.test(a) || !VERSION_N.test(b)) return apiError(c, 404, "version_not_found", "That isn't a version number.");
+  const view = c.req.query("view") ?? "all";
+  if (view !== "all" && view !== "text" && view !== "source") return apiError(c, 400, "invalid_input", "view must be text, source or all", { field: "view" });
+  let from: PageVersion | undefined;
+  let to: PageVersion | undefined;
+  let contents: Array<Awaited<ReturnType<typeof readVersionContent>>> = [];
+  try {
+    const list = await versionsOf(c, page);
+    from = list.find((x) => x.version === Number(a));
+    to = list.find((x) => x.version === Number(b));
+    if (from !== undefined && to !== undefined) contents = await Promise.all([readVersionContent(c.env.PAGES_BUCKET, from), readVersionContent(c.env.PAGES_BUCKET, to)]);
+  } catch (err) {
+    console.error("version diff read failed", { id: page.row.id, a, b, err });
+    return historyUnavailable(c);
+  }
+  const missing = from === undefined ? a : to === undefined ? b : null;
+  if (missing !== null) return apiError(c, 404, "version_not_found", `Version ${missing} isn't in this page's history.`);
+  const gone = contents[0] === null ? a : contents[1] === null ? b : null;
+  if (gone !== null) return apiError(c, 410, "version_gone", `Version ${gone}'s content is no longer stored.`);
+  const side = (x: NonNullable<(typeof contents)[number]>): DiffSide => ({ html: x.html, markdown: x.sidecar?.format === "markdown" ? x.sidecar.source : null });
+  const diff = diffVersions(side(contents[0]!), side(contents[1]!), { text: view !== "source", source: view !== "text" });
+  c.header("Cache-Control", "private, no-store");
+  return c.json({
+    id: page.row.id,
+    url: `${siteOrigin(c.env)}/p/${page.row.id}`,
+    from: versionOut(from!),
+    to: versionOut(to!),
+    ...diff,
+  });
+});
+
 // POST /api/pages/:id/versions/:n/restore — version n's content goes live
 // again as a new version (history is never rewritten). Body, optional:
 // { update_token?, message? }.
 versions.post("/pages/:id/versions/:n/restore", requireCsrfHeader, rateLimit(TIERS.page_options), async (c) => {
-  let body: Record<string, unknown> = {};
-  const raw = await c.req.text();
-  if (raw.trim() !== "") {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return apiError(c, 400, "invalid_input", "Request body must be a JSON object");
-      body = parsed as Record<string, unknown>;
-    } catch {
-      return apiError(c, 400, "invalid_json", "Invalid JSON body");
-    }
-  }
-  if (body.message !== undefined && body.message !== null && (typeof body.message !== "string" || body.message.length > MESSAGE_MAX)) {
-    return apiError(c, 400, "invalid_input", `message must be a string of at most ${MESSAGE_MAX} characters`, { field: "message" });
-  }
+  const body = await objectBody(c);
+  if (body instanceof Response) return body;
+  if (body.message !== undefined && body.message !== null && (typeof body.message !== "string" || body.message.length > MESSAGE_MAX)) return badMessage(c);
   const message = typeof body.message === "string" ? body.message : undefined;
 
   const owned = await ownedPage(c, "restore", body.update_token);

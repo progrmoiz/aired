@@ -1,5 +1,8 @@
 import { parseSidecar, sidecarKey, type DocSidecar, type PageKind } from "./page-content.ts";
 import { ALWAYS_KEEP, MOST_VERSIONS, PRUNE_BATCH, VERSION_LIMITS } from "./version-limits.ts";
+import { cleanMessage, summarizeChange, SUMMARY_MAX_CHARS } from "./version-diff.ts";
+
+export { cleanMessage };
 
 /**
  * Page history: D1 `page_versions` (migration 0016) and the copies in R2.
@@ -54,7 +57,7 @@ export function versionAuthor(input: {
   const client: VersionClient =
     ua.startsWith("aired-mcp") || input.via === "oauth" ? "mcp" : ua.startsWith("aired/") ? "cli" : input.via === "cookie" ? "web" : "api";
   const actor: VersionActor = input.viaToken ? "token" : client === "mcp" ? "agent" : "owner";
-  const message = typeof input.message === "string" && input.message.trim() !== "" ? input.message.trim() : null;
+  const message = cleanMessage(input.message);
   return { actor, client, message, ...(input.restoredFrom != null ? { restoredFrom: input.restoredFrom } : {}) };
 }
 
@@ -70,7 +73,10 @@ export type PageVersion = {
   kind: PageKind;
   actor: VersionActor;
   client: VersionClient | null;
+  /** The version's name: the note sent with the update, or set later. */
   message: string | null;
+  /** What changed from the version before, in plain words (lib/version-diff.ts); null for the first. */
+  summary: string | null;
   restoredFrom: number | null;
   /** Unix ms it went live; null for content from before history was kept. */
   createdAt: number | null;
@@ -90,13 +96,14 @@ type DbVersion = {
   actor: string;
   client: string | null;
   message: string | null;
+  summary: string | null;
   restored_from: number | null;
   created_at: number | null;
   replaced_at: number | null;
   keep_until: number | null;
 };
 
-const COLS = "page_id, version, current, object_key, has_sidecar, size, title, kind, actor, client, message, restored_from, created_at, replaced_at, keep_until";
+const COLS = "page_id, version, current, object_key, has_sidecar, size, title, kind, actor, client, message, summary, restored_from, created_at, replaced_at, keep_until";
 
 const ACTORS: readonly string[] = ["owner", "token", "agent", "unknown"];
 const CLIENTS: readonly string[] = ["web", "cli", "mcp", "api"];
@@ -113,7 +120,9 @@ function fromDb(r: DbVersion): PageVersion {
     kind: r.kind === "doc" || r.kind === "deck" ? r.kind : "page",
     actor: (ACTORS.includes(r.actor) ? r.actor : "unknown") as VersionActor,
     client: r.client !== null && CLIENTS.includes(r.client) ? (r.client as VersionClient) : null,
-    message: r.message,
+    // Cleaned on the way out too: names saved before cleanMessage may hold newlines.
+    message: cleanMessage(r.message),
+    summary: r.summary,
     restoredFrom: r.restored_from === null ? null : Number(r.restored_from),
     createdAt: r.created_at === null ? null : Number(r.created_at),
     replacedAt: r.replaced_at === null ? null : Number(r.replaced_at),
@@ -141,15 +150,44 @@ type VersionsEnv = { DB: D1Database; PAGES_BUCKET: R2Bucket };
  * number, and RETURNING it. Does nothing when a live row exists, so two at
  * once can't make two (the unique index would refuse it anyway).
  */
-function liveRowStatement(db: D1Database, pageId: string, c: ContentSummary, author: VersionAuthor, createdAt: number | null): D1PreparedStatement {
+function liveRowStatement(
+  db: D1Database,
+  pageId: string,
+  c: ContentSummary,
+  author: VersionAuthor,
+  createdAt: number | null,
+  summary: string | null = null,
+): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO page_versions (page_id, version, current, size, title, kind, actor, client, message, restored_from, created_at)
-       SELECT ?, COALESCE((SELECT MAX(version) FROM page_versions WHERE page_id = ?), 0) + 1, 1, ?, ?, ?, ?, ?, ?, ?, ?
+      `INSERT INTO page_versions (page_id, version, current, size, title, kind, actor, client, message, summary, restored_from, created_at)
+       SELECT ?, COALESCE((SELECT MAX(version) FROM page_versions WHERE page_id = ?), 0) + 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?
        WHERE NOT EXISTS (SELECT 1 FROM page_versions WHERE page_id = ? AND current = 1 AND removed_at IS NULL)
        RETURNING version`,
     )
-    .bind(pageId, pageId, c.size, c.title, c.kind, author.actor, author.client, author.message, author.restoredFrom ?? null, createdAt, pageId);
+    .bind(pageId, pageId, c.size, c.title, c.kind, author.actor, author.client, author.message, summary, author.restoredFrom ?? null, createdAt, pageId);
+}
+
+/** What changed, for the new version's row; never throws (a failure just leaves it out). */
+function changeSummary(oldHtml: string | null, newHtml: string | null): string | null {
+  if (oldHtml === null || newHtml === null) return null;
+  // Big pages get no summary, so an update never waits on a large comparison.
+  if (oldHtml.length > SUMMARY_MAX_CHARS || newHtml.length > SUMMARY_MAX_CHARS) return null;
+  try {
+    return summarizeChange(oldHtml, newHtml);
+  } catch (err) {
+    console.error({ event: "version_summary_failed", error: String(err) });
+    return null;
+  }
+}
+
+/**
+ * The live row of a page published before history was kept (it's listed
+ * from the page row until its first update), so it can be named now.
+ * Does nothing when a live row exists.
+ */
+export async function recordLiveRow(db: D1Database, pageId: string, c: ContentSummary): Promise<void> {
+  await liveRowStatement(db, pageId, c, UNKNOWN_AUTHOR, null).run();
 }
 
 /** A new page's first version (createPage). */
@@ -161,7 +199,9 @@ export async function recordFirstVersion(db: D1Database, pageId: string, c: Cont
  * Before an update overwrites a page's HTML: copy the live content to a
  * version file and record it, and add the new live row. `previous` is the
  * page row's size and title before the update (for a page with no history
- * yet); `next` describes what's about to go live. Returns the version kept
+ * yet); `next` describes what's about to go live, and `nextHtml` is its
+ * HTML, compared with the old one for the new version's summary (what
+ * changed, lib/version-diff.ts). Returns the version kept
  * (null when the page had no HTML to keep) and the new live version.
  * Throws if R2 or D1 fail; nothing is left behind then.
  */
@@ -173,13 +213,15 @@ export async function saveVersion(
   author: VersionAuthor,
   plan: "free" | "pro",
   now: number,
+  nextHtml: string | null = null,
 ): Promise<{ kept: number | null; current: number | null }> {
-  const [oldHtml, oldDoc] = await Promise.all([env.PAGES_BUCKET.get(`pages/${pageId}/index.html`), env.PAGES_BUCKET.get(sidecarKey(pageId))]);
+  const [oldObj, oldDoc] = await Promise.all([env.PAGES_BUCKET.get(`pages/${pageId}/index.html`), env.PAGES_BUCKET.get(sidecarKey(pageId))]);
   const docText = oldDoc === null ? null : await oldDoc.text();
+  const oldHtml = oldObj === null ? null : await oldObj.text();
   const oldKind: PageKind = parseSidecar(docText)?.kind ?? "page";
   const key = oldHtml === null ? null : newObjectKey(pageId);
   if (key !== null && oldHtml !== null) {
-    await env.PAGES_BUCKET.put(htmlKey(key), await oldHtml.text(), { httpMetadata: { contentType: "text/html; charset=utf-8" } });
+    await env.PAGES_BUCKET.put(htmlKey(key), oldHtml, { httpMetadata: { contentType: "text/html; charset=utf-8" } });
     if (docText !== null) await env.PAGES_BUCKET.put(docKey(key), docText, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
   }
   const days = VERSION_LIMITS[plan].days;
@@ -197,7 +239,7 @@ export async function saveVersion(
             .bind(key, docText !== null ? 1 : 0, now, keepUntil, pageId)
         : // No HTML to keep (it went missing): the old live row just goes.
           db.prepare("DELETE FROM page_versions WHERE page_id = ? AND current = 1 AND removed_at IS NULL RETURNING version").bind(pageId),
-      liveRowStatement(db, pageId, next, author, now),
+      liveRowStatement(db, pageId, next, author, now, changeSummary(oldHtml, nextHtml)),
     ]);
     const first = (r: D1Result | undefined) => (r?.results?.[0] as { version?: number } | undefined)?.version ?? null;
     return { kept: key !== null ? first(kept) : null, current: first(live) };
@@ -248,6 +290,18 @@ export async function getVersion(db: D1Database, pageId: string, version: number
     .bind(pageId, version)
     .first<DbVersion>();
   return r === null ? null : fromDb(r);
+}
+
+/**
+ * Name a version (or clear its name with null): its `message`. Any version
+ * kept, the live one included. False when there's no such version.
+ */
+export async function setVersionMessage(db: D1Database, pageId: string, version: number, message: string | null): Promise<boolean> {
+  const r = await db
+    .prepare("UPDATE page_versions SET message = ? WHERE page_id = ? AND version = ? AND removed_at IS NULL")
+    .bind(message, pageId, version)
+    .run();
+  return (r.meta?.changes ?? 0) > 0;
 }
 
 /** The number the live content has when the page has no live row yet (it was published before history). */
@@ -382,6 +436,7 @@ export function versionOut(v: PageVersion): Record<string, unknown> {
     actor: v.actor,
     client: v.client,
     message: v.message,
+    summary: v.summary,
     restored_from: v.restoredFrom,
     created_at: iso(v.createdAt),
     replaced_at: iso(v.replacedAt),

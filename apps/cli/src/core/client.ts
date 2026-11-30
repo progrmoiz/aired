@@ -630,11 +630,30 @@ export interface PageVersionInfo {
   kind: 'page' | 'doc' | 'deck'
   actor: string
   client: string | null
+  /** The version's name: the note sent with the update, or set later. */
   message: string | null
+  /** What changed from the version before, made automatically. */
+  summary?: string | null
   restored_from: number | null
   created_at: string | null
   replaced_at: string | null
   kept_until: string | null
+}
+
+/** GET /api/pages/:id/versions/:a/diff/:b (the worker's lib/version-diff.ts). */
+export type DiffWordPart = { op: '=' | '+' | '-'; text: string }
+export type DiffTextBlock = { op: '='; text: string; heading: boolean } | { op: 'skip'; count: number } | { op: 'change'; parts: DiffWordPart[] }
+export type DiffSourceLine = { op: '=' | '+' | '-'; text: string; a: number | null; b: number | null } | { op: 'skip'; count: number }
+export type DiffTooLarge = { status: 'too_large'; reason: string }
+export interface VersionDiffResult {
+  id: string
+  url: string
+  from: PageVersionInfo
+  to: PageVersionInfo
+  summary: string | null
+  stats: Record<string, number | boolean> | null
+  text?: { status: 'ok' | 'same'; blocks: DiffTextBlock[]; truncated: boolean } | DiffTooLarge
+  source?: { status: 'ok' | 'same'; format: 'html' | 'markdown'; added: number; removed: number; lines: DiffSourceLine[]; truncated: boolean } | DiffTooLarge
 }
 
 export interface VersionsResult {
@@ -662,6 +681,39 @@ export async function listVersions(baseUrl: string, id: string, token: string, j
   if (token !== '') headers['X-Update-Token'] = token
   const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/versions`, { headers })
   return handleResponse<VersionsResult>(resp, 'Versions')
+}
+
+/** What changed from version `from` to version `to`. */
+export async function diffVersions(
+  baseUrl: string,
+  id: string,
+  from: number,
+  to: number,
+  opts: { token: string; jwt?: string; view?: 'text' | 'source' | 'all' },
+): Promise<VersionDiffResult> {
+  const headers = callerHeaders(opts.jwt)
+  if (opts.token !== '') headers['X-Update-Token'] = opts.token
+  const view = opts.view ?? 'all'
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/versions/${from}/diff/${to}?view=${view}`, { headers })
+  return handleResponse<VersionDiffResult>(resp, 'Diff')
+}
+
+/** Name a version (PATCH /api/pages/:id/versions/:n); null clears the name. */
+export async function nameVersion(
+  baseUrl: string,
+  id: string,
+  version: number,
+  message: string | null,
+  opts: { token: string; jwt?: string },
+): Promise<PageVersionInfo & { id: string; url: string }> {
+  const body: Record<string, unknown> = { message }
+  if (opts.token !== '') body['update_token'] = opts.token
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/versions/${version}`, {
+    method: 'PATCH',
+    headers: { ...callerHeaders(opts.jwt), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return handleResponse<PageVersionInfo & { id: string; url: string }>(resp, 'Name version')
 }
 
 /** Put an earlier version back (POST /api/pages/:id/versions/:n/restore): it goes live as a new version. */

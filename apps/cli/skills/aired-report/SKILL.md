@@ -78,14 +78,16 @@ Add an end date or a view limit to any of these: `--ttl 7d`, `--reads 20` (`ttl_
 
 ```bash
 aired update <id> report.md -m "December numbers"   # same link, new content
-aired versions <id>                                 # v4 live, v3, v2, v1: who, when, size, note
+aired versions <id>                                 # v4 live, v3, v2, v1: who, when, size, name or changes
+aired versions <id> --name 3 "Sent to the client"   # name a version
+aired versions <id> --diff                          # what changed in the live version (--source for the HTML)
 aired restore <id> 2                                # v2's content goes live as v5
 ```
 
-Over MCP: `publish_html` with `id` and `update_token` (or `id` alone when you own it), then `list_versions` and `restore_version` with `{ "id": "<id>", "version": 2 }`.
+Over MCP: `publish_html` with `id` and `update_token` (or `id` alone when you own it), then `list_versions`, `diff_versions` (what changed, for example what the client edited since your update) and `restore_version` with `{ "id": "<id>", "version": 2 }`.
 
 - A restore never rewrites history: the old content goes live as a new version and the one it replaced is kept, so a restore can be undone the same way.
-- Each version records who made it: `owner`, `token` or `agent`, and the note from `-m` / `message`.
+- Each version records who made it: `owner`, `token` or `agent`, its name (the note from `-m` / `message`, editable later) and an automatic summary of what changed, like "2 sections changed, title changed".
 - Free keeps the last 5 earlier versions; Pro the last 50, each for 90 days (the newest 5 stay however old). Deleting the page deletes its history.
 
 ## Send it as a PDF

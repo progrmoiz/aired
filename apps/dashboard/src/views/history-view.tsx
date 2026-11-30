@@ -1,12 +1,16 @@
 // #history/<page id>: every version of one page that's kept, as a gallery
 // of previews, newest first, with Restore on each earlier one. Restoring
 // puts that content live as a new version, so the history only grows.
+// Each version has a name (its message, editable here) and an automatic
+// summary of what changed; Changes compares it with an earlier one.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { ArrowLeftIcon, ExternalLinkIcon, HistoryIcon, MaximizeIcon, RotateCcwIcon } from 'lucide-react'
+import { ArrowLeftIcon, ExternalLinkIcon, GitCompareArrowsIcon, HistoryIcon, MaximizeIcon, PencilIcon, RotateCcwIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { VersionChanges, forgetDiffs } from '@/components/version-diff'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
@@ -29,7 +33,10 @@ type Version = {
   kind: 'page' | 'doc' | 'deck'
   actor: 'owner' | 'token' | 'agent' | 'unknown'
   client: string | null
+  /** Its name: the note sent with the update, or set here. */
   message: string | null
+  /** What changed from the version before, made automatically. */
+  summary?: string | null
   restored_from: number | null
   created_at: string | null
   replaced_at: string | null
@@ -72,6 +79,9 @@ export function HistoryView({ pageId, pages, onRestored }: { pageId: string; pag
   const [restoring, setRestoring] = useState<Version | null>(null)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<Version | null>(null)
+  const [comparing, setComparing] = useState<{ to: Version; from: number } | null>(null)
+  const [naming, setNaming] = useState<Version | null>(null)
+  const [name, setName] = useState('')
   const page = pages.status === 'ready' ? pages.pages.find((p) => p.id === pageId) : undefined
 
   const load = useCallback(() => {
@@ -86,6 +96,28 @@ export function HistoryView({ pageId, pages, onRestored }: { pageId: string; pag
   const live = history?.versions.find((v) => v.current)
   const earlier = history ? history.versions.filter((v) => !v.current) : []
   const title = page?.title || live?.title || 'Untitled page'
+  /** The newest version kept before `v`, the default to compare it with. */
+  const before = (v: Version) => earlier.filter((x) => x.version < v.version).sort((x, y) => y.version - x.version)[0]
+  const compare = (v: Version) => {
+    const b = before(v)
+    if (b) setComparing({ to: v, from: b.version })
+  }
+
+  async function saveName() {
+    if (!naming) return
+    const message = name.trim() === '' ? null : name.trim()
+    setBusy(true)
+    try {
+      const res = await mutate('PATCH', `/api/pages/${encodeURIComponent(pageId)}/versions/${naming.version}`, { message })
+      const body = await readJson(res)
+      if (!res.ok) { toast.error(String(body.error ?? 'Could not rename that version')); return }
+      toast.success(message === null ? `Version ${naming.version} has no name now` : `Version ${naming.version} is “${message}”`)
+      setNaming(null)
+      load()
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function restore() {
     if (!restoring || !history) return
@@ -97,7 +129,7 @@ export function HistoryView({ pageId, pages, onRestored }: { pageId: string; pag
       toast.success(`Version ${restoring.version} is live again, as version ${String(body.version ?? '')}`)
       // The live page changed: its tile, preview and the live version's HTML.
       if (live) htmlCache.delete(`${pageId}:${live.version}`)
-      forgetPreview(pageId); forgetTile(pageId)
+      forgetPreview(pageId); forgetTile(pageId); forgetDiffs(pageId)
       setRestoring(null)
       load()
       onRestored()
@@ -155,7 +187,15 @@ export function HistoryView({ pageId, pages, onRestored }: { pageId: string; pag
             </div>
             <div className="grid grid-cols-1 gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
               {history.versions.map((v) => (
-                <VersionTile key={v.version} pageId={pageId} v={v} onOpen={() => setOpen(v)} onRestore={() => setRestoring(v)} />
+                <VersionTile
+                  key={v.version}
+                  pageId={pageId}
+                  v={v}
+                  onOpen={() => setOpen(v)}
+                  onRestore={() => setRestoring(v)}
+                  onCompare={before(v) ? () => compare(v) : undefined}
+                  onName={() => { setName(v.message ?? ''); setNaming(v) }}
+                />
               ))}
             </div>
             {earlier.length === 0 && (
@@ -180,12 +220,63 @@ export function HistoryView({ pageId, pages, onRestored }: { pageId: string; pag
                 <DialogDescription>{open.created_at ? new Date(open.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Published before history was kept'} · {byLine(open)}{open.message ? ` · “${open.message}”` : ''}</DialogDescription>
               </DialogHeader>
               <VersionPreview pageId={pageId} v={open} interactive className="rounded-lg ring-1 ring-hairline" />
-              {!open.current && (
-                <div className="flex justify-end">
-                  <Button onClick={() => { setRestoring(open); setOpen(null) }}><RotateCcwIcon />Restore this version</Button>
-                </div>
-              )}
+              <div className="flex flex-wrap justify-end gap-2">
+                {before(open) && <Button variant="outline" onClick={() => { compare(open); setOpen(null) }}><GitCompareArrowsIcon />Show changes</Button>}
+                {!open.current && <Button onClick={() => { setRestoring(open); setOpen(null) }}><RotateCcwIcon />Restore this version</Button>}
+              </div>
             </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!comparing} onOpenChange={(o) => { if (!o) setComparing(null) }}>
+        <DialogContent className="sm:max-w-5xl">
+          {comparing && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Changes in version {comparing.to.version}{comparing.to.message ? ` · ${comparing.to.message}` : ''}</DialogTitle>
+                <DialogDescription className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="compare-from">Compared with</label>
+                  <select
+                    id="compare-from"
+                    value={comparing.from}
+                    onChange={(e) => setComparing({ ...comparing, from: Number(e.target.value) })}
+                    className="h-7 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+                  >
+                    {history?.versions.filter((x) => x.version < comparing.to.version).map((x) => (
+                      <option key={x.version} value={x.version}>Version {x.version}{x.current ? ' (live)' : ''}{x.message ? ` · ${x.message}` : ''}</option>
+                    ))}
+                  </select>
+                </DialogDescription>
+              </DialogHeader>
+              <VersionChanges
+                pageId={pageId}
+                from={comparing.from}
+                to={comparing.to.version}
+                preview={(n) => {
+                  const v = history?.versions.find((x) => x.version === n)
+                  return v ? <VersionPreview pageId={pageId} v={v} className="aspect-[4/3] rounded-lg ring-1 ring-hairline" /> : null
+                }}
+              />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!naming} onOpenChange={(o) => { if (!o && !busy) setNaming(null) }}>
+        <DialogContent className="sm:max-w-md">
+          {naming && (
+            <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void saveName() }}>
+              <DialogHeader>
+                <DialogTitle>Name version {naming.version}</DialogTitle>
+                <DialogDescription>Like a commit message, so you can find it later. Leave it empty to show what changed instead.</DialogDescription>
+              </DialogHeader>
+              <Input autoFocus maxLength={200} value={name} onChange={(e) => setName(e.target.value)} placeholder={naming.summary ?? 'Fixed Q3 numbers'} aria-label="Version name" />
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" onClick={() => setNaming(null)} disabled={busy}>Cancel</Button>
+                <Button type="submit" disabled={busy} aria-busy={busy || undefined}>{busy ? 'Saving…' : 'Save'}</Button>
+              </div>
+            </form>
           )}
         </DialogContent>
       </Dialog>
@@ -238,7 +329,15 @@ function VersionPreview({ pageId, v, interactive = false, className }: { pageId:
   )
 }
 
-function VersionTile({ pageId, v, onOpen, onRestore }: { pageId: string; v: Version; onOpen: () => void; onRestore: () => void }) {
+function VersionTile({ pageId, v, onOpen, onRestore, onCompare, onName }: {
+  pageId: string
+  v: Version
+  onOpen: () => void
+  onRestore: () => void
+  /** Missing when no earlier version is kept to compare with. */
+  onCompare?: () => void
+  onName: () => void
+}) {
   const when = v.created_at ? relativeAge(v.created_at) : 'Before history'
   const exact = v.created_at ? new Date(v.created_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : undefined
   return (
@@ -255,10 +354,21 @@ function VersionTile({ pageId, v, onOpen, onRestore }: { pageId: string; v: Vers
       </Card>
       <div className="mt-3 flex items-start gap-2 px-0.5">
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-body font-medium text-foreground">{v.message ?? v.title ?? `Version ${v.version}`}</h3>
+          <div className="flex min-w-0 items-center gap-1">
+            <h3 className="truncate text-body font-medium text-foreground">{v.message ?? v.summary ?? v.title ?? `Version ${v.version}`}</h3>
+            <button type="button" onClick={onName} aria-label={`Name version ${v.version}`} title="Name this version" className="shrink-0 rounded p-1 text-subtle opacity-60 transition-opacity hover:text-foreground hover:opacity-100 focus-visible:opacity-100">
+              <PencilIcon className="size-3.5" />
+            </button>
+          </div>
+          {v.message && v.summary && <p className="truncate text-sm text-muted-foreground" title={v.summary}>{v.summary}</p>}
           <p className="mt-0.5 line-clamp-2 text-sm text-subtle" title={exact}>
             {when} · {byLine(v)} · {sizeWords(v.size)}{v.restored_from !== null ? ` · restored from v${v.restored_from}` : ''}
           </p>
+          {onCompare && (
+            <button type="button" onClick={onCompare} className="mt-1 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+              <GitCompareArrowsIcon className="size-3.5" />Show changes
+            </button>
+          )}
         </div>
         {!v.current && (
           <Button variant="outline" size="sm" className="shrink-0 rounded-full" onClick={onRestore} aria-label={`Restore version ${v.version}`}>
