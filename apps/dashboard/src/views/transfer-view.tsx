@@ -16,7 +16,8 @@ const CODE = /^tr_[A-Za-z0-9_-]{43}$/
 
 type Stored = { code: string; intent: 'accept' | 'decline' | null; at: number }
 type View = {
-  transfer: { id: string; status: string; email: string; expires_at: string; from: { name: string | null; email: string | null } }
+  transfer: { id: string; status: string; email: string; expires_at: string; from: { name: string | null; email: string | null }; available_at?: string }
+  warning?: string
   pages: Array<{ id: string; title: string | null; size: number; available: boolean; fits: boolean }>
   plan: { name: string; max_bytes: number }
   blocked?: { message: string; upgrade_url?: string }
@@ -125,6 +126,7 @@ export function TransferView({ onAccepted }: { onAccepted: () => void }) {
           </Card>
         )}
         <p className="text-xs text-subtle">The links stay the same. Old update tokens no longer work: update these pages signed in.</p>
+        <p className="flex items-start gap-2 text-xs text-muted-foreground"><TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-warn" />These pages were written by the sender. Their code runs for everyone who opens them and can send what they collect anywhere: check them before you share them.</p>
       </div>
     )
   }
@@ -149,6 +151,7 @@ export function TransferView({ onAccepted }: { onAccepted: () => void }) {
   const from = view.transfer.from.name ? `${view.transfer.from.name}${view.transfer.from.email ? ` (${view.transfer.from.email})` : ''}` : view.transfer.from.email ?? 'An aired user'
   const open = view.transfer.status === 'pending'
   const available = view.pages.filter((p) => p.available)
+  const held = view.transfer.available_at !== undefined && Date.parse(view.transfer.available_at) > Date.now()
   const planBlock = blocked ?? (view.blocked ? { message: view.blocked.message, url: view.blocked.upgrade_url && isNavigableUrl(view.blocked.upgrade_url) ? view.blocked.upgrade_url : null } : null)
 
   return (
@@ -170,7 +173,9 @@ export function TransferView({ onAccepted }: { onAccepted: () => void }) {
         <li>{available.length === 1 ? 'The page comes with its' : 'The pages come with their'} history, views, recipient links, comments, responses and data, on the same {available.length === 1 ? 'link' : 'links'}.</li>
         <li>Data sources that used the sender’s accounts arrive paused for you to reconnect.</li>
         <li>{available.length === 1 ? 'It leaves' : 'They leave'} the sender’s account.</li>
+        <li className="text-foreground">{view.warning ?? 'These pages were written by the sender. Their code can send what they collect anywhere: check them before you share them.'}</li>
       </ul>
+      {held && <Card className="px-5 py-4 text-sm text-muted-foreground">This offer was made outside the aired website, so its owner has 24 hours to cancel it. You can accept it from <span className="text-foreground">{new Date(view.transfer.available_at!).toLocaleString()}</span>.</Card>}
       {planBlock && (
         <Card className="gap-2 px-5 py-4">
           <p className="text-sm">{planBlock.message}</p>
@@ -179,7 +184,7 @@ export function TransferView({ onAccepted }: { onAccepted: () => void }) {
       )}
       {open ? (
         <div className="flex flex-wrap gap-2">
-          <Button onClick={() => act('accept')} disabled={busy !== null || available.length === 0} variant={stored.intent === 'decline' ? 'outline' : 'default'}>{busy === 'accept' ? 'Accepting…' : 'Accept'}</Button>
+          <Button onClick={() => act('accept')} disabled={busy !== null || available.length === 0 || held} variant={stored.intent === 'decline' ? 'outline' : 'default'}>{busy === 'accept' ? 'Accepting…' : 'Accept'}</Button>
           <Button onClick={() => act('decline')} disabled={busy !== null} variant={stored.intent === 'decline' ? 'default' : 'outline'}>{busy === 'decline' ? 'Declining…' : 'Decline'}</Button>
         </div>
       ) : (

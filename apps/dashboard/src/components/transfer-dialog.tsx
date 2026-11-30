@@ -21,6 +21,7 @@ export type Offer = {
   created_at: string
   expires_at: string
   decided_at: string | null
+  available_at?: string
 }
 
 /** Opens the transfer dialog with these pages ticked (a page's menu, inside PagesView). */
@@ -154,7 +155,7 @@ export function TransferDialog({ open, onOpenChange, pages, initial }: {
                 <li key={o.id} className="flex items-start gap-3 rounded-lg border border-border px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm">To {o.email}</p>
-                    <p className="truncate text-xs text-subtle">{o.pages.map(title).join(', ')} · open until {new Date(o.expires_at).toLocaleDateString()}</p>
+                    <p className="truncate text-xs text-subtle">{o.pages.map(title).join(', ')} · {o.available_at && Date.parse(o.available_at) > Date.now() ? `made outside the website: can be accepted from ${new Date(o.available_at).toLocaleString()}` : `open until ${new Date(o.expires_at).toLocaleDateString()}`}</p>
                   </div>
                   <Button size="sm" variant="ghost" onClick={() => cancel(o.id)} aria-label={`Cancel the offer to ${o.email}`}><XIcon />Cancel</Button>
                 </li>

@@ -188,3 +188,13 @@ test('aired thumbnail end to end: the image as the raw body with its real type, 
     assert.equal(seen.length, before, 'SVG and non-images never reach the API')
   })
 })
+
+test('aired transfer shows when a held offer can be accepted, and that the pages run the sender\'s code', () => {
+  const later = new Date(Date.now() + 86_400_000).toISOString()
+  const held = offerLines({ id: 'tf_0123456789abcdef', email: 'sam@client.com', status: 'pending', pages: [{ id: 'a1', title: 'Q4' }], created_at: '2026-11-30T00:00:00Z', expires_at: '2026-12-07T00:00:00Z', decided_at: null, available_at: later }).join('\n')
+  assert.match(held, /can be accepted from .* UTC; cancel before then if you didn't make it/)
+  const view = viewLines({ transfer: { id: 'tf_x', status: 'pending', email: 'me@x.com', expires_at: '2026-12-07T00:00:00Z', from: { name: null, email: 'kim@agency.com' }, available_at: later }, pages: [{ id: 'a1', title: 'Q4', size: 10, available: true, fits: true }], warning: 'These pages were written by the sender.' }).join('\n')
+  assert.match(view, /It can be accepted from .* UTC/)
+  assert.match(view, /written by the sender/)
+  assert.match(acceptLines({ ok: true, pages: [{ id: 'a1', title: 'Q4', moved: true, url: 'u' }], reconnect: [] }).join('\n'), /written by the sender/)
+})

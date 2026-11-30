@@ -10,6 +10,8 @@ export type Offer = {
   created_at: string
   expires_at: string
   decided_at: string | null
+  /** When it can be accepted, for an offer made outside the website (24 hours after). */
+  available_at?: string
 }
 
 export type AcceptResult = {
@@ -20,8 +22,9 @@ export type AcceptResult = {
 }
 
 export type OfferView = {
-  transfer: { id: string; status: string; email: string; expires_at: string; from: { name: string | null; email: string | null } }
+  transfer: { id: string; status: string; email: string; expires_at: string; from: { name: string | null; email: string | null }; available_at?: string }
   pages: Array<{ id: string; title: string | null; size: number; available: boolean; fits: boolean }>
+  warning?: string
   blocked?: { message: string; upgrade_url?: string }
 }
 
@@ -63,7 +66,8 @@ export function transferArgs(args: string[]): TransferArgs {
 
 /** One offer: its id, status, address and pages. */
 export function offerLines(t: Offer): string[] {
-  const when = t.status === 'pending' ? `open until ${t.expires_at.slice(0, 10)}` : t.decided_at ? `${t.status} ${t.decided_at.slice(0, 10)}` : t.status
+  const held = t.status === 'pending' && t.available_at !== undefined && Date.parse(t.available_at) > Date.now()
+  const when = held ? `can be accepted from ${t.available_at!.slice(0, 16).replace('T', ' ')} UTC; cancel before then if you didn't make it` : t.status === 'pending' ? `open until ${t.expires_at.slice(0, 10)}` : t.decided_at ? `${t.status} ${t.decided_at.slice(0, 10)}` : t.status
   return [
     `${t.id}  ${t.status === 'pending' ? 'pending' : t.status}  → ${clean(t.email)}  (${when})`,
     ...t.pages.map((p) => `  ${p.id}  ${clean(p.title ?? 'Untitled page')}${p.moved === false ? '  (didn\'t move)' : ''}`),
@@ -80,6 +84,7 @@ export function acceptLines(r: AcceptResult): string[] {
     for (const s of r.reconnect) out.push(`  ${s.page}  ${clean(s.name)} (${s.kind})`)
   }
   out.push('', 'The old update tokens no longer work; update these pages signed in.')
+  out.push('These pages were written by the sender: their code can send what they collect anywhere. Check them before you share them.')
   return out
 }
 
@@ -88,7 +93,9 @@ export function viewLines(v: OfferView): string[] {
   return [
     `From ${from}, ${v.transfer.status === 'pending' ? `open until ${v.transfer.expires_at.slice(0, 10)}` : v.transfer.status}:`,
     ...v.pages.map((p) => `  ${p.id}  ${clean(p.title ?? 'Untitled page')}${p.available ? '' : '  (no longer available)'}${p.fits ? '' : '  (too big for your plan)'}`),
+    ...(v.transfer.available_at ? ['', `It can be accepted from ${v.transfer.available_at.slice(0, 16).replace('T', ' ')} UTC (it was made outside the aired website).`] : []),
     ...(v.blocked ? ['', clean(v.blocked.message)] : []),
+    ...(v.warning ? ['', clean(v.warning)] : []),
   ]
 }
 
