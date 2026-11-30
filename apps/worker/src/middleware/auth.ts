@@ -22,7 +22,7 @@ import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
  *   2. if not ok → anonymous
  *   3. KV revoked_jti check
  *   4. SESSION_VALID_SINCE check (isNaN guard)
- *   5. shouldReissue → on reissue: revoke old jti, mint new, set cookie if web
+ *   5. shouldReissue (remembered web sessions, daily) → revoke old jti, mint new, set cookie
  *   6. single post-verification block: set user and jti
  */
 export async function authMiddleware(
@@ -145,7 +145,7 @@ export async function authMiddleware(
         { sub: claims.sub, login: claims.login, email: claims.email, name: claims.name },
         c.env.SESSION_SECRET,
         undefined,
-        { kind: 'web', authTime: claims.authTime },
+        { kind: 'web', authTime: claims.authTime, remember: true },
       );
 
       // If web context (cookie was present), set new cookie

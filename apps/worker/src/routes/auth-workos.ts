@@ -1,57 +1,183 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { AppBindings } from '../types.js';
-import { kvKeys, generateOpaqueId } from '@aired/core';
+import { kvKeys, generateOpaqueId, hashToHex } from '@aired/core';
 import { readOAuthStateCookie, setOAuthStateCookie, setWorkosSessionCookie } from '../lib/cookies.js';
 import { fetchUser } from '../lib/github.js';
 import { rateLimit } from '../middleware/rate-limit.js';
 import { TIERS } from '../lib/rate-limit-tiers.js';
-import { authenticateWithCode, authorizeUrl, workosEnabled } from '../lib/workos.js';
+import {
+  authenticateWithCode,
+  authenticateWithMagicAuth,
+  authorizeUrl,
+  createMagicAuth,
+  pkcePair,
+  workosEnabled,
+  type WorkosAuthResult,
+  type WorkosProvider,
+} from '../lib/workos.js';
 import { NoExistingAccountError, resolveWorkosUser } from '../lib/resolve-user.js';
 import { isGithubId } from '../lib/user-link.js';
-import { constantTimeEqual, finishSignIn, isAllowedReturn, type AuthState } from '../lib/sign-in.js';
+import { completeSignIn, constantTimeEqual, finishSignIn, isAllowedReturn, type AuthState } from '../lib/sign-in.js';
+import { clearIntent, createIntent, readIntent, type SignInIntent } from '../lib/signin-intent.js';
+import { purposeFor, signInHeaders, signInPage } from '../lib/sign-in-page.ts';
+import { newNonce } from '../lib/access-page.ts';
+import { loadUserRecord } from '../lib/user-record.js';
+import { takeDurableSlot } from '../lib/durable-limit.ts';
+import { visitorNetwork } from '../lib/pin-guess.js';
+import { siteOrigin } from '../lib/origin.ts';
+import { emailSenderFor } from '../lib/email-sender.ts';
+import {
+  BAD_CODE_MESSAGE,
+  SENT_MESSAGE,
+  SIGNIN_LIMITS,
+  SLOW_DOWN_MESSAGE,
+  cleanEmail,
+  cleanSignInCode,
+  signInCodeEmail,
+  signInEmailKey,
+} from '../lib/email-signin.ts';
 
 /**
- * Sign-in through WorkOS AuthKit (Google, GitHub, Microsoft, Apple, email
- * codes), on when WORKOS_CLIENT_ID and WORKOS_API_KEY are set. Until then
- * /auth/login sends people to the GitHub sign-in, as today.
+ * Sign-in on aired's own page (lib/sign-in-page.ts), when WORKOS_CLIENT_ID
+ * and WORKOS_API_KEY are set. Until then /auth/login sends people to the
+ * GitHub sign-in, as before.
+ *
+ *   GET  /auth/login?return=        the page (or straight on, if already signed in)
+ *   GET  /auth/start/:provider      google | github: straight to the provider; authkit: the hosted page (fallback)
+ *   GET  /auth/workos/callback      the provider comes back here (state cookie + PKCE)
+ *   POST /auth/email/send           { email }: a 6-digit code (WorkOS Magic Auth)
+ *   POST /auth/email/verify         { email, code, remember }: { redirect }
+ *   POST /auth/cli/continue         CLI sign-in with the website session already here
+ *
+ * What the sign-in is for travels in the intent cookie (lib/signin-intent.ts),
+ * never in a URL a provider or the person can edit.
  */
 const authWorkos = new Hono<AppBindings>();
 
-/** Send the browser to AuthKit, remembering where to go after (or the CLI's port). */
-export async function startWorkosSignIn(c: Context<AppBindings>, authState: AuthState): Promise<Response> {
-  const state = generateOpaqueId();
-  try {
-    await c.env.PAGES_KV.put(kvKeys.authState(state), JSON.stringify({ ...authState, provider: 'workos' }), {
-      expirationTtl: 600,
-    });
-  } catch (err) {
-    console.error('Failed to write auth_state KV:', err);
-    return c.redirect('/?login_failed=1', 302);
-  }
-  setOAuthStateCookie(c, state);
-  return c.redirect(authorizeUrl(c.env, state), 302);
+const PROVIDERS: Record<string, WorkosProvider> = { google: 'GoogleOAuth', github: 'GitHubOAuth', authkit: 'authkit' };
+
+/** The website session (a web token in the cookie), or null. CLI tokens and keys don't count. */
+function webUser(c: Context<AppBindings>) {
+  const user = c.get('user');
+  return user !== null && user !== undefined && c.get('via') === 'cookie' ? user : null;
 }
 
-// GET /auth/login?return= — the one sign-in entry point. With WorkOS off it
-// hands over to /auth/github, which counts the attempt itself.
+async function cliContinueToken(secret: string, intentId: string, userId: number): Promise<string> {
+  return hashToHex(`aired-cli-continue:v1:${secret}:${intentId}:${userId}`);
+}
+
+/** Render the sign-in page for this intent (making one when there's none). */
+export async function renderSignIn(c: Context<AppBindings>, intent: SignInIntent, opts: { intentId?: string; error?: string | null } = {}): Promise<Response> {
+  const intentId = opts.intentId ?? (await createIntent(c, intent));
+  if (intentId === null) return c.redirect('/?login_failed=1', 302);
+  // The CLI, with a website session already in this browser: one click.
+  let signedInAs: { label: string; formToken: string } | null = null;
+  const user = webUser(c);
+  if (typeof intent.port === 'number' && user !== null) {
+    signedInAs = { label: user.email ?? `@${user.login}`, formToken: await cliContinueToken(c.env.SESSION_SECRET, intentId, user.id) };
+  }
+  const nonce = newNonce();
+  const body = signInPage({
+    purpose: purposeFor(intent),
+    workos: workosEnabled(c.env),
+    returnPath: intent.return ?? '/dashboard',
+    error: opts.error ?? null,
+    nonce,
+    signedInAs,
+  });
+  // c.body keeps the cookies set on c (the intent) alongside these headers.
+  return c.body(body, 200, Object.fromEntries(signInHeaders(nonce)));
+}
+
+// GET /auth/login?return=&error= — the one sign-in entry point.
 const loginRateLimit = rateLimit(TIERS.signin_start);
 authWorkos.get('/login', (c, next) => (workosEnabled(c.env) ? loginRateLimit(c, next) : next()), async (c) => {
-  const returnParam = c.req.query('return') ?? '/dashboard';
-  const returnPath = isAllowedReturn(returnParam) ? returnParam : '/dashboard';
+  const returnParam = c.req.query('return');
+  const returnPath = returnParam !== undefined && isAllowedReturn(returnParam) ? returnParam : '/dashboard';
   if (!workosEnabled(c.env)) {
     return c.redirect(`/auth/github?return=${encodeURIComponent(returnPath)}`, 302);
   }
-  return startWorkosSignIn(c, { return: returnPath });
+  const error = c.req.query('error') ?? null;
+  // Back from a failed attempt: keep what the sign-in was for (the CLI's port included).
+  const existing = returnParam === undefined ? await readIntent(c) : null;
+  if (existing !== null) return renderSignIn(c, existing.intent, { intentId: existing.id, error });
+  // Already signed in on this browser: no second sign-in.
+  if (error === null && webUser(c) !== null) return c.redirect(returnPath, 302);
+  return renderSignIn(c, { return: returnPath }, { error });
 });
 
-const failed = (c: Context<AppBindings>, why = '1') => c.redirect(`/?login_failed=${why}`, 302);
+/** Back to the page with a note. The intent cookie keeps what the sign-in was for. */
+const failed = (c: Context<AppBindings>, why = '1') => c.redirect(`/auth/login?error=${encodeURIComponent(why)}`, 302);
 
-// GET /auth/workos/callback — AuthKit sends the person back here with a code.
+// GET /auth/start/:provider — Google or GitHub straight away, or AuthKit's page.
+authWorkos.get('/start/:provider', rateLimit(TIERS.signin_start), async (c) => {
+  if (!workosEnabled(c.env)) return c.redirect('/auth/login', 302);
+  const provider = PROVIDERS[c.req.param('provider') ?? ''];
+  if (provider === undefined) return c.redirect('/auth/login', 302);
+  const found = await readIntent(c);
+  const intent: AuthState = { ...(found?.intent ?? { return: '/dashboard' }), remember: c.req.query('remember') !== '0' };
+  const state = generateOpaqueId();
+  const { verifier, challenge } = await pkcePair();
+  try {
+    await c.env.PAGES_KV.put(
+      kvKeys.authState(state),
+      JSON.stringify({ ...intent, provider: 'workos', method: provider, verifier, intentId: found?.id ?? null }),
+      { expirationTtl: 600 },
+    );
+  } catch (err) {
+    console.error('Failed to write auth_state KV:', err);
+    return failed(c);
+  }
+  setOAuthStateCookie(c, state);
+  return c.redirect(authorizeUrl(c.env, state, provider, challenge), 302);
+});
+
+/** For CLI versions that still call it: the CLI's port flow with WorkOS on (routes/auth.ts). */
+export async function startWorkosSignIn(c: Context<AppBindings>, authState: AuthState): Promise<Response> {
+  return renderSignIn(c, authState);
+}
+
+/** The aired account behind a WorkOS sign-in. Throws NoExistingAccountError (GitHub id unreadable, no account) or on failure. */
+async function accountFor(c: Context<AppBindings>, result: WorkosAuthResult) {
+  // A GitHub sign-in tells us the GitHub id (through the provider token),
+  // which is how GitHub-era accounts are keyed. Without it a GitHub-era
+  // account could be missed and a new one made in its place, so when the id
+  // can't be read, the sign-in may only reach an account that already exists
+  // (this WorkOS identity, or a verified email); it never makes a new one.
+  let githubId: number | null = null;
+  let githubUnreadable = false;
+  if (result.authenticationMethod === 'GitHubOAuth') {
+    if (!result.providerAccessToken) {
+      console.warn('WorkOS returned no GitHub token: turn on returning OAuth tokens for the GitHub connection');
+      githubUnreadable = true;
+    } else {
+      try {
+        const gh = await fetchUser(result.providerAccessToken);
+        if (!isGithubId(gh.id)) throw new Error('GitHub returned no user id');
+        githubId = gh.id;
+      } catch (err) {
+        console.error('GitHub lookup through WorkOS tokens failed:', err);
+        githubUnreadable = true;
+      }
+    }
+  }
+  return resolveWorkosUser(c.env, {
+    workosUserId: result.userId,
+    email: result.email,
+    emailVerified: result.emailVerified,
+    firstName: result.firstName,
+    lastName: result.lastName,
+    githubId,
+    requireExisting: githubUnreadable,
+  });
+}
+
+// GET /auth/workos/callback — the provider (through WorkOS) sends the person back here with a code.
 authWorkos.get('/workos/callback', rateLimit(TIERS.oauth_init), async (c) => {
-  if (!workosEnabled(c.env)) return failed(c);
+  if (!workosEnabled(c.env)) return c.redirect('/?login_failed=1', 302);
   const error = c.req.query('error');
-  if (error === 'access_denied') return c.redirect('/?login_cancelled=1', 302);
+  if (error === 'access_denied') return failed(c, 'cancelled');
   if (error) return failed(c);
 
   const urlState = c.req.query('state');
@@ -61,7 +187,7 @@ authWorkos.get('/workos/callback', rateLimit(TIERS.oauth_init), async (c) => {
   const raw = await c.env.PAGES_KV.get(kvKeys.authState(urlState));
   if (raw === null) return failed(c, 'expired');
   await c.env.PAGES_KV.delete(kvKeys.authState(urlState)).catch(() => {});
-  let authState: AuthState & { provider?: string };
+  let authState: AuthState & { provider?: string; method?: string; verifier?: string; intentId?: string | null };
   try {
     authState = JSON.parse(raw) as typeof authState;
   } catch {
@@ -73,51 +199,178 @@ authWorkos.get('/workos/callback', rateLimit(TIERS.oauth_init), async (c) => {
   const code = c.req.query('code');
   if (!code) return failed(c);
 
-  const auth = await authenticateWithCode(c.env, code);
+  const auth = await authenticateWithCode(c.env, code, typeof authState.verifier === 'string' ? authState.verifier : undefined);
   if (!auth.ok) return failed(c, auth.reason === 'unavailable' ? 'workos_unavailable' : '1');
-
-  // A GitHub sign-in tells us the GitHub id (through the provider token),
-  // which is how GitHub-era accounts are keyed. Without it a GitHub-era
-  // account could be missed and a new one made in its place, so when the id
-  // can't be read, the sign-in may only reach an account that already exists
-  // (this WorkOS identity, or a verified email); it never makes a new one.
-  let githubId: number | null = null;
-  let githubUnreadable = false;
-  if (auth.result.authenticationMethod === 'GitHubOAuth') {
-    if (!auth.result.providerAccessToken) {
-      console.warn('WorkOS returned no GitHub token: turn on returning OAuth tokens for the GitHub connection');
-      githubUnreadable = true;
-    } else {
-      try {
-        const gh = await fetchUser(auth.result.providerAccessToken);
-        if (!isGithubId(gh.id)) throw new Error('GitHub returned no user id');
-        githubId = gh.id;
-      } catch (err) {
-        console.error('GitHub lookup through WorkOS tokens failed:', err);
-        githubUnreadable = true;
-      }
-    }
-  }
 
   let user;
   try {
-    user = await resolveWorkosUser(c.env, {
-      workosUserId: auth.result.userId,
-      email: auth.result.email,
-      emailVerified: auth.result.emailVerified,
-      firstName: auth.result.firstName,
-      lastName: auth.result.lastName,
-      githubId,
-      requireExisting: githubUnreadable,
-    });
+    user = await accountFor(c, auth.result);
   } catch (err) {
     if (err instanceof NoExistingAccountError) return failed(c, 'github_unavailable');
     console.error('Failed to resolve WorkOS user:', err);
     return failed(c);
   }
-  // Web sign-ins: remember the AuthKit session so signing out of aired ends it too.
-  if (typeof authState.port !== 'number' && auth.result.sessionId) setWorkosSessionCookie(c, auth.result.sessionId);
-  return finishSignIn(c, user, authState);
+  const intent: AuthState = { port: authState.port, client_state: authState.client_state, return: authState.return, remember: authState.remember };
+  // Only AuthKit's hosted page keeps a WorkOS session that could sign the
+  // next visitor straight back in; remember it so signing out ends it too.
+  if (authState.method === 'authkit' && typeof intent.port !== 'number' && auth.result.sessionId) {
+    setWorkosSessionCookie(c, auth.result.sessionId);
+  }
+  await clearIntent(c, authState.intentId);
+  return finishSignIn(c, user, intent);
+});
+
+/**
+ * The email steps take JSON from aired's own page only: the custom header
+ * and JSON body need a CORS preflight that only aired passes, and a request
+ * that says it's from another site is refused outright.
+ */
+function sameSiteJson(c: Context<AppBindings>): Response | null {
+  const origin = c.req.header('Origin');
+  const site = c.req.header('Sec-Fetch-Site');
+  const ok =
+    (c.req.header('Content-Type') ?? '').toLowerCase().startsWith('application/json') &&
+    c.req.header('X-Aired-Request') === '1' &&
+    (origin === undefined || origin === siteOrigin(c.env)) &&
+    (site === undefined || site === 'same-origin');
+  return ok ? null : c.json({ error: 'Sign in from the aired sign-in page.' }, 403);
+}
+
+async function jsonObject(c: Context<AppBindings>): Promise<Record<string, unknown> | null> {
+  try {
+    const text = await c.req.text();
+    if (text.length > 2048) return null;
+    const body: unknown = JSON.parse(text);
+    return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function networkKey(c: Context<AppBindings>): Promise<string> {
+  return hashToHex(visitorNetwork(c.req.header('CF-Connecting-IP') ?? 'unknown'), 16);
+}
+
+/** Count against each bucket; false when any is used up. Throws on a D1 error. */
+async function underLimits(db: D1Database, buckets: Array<[string, { limit: number; windowSeconds: number }]>, now: number): Promise<boolean> {
+  for (const [bucket, limit] of buckets) {
+    if (!(await takeDurableSlot(db, bucket, limit, now))) return false;
+  }
+  return true;
+}
+
+// POST /auth/email/send — ask for a code. The same answer for every address.
+authWorkos.post('/email/send', async (c) => {
+  if (!workosEnabled(c.env)) return c.json({ error: 'Not found' }, 404);
+  const refused = sameSiteJson(c);
+  if (refused) return refused;
+  const body = await jsonObject(c);
+  const email = cleanEmail(body?.email);
+  if (email === null) return c.json({ error: 'Enter your email address.' }, 400);
+
+  const now = Date.now();
+  const key = await signInEmailKey(c.env.SESSION_SECRET, email);
+  try {
+    const ok = await underLimits(c.env.DB, [
+      [`si:se:${key}`, SIGNIN_LIMITS.sendEmail],
+      [`si:sn:${await networkKey(c)}`, SIGNIN_LIMITS.sendNet],
+    ], now);
+    if (!ok) return c.json({ error: SLOW_DOWN_MESSAGE }, 429);
+  } catch (err) {
+    console.error('sign-in send limit check failed', err);
+    return c.json({ error: 'Codes can’t be sent right now. Try again in a minute.' }, 503);
+  }
+
+  // WorkOS is asked after the answer, so the time taken says nothing either.
+  c.executionCtx.waitUntil(sendCode(c, email).catch((err) => console.error({ event: 'signin_code_send_failed', error: String(err) })));
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true, message: SENT_MESSAGE });
+});
+
+async function sendCode(c: Context<AppBindings>, email: string): Promise<void> {
+  const made = await createMagicAuth(c.env, email);
+  if (!made.ok) {
+    console.warn({ event: 'signin_code_not_created', reason: made.reason });
+    return;
+  }
+  if (c.env.MAGIC_AUTH_EMAIL !== 'aired') return; // WorkOS emails it.
+  const sender = emailSenderFor(c.env);
+  if (sender === null || made.code === null) {
+    console.error({ event: 'signin_email_not_configured' });
+    return;
+  }
+  await sender.send(signInCodeEmail({ to: email, code: made.code, origin: siteOrigin(c.env) }));
+}
+
+// POST /auth/email/verify — a right code signs in (or up), then { redirect }.
+authWorkos.post('/email/verify', async (c) => {
+  if (!workosEnabled(c.env)) return c.json({ error: 'Not found' }, 404);
+  const refused = sameSiteJson(c);
+  if (refused) return refused;
+  const body = await jsonObject(c);
+  const email = cleanEmail(body?.email);
+  const code = cleanSignInCode(body?.code);
+  if (email === null || code === null) return c.json({ error: BAD_CODE_MESSAGE }, 400);
+
+  const now = Date.now();
+  const key = await signInEmailKey(c.env.SESSION_SECRET, email);
+  try {
+    // Every try counts, right or wrong: the code can't be guessed at.
+    const ok = await underLimits(c.env.DB, [
+      [`si:vn:${await networkKey(c)}`, SIGNIN_LIMITS.verifyNet],
+      [`si:ve:${key}`, SIGNIN_LIMITS.verifyEmail],
+      [`si:vd:${key}`, SIGNIN_LIMITS.verifyDay],
+    ], now);
+    if (!ok) return c.json({ error: SLOW_DOWN_MESSAGE }, 429);
+  } catch (err) {
+    console.error('sign-in verify limit check failed', err);
+    return c.json({ error: 'Codes can’t be checked right now. Try again in a minute.' }, 503);
+  }
+
+  const auth = await authenticateWithMagicAuth(c.env, email, code, {
+    ip: c.req.header('CF-Connecting-IP') ?? null,
+    userAgent: c.req.header('User-Agent') ?? null,
+  });
+  if (!auth.ok) {
+    return auth.reason === 'unavailable'
+      ? c.json({ error: 'Sign-in is having trouble right now. Try again in a minute.' }, 503)
+      : c.json({ error: BAD_CODE_MESSAGE }, 400);
+  }
+
+  let user;
+  try {
+    user = await accountFor(c, auth.result);
+  } catch (err) {
+    console.error('Failed to resolve WorkOS user (email code):', err);
+    return c.json({ error: 'Something went wrong signing in. Try again.' }, 500);
+  }
+  const found = await readIntent(c);
+  const intent: AuthState = { ...(found?.intent ?? { return: '/dashboard' }), remember: body?.remember !== false };
+  const done = await completeSignIn(c, user, intent);
+  if (!done.ok) return c.json({ error: 'Something went wrong signing in. Try again.' }, 500);
+  await clearIntent(c, found?.id);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true, redirect: done.location });
+});
+
+// POST /auth/cli/continue — "Continue as …": the CLI gets a token for the
+// account already signed in on this browser. A form post from the page
+// (SameSite=Lax cookies aren't sent cross-site), with a token tied to this
+// browser's intent and this account.
+authWorkos.post('/cli/continue', rateLimit(TIERS.signin_start), async (c) => {
+  const user = webUser(c);
+  const found = await readIntent(c);
+  if (user === null || found === null || typeof found.intent.port !== 'number') return failed(c, 'expired');
+  const form = await c.req.formData().catch(() => null);
+  const given = String(form?.get('t') ?? '');
+  const want = await cliContinueToken(c.env.SESSION_SECRET, found.id, user.id);
+  if (!constantTimeEqual(given, want)) return failed(c, 'state');
+  const record = await loadUserRecord(c.env.PAGES_KV, user.id);
+  if (record === null) return failed(c);
+  const done = await completeSignIn(c, record, found.intent, { keepWebSession: true });
+  if (!done.ok) return failed(c);
+  await clearIntent(c, found.id);
+  return c.redirect(done.location, 302);
 });
 
 export { authWorkos };

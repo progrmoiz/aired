@@ -81,7 +81,7 @@ test("every Log in link and signed-out redirect goes through /auth/login", () =>
 
 test("a GitHub sign-in through WorkOS whose GitHub id can't be read may only reach an existing account", () => {
   const workos = readFileSync(new URL("../src/routes/auth-workos.ts", import.meta.url), "utf8");
-  assert.match(workos, /if \(!auth\.result\.providerAccessToken\) \{[\s\S]*?githubUnreadable = true;/);
+  assert.match(workos, /if \(!result\.providerAccessToken\) \{[\s\S]*?githubUnreadable = true;/);
   assert.match(workos, /requireExisting: githubUnreadable,/);
   assert.match(workos, /if \(err instanceof NoExistingAccountError\) return failed\(c, 'github_unavailable'\);/);
 });

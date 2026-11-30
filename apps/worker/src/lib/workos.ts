@@ -29,15 +29,40 @@ export function workosRedirectUri(env: WorkosEnv): string {
   return `${siteOrigin(env)}/auth/workos/callback`;
 }
 
-/** The AuthKit hosted sign-in page for this state. */
-export function authorizeUrl(env: WorkosEnv, state: string): string {
+/**
+ * Who WorkOS sends people to. GoogleOAuth and GitHubOAuth go straight to the
+ * provider and skip AuthKit's hosted page; authkit is the hosted page, kept
+ * as the fallback for the methods aired's own page doesn't offer (Microsoft,
+ * Apple, passkeys).
+ */
+export type WorkosProvider = 'GoogleOAuth' | 'GitHubOAuth' | 'authkit';
+
+/** The sign-in URL for this state. With a PKCE challenge, the code is useless without its verifier. */
+export function authorizeUrl(env: WorkosEnv, state: string, provider: WorkosProvider = 'authkit', codeChallenge?: string): string {
   const url = new URL(`${base(env)}/user_management/authorize`);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', env.WORKOS_CLIENT_ID!.trim());
   url.searchParams.set('redirect_uri', workosRedirectUri(env));
-  url.searchParams.set('provider', 'authkit');
+  url.searchParams.set('provider', provider);
   url.searchParams.set('state', state);
+  if (codeChallenge) {
+    url.searchParams.set('code_challenge', codeChallenge);
+    url.searchParams.set('code_challenge_method', 'S256');
+  }
   return url.toString();
+}
+
+function b64url(bytes: Uint8Array): string {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** A PKCE pair (RFC 7636, S256): the verifier stays on the server, the challenge goes in the URL. */
+export async function pkcePair(): Promise<{ verifier: string; challenge: string }> {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+  return { verifier, challenge };
 }
 
 export type WorkosAuthResult = {
@@ -98,11 +123,67 @@ export function parseAuthenticateResponse(data: unknown): WorkosAuthResult | nul
   };
 }
 
-/** Exchange the callback's code for the signed-in WorkOS user. */
-export async function authenticateWithCode(
+export type AuthenticateOutcome = { ok: true; result: WorkosAuthResult } | { ok: false; reason: 'rejected' | 'unavailable' };
+
+/** Exchange the callback's code (and its PKCE verifier, when the flow made one) for the signed-in WorkOS user. */
+export async function authenticateWithCode(env: WorkosEnv, code: string, codeVerifier?: string): Promise<AuthenticateOutcome> {
+  return authenticate(env, {
+    grant_type: 'authorization_code',
+    code,
+    ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
+  });
+}
+
+/**
+ * Check an email sign-in code (WorkOS Magic Auth). A wrong code, an expired
+ * one and an address WorkOS never sent one to all come back 'rejected'.
+ */
+export async function authenticateWithMagicAuth(
   env: WorkosEnv,
+  email: string,
   code: string,
-): Promise<{ ok: true; result: WorkosAuthResult } | { ok: false; reason: 'rejected' | 'unavailable' }> {
+  meta: { ip?: string | null; userAgent?: string | null } = {},
+): Promise<AuthenticateOutcome> {
+  return authenticate(env, {
+    grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
+    email,
+    code,
+    ...(meta.ip ? { ip_address: meta.ip } : {}),
+    ...(meta.userAgent ? { user_agent: meta.userAgent.slice(0, 512) } : {}),
+  });
+}
+
+/**
+ * Ask WorkOS for an email sign-in code (Magic Auth). WorkOS makes the user
+ * if the address is new, and either emails the code itself (the default) or
+ * leaves that to aired when its "send emails yourself" setting is on; the
+ * code comes back in the answer either way. Never logs the code or address.
+ */
+export async function createMagicAuth(
+  env: WorkosEnv,
+  email: string,
+): Promise<{ ok: true; code: string | null } | { ok: false; reason: 'rejected' | 'unavailable' }> {
+  let res: Response;
+  try {
+    res = await fetch(`${base(env)}/user_management/magic_auth`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${env.WORKOS_API_KEY!.trim()}` },
+      body: JSON.stringify({ email }),
+    });
+  } catch {
+    return { ok: false, reason: 'unavailable' };
+  }
+  if (res.status >= 500 || res.status === 429) return { ok: false, reason: 'unavailable' };
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+    console.error(JSON.stringify({ event: 'workos_magic_auth_rejected', status: res.status, error: typeof body?.code === 'string' ? body.code : null }));
+    return { ok: false, reason: 'rejected' };
+  }
+  const data = (await res.json().catch(() => null)) as { code?: unknown } | null;
+  return { ok: true, code: typeof data?.code === 'string' && /^\d{6}$/.test(data.code) ? data.code : null };
+}
+
+async function authenticate(env: WorkosEnv, grant: Record<string, string>): Promise<AuthenticateOutcome> {
   let res: Response;
   try {
     res = await fetch(`${base(env)}/user_management/authenticate`, {
@@ -111,8 +192,7 @@ export async function authenticateWithCode(
       body: JSON.stringify({
         client_id: env.WORKOS_CLIENT_ID!.trim(),
         client_secret: env.WORKOS_API_KEY!.trim(),
-        grant_type: 'authorization_code',
-        code,
+        ...grant,
       }),
     });
   } catch {

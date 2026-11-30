@@ -1,7 +1,7 @@
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { Context } from 'hono';
 import type { AppBindings } from '../types.js';
-import { SESSION_MAX_AGE_SECONDS } from '@aired/core';
+import { WEB_SESSION_SECONDS } from './session-lifetime.ts';
 
 export const SESSION_COOKIE_NAME = 'aired_session';
 export const OAUTH_STATE_COOKIE_NAME = 'aired_oauth_state';
@@ -9,15 +9,17 @@ export const OAUTH_STATE_COOKIE_NAME = 'aired_oauth_state';
 export const WORKOS_SESSION_COOKIE_NAME = 'aired_workos_sid';
 
 /**
- * Set the session cookie with secure attributes.
+ * Set the session cookie: Secure, HttpOnly, SameSite=Lax, host-only (no
+ * Domain, so page subdomains never see it), Path=/. Remembered sessions
+ * last 90 days; a short one is a browser-session cookie with no Max-Age.
  */
-export function setSessionCookie(c: Context<AppBindings>, jwt: string): void {
+export function setSessionCookie(c: Context<AppBindings>, jwt: string, remember = true): void {
   setCookie(c, SESSION_COOKIE_NAME, jwt, {
     secure: true,
     httpOnly: true,
     sameSite: 'Lax',
     path: '/',
-    maxAge: SESSION_MAX_AGE_SECONDS,
+    ...(remember ? { maxAge: WEB_SESSION_SECONDS } : {}),
   });
 }
 
