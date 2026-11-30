@@ -20,6 +20,7 @@
 
 import { embedHeadTags, renderEmbedBadge } from "./embed.ts";
 import type { DownloadLink } from "./export-formats.ts";
+import { installHint } from "./app-install.ts";
 
 export interface AiredBarOptions {
   /** siteOrigin(env): where the badge, report link and OG image point. */
@@ -41,6 +42,8 @@ export interface AiredBarOptions {
    * when badge is false). Never a PDF button.
    */
   embed?: boolean;
+  /** The page can be installed as an app (lib/app-install.ts): an "Install app" link in the badge's hover row. */
+  appInstall?: boolean;
 }
 
 export const badgeHref = (origin: string): string => `${origin}/?ref=badge`;
@@ -214,7 +217,7 @@ export function renderDownloadMenu(links: DownloadLink[], standalone: boolean): 
   return standalone ? `\n<!-- aired downloads -->\n${css}\n${menu}\n${js}` : `${css}${menu}${js}`;
 }
 
-export function renderAiredBar({ origin, id, readCount, pdfHref, downloads }: AiredBarOptions): string {
+export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall }: AiredBarOptions): string {
   const views = `${readCount.toLocaleString("en-US")} view${readCount !== 1 ? "s" : ""}`;
   return `
 <!-- aired badge -->
@@ -261,11 +264,13 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads }: Ai
     max-width: 0; overflow: hidden; opacity: 0; margin-left: 0;
     transition: max-width 260ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 180ms ease, margin 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  #__aired-bar:hover .__aired-meta, #__aired-bar:focus-within .__aired-meta, #__aired-bar.is-open .__aired-meta { max-width: 200px; opacity: 1; margin-left: 8px; }
+  #__aired-bar:hover .__aired-meta, #__aired-bar:focus-within .__aired-meta, #__aired-bar.is-open .__aired-meta { max-width: 280px; opacity: 1; margin-left: 8px; }
   #__aired-bar .__aired-sep { width: 1px; height: 10px; background: currentColor; opacity: 0.25; flex: none; }
   #__aired-bar .__aired-views { font-variant-numeric: tabular-nums; }
   #__aired-bar .__aired-report { opacity: 0.8; }
-  #__aired-bar .__aired-report:hover { opacity: 1; text-decoration: underline; }
+  #__aired-bar .__aired-report:hover, #__aired-bar .__aired-app:hover { opacity: 1; text-decoration: underline; }
+  #__aired-bar .__aired-app { opacity: 0.8; }
+  #__aired-bar .__aired-app[hidden], #__aired-bar .__aired-sep-app[hidden] { display: none; }
   #__aired-bar .__aired-pdf { gap: 5px; margin-left: 8px; padding-left: 8px; border-left: 1px solid currentColor; border-left-color: rgba(127, 127, 127, 0.35); font-weight: 600; }
   #__aired-bar .__aired-pdf svg { color: inherit; }
   #__aired-bar .__aired-pdf:hover { color: #ededef; }
@@ -281,7 +286,9 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads }: Ai
     <span class="__aired-sep"></span>
     <span class="__aired-views">${views}</span>
     <span class="__aired-sep"></span>
-    <a href="${origin}/abuse?id=${encodeURIComponent(id)}" target="_blank" rel="noopener" class="__aired-report">Report</a>
+    <a href="${origin}/abuse?id=${encodeURIComponent(id)}" target="_blank" rel="noopener" class="__aired-report">Report</a>${appInstall === true ? `
+    <span class="__aired-sep __aired-sep-app" hidden></span>
+    ${installHint(origin, id)}` : ""}
   </span>
 </div>
 <script>

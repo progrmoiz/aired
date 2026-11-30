@@ -36,6 +36,8 @@ import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import { pageDataFlags } from "../lib/source-store.ts";
 import { dataPanelFor } from "../lib/data-panel.ts";
 import { refreshStaleOnOpen } from "../lib/source-runner.ts";
+import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark } from "../lib/app-install.ts";
+import { iconLetter } from "../lib/app-icon.ts";
 import type { Context } from "hono";
 
 /** A page that has used up its view limit. */
@@ -318,6 +320,16 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     if (flags.sources > 0) c.executionCtx.waitUntil(refreshStaleOnOpen(c.env, id).catch((err) => console.error("stale refresh failed", { id, err: String(err) })));
   }
 
+  // Installable as an app (lib/app-install.ts): a public page in an account
+  // whose owner left the switch on gets a manifest and iOS's tags, and its
+  // response tells the page's service worker whether it may keep a copy
+  // for offline. Never a copy that names its viewer or holds the owner's
+  // tokens ("keep": the last anonymous copy stays).
+  const install = embed ? "embed" : installRefusal(metadata, now);
+  const personal = known !== null || visitor !== null || (viewerUser != null && viewerUser.id === metadata.ownerId);
+  applyOfflineHeaders(headers, offlineMark({ refusal: install === "embed" ? "off" : install, embed, personal }), metadata.permanent ? null : metadata.expiresAt);
+  const appTags = install === null ? appHeadTags(siteOrigin(c.env), id, appLook(html, metadata.title, iconLetter), html) : "";
+
   // The shim must run before page scripts, so it goes in after the bar's
   // own <head> injection.
   const wrappedHtml = injectEarlyScript(
@@ -332,11 +344,12 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
       pdfHref,
       downloads,
       embed,
+      appInstall: install === null,
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + commentPanel + dataPanel,
+      appTags + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + commentPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

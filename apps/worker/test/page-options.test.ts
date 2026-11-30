@@ -171,6 +171,9 @@ test("details never include the PIN or token, only whether a PIN is on", () => {
     embedUrl: null,
     embedBlocked: "it needs a PIN",
     allowComments: false,
+    installable: true,
+    appUrl: null,
+    appBlocked: "it needs a PIN",
   });
   assert.ok(!JSON.stringify(d).includes("pbkdf2"));
   assert.ok(!JSON.stringify(d).includes("h_p1"));

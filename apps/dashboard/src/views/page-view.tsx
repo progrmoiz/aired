@@ -14,6 +14,7 @@ import { CopyRow } from '@/components/common'
 import { AccessCard } from '@/components/access-card'
 import { PdfCard } from '@/components/pdf-card'
 import { EmbedCard } from '@/components/embed-card'
+import { AppCard } from '@/components/app-card'
 import { CommentsCard } from '@/components/comments-card'
 import { QrCard } from '@/components/qr-card'
 import { ReplaceCard } from '@/components/replace-card'
@@ -86,6 +87,9 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
           </section>
           <section id="section-embed" aria-label="Embed" className="min-w-0 scroll-mt-24">
             <EmbedCard key={rev} pageId={page.id} isPro={isPro} />
+          </section>
+          <section id="section-app" aria-label="Install as an app" className="min-w-0 scroll-mt-24">
+            <AppCard key={rev} pageId={page.id} />
           </section>
           <section id="section-comments" aria-label="Comments" className="min-w-0 scroll-mt-24">
             <CommentsCard pageId={page.id} />

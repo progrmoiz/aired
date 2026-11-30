@@ -61,6 +61,12 @@ export interface PageDetails {
   embedBlocked?: string | null
   /** Viewers can leave comments from the page's comment panel. Absent from servers before comments. */
   allowComments?: boolean
+  /** The owner's switch: it may be installed as an app while it's public. Absent from servers before installable pages. */
+  installable?: boolean
+  /** /p/<id>/app, the install link, when it can be installed now, else null. */
+  appUrl?: string | null
+  /** Why it can't be installed now ("it needs a PIN"), or null. */
+  appBlocked?: string | null
   /** Comment threads, for the signed-in owner (details only). */
   comments?: { open: number; resolved: number }
   /** When its content or settings last changed. Absent from older servers. */

@@ -5,12 +5,13 @@
  * and the details an owner sees. The write itself is setPageOptions in
  * lib/page-write.ts.
  *
- * Its only imports are lib/access-list.ts and lib/embed.ts, both
- * import-free, so tests load it directly.
+ * Its only imports are lib/access-list.ts, lib/embed.ts and
+ * lib/app-install.ts, all import-free, so tests load it directly.
  */
 
 import { parseAccess, type AccessInput } from "./access-list.ts";
 import { embedRefusal, embedUrl, REFUSAL_TEXT } from "./embed.ts";
+import { appUrl, installRefusal, INSTALL_REFUSAL_TEXT } from "./app-install.ts";
 
 /** Longest title, in characters. */
 export const TITLE_MAX = 200;
@@ -25,7 +26,7 @@ export const READS_MAX = 1_000_000;
 /** The TTL `permanent: false` gives a page (DEFAULT_TTL in @aired/core). */
 const DEFAULT_TTL_SECONDS = 604800;
 
-const ALLOWED = ["title", "pin", "ttl", "permanent", "reads", "access", "allow_pdf", "allow_embed", "allow_comments", "project", "update_token"] as const;
+const ALLOWED = ["title", "pin", "ttl", "permanent", "reads", "access", "allow_pdf", "allow_embed", "allow_comments", "installable", "project", "update_token"] as const;
 
 /** Longest project name, in characters (MAX_PROJECT_LENGTH in @aired/core). */
 export const PROJECT_MAX = 64;
@@ -51,6 +52,8 @@ export type OptionsChange = {
   project?: string | null;
   /** Viewers may leave comments (lib/comments.ts). Only pages in an account; the route checks. */
   allowComments?: boolean;
+  /** It may be installed as an app while it's public (lib/app-install.ts). */
+  installable?: boolean;
 };
 
 export type ParsedOptions = { ok: true; change: OptionsChange } | { ok: false; error: string };
@@ -65,7 +68,7 @@ export function parseOptions(body: unknown): ParsedOptions {
   const b = body as Record<string, unknown>;
   const unknown = Object.keys(b).filter((k) => !(ALLOWED as readonly string[]).includes(k));
   if (unknown.length > 0) {
-    return fail(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. You can change title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed, allow_comments and project.`);
+    return fail(`Unknown field${unknown.length > 1 ? "s" : ""}: ${unknown.join(", ")}. You can change title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed, allow_comments, installable and project.`);
   }
 
   const change: OptionsChange = {};
@@ -136,13 +139,18 @@ export function parseOptions(body: unknown): ParsedOptions {
     change.allowComments = b.allow_comments;
   }
 
+  if ("installable" in b) {
+    if (typeof b.installable !== "boolean") return fail("installable must be true or false");
+    change.installable = b.installable;
+  }
+
   if ("project" in b) {
     const parsed = parseProject(b.project);
     if (!parsed.ok) return fail(parsed.error);
     change.project = parsed.project;
   }
 
-  if (Object.keys(change).length === 0) return fail("Nothing to change: send at least one of title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed, allow_comments or project");
+  if (Object.keys(change).length === 0) return fail("Nothing to change: send at least one of title, pin, ttl, permanent, reads, access, allow_pdf, allow_embed, allow_comments, installable or project");
   return { ok: true, change };
 }
 
@@ -176,6 +184,7 @@ export type PageSettings = {
   allowEmbed: boolean;
   project: string | null;
   allowComments: boolean;
+  installable: boolean;
 };
 
 /**
@@ -206,6 +215,7 @@ export function settingsChange(
   if (change.allowEmbed !== undefined) next.allowEmbed = change.allowEmbed;
   if (change.project !== undefined) next.project = change.project;
   if (change.allowComments !== undefined) next.allowComments = change.allowComments;
+  if (change.installable !== undefined) next.installable = change.installable;
   if (change.expiry !== undefined) {
     if ("permanent" in change.expiry) {
       next.permanent = true;
@@ -230,6 +240,7 @@ export function changedSettings(change: OptionsChange): string[] {
   if (change.allowEmbed !== undefined) out.push("allow_embed");
   if (change.project !== undefined) out.push("project");
   if (change.allowComments !== undefined) out.push("allow_comments");
+  if (change.installable !== undefined) out.push("installable");
   return out;
 }
 
@@ -283,6 +294,12 @@ export type PageDetails = {
   embedBlocked: string | null;
   /** Viewers may leave comments from the page's comment panel (off by default). */
   allowComments: boolean;
+  /** The owner's switch: it may be installed as an app while it's public (on by default). */
+  installable: boolean;
+  /** The install link (/p/<id>/app), or null when it can't be installed now. */
+  appUrl: string | null;
+  /** Why it can't be installed now ("it needs a PIN"), or null when it can. */
+  appBlocked: string | null;
 };
 
 /** A page's access mode from its row. */
@@ -292,13 +309,18 @@ export function accessMode(row: { pin: string | null; access?: "people" | null }
 }
 
 export function pageDetails(
-  row: { id: string; title: string | null; size: number; pin: string | null; reads: number | null; permanent: boolean; createdAt: number; expiresAt: number | null; project: string | null; access?: "people" | null; allowPdf?: boolean; allowEmbed?: boolean; allowComments?: boolean; updatedAt?: number },
+  row: { id: string; title: string | null; size: number; pin: string | null; reads: number | null; permanent: boolean; createdAt: number; expiresAt: number | null; project: string | null; access?: "people" | null; allowPdf?: boolean; allowEmbed?: boolean; allowComments?: boolean; installable?: boolean; ownerId?: number | null; updatedAt?: number },
   readCount: number,
   origin: string,
   nowMs = Date.now(),
 ): PageDetails {
   const refusal = embedRefusal(
     { pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), allowEmbed: row.allowEmbed !== false },
+    nowMs,
+  );
+  // Rows always carry ownerId; a caller that leaves it out is treated as anonymous.
+  const install = installRefusal(
+    { ownerId: row.ownerId ?? null, pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), installable: row.installable !== false },
     nowMs,
   );
   return {
@@ -320,6 +342,9 @@ export function pageDetails(
     embedUrl: refusal === null ? embedUrl(origin, row.id) : null,
     embedBlocked: refusal === null ? null : REFUSAL_TEXT[refusal],
     allowComments: row.allowComments === true,
+    installable: row.installable !== false,
+    appUrl: install === null ? appUrl(origin, row.id) : null,
+    appBlocked: install === null ? null : INSTALL_REFUSAL_TEXT[install],
   };
 }
 

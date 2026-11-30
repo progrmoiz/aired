@@ -13,6 +13,7 @@ import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
+import { appRoutes } from "./routes/app.ts";
 import { presenter } from "./routes/presenter.ts";
 import { pruneAccessData } from "./lib/access-store.ts";
 import { pruneLibraryData } from "./lib/library-store.ts";
@@ -219,6 +220,9 @@ app.route("/", collect);
 // whose /c/* middleware (body cap, CORS, no-store) they share (routes/comments.ts).
 app.route("/", pageComments);
 
+// Installable pages: manifest, app shell, service worker and icons under
+// /p/:id/ (routes/app.ts), before the viewer.
+app.route("/", appRoutes);
 // Mount viewer routes
 app.route("/", viewer);
 

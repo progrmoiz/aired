@@ -206,7 +206,7 @@ Public metadata: `{ id, title, size, readCount, expiresAt, pinProtected }`. No a
 
 ### GET /api/pages/:id/details
 
-The owner's view: `{ id, url, title, size, readCount, reads, hasPin, permanent, createdAt, expiresAt, project }`. Never the PIN. Signed in as the owner (session or API key), or the page's token in `X-Update-Token` (or `Authorization: Bearer <update_token>`). Anyone else gets 401 or 403.
+The owner's view: `{ id, url, title, size, readCount, reads, hasPin, permanent, createdAt, expiresAt, project, installable, appUrl, appBlocked }`. `appUrl` is the install link, null when the page can't be installed now (`appBlocked` says why). Never the PIN. Signed in as the owner (session or API key), or the page's token in `X-Update-Token` (or `Authorization: Bearer <update_token>`). Anyone else gets 401 or 403.
 
 ### PATCH /api/pages/:id
 
@@ -220,6 +220,7 @@ Change settings without sending the HTML again. Send only what should change; un
   "permanent": true,        // true: never expires; false: 7 days from now
   "reads": 50,              // view limit 1 to 1000000, or null to remove it
   "allow_pdf": true,        // viewers get a Download PDF button (off by default)
+  "installable": false,     // stop it being installed as an app (on by default)
   "update_token": "at_..."  // unless signed in as the owner
 }
 ```
@@ -419,6 +420,7 @@ Attach a source to a page instead of hard-coding numbers. aired fetches it on it
 - **PIN protection.** Stored hashed. Viewers see a PIN gate; `POST /p/:id/verify-pin` returns the artifact.
 - **Inlining.** The CLI inlines `<link rel="stylesheet">`, `<script src>`, and `<img src>` referenced as relative paths. External URLs pass through unchanged.
 - **Edge cache.** Artifacts are cached at Cloudflare edge. Update via PUT to invalidate.
+- **Install as an app.** A public page in an account (no PIN, not named people, no view limit) can be installed from its link: Safari > Share > Add to Home Screen on iPhone, Install app in Android Chrome, the install button in desktop Chrome and Edge. It opens full screen with its own name (the page's `<title>`), colour (its `theme-color`, else its body background) and icon (its own inline PNG of 192px or more, else the title's first letter), and opens offline with the last saved copy and an "Offline: showing the last saved version" note. Pages run sandboxed on an opaque origin, so the app is aired's: `/p/:id/manifest.webmanifest`, the install screen `/p/:id/app` (the start URL), and a service worker `/p/:id/sw.js` scoped to that page. The worker only handles opening the page and its install screen, network first; it never stores API calls, aired.db, gated pages, or the signed-in owner's own view. A copy is never shown past the page's expiry; a page that is gated, switched off or deleted loses its saved copy the next time the app is online. On by default; `aired set <id> --no-installable`, `set_options` `installable: false`, or PATCH `{"installable": false}` turns it off. Agents: when you make a tracker, checklist or poll, tell the user they can install it as an app.
 - **Abuse.** Reported artifacts are reviewed and may be removed without notice.
 
 ---
