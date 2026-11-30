@@ -404,7 +404,7 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
     let logos = 0;
     for (const row of moved) {
       try {
-        if (await detachBrandLogos(c.env, row.id, t.fromOwner)) {
+        if (await detachBrandLogos(c.env, row.id)) {
           logos++;
           const page = await loadPage(c.env, row.id);
           const html = await c.env.PAGES_BUCKET.get(`pages/${row.id}/index.html`);

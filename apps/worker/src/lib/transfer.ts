@@ -320,17 +320,52 @@ export const RECONNECT_ERROR = "Reconnect: this page changed owner, and the prev
 const SHEET_PLACEHOLDER = "https://docs.google.com/spreadsheets/d/•••";
 
 /**
+ * Whether an address might carry a key, judged conservatively for a
+ * transfer (key patterns miss some, like Azure's ?code=): any query string,
+ * any path part that looks like a key (source-mask.ts), or any path part of
+ * 16 characters or more that isn't a plain word (letters, with hyphens or a
+ * file extension).
+ */
+export function addressMayHoldKey(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return true;
+  }
+  if (u.search !== "" || u.username !== "" || u.password !== "") return true;
+  if (looksSecretPath(url)) return true;
+  return u.pathname.split("/").some((seg) => seg.length >= 16 && !PLAIN_WORD.test(seg));
+}
+
+const PLAIN_WORD = /^[A-Za-z]+(?:-[A-Za-z]+)*(?:\.[A-Za-z]{1,8})?$/;
+
+/** An address with its query string and any key-like or long, word-less path part shown as •••. */
+export function maskAddress(url: string): string {
+  try {
+    const u = new URL(url);
+    u.search = "";
+    u.username = "";
+    u.password = "";
+    u.pathname = u.pathname.split("/").map((seg) => (seg !== "" && (seg.length >= 16 ? !PLAIN_WORD.test(seg) : false) ? "•••" : seg)).join("/");
+    return maskSecretPath(decodeURI(u.toString()));
+  } catch {
+    return "•••";
+  }
+}
+
+/**
  * Whether a data source carries something of the old owner's that mustn't
- * reach the new owner: an encrypted secret, their MCP sign-in, a key in the
- * address's path (some MCP servers and feeds take one there), or a Google
- * Sheet link (whoever has it can open the whole spreadsheet).
+ * reach the new owner: an encrypted secret, their MCP sign-in, an address
+ * that may hold a key (addressMayHoldKey), or a Google Sheet link (whoever
+ * has it can open the whole spreadsheet).
  */
 export function needsReconnect(kind: string, config: Record<string, unknown>, secrets: string | null): boolean {
   if (secrets !== null && secrets !== "") return true;
   if (kind === "google_sheet") return true;
   if (config.connection !== undefined && config.connection !== null && config.connection !== "") return true;
   for (const key of ["url", "server"] as const) {
-    if (typeof config[key] === "string" && looksSecretPath(config[key] as string)) return true;
+    if (typeof config[key] === "string" && addressMayHoldKey(config[key] as string)) return true;
   }
   return false;
 }
@@ -341,7 +376,7 @@ export function scrubConfig(kind: string, config: Record<string, unknown>): Reco
   delete out.connection;
   for (const key of ["url", "server"] as const) {
     if (typeof out[key] !== "string") continue;
-    out[key] = kind === "google_sheet" ? SHEET_PLACEHOLDER : maskSecretPath(out[key] as string);
+    out[key] = kind === "google_sheet" ? SHEET_PLACEHOLDER : maskAddress(out[key] as string);
   }
   return out;
 }
@@ -418,6 +453,8 @@ export function acceptStatements(
         )
         .bind(toUser, r.config, RECONNECT_ERROR, now, r.id, ...movedArgs),
     ),
+    // Their run history's error messages can repeat the address, key and all.
+    ...reconnect.map((r) => db.prepare(`UPDATE source_runs SET error = NULL WHERE source_id = ? AND page_id IN (${moved})`).bind(r.id, ...movedArgs)),
     db.prepare(`UPDATE page_sources SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, ...movedArgs),
     ...OWNED_TABLES.map((table) => db.prepare(`UPDATE ${table} SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, ...movedArgs)),
     // The old owner's dashboard pins of these pages.

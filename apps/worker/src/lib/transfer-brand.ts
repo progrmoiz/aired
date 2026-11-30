@@ -34,25 +34,26 @@ export function brandLogoLinks(html: string, origin: string): Array<{ link: stri
   return out;
 }
 
-/** Copy the previous owner's design-system logos into a transferred page. True when the page changed. */
-export async function detachBrandLogos(env: PageEnv & { SITE_ORIGIN?: string }, pageId: string, previousOwner: number): Promise<boolean> {
-  const page = await loadPage(env, pageId);
-  if (page === null) return false;
-  const obj = await env.PAGES_BUCKET.get(`pages/${pageId}/index.html`);
-  if (obj === null) return false;
-  const html = await obj.text();
+/**
+ * The page's HTML with every logo link to a design system its owner doesn't
+ * own replaced by the logo itself (a data: URI; a blank image when the logo
+ * is gone). Links to the owner's own systems, and to systems that no longer
+ * exist, are left as they are. Null when nothing changed.
+ */
+export async function inlineForeignLogos(env: Pick<PageEnv, "DB" | "PAGES_BUCKET"> & { SITE_ORIGIN?: string }, html: string, ownerId: number | null): Promise<string | null> {
+  if (ownerId === null) return null;
   const links = brandLogoLinks(html, siteOrigin(env));
-  if (links.length === 0) return false;
+  if (links.length === 0) return null;
   const kits = [...new Set(links.map((l) => l.kit))];
   const { results } = await env.DB
-    .prepare(`SELECT id FROM brand_kits WHERE owner_id = ? AND id IN (${kits.map(() => "?").join(", ")})`)
-    .bind(previousOwner, ...kits)
-    .all<{ id: string }>();
-  const theirs = new Set(results.map((r: { id: string }) => r.id));
-  if (theirs.size === 0) return false;
+    .prepare(`SELECT id, owner_id FROM brand_kits WHERE id IN (${kits.map(() => "?").join(", ")})`)
+    .bind(...kits)
+    .all<{ id: string; owner_id: number | null }>();
+  const foreign = new Set(results.filter((r: { owner_id: number | null }) => r.owner_id !== ownerId).map((r: { id: string }) => r.id));
+  if (foreign.size === 0) return null;
   const inline = new Map<string, string>();
   for (const l of links) {
-    if (!theirs.has(l.kit) || inline.has(`${l.kit}/${l.variant}`)) continue;
+    if (!foreign.has(l.kit) || inline.has(`${l.kit}/${l.variant}`)) continue;
     const found = await logoObject(env, l.kit, l.variant);
     let uri = TRANSPARENT;
     if (found !== null) {
@@ -67,7 +68,22 @@ export async function detachBrandLogos(env: PageEnv & { SITE_ORIGIN?: string }, 
     const uri = inline.get(`${l.kit}/${l.variant}`);
     if (uri !== undefined) next = next.split(l.link).join(uri);
   }
-  if (next === html) return false;
+  return next === html ? null : next;
+}
+
+/**
+ * After a transfer: the previous owner's design-system logos copied into the
+ * page (the new owner owns none of their systems), as a new version. True
+ * when the page changed. A restore of an older version does the same
+ * (routes/versions.ts), so History can't bring the old links back.
+ */
+export async function detachBrandLogos(env: PageEnv & { SITE_ORIGIN?: string }, pageId: string): Promise<boolean> {
+  const page = await loadPage(env, pageId);
+  if (page === null) return false;
+  const obj = await env.PAGES_BUCKET.get(`pages/${pageId}/index.html`);
+  if (obj === null) return false;
+  const next = await inlineForeignLogos(env, await obj.text(), page.row.ownerId);
+  if (next === null) return false;
   await updatePage(env, page, next, page.row.title, Date.now(), await readSidecar(env.PAGES_BUCKET, pageId), {
     actor: "owner",
     client: null,

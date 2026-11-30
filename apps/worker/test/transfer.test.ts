@@ -703,7 +703,50 @@ test("P3d: the offer and accept say the pages run the sender's code; the sender'
   assert.equal((html.match(/data:image\/png;base64,/g) ?? []).length, 2);
   // A new version, so History keeps the one before.
   assert.ok(one("SELECT count(*) AS n FROM page_versions WHERE page_id = 'branded'")!.n >= 1);
+  // Restoring the version from before the transfer brings the logo back copied in, never the link.
+  const versions = await json(await api.call("/api/pages/branded/versions", { headers: as(RECIPIENT) }));
+  const older = versions.versions.find((v: Json) => !v.current);
+  assert.ok(older, "the pre-transfer version is in History");
+  const restored = await api.post(`/api/pages/branded/versions/${older.version}/restore`, {}, as(RECIPIENT));
+  assert.equal(restored.status, 200, await restored.clone().text());
+  const after = await (await env.PAGES_BUCKET.get("pages/branded/index.html"))!.text();
+  assert.ok(!after.includes("/brand/kitOwner01/"), "a restore can't bring the sender's logo link back");
+  assert.match(after, /data:image\/png;base64,/);
   // A link to someone else's kit (not the sender's) is left alone.
-  const { brandLogoLinks } = await import("../src/lib/transfer-brand.ts");
+  const { brandLogoLinks, inlineForeignLogos } = await import("../src/lib/transfer-brand.ts");
+  // An owner's own design system is never copied in: its logo stays a link they control.
+  assert.equal(await inlineForeignLogos(env as never, `url("${link}")`, OWNER), null);
+  assert.match((await inlineForeignLogos(env as never, `url("${link}")`, RECIPIENT))!, /data:image\/png/);
   assert.equal(brandLogoLinks(`url("https://evil.example/brand/kitOwner01/light")`, "https://aired.test").length, 0, "only aired's own hosts");
+});
+
+test("leftover 1: any query string or long word-less path part sends a url or mcp source to reconnect, masked", async () => {
+  assert.equal(T.addressMayHoldKey("https://fn.azurewebsites.net/api/data?code=abc"), true, "Azure-style ?code=");
+  assert.equal(T.addressMayHoldKey("https://api.example.com/v1/a1b2c3d4e5f6g7h8/rows"), true, "16 mixed characters");
+  assert.equal(T.addressMayHoldKey("https://user:pw@api.example.com/rows"), true, "credentials in the address");
+  assert.equal(T.addressMayHoldKey("https://api.example.com/weather/today.json"), false);
+  assert.equal(T.addressMayHoldKey("https://api.example.com/transfer-reports-weekly/latest.json"), false, "a long plain word");
+  assert.equal(T.maskAddress("https://fn.azurewebsites.net/api/data?code=abc"), "https://fn.azurewebsites.net/api/data");
+  assert.equal(T.maskAddress("https://api.example.com/v1/a1b2c3d4e5f6g7h8/rows"), "https://api.example.com/v1/•••/rows");
+
+  const { api, add, offer, lastCode, as, one } = await setup();
+  await add("pg1", OWNER);
+  const r = (sql: string, ...a: unknown[]) => api.raw.prepare(sql).run(...(a as never[]));
+  r("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, created_at, updated_at) VALUES ('src_az', 'pg1', ?, 'az', 'url', ?, 'hourly', 1, 1)", OWNER, JSON.stringify({ url: "https://fn.azurewebsites.net/api/data?code=AzureKey123", format: "json" }));
+  r("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, created_at, updated_at) VALUES ('src_mcp', 'pg1', ?, 'mcp', 'mcp', ?, 'manual', 1, 1)", OWNER, JSON.stringify({ server: "https://mcp.example.com/u/a1b2c3d4e5f6g7h8/mcp", tool: "list", auth: "none" }));
+  // leftover 2: run history errors that repeat the address go for the sources sent to reconnect.
+  r("INSERT INTO source_runs (source_id, page_id, owner_id, trigger, started_at, duration_ms, status, error) VALUES ('src_az', 'pg1', ?, 'cron', 1, 1, 'error', 'fetch https://fn.azurewebsites.net/api/data?code=AzureKey123 failed')", OWNER);
+  r("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, created_at, updated_at) VALUES ('src_ok', 'pg1', ?, 'ok', 'url', ?, 'hourly', 1, 1)", OWNER, JSON.stringify({ url: "https://api.example.com/weather/today.json", format: "json" }));
+  r("INSERT INTO source_runs (source_id, page_id, owner_id, trigger, started_at, duration_ms, status, error) VALUES ('src_ok', 'pg1', ?, 'cron', 1, 1, 'error', 'answered 500')", OWNER);
+  await offer(["pg1"], "client@acme.com");
+  const body = await json(await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT)));
+  assert.deepEqual(body.reconnect.map((x: Json) => x.name).sort(), ["az", "mcp"]);
+  const az = one("SELECT * FROM page_sources WHERE id = 'src_az'")!;
+  assert.equal(az.paused, 1);
+  assert.equal(JSON.parse(az.config).url, "https://fn.azurewebsites.net/api/data");
+  assert.equal(JSON.parse(one("SELECT config FROM page_sources WHERE id = 'src_mcp'")!.config).server, "https://mcp.example.com/u/•••/mcp");
+  assert.equal(one("SELECT error FROM source_runs WHERE source_id = 'src_az'")!.error, null, "the key in the old error is gone");
+  assert.equal(one("SELECT owner_id FROM source_runs WHERE source_id = 'src_az'")!.owner_id, RECIPIENT, "the run itself stays, with the new owner");
+  assert.equal(one("SELECT error FROM source_runs WHERE source_id = 'src_ok'")!.error, "answered 500", "other sources' history is untouched");
+  assert.equal(one("SELECT paused FROM page_sources WHERE id = 'src_ok'")!.paused, 0);
 });

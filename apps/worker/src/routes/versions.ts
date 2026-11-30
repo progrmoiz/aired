@@ -21,6 +21,7 @@ import {
   type PageVersion,
 } from "../lib/page-versions.ts";
 import { diffVersions, type DiffSide } from "../lib/version-diff.ts";
+import { inlineForeignLogos } from "../lib/transfer-brand.ts";
 import { ALWAYS_KEEP, MESSAGE_MAX, retentionText, VERSION_LIMITS } from "../lib/version-limits.ts";
 import { authorOf, ownerAccess, pageFor, replaceRefusal, sentUpdateToken } from "../lib/pages-service.ts";
 
@@ -274,8 +275,17 @@ versions.post("/pages/:id/versions/:n/restore", requireCsrfHeader, rateLimit(TIE
 
   const id = page.row.id;
   const author = authorOf(c, viaToken, message, n);
-  const { metadata, expiresAt, htmlEtag, version } = await updatePage(c.env, page, content.html, v.title, Date.now(), content.sidecar, author);
-  c.executionCtx.waitUntil(refreshShot(c.env, id, metadata, content.html, htmlEtag, { replacing: true }));
+  // A version from before the page changed owner may link the previous owner's
+  // design-system logo: it comes back with the logo copied in (lib/transfer-brand.ts).
+  let html = content.html;
+  try {
+    html = (await inlineForeignLogos(c.env, html, page.row.ownerId)) ?? html;
+  } catch (err) {
+    console.error("restore logo copy failed", { id, n, err: String(err) });
+    return historyUnavailable(c);
+  }
+  const { metadata, expiresAt, htmlEtag, version } = await updatePage(c.env, page, html, v.title, Date.now(), content.sidecar, author);
+  c.executionCtx.waitUntil(refreshShot(c.env, id, metadata, html, htmlEtag, { replacing: true }));
   const origin = siteOrigin(c.env);
   return c.json({
     id,
