@@ -241,7 +241,9 @@ function attr(tag: string, name: "src" | "alt" | "href"): string | null {
 export function readPage(html: string, budget?: Budget): PageText {
   const src = shortenDataUris(html);
   if (src.length > DIFF_LIMITS.maxBytes) throw new TooLarge("page too large");
-  const lower = src.toLowerCase();
+  // Only A–Z lowercased, so every offset matches src: a full toLowerCase changes
+  // lengths ("İ" becomes two characters) and would shift every tag after it.
+  const asciiLower = src.replace(/[A-Z]+/g, (m) => m.toLowerCase());
   const blocks: string[] = [];
   const headings: boolean[] = [];
   const images: string[] = [];
@@ -299,10 +301,10 @@ export function readPage(html: string, budget?: Budget): PageText {
     if (gt === -1) break; // an unfinished tag: nothing after it is shown
     if (++tags > DIFF_LIMITS.maxTags) throw new TooLarge("too many tags");
     if (budget !== undefined && (tags & 1023) === 0) spend(budget, 20_000);
-    const name = lower.slice(nameStart, nameEnd);
+    const name = src.slice(nameStart, nameEnd).toLowerCase(); // ASCII letters, digits and "-" only
     i = gt + 1;
     if (!closing && HIDDEN.has(name) && src.charCodeAt(gt - 1) !== 47) {
-      const end = lower.indexOf(`</${name}`, i);
+      const end = asciiLower.indexOf(`</${name}`, i);
       if (name === "title" && title === null) title = squash(src.slice(i, end === -1 ? len : end)) || null;
       if (end === -1) break;
       const endGt = src.indexOf(">", end);
@@ -315,7 +317,7 @@ export function readPage(html: string, budget?: Budget): PageText {
         const s = attr(tag, "src");
         if (s !== null) images.push(s);
       }
-      const alt = tag.includes("alt") || tag.includes("ALT") ? attr(tag, "alt") : null;
+      const alt = /alt/i.test(tag) ? attr(tag, "alt") : null;
       if (alt !== null) text += ` [image: ${alt}] `;
       continue;
     }

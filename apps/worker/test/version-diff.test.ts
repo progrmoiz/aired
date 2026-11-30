@@ -468,3 +468,19 @@ test("the diff and rename routes refuse another account and a wrong token with 4
     assert.equal(wrong.body.error.code, "invalid_token");
   }
 });
+
+test("characters whose lowercase changes length don't shift the tags after them", () => {
+  // "İ" (U+0130) lowercases to two characters; "K" (U+212A, Kelvin) to "k".
+  for (const odd of ["İstanbul", "200 K", "İİİ ẞ ΐ"]) {
+    const p = readPage(`<p>${odd}</p><script>var secret=1</script><style>p{}</style><h1>Title</h1><p>Body</p>`);
+    assert.deepEqual(p.blocks, [odd, "Title", "Body"], odd);
+    assert.deepEqual(p.headings, [false, true, false]);
+  }
+  const t = readPage(`<p>İ</p><TITLE>Report</TITLE><SCRIPT>var leak=1</SCRIPT><p>after</p>`);
+  assert.equal(t.title, "Report");
+  assert.deepEqual(t.blocks, ["İ", "after"]);
+});
+
+test("alt text is read whatever the case of the attribute name", () => {
+  assert.deepEqual(readPage(`<p><img src="a.png" Alt="Chart"><IMG SRC="b.png" ALT="Logo"><img aLt='Map' src=c.png></p>`).blocks, ["[image: Chart] [image: Logo] [image: Map]"]);
+});
