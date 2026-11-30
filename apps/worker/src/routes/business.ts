@@ -461,12 +461,19 @@ business.post('/workos/webhook', async (c) => {
   }
   const evt = parseDirectoryEvent(parsed);
   const now = Date.now();
+  if (evt.kind === 'ignore') return c.json({ ok: true });
+  // A replayed event, or one older than what was already applied to the same
+  // user, group or membership: skipped. If applying fails, the claim is taken
+  // back so WorkOS's retry applies it.
+  let release: (() => Promise<void>) | null;
   try {
-    if (evt.kind === 'ignore') return c.json({ ok: true });
-    // A replayed event, or one older than what was already applied to the same user, group or membership: skipped.
-    if (!(await claimDirectoryEvent(c.env.DB, { id: evt.eventId, at: evt.eventAt, directoryId: evt.directoryId, objectKey: directoryObjectKey(evt) }, now))) {
-      return c.json({ ok: true, skipped: true });
-    }
+    release = await claimDirectoryEvent(c.env.DB, { id: evt.eventId, at: evt.eventAt, directoryId: evt.directoryId, objectKey: directoryObjectKey(evt) }, now);
+  } catch (err) {
+    console.error('directory event claim failed', { err: String(err) });
+    return c.json({ error: 'Try again' }, 500);
+  }
+  if (release === null) return c.json({ ok: true, skipped: true });
+  try {
     if (evt.kind === 'directory') {
       const sso = await ssoByOrganization(c.env.DB, evt.organizationId);
       if (sso !== null) await setDirectory(c.env.DB, sso.workspaceId, evt.active ? evt.directoryId : null, now);
@@ -483,6 +490,7 @@ business.post('/workos/webhook', async (c) => {
     return c.json({ ok: true });
   } catch (err) {
     console.error('directory sync failed', { err: String(err) });
+    await release().catch((e: unknown) => console.error('directory event release failed', { err: String(e) }));
     // 500: WorkOS retries.
     return c.json({ error: 'Try again' }, 500);
   }

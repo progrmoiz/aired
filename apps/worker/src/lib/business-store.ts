@@ -487,21 +487,43 @@ export async function enforcedSsoOrg(db: D1Database, workspaceId: number): Promi
 }
 
 /**
- * Record a Directory Sync event before applying it. False when it should be
+ * Record a Directory Sync event before applying it. Null when it should be
  * skipped: the same event id was applied already (a replay), or a newer event
- * about the same object was applied (this one arrived late).
+ * about the same object was applied (this one arrived late). Otherwise a
+ * release function: if applying the event fails, call it, and the claim is
+ * taken back (the id forgotten, the object's newest time put back), so
+ * WorkOS's retry applies it.
  */
-export async function claimDirectoryEvent(db: D1Database, e: { id: string; at: number; directoryId: string; objectKey: string }, now: number): Promise<boolean> {
+export async function claimDirectoryEvent(db: D1Database, e: { id: string; at: number; directoryId: string; objectKey: string }, now: number): Promise<(() => Promise<void>) | null> {
+  const prior = await db
+    .prepare('SELECT event_at FROM workspace_directory_objects WHERE directory_id = ? AND object_key = ?')
+    .bind(e.directoryId, e.objectKey)
+    .first<{ event_at: number }>();
+  if (prior !== null && prior.event_at > e.at) return null;
   const [, fresh] = await db.batch([
     db.prepare('DELETE FROM workspace_directory_events WHERE received_at < ?').bind(now - 30 * 24 * 3600 * 1000),
     db.prepare('INSERT OR IGNORE INTO workspace_directory_events (event_id, received_at) VALUES (?, ?) RETURNING 1 AS ok').bind(e.id, now),
   ]);
-  if (((fresh as { results?: unknown[] } | undefined)?.results ?? []).length !== 1 && (fresh as { meta?: { changes?: number } } | undefined)?.meta?.changes !== 1) return false;
+  const got = ((fresh as { results?: unknown[] } | undefined)?.results ?? []).length === 1 || (fresh as { meta?: { changes?: number } } | undefined)?.meta?.changes === 1;
+  if (!got) return null;
   const res = await db
     .prepare(`INSERT INTO workspace_directory_objects (directory_id, object_key, event_at) VALUES (?, ?, ?)
       ON CONFLICT (directory_id, object_key) DO UPDATE SET event_at = excluded.event_at WHERE excluded.event_at >= workspace_directory_objects.event_at
       RETURNING 1 AS ok`)
     .bind(e.directoryId, e.objectKey, e.at)
     .first();
-  return res !== null;
+  if (res === null) {
+    // A newer event got there in between: this one is late after all.
+    await db.prepare('DELETE FROM workspace_directory_events WHERE event_id = ?').bind(e.id).run();
+    return null;
+  }
+  return async () => {
+    // Put the object's time back only if nothing newer has moved it since.
+    await db.batch([
+      db.prepare('DELETE FROM workspace_directory_events WHERE event_id = ?').bind(e.id),
+      prior === null
+        ? db.prepare('DELETE FROM workspace_directory_objects WHERE directory_id = ? AND object_key = ? AND event_at = ?').bind(e.directoryId, e.objectKey, e.at)
+        : db.prepare('UPDATE workspace_directory_objects SET event_at = ? WHERE directory_id = ? AND object_key = ? AND event_at = ?').bind(prior.event_at, e.directoryId, e.objectKey, e.at),
+    ]);
+  };
 }

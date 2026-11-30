@@ -52,6 +52,10 @@ export const ERRORS: Record<string, string> = {
   sso_seats: 'The team has no free seats. Ask an admin.',
   sso_unknown: 'That team doesn’t use company sign-in.',
   sso_unavailable: 'Company sign-in is having trouble right now. Try again in a minute.',
+  sso_expired: 'That company sign-in took too long or was already used. Start it again.',
+  sso_state: 'That company sign-in started in another tab or expired. Start it again.',
+  sso_cancelled: 'Company sign-in was cancelled.',
+  sso_account: 'We couldn’t finish your company sign-in. Try again, or ask an admin.',
   '1': 'Something went wrong signing in. Try again.',
 };
 

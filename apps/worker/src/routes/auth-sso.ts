@@ -5,6 +5,9 @@ import { rateLimit } from '../middleware/rate-limit.js';
 import { TIERS } from '../lib/rate-limit-tiers.js';
 import { readOAuthStateCookie, setOAuthStateCookie } from '../lib/cookies.js';
 import { completeSignIn, constantTimeEqual } from '../lib/sign-in.ts';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { gateHeaders, newNonce } from '../lib/access-page.ts';
+import { escapeHtml } from '../lib/sign-in-page.ts';
 import { teamPlanEnabled } from '../lib/entitlements.ts';
 import { getWorkspace, getWorkspaceBySlug } from '../lib/workspace-store.ts';
 import { addMember, getSso, linkWaitingDirectoryUser, listDomains, recordDomainCheck } from '../lib/business-store.ts';
@@ -25,10 +28,15 @@ import { loginFor } from '../lib/user-link.ts';
  * A profile is trusted only when it comes from the workspace's own WorkOS
  * organization AND its email is at a domain the workspace verified (DNS
  * TXT): an identity provider can't vouch for addresses outside the company.
- * The person signs in to the aired account with that identity (or that
- * verified address), and joins the workspace: as the directory provisioned
- * them (SCIM), or with the SSO default role when just-in-time joining is on.
- * The session carries the organization, which "require SSO" checks.
+ * A company controls the accounts at a domain it verified: its SSO can sign
+ * people in as them. So the first time a company identity is used, aired asks
+ * on its own page (/auth/sso/confirm, a POST only that page can make) before
+ * making a new account or connecting it to an existing one, and connecting
+ * an existing account needs that account signed in its usual way in the same
+ * browser. After that the identity signs in directly. The person joins the
+ * workspace as the directory provisioned them (SCIM), or with the SSO
+ * default role when just-in-time joining is on. The session carries the
+ * organization, which "require SSO" checks.
  */
 const authSso = new Hono<AppBindings>();
 type C = Context<AppBindings>;
@@ -95,77 +103,192 @@ authSso.get('/sso/callback', rateLimit(TIERS.oauth_init), async (c) => {
     if ((await recordDomainCheck(c.env.DB, found.ws.id, d.domain, present, null, Date.now())) !== 'verified') return failed(c, 'domain');
   }
 
-  let user: { id: number; login: string; email: string | null; name: string | null };
-  try {
-    user = await accountFor(c, profile, found.ws.id);
-  } catch (err) {
-    if (err instanceof ConfirmAccountFirst) return failed(c, 'confirm_account');
-    console.error('SSO account resolution failed', { err: String(err) });
-    return failed(c, 'account');
+  // A company identity that already signs in to an aired account: straight in.
+  const subject = `${profile.organizationId}:${profile.id}`;
+  const linkedId = await findIdentityUser(c.env.DB, 'sso', subject);
+  if (linkedId !== null) {
+    const rec = await loadUserRecord(c.env.PAGES_KV, linkedId);
+    const user = { id: linkedId, login: rec?.login ?? loginFor(profile.email, null), email: rec?.email ?? profile.email, name: rec?.name ?? null };
+    return finishSso(c, found.ws.id, found.sso, profile, user);
   }
+  // First time: never link to an existing account, or make a new one, without
+  // the person saying so on aired's own page (/auth/sso/start can be opened
+  // cross-site, so an identity provider's admin could otherwise attach their
+  // company identity to someone's personal account, or sign a browser in to
+  // an account the company controls). Held for ten minutes.
+  const owner = await findVerifiedEmailOwner(c.env.DB, profile.email);
+  if (owner.kind === 'ambiguous') return failed(c, 'account');
+  // Someone who couldn't get into the team anyway isn't asked to make or connect an account.
+  if (!(await mayEnter(c, found.ws.id, found.sso.jit, profile.email, owner.kind === 'one' ? owner.userId : null))) return failed(c, 'not_member');
+  const token = generateOpaqueId();
+  const pending: Pending = { workspaceId: found.ws.id, profile, existingUserId: owner.kind === 'one' ? owner.userId : null };
+  try {
+    await c.env.PAGES_KV.put(PENDING_KEY(token), JSON.stringify(pending), { expirationTtl: PENDING_SECONDS });
+  } catch (err) {
+    console.error('Failed to write SSO pending KV:', err);
+    return failed(c, 'unavailable');
+  }
+  setCookie(c, PENDING_COOKIE, token, { secure: true, httpOnly: true, sameSite: 'Lax', path: '/auth/sso', maxAge: PENDING_SECONDS });
+  return c.redirect('/auth/sso/confirm', 302);
+});
+
+/** A company sign-in waiting for the person to confirm it on aired's page. */
+type Pending = { workspaceId: number; profile: SsoProfile; existingUserId: number | null };
+const PENDING_COOKIE = 'aired_sso_pending';
+const PENDING_SECONDS = 600;
+const PENDING_KEY = (token: string) => `sso_pending:${token}`;
+
+/** The form's token: tied to this pending sign-in, unknowable to another site (the pending id is in an HttpOnly cookie). */
+async function confirmToken(secret: string, pendingId: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`aired-sso-confirm:${pendingId}`)));
+  return [...mac].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function readPending(c: C): Promise<{ id: string; pending: Pending } | null> {
+  const id = getCookie(c, PENDING_COOKIE);
+  if (!id || !/^[0-9a-f-]{36}$/.test(id)) return null;
+  const raw = await c.env.PAGES_KV.get(PENDING_KEY(id));
+  if (raw === null) return null;
+  try {
+    return { id, pending: JSON.parse(raw) as Pending };
+  } catch {
+    return null;
+  }
+}
+
+// GET /auth/sso/confirm — "Sign in to <team> with your company account?": what it will do, and a button.
+authSso.get('/sso/confirm', async (c) => {
+  if (!teamPlanEnabled(c.env) || !ssoEnabled(c.env)) return failed(c, 'unavailable');
+  const found = await readPending(c);
+  if (found === null) return failed(c, 'expired');
+  const ws = await getWorkspace(c.env.DB, found.pending.workspaceId);
+  if (ws === null) return failed(c, 'unknown');
+  const session = c.get('user');
+  const existing = found.pending.existingUserId;
+  const signedInAsIt = existing !== null && c.get('via') === 'cookie' && session != null && session.id === existing;
+  const nonce = newNonce();
+  const page = confirmPage({
+    nonce,
+    workspace: ws.name,
+    email: found.pending.profile.email,
+    kind: existing === null ? 'new' : signedInAsIt ? 'link' : 'sign_in_first',
+    token: await confirmToken(c.env.SESSION_SECRET, found.id),
+  });
+  return new Response(page, { status: 200, headers: gateHeaders(nonce) });
+});
+
+// POST /auth/sso/confirm {token} — only from aired's own page: JSON with X-Aired-Request (a custom header no other site can send without a preflight aired refuses), the token from the page, and, to link an existing account, a website session as that very account.
+authSso.post('/sso/confirm', async (c) => {
+  if (!teamPlanEnabled(c.env) || !ssoEnabled(c.env)) return c.json({ error: 'unavailable' }, 404);
+  const site = c.req.header('Sec-Fetch-Site');
+  if (c.req.header('X-Aired-Request') !== '1' || !(c.req.header('Content-Type') ?? '').startsWith('application/json') || (site !== undefined && site !== 'same-origin')) {
+    return c.json({ error: 'Confirm on aired\'s own page.' }, 403);
+  }
+  const found = await readPending(c);
+  if (found === null) return c.json({ error: 'This sign-in expired. Start again.', location: '/auth/login?error=sso_expired' }, 410);
+  let body: { token?: unknown };
+  try {
+    body = (await c.req.json()) as { token?: unknown };
+  } catch {
+    return c.json({ error: 'Bad request' }, 400);
+  }
+  if (typeof body.token !== 'string' || !constantTimeEqual(body.token, await confirmToken(c.env.SESSION_SECRET, found.id))) return c.json({ error: 'Confirm on aired\'s own page.' }, 403);
+  const { pending } = found;
+  const session = c.get('user');
+  if (pending.existingUserId !== null && !(c.get('via') === 'cookie' && session != null && session.id === pending.existingUserId)) {
+    return c.json({ error: 'Sign in to your aired account first.', location: '/auth/login?return=%2Fauth%2Fsso%2Fconfirm' }, 403);
+  }
+  // Used once.
+  await c.env.PAGES_KV.delete(PENDING_KEY(found.id)).catch(() => {});
+  deleteCookie(c, PENDING_COOKIE, { path: '/auth/sso', secure: true });
+  const ws = await ssoWorkspace(c, await getWorkspace(c.env.DB, pending.workspaceId));
+  if (ws === null) return c.json({ error: 'That team doesn\'t use company sign-in any more.', location: '/auth/login?error=sso_unknown' }, 409);
+  if (!(await mayEnter(c, ws.ws.id, ws.sso.jit, pending.profile.email, pending.existingUserId))) return c.json({ error: 'You aren\'t in that team yet.', location: '/auth/login?error=sso_not_member' }, 403);
+  let user;
+  try {
+    user = await linkAccount(c, pending);
+  } catch (err) {
+    console.error('SSO account link failed', { err: String(err) });
+    return c.json({ error: 'Something went wrong. Start again.', location: '/auth/login?error=sso_account' }, 500);
+  }
+  const res = await finishSso(c, ws.ws.id, ws.sso, pending.profile, user);
+  // finishSso answers a redirect; the page follows it. The session cookie it set is on this answer too (Hono keeps it on the context).
+  return c.json({ location: res.headers.get('Location') ?? '/dashboard' });
+});
+
+/** Whether this person could enter the workspace: already a member, waiting from the directory, or joining just in time. */
+async function mayEnter(c: C, workspaceId: number, jit: boolean, email: string, existingUserId: number | null): Promise<boolean> {
+  if (jit) return true;
+  if (existingUserId !== null && (await activeRole(c.env.DB, workspaceId, existingUserId)) !== null) return true;
+  const waiting = await c.env.DB
+    .prepare('SELECT 1 AS x FROM workspace_scim_users WHERE workspace_id = ? AND email = ? AND active = 1')
+    .bind(workspaceId, email.toLowerCase())
+    .first();
+  return waiting !== null;
+}
+
+/** Membership (as the directory provisioned them, else just in time, else not at all), then the session. */
+async function finishSso(c: C, workspaceId: number, sso: { organizationId: string; jit: boolean; defaultRole: 'viewer' | 'member' }, profile: SsoProfile, user: { id: number; login: string; email: string | null; name: string | null }): Promise<Response> {
   const now = Date.now();
-  // Membership: as the directory provisioned them, else just-in-time, else not at all.
-  if ((await activeRole(c.env.DB, found.ws.id, user.id)) === null) {
-    const fromDirectory = await linkWaitingDirectoryUser(c.env.DB, found.ws.id, profile.email, user.id, now);
-    if (fromDirectory || found.sso.jit) {
-      const added = await addMember(c.env.DB, found.ws.id, user.id, found.sso.defaultRole, fromDirectory ? 'scim' : 'sso_jit', null, now);
+  if ((await activeRole(c.env.DB, workspaceId, user.id)) === null) {
+    const fromDirectory = await linkWaitingDirectoryUser(c.env.DB, workspaceId, profile.email, user.id, now);
+    if (fromDirectory || sso.jit) {
+      const added = await addMember(c.env.DB, workspaceId, user.id, sso.defaultRole, fromDirectory ? 'scim' : 'sso_jit', null, now);
       if (added === 'seats') return failed(c, 'seats');
     } else {
       return failed(c, 'not_member');
     }
   }
-  await auditStatement(c.env.DB, { workspaceId: found.ws.id, at: now, actorId: user.id, action: 'sso.signed_in', detail: { connection: profile.connectionId } }).run();
-  const done = await completeSignIn(c, user, { return: '/dashboard' }, { sso: found.sso.organizationId });
+  await auditStatement(c.env.DB, { workspaceId, at: now, actorId: user.id, action: 'sso.signed_in', detail: { connection: profile.connectionId } }).run();
+  const done = await completeSignIn(c, user, { return: '/dashboard' }, { sso: sso.organizationId });
   return c.redirect(done.ok ? done.location : '/?login_failed=1', 302);
-});
-
-/** An aired account already holds this address, and nothing yet ties this company identity to it. */
-class ConfirmAccountFirst extends Error {}
+}
 
 /**
- * The aired account for an SSO profile:
- * - the one this company identity already signs in as;
- * - else the one account holding that verified address, but only when it's
- *   already an active member of this workspace or the company's directory
- *   provisioned it here, or when the browser is signed in to that very
- *   account its usual way (a one-time confirm): a company sign-in never takes
- *   over someone's personal aired account on its own;
- * - else a new account.
- * Two accounts holding the address is no answer: refused.
+ * Tie a confirmed company identity to its aired account: the existing one
+ * holding the address (its owner is signed in and said yes), or a new one.
+ * A company controls the accounts at its verified domain: this is the
+ * moment a person accepts that for this sign-in.
  */
-async function accountFor(c: C, profile: SsoProfile, workspaceId: number): Promise<{ id: number; login: string; email: string | null; name: string | null }> {
+async function linkAccount(c: C, pending: Pending): Promise<{ id: number; login: string; email: string | null; name: string | null }> {
+  const { profile } = pending;
   const subject = `${profile.organizationId}:${profile.id}`;
   const nowIso = new Date().toISOString();
   const name = [profile.firstName, profile.lastName].filter(Boolean).join(' ') || null;
-  let userId = await findIdentityUser(c.env.DB, 'sso', subject);
-  if (userId === null) {
-    const owner = await findVerifiedEmailOwner(c.env.DB, profile.email);
-    if (owner.kind === 'ambiguous') throw new Error('two accounts hold this address');
-    if (owner.kind === 'one') {
-      const session = c.get('user');
-      const confirmed = c.get('via') === 'cookie' && session != null && session.id === owner.userId;
-      const member = (await activeRole(c.env.DB, workspaceId, owner.userId)) !== null;
-      const provisioned = (await c.env.DB
-        .prepare('SELECT 1 AS x FROM workspace_scim_users WHERE workspace_id = ? AND user_id = ? AND active = 1')
-        .bind(workspaceId, owner.userId)
-        .first()) !== null;
-      if (!confirmed && !member && !provisioned) throw new ConfirmAccountFirst();
-      userId = owner.userId;
-    }
-  }
   let user;
-  if (userId !== null) {
-    const existing = await loadUserRecord(c.env.PAGES_KV, userId);
-    user = { id: userId, login: existing?.login ?? loginFor(profile.email, name), email: existing?.email ?? profile.email, name: existing?.name ?? name };
+  if (pending.existingUserId !== null) {
+    const existing = await loadUserRecord(c.env.PAGES_KV, pending.existingUserId);
+    user = { id: pending.existingUserId, login: existing?.login ?? loginFor(profile.email, name), email: existing?.email ?? profile.email, name: existing?.name ?? name };
     await ensureUserRow(c.env.DB, user, nowIso);
   } else {
     const login = loginFor(profile.email, name);
     user = { id: await createUser(c.env.DB, { login, email: profile.email, name }, nowIso), login, email: profile.email, name };
   }
-  const linked = await linkIdentity(c.env.DB, { provider: 'sso', subject, userId: user.id, email: profile.email, emailVerified: true }, nowIso);
+  const linked = await linkIdentity(c.env.DB, { provider: 'sso', subject, userId: user.id, email: profile.email, emailVerified: true, freshEmail: true }, nowIso);
   if (linked !== user.id) throw new Error('SSO identity is linked to another account');
   await upsertUserRecord(c.env.PAGES_KV, user, true);
   return user;
+}
+
+function confirmPage(o: { nonce: string; workspace: string; email: string; kind: 'new' | 'link' | 'sign_in_first'; token: string }): string {
+  const ws = escapeHtml(o.workspace);
+  const email = escapeHtml(o.email);
+  const what =
+    o.kind === 'new'
+      ? `This makes a new aired account for <b>${email}</b> and signs you in to ${ws}.`
+      : o.kind === 'link'
+        ? `This connects your company sign-in to your aired account <b>${email}</b>. From now on you can sign in to ${ws} with it.`
+        : `You already have an aired account with <b>${email}</b>. Sign in to it the way you usually do, then come back here to connect your company sign-in.`;
+  const button =
+    o.kind === 'sign_in_first'
+      ? `<a class="b" href="/auth/login?return=%2Fauth%2Fsso%2Fconfirm">Sign in to your aired account</a>`
+      : `<button class="b" id="go" type="button">${o.kind === 'new' ? 'Create my account' : 'Connect and sign in'}</button>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Company sign-in · aired</title>
+<style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0b0b0c;color:#ececee;display:grid;place-items:center;min-height:100vh}main{max-width:420px;padding:32px;border:1px solid #26262b;border-radius:16px;background:#131316}h1{font-size:20px;font-weight:500;margin:0 0 12px}p{color:#a1a1aa;line-height:1.5;font-size:14px}.b{display:inline-block;margin-top:12px;background:#ececee;color:#0b0b0c;border:0;border-radius:8px;padding:10px 16px;font:500 14px inherit;cursor:pointer;text-decoration:none}.n{font-size:12px;color:#71717a}#err{color:#f87171}</style></head>
+<body><main><h1>Sign in to ${ws} with your company account?</h1><p>${what}</p><p class="n">${ws} has verified its company domain, so it controls the company sign-in for addresses there. Didn't start this? Close this page and nothing happens.</p>${button}<p id="err" role="alert"></p></main>
+${o.kind === 'sign_in_first' ? '' : `<script nonce="${o.nonce}">document.getElementById('go').addEventListener('click',async()=>{const b=document.getElementById('go');b.disabled=true;try{const r=await fetch('/auth/sso/confirm',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Aired-Request':'1'},body:JSON.stringify({token:${JSON.stringify(o.token)}})});const j=await r.json();if(j.location){location.href=j.location;return}document.getElementById('err').textContent=j.error||'Something went wrong.';}catch(e){document.getElementById('err').textContent='Something went wrong.'}b.disabled=false});</script>`}
+</body></html>`;
 }
 
 export { authSso };

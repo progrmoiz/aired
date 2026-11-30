@@ -94,7 +94,20 @@ export async function createUser(
  */
 export async function linkIdentity(
   db: D1Database,
-  identity: { provider: IdentityProvider; subject: string; userId: number; email: string | null; emailVerified: boolean },
+  identity: {
+    provider: IdentityProvider;
+    subject: string;
+    userId: number;
+    email: string | null;
+    emailVerified: boolean;
+    /**
+     * This sign-in just proved the person reads that mailbox now: an email
+     * code, or a company's SSO at its verified domain. Only then is
+     * email_verified_at moved forward (joining a team by domain needs it
+     * within 30 days). A GitHub or Google sign-in keeps the time it had.
+     */
+    freshEmail?: boolean;
+  },
   now: string,
 ): Promise<number> {
   const email = identity.email?.trim().toLowerCase() || null;
@@ -102,11 +115,13 @@ export async function linkIdentity(
     .prepare(
       `INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at, email_verified_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (provider, subject) DO UPDATE SET email = excluded.email, email_verified = excluded.email_verified, email_verified_at = excluded.email_verified_at
+       ON CONFLICT (provider, subject) DO UPDATE SET email = excluded.email, email_verified = excluded.email_verified,
+         email_verified_at = CASE WHEN excluded.email_verified = 0 OR excluded.email IS NOT identities.email THEN excluded.email_verified_at
+           ELSE COALESCE(excluded.email_verified_at, identities.email_verified_at) END
        RETURNING user_id`,
     )
-    // When this sign-in vouched for the email: joining a team by domain needs a recent one.
-    .bind(identity.provider, identity.subject, identity.userId, email, identity.emailVerified ? 1 : 0, now, identity.emailVerified && email !== null ? Date.parse(now) || Date.now() : null)
+    // Set only by a sign-in that proves the mailbox now (freshEmail); cleared when the email changes or isn't verified.
+    .bind(identity.provider, identity.subject, identity.userId, email, identity.emailVerified ? 1 : 0, now, identity.emailVerified && identity.freshEmail === true && email !== null ? Date.parse(now) || Date.now() : null)
     .first<{ user_id: number }>();
   if (row === null) throw new Error('identities upsert returned no row');
   return row.user_id;

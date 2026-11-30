@@ -246,6 +246,20 @@ async function ssoSignIn(s: S, profile: Record<string, unknown>, callbackHeaders
   return s.call(`/auth/sso/callback?code=c1&state=${state}`, { headers: { Cookie: cookie, ...callbackHeaders } });
 }
 
+/**
+ * The confirm step a first company sign-in needs: the callback's redirect to
+ * /auth/sso/confirm, its page (with the token), and the page's POST. Answers
+ * the page's HTML and the POST's JSON (where the browser goes next).
+ */
+async function confirmSso(s: S, callback: Response, session: Record<string, string> = {}) {
+  assert.equal(callback.headers.get("Location"), "/auth/sso/confirm", "a first sign-in asks first");
+  const pending = /aired_sso_pending=([^;,]+)/.exec(callback.headers.get("Set-Cookie") ?? "")![1]!;
+  const page = await (await s.call("/auth/sso/confirm", { headers: { Cookie: `aired_sso_pending=${pending}`, ...session } })).text();
+  const token = /token:"([0-9a-f]{64})"/.exec(page)?.[1];
+  const post = token === undefined ? null : await s.call("/auth/sso/confirm", { method: "POST", body: JSON.stringify({ token }), headers: { "Content-Type": "application/json", "X-Aired-Request": "1", Cookie: `aired_sso_pending=${pending}`, ...session } });
+  return { page, pending, token, post, json: post === null ? null : await post.clone().json() as any };
+}
+
 test("SSO sign-in: only the workspace's organization, only addresses at its verified domains; JIT joins at the default role", async () => {
   const s = setup();
   const { id } = await ssoReady(s);
@@ -259,26 +273,36 @@ test("SSO sign-in: only the workspace's organization, only addresses at its veri
   // A wrong state never gets to WorkOS.
   const bad = await s.call("/auth/sso/callback?code=c1&state=nope", { headers: { Cookie: "aired_oauth_state=nope2" } });
   assert.match(bad.headers.get("Location")!, /error=sso_state/);
-  // The real thing: a new account, JIT member at the default role, a session that carries the organization.
+  // The real thing: the person confirms a new account, joins JIT at the default role, and the session carries the organization.
   r = await ssoSignIn(s, base);
-  assert.equal(r.status, 302);
-  assert.equal(r.headers.get("Location"), "/dashboard");
-  const session = /aired_session=([^;]+)/.exec(r.headers.get("Set-Cookie") ?? "")![1]!;
+  assert.equal(s.raw.prepare("SELECT 1 FROM identities WHERE provider = 'sso'").get(), undefined, "nothing is made before they confirm");
+  const c1 = await confirmSso(s, r);
+  assert.match(c1.page, /makes a new aired account for <b>dana@acme\.com<\/b>/);
+  assert.match(c1.page, /controls the company sign-in for addresses there/);
+  assert.equal(c1.json.location, "/dashboard");
+  const session = /aired_session=([^;]+)/.exec(c1.post!.headers.get("Set-Cookie") ?? "")![1]!;
   const claims = await verifySession(session, s.env.SESSION_SECRET);
   assert.ok(claims.ok && claims.claims.sso === ORG);
   const uid = (s.raw.prepare("SELECT user_id FROM identities WHERE provider = 'sso'").get() as any).user_id;
   const m = s.raw.prepare("SELECT role, source FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(id, uid) as any;
   assert.deepEqual([m.role, m.source], ["viewer", "sso_jit"]);
-  // An existing personal account with that address isn't taken over by the company sign-in on its own:
-  // the person confirms once by being signed in to it their usual way.
+  // Next time the same company identity signs straight in.
+  assert.equal((await ssoSignIn(s, base)).headers.get("Location"), "/dashboard");
+  // An existing personal account with that address isn't taken over: its owner, signed in their usual way, confirms on aired's page.
   verifiedIdentity(s, 10, "kim@acme.com");
-  const blocked = await ssoSignIn(s, { ...base, id: "prof_2", email: "kim@acme.com" });
-  assert.match(blocked.headers.get("Location")!, /error=sso_confirm_account/);
+  const kim = { ...base, id: "prof_2", email: "kim@acme.com" };
+  const notSignedIn = await confirmSso(s, await ssoSignIn(s, kim));
+  assert.match(notSignedIn.page, /Sign in to it the way you usually do/);
+  assert.equal(notSignedIn.token, undefined, "no button: nothing to post");
+  // Signed in as someone else doesn't count, even posting the token.
+  const other = await confirmSso(s, await ssoSignIn(s, kim), { "X-Test-User": "11", "X-Test-Via": "cookie" });
+  assert.equal(other.token, undefined);
+  const forged = await s.call("/auth/sso/confirm", { method: "POST", body: JSON.stringify({ token: "0".repeat(64) }), headers: { "Content-Type": "application/json", "X-Aired-Request": "1", Cookie: `aired_sso_pending=${other.pending}`, "X-Test-User": "10", "X-Test-Via": "cookie" } });
+  assert.equal(forged.status, 403, "a wrong token");
   assert.equal(s.raw.prepare("SELECT 1 FROM identities WHERE provider = 'sso' AND subject = ?").get(`${ORG}:prof_2`), undefined);
-  // Signed in as someone else doesn't count.
-  assert.match((await ssoSignIn(s, { ...base, id: "prof_2", email: "kim@acme.com" }, { "X-Test-User": "11", "X-Test-Via": "cookie" })).headers.get("Location")!, /error=sso_confirm_account/);
-  const confirmed = await ssoSignIn(s, { ...base, id: "prof_2", email: "kim@acme.com" }, { "X-Test-User": "10", "X-Test-Via": "cookie" });
-  assert.equal(confirmed.headers.get("Location"), "/dashboard");
+  const yes = await confirmSso(s, await ssoSignIn(s, kim), { "X-Test-User": "10", "X-Test-Via": "cookie" });
+  assert.match(yes.page, /connects your company sign-in to your aired account/);
+  assert.equal(yes.json.location, "/dashboard");
   assert.equal((s.raw.prepare("SELECT user_id FROM identities WHERE provider = 'sso' AND subject = ?").get(`${ORG}:prof_2`) as any).user_id, 10);
 });
 
@@ -358,8 +382,8 @@ test("directory sync: signed webhooks only; provisions, locks, deprovisions at o
   assert.equal((s.raw.prepare("SELECT user_id FROM workspace_scim_users WHERE directory_user_id = 'du_2'").get() as any).user_id, null);
   await hook(s, { event: "dsync.group.user_added", data: { directory_id: "dir_1", group: { id: "dg_1" }, user: { id: "du_2" } } });
   await s.post(`/api/workspaces/${ws}/sso`, { jit: false }, as(OWNER), "PATCH");
-  const r = await ssoSignIn(s, { id: "prof_n", email: "newbie@acme.com", organization_id: ORG, connection_id: "conn_1" });
-  assert.equal(r.headers.get("Location"), "/dashboard", "provisioned by the directory, so no JIT needed");
+  const r = await confirmSso(s, await ssoSignIn(s, { id: "prof_n", email: "newbie@acme.com", organization_id: ORG, connection_id: "conn_1" }));
+  assert.equal(r.json.location, "/dashboard", "provisioned by the directory, so no JIT needed");
   const newbie = (s.raw.prepare("SELECT user_id FROM workspace_scim_users WHERE directory_user_id = 'du_2'").get() as any).user_id;
   assert.ok(newbie);
   assert.equal((s.raw.prepare("SELECT source FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(id, newbie) as any).source, "scim");
@@ -434,14 +458,37 @@ test("P2-2: directory-managed members and groups are locked only while the direc
   assert.equal((await s.post(`/api/workspaces/${ws}/members/10`, { role: "viewer" }, as(OWNER), "PATCH")).status, 200);
 });
 
-test("P2-3: an existing account that's already in the team (or provisioned) links on its first company sign-in", async () => {
+test("P2-3: even a member's own account is only connected after they confirm, signed in as it", async () => {
   const s = setup();
   await ssoReady(s);
-  // Member 3 is in the team and holds u3@acme.com, verified.
   verifiedIdentity(s, MEMBER, "u3@acme.com");
-  const r = await ssoSignIn(s, { id: "prof_m", email: "u3@acme.com", organization_id: ORG, connection_id: "conn_1" });
-  assert.equal(r.headers.get("Location"), "/dashboard");
+  const anon = await confirmSso(s, await ssoSignIn(s, { id: "prof_m", email: "u3@acme.com", organization_id: ORG, connection_id: "conn_1" }));
+  assert.equal(anon.token, undefined);
+  assert.equal(s.raw.prepare("SELECT 1 FROM identities WHERE provider = 'sso'").get(), undefined);
+  const r = await confirmSso(s, await ssoSignIn(s, { id: "prof_m", email: "u3@acme.com", organization_id: ORG, connection_id: "conn_1" }), { "X-Test-User": String(MEMBER), "X-Test-Via": "cookie" });
+  assert.equal(r.json.location, "/dashboard");
   assert.equal((s.raw.prepare("SELECT user_id FROM identities WHERE provider = 'sso'").get() as any).user_id, MEMBER);
+});
+
+test("P2-3: the confirm POST only works from aired's own page: custom header, same site, its token, once", async () => {
+  const s = setup();
+  await ssoReady(s);
+  const cb = await ssoSignIn(s, { id: "prof_x", email: "zed@acme.com", organization_id: ORG, connection_id: "conn_1" });
+  const pending = /aired_sso_pending=([^;,]+)/.exec(cb.headers.get("Set-Cookie") ?? "")![1]!;
+  const page = await (await s.call("/auth/sso/confirm", { headers: { Cookie: `aired_sso_pending=${pending}` } })).text();
+  const token = /token:"([0-9a-f]{64})"/.exec(page)![1]!;
+  const post = (h: Record<string, string>, body = JSON.stringify({ token })) => s.call("/auth/sso/confirm", { method: "POST", body, headers: { Cookie: `aired_sso_pending=${pending}`, ...h } });
+  // A cross-site form can't send the custom header or JSON.
+  assert.equal((await post({ "Content-Type": "application/x-www-form-urlencoded" }, `token=${token}`)).status, 403);
+  assert.equal((await post({ "Content-Type": "application/json", "X-Aired-Request": "1", "Sec-Fetch-Site": "cross-site" })).status, 403);
+  // Another pending sign-in's token doesn't work.
+  assert.equal((await post({ "Content-Type": "application/json", "X-Aired-Request": "1" }, JSON.stringify({ token: token.replace(/^./, (ch) => (ch === "a" ? "b" : "a")) }))).status, 403);
+  assert.equal(s.raw.prepare("SELECT 1 FROM identities WHERE provider = 'sso'").get(), undefined);
+  // The real one works once.
+  assert.equal((await post({ "Content-Type": "application/json", "X-Aired-Request": "1", "Sec-Fetch-Site": "same-origin" })).status, 200);
+  assert.equal((await post({ "Content-Type": "application/json", "X-Aired-Request": "1" })).status, 410);
+  const res = await s.call("/auth/sso/confirm", { headers: { Cookie: `aired_sso_pending=${pending}` } });
+  assert.match(res.headers.get("Location") ?? "", /error=sso_expired/, "the pending sign-in is gone once used");
 });
 
 test("P2-4: joining by domain needs an address a sign-in vouched for in the last 30 days", async () => {
@@ -455,8 +502,8 @@ test("P2-4: joining by domain needs an address a sign-in vouched for in the last
   // Rows from before the column: never fresh.
   s.raw.prepare("INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('github', 'g11', 11, 'lee@acme.com', 1, '2024-01-01')").run();
   assert.deepEqual((await json(await s.call("/api/workspaces/joinable", { headers: as(11) }))).workspaces, []);
-  // A sign-in refreshes it.
-  await linkIdentity(s.env.DB, { provider: "workos", subject: "old", userId: 10, email: "kim@acme.com", emailVerified: true }, new Date().toISOString());
+  // An email-code sign-in refreshes it.
+  await linkIdentity(s.env.DB, { provider: "workos", subject: "old", userId: 10, email: "kim@acme.com", emailVerified: true, freshEmail: true }, new Date().toISOString());
   assert.equal((await json(await s.post(`/api/workspaces/${ws}/join`, {}, as(10)))).joined, true);
   // An unverified sign-in clears it.
   await linkIdentity(s.env.DB, { provider: "workos", subject: "old", userId: 10, email: "kim@acme.com", emailVerified: false }, new Date().toISOString());
@@ -545,4 +592,42 @@ test("P3: an expired guest share counts as a new guest against the people limit"
   assert.equal(await put("c@x.com"), true, "a's expired share no longer counts");
   assert.equal(await put("a@x.com"), false, "and re-adding a is a new guest, over the limit");
   assert.equal(await put("b@x.com"), true, "b is in date and can always be changed");
+});
+
+test("P2-4: only an email code or a company sign-in moves the 30-day clock; GitHub and Google sign-ins don't", async () => {
+  const s = setup();
+  const at = (sub: string) => (s.raw.prepare("SELECT email_verified_at FROM identities WHERE subject = ?").get(sub) as any).email_verified_at;
+  const now = new Date().toISOString();
+  await linkIdentity(s.env.DB, { provider: "github", subject: "g1", userId: 10, email: "kim@acme.com", emailVerified: true }, now);
+  assert.equal(at("g1"), null, "GitHub never vouches for the mailbox now");
+  await linkIdentity(s.env.DB, { provider: "workos", subject: "w1", userId: 10, email: "kim@acme.com", emailVerified: true, freshEmail: true }, now);
+  const first = at("w1");
+  assert.ok(first > 0);
+  // A later non-fresh sign-in (Google through AuthKit) keeps the old time; it doesn't move it forward.
+  await linkIdentity(s.env.DB, { provider: "workos", subject: "w1", userId: 10, email: "kim@acme.com", emailVerified: true }, new Date(Date.parse(now) + 86400000).toISOString());
+  assert.equal(at("w1"), first);
+  // A different address resets it.
+  await linkIdentity(s.env.DB, { provider: "workos", subject: "w1", userId: 10, email: "kim@other.test", emailVerified: true }, now);
+  assert.equal(at("w1"), null);
+  // AuthKit sign-ins say which method: only MagicAuth (the email code) is fresh.
+  const { readFileSync } = await import("node:fs");
+  assert.match(readFileSync(new URL("../src/lib/resolve-user.ts", import.meta.url), "utf8"), /freshEmail: profile\.authenticationMethod === 'MagicAuth'/);
+});
+
+test("a Directory Sync event whose apply fails is taken back, so the retry applies it", async () => {
+  const s = setup();
+  const { id } = await ssoReady(s, { scim: true });
+  await hook(s, { event: "dsync.activated", data: { id: "dir_1", organization_id: ORG } });
+  verifiedIdentity(s, 10, "kim@acme.com");
+  const evt = { id: "event_retry", created_at: new Date(Date.now() + 50_000).toISOString(), event: "dsync.user.created", data: { id: "du_r", directory_id: "dir_1", email: "kim@acme.com", state: "active" } };
+  s.d1.fail(/INSERT INTO workspace_scim_users/);
+  const failedOnce = await hook(s, evt);
+  s.d1.fail(null);
+  assert.equal(failedOnce.status, 500);
+  assert.equal(s.raw.prepare("SELECT 1 FROM workspace_directory_events WHERE event_id = 'event_retry'").get(), undefined, "the claim was taken back");
+  const retry = await json(await hook(s, evt));
+  assert.equal(retry.skipped, undefined);
+  assert.equal((s.raw.prepare("SELECT status FROM workspace_members WHERE workspace_id = ? AND user_id = 10").get(id) as any).status, "active");
+  // And now it's a replay.
+  assert.equal((await json(await hook(s, evt))).skipped, true);
 });
