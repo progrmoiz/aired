@@ -167,9 +167,9 @@ export function TransferView({ onAccepted }: { onAccepted: () => void }) {
         </ul>
       </Card>
       <ul className="grid gap-1 rounded-lg bg-tint px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-        <li>The pages come with their history, views, recipient links, comments, responses and data, on the same links.</li>
+        <li>{available.length === 1 ? 'The page comes with its' : 'The pages come with their'} history, views, recipient links, comments, responses and data, on the same {available.length === 1 ? 'link' : 'links'}.</li>
         <li>Data sources that used the sender’s accounts arrive paused for you to reconnect.</li>
-        <li>They leave the sender’s account.</li>
+        <li>{available.length === 1 ? 'It leaves' : 'They leave'} the sender’s account.</li>
       </ul>
       {planBlock && (
         <Card className="gap-2 px-5 py-4">

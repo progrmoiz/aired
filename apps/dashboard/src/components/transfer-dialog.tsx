@@ -65,9 +65,8 @@ export function TransferDialog({ open, onOpenChange, pages, initial }: {
       const res = await mutate('POST', '/api/transfers', { pages: [...picked], email: to })
       const data = await readJson(res)
       if (!res.ok) { setError(String(data.error ?? `Could not send the offer (error ${res.status}).`)); return }
-      toast.success(`Offer sent to ${to}`, { description: 'Nothing moves until they accept. You can cancel it until then.', duration: 8000 })
-      setPicked(new Set()); setEmail('')
-      loadOffers()
+      toast.success(`Offer sent to ${to}`, { description: 'Nothing moves until they accept. Open offers are listed under Transfer, with Cancel.', duration: 8000 })
+      onOpenChange(false)
     } catch {
       setError('Could not reach aired. Check your connection and try again.')
     } finally {

@@ -35,13 +35,18 @@ export function ThumbnailCard({ pageId, deck, onChanged }: { pageId: string; dec
   const [moment, setMoment] = useState(deck ? '1' : '0')
   const path = `/api/pages/${encodeURIComponent(pageId)}/thumbnail`
 
-  const load = useCallback(() => { getJson<Thumb>(path).then(setThumb).catch(() => setThumb(null)) }, [path])
+  const show = useCallback((t: Thumb) => {
+    setThumb(t)
+    // The field starts at the saved moment.
+    if (t.thumbnail.kind === 'moment') setMoment(String(deck ? t.thumbnail.slide ?? 1 : t.thumbnail.scroll ?? 0))
+  }, [deck])
+  const load = useCallback(() => { getJson<Thumb>(path).then(show).catch(() => setThumb(null)) }, [path, show])
   useEffect(load, [load])
 
   const after = async (res: Response, success: string) => {
     const data = await readJson(res)
     if (!res.ok) { toast.error(String(data.error ?? `Could not change the thumbnail (error ${res.status}).`)); return }
-    setThumb(data as unknown as Thumb)
+    show(data as unknown as Thumb)
     forgetTile(pageId)
     onChanged()
     const note = typeof data.note === 'string' ? data.note : undefined
