@@ -50,6 +50,9 @@ export const TIERS = {
   // Dashboard library changes (routes/library.ts): pins, project rename
   // and delete. Per caller; each is one D1 write.
   library:       { bucketPrefix: 'rl:lib',    limit: 300, windowSeconds: 3600 },
+  // Team workspaces (routes/workspaces.ts): members, invites, groups and page
+  // shares. Per caller; invite emails also have a per-workspace daily cap.
+  workspaces:    { bucketPrefix: 'rl:ws',     limit: 300, windowSeconds: 3600 },
   // The dashboard's "Shared with you" list (GET /api/me/shared). Per caller.
   shared_list:   { bucketPrefix: 'rl:shared', limit: 120, windowSeconds: 3600 },
   // Page history reads (routes/versions.ts): the list, and one version's

@@ -28,6 +28,7 @@ import { designSystems } from "./design-systems.ts";
 import { upgradePrompts } from "./upgrade-prompts.ts";
 import { thumbnail } from "./thumbnail.ts";
 import { transfers } from "./transfers.ts";
+import { workspaces } from "./workspaces.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -54,6 +55,8 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // Pins, projects and "Shared with you" (/api/me/...) and duplicate: before
   // /api/me, so its own sign-in check answers in the API's error shape.
   ["/api", library],
+  // Team workspaces (/api/workspaces...) and page shares (/api/pages/:id/shares).
+  ["/api", workspaces],
   ["/api/me", me],
   ["/api", pageTools],
   // Custom thumbnails (/api/pages/:id/thumbnail) and ownership transfers (/api/transfers...).

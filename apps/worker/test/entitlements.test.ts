@@ -24,6 +24,7 @@ const DAY = 24 * 3600 * 1000;
 test("no subscription gets the free limits", () => {
   assert.deepEqual(entitlementsFor(null, now), {
     plan: "free",
+    paid: false,
     badge: true,
     maxBytes: 2 * 1024 * 1024,
     publishTier: "authenticated",
@@ -39,6 +40,7 @@ test("active, trialing and past_due subscriptions get Pro", () => {
   for (const status of ["active", "trialing", "past_due"]) {
     assert.deepEqual(entitlementsFor({ status, currentPeriodEnd: future }, now), {
       plan: "pro",
+      paid: true,
       badge: false,
       maxBytes: 10 * 1024 * 1024,
       publishTier: "pro",
@@ -107,8 +109,8 @@ function fakeKv(store: Record<string, unknown>, opts: { throws?: boolean } = {})
   };
 }
 
-const FREE = { plan: "free", badge: true, maxBytes: FREE_MAX_BYTES, publishTier: "authenticated", collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free };
-const PRO = { plan: "pro", badge: false, maxBytes: PRO_MAX_BYTES, publishTier: "pro", collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro };
+const FREE = { plan: "free", paid: false, badge: true, maxBytes: FREE_MAX_BYTES, publishTier: "authenticated", collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free };
+const PRO = { plan: "pro", paid: true, badge: false, maxBytes: PRO_MAX_BYTES, publishTier: "pro", collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro };
 const farFuture = new Date(Date.now() + 30 * DAY).toISOString();
 
 test("getEntitlements reads ent:<uid> as JSON with a 5-minute cache", async () => {

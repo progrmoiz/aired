@@ -175,7 +175,7 @@ export async function updatePage(
   if (!(await updatePageContent(env.DB, row.id, { title: updated.title, size: updated.size, expiresAt }, now))) {
     throw new Error("page was deleted during the update");
   }
-  const plan = (await getEntitlements(env, row.ownerId)).plan === "pro" ? "pro" : "free";
+  const plan = (await getEntitlements(env, row.ownerId)).paid ? "pro" : "free";
   let version: number | null = null;
   try {
     ({ current: version } = await saveVersion(

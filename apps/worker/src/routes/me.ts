@@ -66,6 +66,9 @@ import { apiError } from '../lib/errors.ts';
 import { isOnboardingChoice, readOnboarding, saveOnboarding, type Onboarding } from '../lib/onboarding.ts';
 import { formsFor, kindsFor, pinsFor } from '../lib/library-store.ts';
 import { pendingAccountRevokes, sendRevokes, type PendingRevoke } from '../lib/source-revoke.ts';
+import { actingWorkspace } from '../lib/workspace-access.ts';
+import { groupIdsOf, removeAllMemberships, sharesFor } from '../lib/workspace-store.ts';
+import { effectiveLevel } from '../lib/workspace-roles.ts';
 
 const me = new Hono<AppBindings>();
 
@@ -172,7 +175,13 @@ async function readSubscription(db: D1Database, uid: number): Promise<StoredSubs
 // pages with no project (including old records published before tagging existed).
 me.get('/pages', async (c) => {
   const user = c.get('user')!;
-  const ownerId = user.id;
+  // The acting workspace's pages (X-Aired-Workspace, or the key's): yours, or a team's (owner -id).
+  const acting = await actingWorkspace(c).catch((err) => {
+    console.error('workspace lookup failed while listing pages', { err: String(err) });
+    return c.json({ error: 'Could not load your pages. Please try again.' }, 503);
+  });
+  if (acting instanceof Response) return acting;
+  const ownerId = acting.kind === 'team' ? -acting.workspace.id : user.id;
 
   const rawLimit = parseInt(c.req.query('limit') ?? '20', 10);
   const limit = Math.min(isNaN(rawLimit) || rawLimit <= 0 ? 20 : rawLimit, 50);
@@ -195,6 +204,16 @@ me.get('/pages', async (c) => {
   let listed: { rows: PageRow[]; cursor: string | null };
   try {
     listed = await listOwnerPages(c.env.DB, ownerId, filter, cursor, limit, Date.now());
+    // In a team, Members and Viewers see the pages they can open: their own,
+    // and those shared with the workspace, their groups or them. Owners and Admins see all.
+    if (acting.kind === 'team' && acting.role !== 'owner' && acting.role !== 'admin' && listed.rows.length > 0) {
+      const [grants, groupIds] = await Promise.all([sharesFor(c.env.DB, listed.rows.map((r) => r.id)), groupIdsOf(c.env.DB, acting.workspace.id, user.id)]);
+      const now = Date.now();
+      listed = {
+        ...listed,
+        rows: listed.rows.filter((r) => effectiveLevel({ page: { ownerId: r.ownerId, workspaceId: acting.workspace.id, createdBy: r.createdBy }, userId: user.id, email: user.email, role: acting.role, groupIds, grants: grants.get(r.id) ?? [], now }) !== null),
+      };
+    }
   } catch (err) {
     console.error('pages list failed', { ownerId, err });
     return c.json({ error: 'Could not load your pages. Please try again.' }, 503);
@@ -612,6 +631,23 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     } catch {
       return c.json({ error: 'Could not check your subscription. Please try again.' }, 503);
     }
+  }
+
+  // A team workspace's primary owner is its billing contact: they hand it
+  // over (or delete it) first, so a team is never left without one. Every
+  // other membership ends with the account, with its keys and shares.
+  try {
+    const owned = await c.env.DB
+      .prepare('SELECT name FROM workspaces WHERE primary_owner_id = ? AND deleted_at IS NULL LIMIT 1')
+      .bind(userId)
+      .first<{ name: string }>();
+    if (owned !== null) {
+      return c.json({ error: `You're the primary owner of ${owned.name}. Transfer it to another Owner or delete it before deleting your account.`, code: 'workspace_owner' }, 409);
+    }
+    await removeAllMemberships(c.env.DB, userId, Date.now());
+  } catch (err) {
+    console.error('Failed to end workspace memberships during account deletion:', err);
+    return c.json({ error: 'Could not delete your account. Please try again.' }, 503);
   }
 
   // Billing, sign-in and API key rows in D1 go before anything else, so a

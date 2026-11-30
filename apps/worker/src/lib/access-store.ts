@@ -4,8 +4,27 @@
  * real SQL over node:sqlite.
  */
 
-/** A page's list as stored: emails, and domains as `@domain`. */
+/**
+ * Who may open a page with an email code: its list (emails, and domains as
+ * `@domain`) plus the guests it's shared with by email in the Share dialog
+ * (page_shares, migrations/0044_team_workspaces.sql) whose share is still in
+ * date. Every gate reads this, so a guest gets in wherever a listed person
+ * does, and an expired or removed share stops working everywhere at once.
+ */
 export async function getAccessEntries(db: D1Database, pageId: string): Promise<string[]> {
+  const res = await db
+    .prepare(
+      `SELECT entry FROM page_access WHERE page_id = ?
+       UNION SELECT grantee FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND (expires_at IS NULL OR expires_at > ?)
+       ORDER BY 1`,
+    )
+    .bind(pageId, pageId, Date.now())
+    .all<{ entry: string }>();
+  return (res.results ?? []).map((r) => r.entry);
+}
+
+/** The page's list as its owner set it (no Share dialog guests): for showing and copying the list. */
+export async function listAccessEntries(db: D1Database, pageId: string): Promise<string[]> {
   const res = await db.prepare("SELECT entry FROM page_access WHERE page_id = ? ORDER BY entry").bind(pageId).all<{ entry: string }>();
   return (res.results ?? []).map((r) => r.entry);
 }

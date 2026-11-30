@@ -58,7 +58,7 @@ slides.get("/pages/:id/slides", async (c) => {
   if (deck === null) return apiError(c, 422, "not_a_deck", "This page isn't a slide deck, so it has no per-slide numbers.");
 
   const ent = await getEntitlements(c.env, user.id);
-  if (ent.plan !== "pro") {
+  if (!ent.paid) {
     const { code, limit, upgrade_url } = planLimitError("slide_analytics", siteOrigin(c.env), "slides");
     return apiError(c, 402, code, "Per-slide numbers are part of Pro: see how many people reach each slide and where they stop.", { limit, upgrade_url });
   }

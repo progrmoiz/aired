@@ -23,7 +23,8 @@ test("api.ts: publish-update, PUT and DELETE all read credentials from the D1 ro
   assert.match(code, /ownerId: page\.row\.ownerId,\s*tokenHash: page\.row\.tokenHash,\s*token: update_token,/);
   assert.equal(count(code, /const creds = \{ ownerId: page\.row\.ownerId, tokenHash: page\.row\.tokenHash \};/), 1);
   // Details and PATCH decide access from the row too (lib/page-options.ts pageAccess).
-  assert.match(service, /ownerId: page\.row\.ownerId,\s*userId: c\.get\("user"\)\?\.id \?\? null,/);
+  // Signed in, "owner" is decided in one place for personal and team pages (lib/workspace-access.ts).
+  assert.match(service, /ownerId: page\.row\.ownerId,\s*userId: await pageActor\(c, page\.row, need\),/);
   assert.match(service, /tokenMatches: token !== null && \(await verifyToken\(token, page\.row\.tokenHash\)\)/);
   assert.equal(count(code, /const access = await ownerAccess\(c, page, /), 2);
 });
@@ -31,7 +32,7 @@ test("api.ts: publish-update, PUT and DELETE all read credentials from the D1 ro
 test("api.ts: PUT accepts the owner's session, and DELETE checks the row's owner", () => {
   const code = src("routes/api.ts");
   assert.match(code, /allowSession: true/);
-  assert.match(code, /creds\.ownerId === deleteUser\.id/);
+  assert.match(code, /creds\.ownerId === \(await pageActor\(c, page\.row, "full"\)\)/);
 });
 
 test("page-write.ts: loadPage reads the row (made from KV only if missing) and drops dead pages", () => {

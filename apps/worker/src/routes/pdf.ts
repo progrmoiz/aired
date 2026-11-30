@@ -79,8 +79,8 @@ export class PdfTooBig extends Error {}
 export async function callerOf(c: Context<AppBindings>, fallbackTier: PdfCallerTier): Promise<Caller> {
   const user = c.get("user");
   if (user) {
-    const plan = await getEntitlements(c.env, user.id).then((e) => e.plan).catch(() => "free" as const);
-    return { key: `u:${user.id}`, tier: plan === "pro" ? "pro" : "free" };
+    const plan = await getEntitlements(c.env, user.id).then((e) => e.paid).catch(() => false);
+    return { key: `u:${user.id}`, tier: plan ? "pro" : "free" };
   }
   return { key: `ip:${await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown")}`, tier: fallbackTier };
 }
@@ -182,7 +182,7 @@ export async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage):
     return false;
   }
   if (row.access === "people") {
-    const gate = await accessGate(c, row.id, row.ownerId);
+    const gate = await accessGate(c, row.id, row.ownerId, row.createdBy);
     if (gate instanceof Response) return gate.status === 503 ? gate : false;
   }
   return true;

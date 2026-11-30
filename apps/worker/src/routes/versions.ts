@@ -106,7 +106,7 @@ versions.get("/pages/:id/versions", rateLimit(TIERS.versions), async (c) => {
     console.error("versions list failed", { id: page.row.id, err });
     return historyUnavailable(c);
   }
-  const plan = (await getEntitlements(c.env, page.row.ownerId)).plan === "pro" ? "pro" : "free";
+  const plan = (await getEntitlements(c.env, page.row.ownerId)).paid ? "pro" : "free";
   const limits = VERSION_LIMITS[plan];
   return c.json({
     id: page.row.id,

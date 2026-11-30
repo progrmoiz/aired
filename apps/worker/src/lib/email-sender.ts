@@ -219,3 +219,51 @@ export function transferMadeEmail(opts: { to: string; recipient: string; count: 
 </div></body></html>`;
   return { to: opts.to, subject: line(`You offered ${what} to ${opts.recipient}`, 120), text, html };
 }
+
+/** The plain box every short email uses: a heading line, paragraphs, one button. */
+function plainEmail(paras: string[], button: { label: string; href: string } | null, footer: string): string {
+  const ps = paras.map((p) => `<p style="margin:0 0 12px;font-size:15px;line-height:1.5">${esc(p)}</p>`).join("");
+  const btn = button === null ? "" : `<p style="margin:20px 0"><a href="${esc(button.href)}" style="display:inline-block;background:#18181b;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:10px 16px;border-radius:8px">${esc(button.label)}</a></p>`;
+  return `<!DOCTYPE html><html><body style="margin:0;padding:32px 16px;background:#f6f6f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b">
+<div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px">
+<p style="margin:0 0 16px;font-size:14px;font-weight:500">aired</p>${ps}${btn}
+<p style="margin:0;font-size:12px;line-height:1.5;color:#71717a">${esc(footer)}</p>
+</div></body></html>`;
+}
+
+/**
+ * An invite to a team workspace (routes/workspaces.ts). Only the workspace
+ * name and the role: never words the inviter typed, so an invite can't carry
+ * a stranger's message. The token rides after "#", so it never reaches a
+ * server log or a Referer. Accepting needs signing in with this address.
+ */
+export function workspaceInviteEmail(opts: { to: string; workspace: string; role: string; link: string; days: number }): EmailMessage {
+  const ws = line(opts.workspace, 80);
+  const lines = [
+    `You've been invited to join ${ws} on aired as ${opts.role === "admin" ? "an Admin" : `a ${opts.role[0]!.toUpperCase()}${opts.role.slice(1)}`}.`,
+    `Sign in with this address (${opts.to}) to accept. The invite works once and ends in ${opts.days} days.`,
+  ];
+  const text = [...lines, "", `Accept: ${opts.link}`, "", "If you weren't expecting this, ignore it: nothing happens unless you accept.", "", "aired · aired.sh"].join("\n");
+  return {
+    to: opts.to,
+    subject: `Join ${ws} on aired`,
+    text,
+    html: plainEmail(lines, { label: `Join ${ws}`, href: opts.link }, "If you weren't expecting this, ignore it: nothing happens unless you accept."),
+  };
+}
+
+/**
+ * A page shared with someone by email (the Share dialog). Names the workspace
+ * (or "someone on aired") and the page title, nothing the sender typed as a
+ * message. A guest opens it with a one-time code sent to this address.
+ */
+export function pageSharedEmail(opts: { to: string; workspace: string | null; title: string | null; link: string; days: number | null }): EmailMessage {
+  const from = opts.workspace === null ? "Someone on aired" : `Someone at ${line(opts.workspace, 80)}`;
+  const title = opts.title === null || opts.title.trim() === "" ? "a page" : `"${line(opts.title, 120)}"`;
+  const lines = [
+    `${from} shared ${title} with you.`,
+    `Open it and confirm this address (${opts.to}) with a one-time code.${opts.days !== null ? ` Your access ends in ${opts.days} days.` : ""}`,
+  ];
+  const text = [...lines, "", `Open: ${opts.link}`, "", "aired · aired.sh"].join("\n");
+  return { to: opts.to, subject: `${from} shared ${title} with you`, text, html: plainEmail(lines, { label: "Open the page", href: opts.link }, "You got this because someone typed your address in aired's Share dialog.") };
+}

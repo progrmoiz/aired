@@ -67,7 +67,7 @@ async function load(c: Context<AppBindings>): Promise<Loaded | null> {
   const html = await obj.text();
   // Only Pro pages may use their own icon (impersonation: lib/app-install.ts).
   // If the plan can't be read, they get the letter icon.
-  const pro = await getEntitlements(c.env, meta.ownerId).then((e) => e.plan === "pro").catch(() => false);
+  const pro = await getEntitlements(c.env, meta.ownerId).then((e) => e.paid).catch(() => false);
   let look = appLook(html, meta.title, iconLetter, { pro });
   // A title that poses as a brand: the app is named after its owner instead.
   if (look.flagged !== null && meta.ownerId !== null) {

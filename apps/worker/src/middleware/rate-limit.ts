@@ -26,6 +26,11 @@ type RateLimitOptions = {
  */
 const store = new Map<string, { count: number; resetAt: number }>();
 
+/** Tests only: forget every in-memory count, so one test's traffic doesn't limit the next. */
+export function resetRateLimitsForTests(): void {
+  store.clear();
+}
+
 /**
  * Periodically prune expired entries to prevent memory growth.
  * Runs at most once per minute.

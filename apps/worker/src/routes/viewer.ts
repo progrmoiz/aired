@@ -133,7 +133,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   let entries: string[] = [];
   const restricted = metadata.access === "people";
   if (restricted) {
-    const gate = await accessGate(c, id, metadata.ownerId);
+    const gate = await accessGate(c, id, metadata.ownerId, metadata.createdBy ?? null);
     if (gate instanceof Response) return gate;
     visitor = gate.email;
     entries = gate.entries;
@@ -214,7 +214,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     try {
       const ent = await getEntitlements(c.env, metadata.ownerId);
       badge = ent.badge;
-      plan = ent.plan;
+      plan = ent.paid ? "pro" : "free";
     } catch {
       badge = true;
     }

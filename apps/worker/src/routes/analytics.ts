@@ -30,7 +30,7 @@ analytics.use('*', async (c, next): Promise<Response | void> => {
   const user = c.get('user');
   if (user === null || user === undefined) return c.json({ error: 'Unauthorized' }, 401);
   const ent = await getEntitlements(c.env, user.id);
-  if (ent.plan !== 'pro') {
+  if (!ent.paid) {
     return c.json(planLimitError('analytics', siteOrigin(c.env), 'analytics'), 402);
   }
   await next();

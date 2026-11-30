@@ -180,7 +180,7 @@ export const TABLE_MAX_BYTES = 2 * 1024 * 1024;
 /** How long a table's download link works (one use). */
 export const TABLE_LINK_SECONDS = 120;
 
-/** The limits a plan gets; anything but "pro" is Free. */
+/** The limits a plan gets; Pro and Team get Pro's, anything else is Free. */
 export function sourceLimits(plan: string): SourcePlanLimits {
-  return plan === "pro" ? SOURCE_LIMITS.pro : SOURCE_LIMITS.free;
+  return plan === "pro" || plan === "team" ? SOURCE_LIMITS.pro : SOURCE_LIMITS.free;
 }

@@ -270,7 +270,7 @@ opensApi.get("/pages/:id/opens", async (c) => {
     ]);
     const report = buildReport({ id: page.id, origin: siteOrigin(c.env), days, rows, links, limits: ent.opens });
     c.header("Cache-Control", "private, no-store");
-    return c.json({ ...report, alerts: alerts.map(alertOut), alert_email: email, upgrade_url: ent.plan === "pro" ? null : planLimitError("open_details", siteOrigin(c.env), "opens").upgrade_url });
+    return c.json({ ...report, alerts: alerts.map(alertOut), alert_email: email, upgrade_url: ent.paid ? null : planLimitError("open_details", siteOrigin(c.env), "opens").upgrade_url });
   } catch (err) {
     return unavailable(c, "opens_report_failed", page.id, err);
   }

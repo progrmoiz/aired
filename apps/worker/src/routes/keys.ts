@@ -4,6 +4,8 @@ import { apiKeyDisplayPrefix, generateApiKey, generateId, hashToHex } from '@air
 import { requireWebSession } from '../middleware/auth.js';
 import { requireCsrfHeader } from '../middleware/csrf.js';
 import { insertKey, listKeys, MAX_ACTIVE_KEYS, normalizeKeyName, revokeKey } from '../lib/api-keys.js';
+import { actingWorkspace } from '../lib/workspace-access.ts';
+import { can } from '../lib/workspace-roles.ts';
 
 /**
  * /api/me/keys: create, list and revoke API keys. A signed-in session only:
@@ -21,9 +23,13 @@ keys.use('*', async (c, next) => {
 const unavailable = 'Could not reach the key store. Please try again.';
 
 // GET /api/me/keys — active keys, newest first. Never the key itself.
+// In a team workspace (X-Aired-Workspace), the keys scoped to that team.
 keys.get('/', async (c) => {
   try {
-    return c.json({ keys: await listKeys(c.env.DB, c.get('user')!.id), max: MAX_ACTIVE_KEYS });
+    const acting = await actingWorkspace(c);
+    if (acting instanceof Response) return acting;
+    const ws = acting.kind === 'team' ? acting.workspace.id : null;
+    return c.json({ keys: await listKeys(c.env.DB, c.get('user')!.id, ws), max: MAX_ACTIVE_KEYS, workspace: ws === null ? 'personal' : `ws_${ws}` });
   } catch (err) {
     console.error('API key list failed', err);
     return c.json({ error: unavailable }, 503);
@@ -41,8 +47,22 @@ keys.post('/', requireCsrfHeader, async (c) => {
   const name = normalizeKeyName((body as { name?: unknown } | null)?.name);
   if (name === null) return c.json({ error: 'Give the key a name of 1 to 60 characters.' }, 400);
 
+  // A key made in a team workspace acts only there (lib/workspace-access.ts).
+  // Editors only: a Viewer can't publish, so has no use for a team key.
+  let acting: Awaited<ReturnType<typeof actingWorkspace>>;
+  try {
+    acting = await actingWorkspace(c);
+  } catch (err) {
+    console.error('workspace lookup failed', err);
+    return c.json({ error: unavailable }, 503);
+  }
+  if (acting instanceof Response) return acting;
+  if (acting.kind === 'team' && !can(acting.role, 'pages.create')) {
+    return c.json({ error: `Viewers can't make API keys in ${acting.workspace.name}.`, code: 'role_forbidden' }, 403);
+  }
   const key = generateApiKey();
   const row = {
+    workspaceId: acting.kind === 'team' ? acting.workspace.id : null,
     id: `key_${generateId(16)}`,
     userId: c.get('user')!.id,
     name,
@@ -60,7 +80,7 @@ keys.post('/', requireCsrfHeader, async (c) => {
   if (!stored) {
     return c.json({ error: `You can have up to ${MAX_ACTIVE_KEYS} keys. Revoke one first.`, code: 'key_limit' }, 409);
   }
-  return c.json({ id: row.id, name, prefix: row.prefix, createdAt: row.createdAt, key }, 201);
+  return c.json({ id: row.id, name, prefix: row.prefix, createdAt: row.createdAt, key, workspace: row.workspaceId === null ? 'personal' : `ws_${row.workspaceId}` }, 201);
 });
 
 // DELETE /api/me/keys/:id — revoke. Takes effect on the next request.

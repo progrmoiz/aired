@@ -13,9 +13,10 @@ import { getEntitlements } from "../lib/entitlements.js";
 import { isEmail, normalizeEmail, onList, fromEntries } from "../lib/access-list.ts";
 import { ACCESS_COOKIE_SECONDS, ACCESS_RATE_LIMITS, CODE_MAX_ATTEMPTS, CODE_TTL_MS } from "../lib/access-limits.ts";
 import { accessCookieName, accessCookieValue, cleanCode, codeHash, emailKey, newCode, ownerAccessCookieName, ownerAccessCookieValue, verifyAccessCookie, verifyOwnerAccessCookie } from "../lib/access-code.ts";
-import { durableUsed, getAccessEntries, listVisitors, putCode, recordVisit, useCode } from "../lib/access-store.ts";
+import { durableUsed, getAccessEntries, listAccessEntries, listVisitors, putCode, recordVisit, useCode } from "../lib/access-store.ts";
 import { accessCodeEmail, emailSenderFor } from "../lib/email-sender.ts";
 import { accessGatePage, gateHeaders, newNonce } from "../lib/access-page.ts";
+import { levelOn } from "../lib/workspace-access.ts";
 import { pageFor } from "../lib/pages-service.ts";
 
 /**
@@ -224,11 +225,16 @@ export async function accessGate(
   c: Context<AppBindings>,
   id: string,
   ownerId: number | null,
+  createdBy: number | null = null,
 ): Promise<{ email: string | null; entries: string[] } | Response> {
   const nonce = newNonce();
   const gate = () => new Response(accessGatePage({ id, nonce }), { status: 200, headers: gateHeaders(nonce) });
   const user = c.get("user");
-  const isOwner = user !== null && user !== undefined && ownerId !== null && user.id === ownerId;
+  // The signed-in owner, or (on a team or shared page) a signed-in person
+  // with at least Can view on it (lib/workspace-access.ts): members of its
+  // workspace it's shared with, its groups, people it's shared with by name.
+  // A D1 error here only means the gate shows: fail closed.
+  const isOwner = user !== null && user !== undefined && ownerId !== null && (user.id === ownerId || (await signedInViewer(c, id, ownerId, createdBy)));
   if (!isOwner && (ownerId === null || !c.env.SESSION_SECRET)) return gate();
   const nowSec = Math.floor(Date.now() / 1000);
   const pageEmail = isOwner ? null : await verifyAccessCookie(c.env.SESSION_SECRET, id, getCookie(c, accessCookieName(id)), nowSec);
@@ -257,6 +263,18 @@ export async function accessGate(
   return { email, entries };
 }
 
+/** Whether the signed-in website visitor has at least Can view on a page they don't own. */
+async function signedInViewer(c: Context<AppBindings>, id: string, ownerId: number, createdBy: number | null): Promise<boolean> {
+  const user = c.get("user");
+  if (user === null || user === undefined || c.get("via") === "key") return false;
+  try {
+    return (await levelOn(c.env, { id: user.id, email: user.email }, { id, ownerId, createdBy })) !== null;
+  } catch (err) {
+    console.error("page access lookup failed at the gate", { id, err: String(err) });
+    return false;
+  }
+}
+
 /** Log a listed person's visit for the owner, in the background. */
 export function logVisit(c: Context<AppBindings>, id: string, ownerId: number, email: string): void {
   c.executionCtx.waitUntil(
@@ -277,7 +295,7 @@ access.get("/api/pages/:id/access", rateLimit(TIERS.page_options), async (c) => 
   if (page.row.ownerId !== user.id) return apiError(c, 403, "not_owner", "This page isn't in your account.");
   try {
     const [entries, visitors, ent] = await Promise.all([
-      getAccessEntries(c.env.DB, id),
+      listAccessEntries(c.env.DB, id),
       listVisitors(c.env.DB, id, user.id),
       getEntitlements(c.env, user.id),
     ]);

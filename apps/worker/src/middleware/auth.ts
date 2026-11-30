@@ -253,6 +253,8 @@ async function keyAuth(c: Context<AppBindings>, next: Next, presented: string): 
   c.set('jti', null);
   c.set('via', 'key');
   c.set('apiKeyId', found.id);
+  // The workspace the key acts in (0: personal). lib/workspace-access.ts keeps it there.
+  c.set('keyWorkspace', found.workspaceId ?? 0);
 
   const now = Date.now();
   if (lastUsedDue(found.lastUsedAt, now)) {
