@@ -131,20 +131,7 @@ export async function authMiddleware(
     const nowSeconds = Math.floor(now / 1000);
     const remainingTtl = oldExp - nowSeconds;
 
-    // Retire the old JTI after a short grace (see step 3). KV's minimum TTL is 60 s.
-    if (remainingTtl > 0) {
-      try {
-        await c.env.PAGES_KV.put(
-          kvKeys.revokedJti(oldJti),
-          String(now + RENEWAL_GRACE_MS),
-          { expirationTtl: Math.max(60, remainingTtl) },
-        );
-      } catch (err) {
-        console.error('Failed to write revoked_jti on reissue:', err);
-      }
-    }
-
-    // Mint new JWT
+    // Mint the new token first; only once it exists is the old one retired.
     try {
       const newJwt = await signSession(
         { sub: claims.sub, login: claims.login, email: claims.email, name: claims.name },
@@ -152,6 +139,23 @@ export async function authMiddleware(
         renewedLifetime(claims.authTime, nowSeconds),
         { kind: 'web', authTime: claims.authTime, remember: true },
       );
+      const newResult = await verifySession(newJwt, c.env.SESSION_SECRET);
+      if (!newResult.ok) throw new Error(`reissued token failed to verify: ${newResult.reason}`);
+
+      // Retire the old JTI after a short grace (see step 3). The marker names
+      // its successor, so a sign-out sent with the old cookie during the grace
+      // ends the new token too (routes/auth.ts). KV's minimum TTL is 60 s.
+      if (remainingTtl > 0) {
+        try {
+          await c.env.PAGES_KV.put(
+            kvKeys.revokedJti(oldJti),
+            `${now + RENEWAL_GRACE_MS}.${newResult.claims.jti}`,
+            { expirationTtl: Math.max(60, remainingTtl) },
+          );
+        } catch (err) {
+          console.error('Failed to write revoked_jti on reissue:', err);
+        }
+      }
 
       // If web context (cookie was present), set new cookie
       if (isWebContext) {
@@ -160,12 +164,7 @@ export async function authMiddleware(
         const workosSid = readWorkosSessionCookie(c);
         if (workosSid !== null && /^[A-Za-z0-9_]{1,128}$/.test(workosSid)) setWorkosSessionCookie(c, workosSid);
       }
-
-      // Update claims from new token
-      const newResult = await verifySession(newJwt, c.env.SESSION_SECRET);
-      if (newResult.ok) {
-        claims = newResult.claims;
-      }
+      claims = newResult.claims;
     } catch (err) {
       console.error('Failed to reissue JWT:', err);
       // Continue with old claims
@@ -196,11 +195,24 @@ export function renewedLifetime(authTime: number, nowSeconds: number): number {
 /** After a renewal the old token keeps working this long, for requests already in flight. */
 export const RENEWAL_GRACE_MS = 10_000;
 
-/** A revoked_jti value that is a renewal's grace end (Unix ms) still in the future. '1' (sign-out) never is. */
+/**
+ * A revoked_jti value written by a renewal: `<grace end, Unix ms>.<new jti>`.
+ * Sign-out's value is '1' and matches neither helper.
+ */
+const RENEWAL_MARKER = /^(\d{13})\.([0-9a-f-]{36})$/;
+
+/** Whether this marker is a renewal's grace that hasn't ended yet. */
 export function revokedGraceActive(value: string, nowMs: number): boolean {
-  if (!/^\d{13}$/.test(value)) return false;
-  const until = Number(value);
+  const m = RENEWAL_MARKER.exec(value);
+  if (m === null) return false;
+  const until = Number(m[1]);
   return nowMs < until && until - nowMs <= RENEWAL_GRACE_MS;
+}
+
+/** The token a renewal replaced this one with, if the marker says. Sign-out revokes it too. */
+export function renewalSuccessor(value: string | null): string | null {
+  const m = value === null ? null : RENEWAL_MARKER.exec(value);
+  return m === null ? null : m[2]!;
 }
 
 /** Sign in as the account an MCP OAuth token was issued to (already validated by the /mcp route). */

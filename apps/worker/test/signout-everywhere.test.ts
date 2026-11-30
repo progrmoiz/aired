@@ -13,11 +13,16 @@ const { WORKOS_UNREACHABLE } = await import("../src/routes/me.ts");
 
 function fakeWorkos() {
   const sessions = new Map<string, { user: string; active: boolean }>();
-  const state = { listFails: false };
+  const state = { listFails: false, hang: false, signals: 0 };
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     if (url.hostname !== "api.workos.com") return real(input, init);
+    if (init?.signal) state.signals++;
+    if (state.hang) {
+      // Never answers; only the caller's timeout ends it.
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    }
     const list = /^\/user_management\/users\/([^/]+)\/sessions$/.exec(url.pathname);
     if (list) {
       if (state.listFails) return new Response("down", { status: 503 });
@@ -103,6 +108,35 @@ test("deleting the account ends its AuthKit sessions on every device", async () 
     assert.equal(((await res.json()) as { warning?: string }).warning, undefined);
     assert.equal(w.silentSignIn("session_lostphone"), false);
   } finally {
+    w.restore();
+  }
+});
+
+test("a hanging WorkOS can't stall signing out: each call times out, and a timeout counts as unreachable", async () => {
+  const { revokeAllWorkosSessions } = await import("../src/lib/workos.ts");
+  const w = fakeWorkos();
+  // Node's AbortSignal.timeout timers don't hold the event loop open (Workers' do); this one does.
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    w.state.hang = true;
+    const env = { WORKOS_CLIENT_ID: "client_test", WORKOS_API_KEY: "sk_test_x" };
+    const started = Date.now();
+    const r = await revokeAllWorkosSessions(env, ["user_kim01", "user_kim02"], 300);
+    assert.equal(r.ok, false);
+    assert.ok(Date.now() - started < 2000, `gave up within the budget (${Date.now() - started} ms)`);
+    assert.ok(w.state.signals > 0, "every WorkOS call carries a timeout signal");
+
+    // Through the route: the reply comes back (after the 5 s per-call timeout) with the warning, and aired's sessions are ended.
+    const s = setup();
+    const t0 = Date.now();
+    const res = await s.post("/api/me/sign-out-everywhere", {}, s.web("session_laptop"));
+    const took = Date.now() - t0;
+    assert.equal(res.status, 200);
+    assert.equal(((await res.json()) as { warning?: string }).warning, WORKOS_UNREACHABLE);
+    assert.ok(took < 16_000, `answered in ${took} ms`);
+    assert.ok(await (s.env.PAGES_KV as KVNamespace).get(sessionsValidSinceKey(42)));
+  } finally {
+    clearInterval(keepAlive);
     w.restore();
   }
 });

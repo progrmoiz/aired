@@ -453,7 +453,7 @@ test("session renewal keeps the sign-in time, so SESSION_VALID_SINCE and sign-ou
   assert.ok(!inFlight.headers.getSetCookie().some((c) => c.startsWith("aired_session=")), "and isn't renewed twice");
   // After the grace, it's retired.
   const oldJti = (await verifySession(old, SECRET) as { ok: true; claims: { jti: string } }).claims.jti;
-  s.env.PAGES_KV.m.set(`revoked_jti:${oldJti}`, String(Date.now() - 1));
+  s.env.PAGES_KV.m.set(`revoked_jti:${oldJti}`, `${Date.now() - 1}.00000000-0000-4000-8000-000000000000`);
   s.jar.set("aired_session", old);
   assert.equal(((await (await s.get("/who")).json()) as { user: unknown }).user, null, "the old token is retired once renewed");
   // Sign out everywhere (svs marker) after the sign-in retires the renewed one too.
@@ -555,8 +555,35 @@ test("renewal never carries a session past a year after the real sign-in, and on
   assert.equal(renewedLifetime(t0, t0 + 300 * day), 65 * day, "near the end: only up to a year after signing in");
   assert.ok(t0 + 300 * day + renewedLifetime(t0, t0 + 300 * day) <= t0 + 365 * day);
   const now = Date.now();
-  assert.equal(revokedGraceActive(String(now + 5000), now), true);
-  assert.equal(revokedGraceActive(String(now - 1), now), false, "grace over");
+  assert.equal(revokedGraceActive(`${now + 5000}.00000000-0000-4000-8000-000000000000`, now), true);
+  assert.equal(revokedGraceActive(`${now - 1}.00000000-0000-4000-8000-000000000000`, now), false, "grace over");
   assert.equal(revokedGraceActive("1", now), false, "sign-out's marker: ended at once");
-  assert.equal(revokedGraceActive(String(now + RENEWAL_GRACE_MS + 60_000), now), false, "no marker can grant more than the grace");
+  assert.equal(revokedGraceActive(String(now + 5000), now), false, "a bare time isn't a renewal marker");
+  assert.equal(revokedGraceActive(`${now + RENEWAL_GRACE_MS + 60_000}.00000000-0000-4000-8000-000000000000`, now), false, "no marker can grant more than the grace");
+});
+
+test("signing out with the old cookie during a renewal's grace ends the renewed token too", async () => {
+  const s = setup();
+  s.env.PAGES_KV.m.set("user:42", JSON.stringify({ id: 42, login: "kim", email: "kim@example.com", name: "Kim", createdAt: "2026-01-01T00:00:00Z" }));
+  const { SignJWT } = await import("jose");
+  const now = Math.floor(Date.now() / 1000);
+  const old = await new SignJWT({ sub: "42", login: "kim", email: "kim@example.com", name: "Kim", jti: crypto.randomUUID(), v: 1, kind: "web", auth_time: now - 10 * 86400 })
+    .setProtectedHeader({ alg: "HS256" }).setIssuedAt(now - 2 * 86400).setExpirationTime(now + 88 * 86400).sign(new TextEncoder().encode(SECRET));
+  s.app.get("/who", (c) => c.json({ user: (c.get as (k: string) => unknown)("user") }));
+  // One tab renews the session...
+  s.jar.set("aired_session", old);
+  await s.get("/who");
+  const renewed = s.jar.get("aired_session")!;
+  assert.notEqual(renewed, old);
+  // ...another tab, still holding the old cookie, signs out a moment later.
+  s.jar.set("aired_session", old);
+  assert.equal((await s.postJson("/auth/logout", {})).status, 200);
+  for (const token of [old, renewed]) {
+    s.jar.set("aired_session", token);
+    assert.equal(((await (await s.get("/who")).json()) as { user: unknown }).user, null, token === old ? "old token" : "renewed token");
+  }
+  // A CLI token's marker outlives the token itself (365 days), never the other way round.
+  const { renewalSuccessor } = await import("../src/middleware/auth.ts");
+  assert.equal(renewalSuccessor("1"), null);
+  assert.equal(renewalSuccessor(`${Date.now()}.00000000-0000-4000-8000-000000000000`), "00000000-0000-4000-8000-000000000000");
 });

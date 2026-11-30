@@ -132,9 +132,15 @@ export async function authenticateWithCode(env: WorkosEnv, code: string, codeVer
  * me signed in" unticked), where aired's cookie ends with the browser and
  * nothing at WorkOS should outlive it.
  */
+/** Each WorkOS call made while signing someone out gives up after this; a hang counts as unreachable. */
+export const WORKOS_CALL_TIMEOUT_MS = 5_000;
+/** All of sign-out-everywhere's WorkOS calls together. */
+export const WORKOS_SIGNOUT_BUDGET_MS = 15_000;
+
 export async function revokeWorkosSession(env: WorkosEnv, sessionId: string): Promise<boolean> {
   try {
     const res = await fetch(`${base(env)}/user_management/sessions/revoke`, {
+      signal: AbortSignal.timeout(WORKOS_CALL_TIMEOUT_MS),
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${env.WORKOS_API_KEY!.trim()}` },
       body: JSON.stringify({ session_id: sessionId }),
@@ -154,19 +160,30 @@ const WORKOS_USER_ID = /^user_[A-Za-z0-9]{1,64}$/;
  * and revokes them one by one. `ok` is false when WorkOS couldn't be asked or
  * a revoke failed, so the caller can say so.
  */
-export async function revokeAllWorkosSessions(env: WorkosEnv, workosUserIds: string[]): Promise<{ ok: boolean; revoked: number }> {
+export async function revokeAllWorkosSessions(
+  env: WorkosEnv,
+  workosUserIds: string[],
+  budgetMs = WORKOS_SIGNOUT_BUDGET_MS,
+): Promise<{ ok: boolean; revoked: number }> {
   let ok = true;
   let revoked = 0;
+  const deadline = Date.now() + budgetMs;
+  const outOfTime = () => Date.now() >= deadline;
   for (const id of workosUserIds) {
     if (!WORKOS_USER_ID.test(id)) continue;
+    if (outOfTime()) { ok = false; break; }
     let after: string | null = null;
     for (let page = 0; page < 20; page++) {
+      if (outOfTime()) { ok = false; break; }
       const url = new URL(`${base(env)}/user_management/users/${encodeURIComponent(id)}/sessions`);
       url.searchParams.set('limit', '100');
       if (after) url.searchParams.set('after', after);
       let data: { data?: Array<{ id?: unknown; status?: unknown }>; list_metadata?: { after?: unknown } } | null;
       try {
-        const res = await fetch(url.toString(), { headers: { Accept: 'application/json', Authorization: `Bearer ${env.WORKOS_API_KEY!.trim()}` } });
+        const res = await fetch(url.toString(), {
+          signal: AbortSignal.timeout(Math.max(1, Math.min(WORKOS_CALL_TIMEOUT_MS, deadline - Date.now()))),
+          headers: { Accept: 'application/json', Authorization: `Bearer ${env.WORKOS_API_KEY!.trim()}` },
+        });
         if (!res.ok) { ok = false; break; }
         data = (await res.json().catch(() => null)) as typeof data;
       } catch {
@@ -176,6 +193,7 @@ export async function revokeAllWorkosSessions(env: WorkosEnv, workosUserIds: str
       for (const session of data?.data ?? []) {
         if (typeof session.id !== 'string' || !/^[A-Za-z0-9_]{1,128}$/.test(session.id)) continue;
         if (typeof session.status === 'string' && session.status !== 'active') continue;
+        if (outOfTime()) { ok = false; break; }
         if (await revokeWorkosSession(env, session.id)) revoked++;
         else ok = false;
       }
