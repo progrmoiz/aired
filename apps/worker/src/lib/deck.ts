@@ -277,8 +277,49 @@ function decodeEntities(s: string): string {
   });
 }
 
-/** An <aside> opening tag whose class names "notes" (checked on the one tag, so it stays linear). */
-const NOTES_CLASS = /\bclass\s*=\s*(?:"[^"]*\bnotes\b[^"]*"|'[^']*\bnotes\b[^']*'|notes\b)/i;
+/** How much of one <aside> opening tag is read for its class. */
+export const ASIDE_TAG_SCAN = 8 * 1024;
+
+const isSpaceChar = (ch: string | undefined) => ch !== undefined && /\s/.test(ch);
+
+/** Whether `text` has "notes" as a word (\bnotes\b): no letter, digit or _ on either side. */
+function hasNotesWord(text: string): boolean {
+  for (let j = 0; (j = text.indexOf("notes", j)) !== -1; j += 5) {
+    if (!isWordChar(text[j - 1]) && !isWordChar(text[j + 5])) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether an <aside> opening tag's class names "notes", as
+ * /\bclass\s*=\s*(?:"[^"]*\bnotes\b[^"]*"|'[^']*\bnotes\b[^']*'|notes\b)/i
+ * decided, with indexOf scans over the first ASIDE_TAG_SCAN characters: that
+ * regex backtracks over a long unclosed quoted value (quadratic), and anyone
+ * can publish a deck.
+ */
+function hasNotesClass(tag: string): boolean {
+  const lower = asciiLower(tag.slice(0, ASIDE_TAG_SCAN));
+  // Quote kinds with no closing quote left: no later value can close with them either.
+  const unclosed = new Set<string>();
+  for (let i = 0; (i = lower.indexOf("class", i)) !== -1; i += 5) {
+    if (isWordChar(lower[i - 1])) continue;
+    let k = i + 5;
+    while (isSpaceChar(lower[k])) k++;
+    if (lower[k] !== "=") continue;
+    k++;
+    while (isSpaceChar(lower[k])) k++;
+    const q = lower[k];
+    if (q === '"' || q === "'") {
+      if (unclosed.has(q)) continue;
+      const end = lower.indexOf(q, k + 1);
+      if (end === -1) { unclosed.add(q); continue; }
+      if (hasNotesWord(lower.slice(k + 1, end))) return true;
+    } else if (lower.startsWith("notes", k) && !isWordChar(lower[k + 5])) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Every <aside class="... notes ...">…</aside>, left to right and not
@@ -293,7 +334,7 @@ function notesAsides(html: string): Array<{ start: number; end: number; inner: s
     if (isWordChar(lower[i + 6])) { i += 6; continue; }
     const gt = lower.indexOf(">", i + 6);
     if (gt === -1) break;
-    if (!NOTES_CLASS.test(html.slice(i + 6, gt))) { i = gt + 1; continue; }
+    if (!hasNotesClass(html.slice(i + 6, gt))) { i = gt + 1; continue; }
     const close = closeTagEnd(lower, "aside", gt + 1);
     // No </aside> left: no later notes aside can close either.
     if (close === null) break;

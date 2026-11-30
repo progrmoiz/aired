@@ -150,7 +150,7 @@ test("no <tag[^>]*> regex reads untrusted page HTML in the server", () => {
 // --- Second round: edits that run on every view, and deck parsing at publish ---------------
 
 const { injectEarlyScript } = await import("../src/lib/sandbox-shim.ts");
-const { injectDeckRuntime, parseHtmlDeck, stripNotes, topLevelSections } = await import("../src/lib/deck.ts");
+const { ASIDE_TAG_SCAN, injectDeckRuntime, parseHtmlDeck, stripNotes, topLevelSections } = await import("../src/lib/deck.ts");
 const { detectSpam } = await import("../src/lib/spam.ts");
 const { replaceElements, replaceTags, replaceOpenTags, openTagEnd, beforeLast } = await import("../src/lib/html-tags.ts");
 
@@ -198,6 +198,36 @@ test("deck parsing: crafted unclosed <script, <section, <aside and comments stay
   fast("parseHtmlDeck notes", () => parseHtmlDeck("<section>" + crafted("<aside class=notes>") + "</section>"));
   fast("parseHtmlDeck many slides", () => parseHtmlDeck(crafted("<!-- c --><section><h1>t</h1><aside class=notes>n</aside></section>")));
   for (const unit of ["<", "<script", "<li ", "<br", "a" + " ".repeat(1000) + "b", "<style>"]) fast(`htmlText ${unit.slice(0, 8)}`, () => htmlText(crafted(unit)));
+});
+
+test("deck notes: one long <aside> tag with an unclosed class value stays fast", () => {
+  // `<aside class="` and "notes " 50,000 times, no closing quote: 6.8 s in stripNotes and 13.7 s in parseHtmlDeck with the regex.
+  for (const tag of [
+    '<aside class="' + "notes ".repeat(SIZE / 6) + ">x</aside>",
+    "<aside class='" + "notes ".repeat(SIZE / 6) + ">x</aside>",
+    '<aside class="' + "x".repeat(SIZE) + ">x</aside>",
+    "<aside " + 'class="a" '.repeat(SIZE / 10) + ">x</aside>",
+    "<aside " + "class= ".repeat(SIZE / 7) + ">x</aside>",
+  ]) {
+    fast("stripNotes long tag", () => stripNotes(tag));
+    fast("parseHtmlDeck long tag", () => parseHtmlDeck(`<section>${tag}</section>`));
+  }
+  // Only the first ASIDE_TAG_SCAN characters of a tag are read for its class.
+  const late = `<aside ${"data-x=1 ".repeat(ASIDE_TAG_SCAN / 9 + 1)}class="notes">n</aside>`;
+  assert.equal(stripNotes(late), late);
+  assert.equal(stripNotes('<aside data-x=1 class="notes">n</aside>k'), "k");
+});
+
+test("deck notes: the class check matches the regex it replaces", () => {
+  const OLD = /\bclass\s*=\s*(?:"[^"]*\bnotes\b[^"]*"|'[^']*\bnotes\b[^']*'|notes\b)/i;
+  for (const attrs of [
+    ' class="notes"', " class='slide notes'", " class=notes", ' CLASS = "Notes"', ' class="slide-notes"', ' class="notesy"', ' class="my_notes"',
+    ' data-class="notes"', ' subclass="notes"', ' class="a" class="notes"', ' class="unclosed notes', " class='x\" notes'", ' class=notesy',
+    ' class="a\'b" title=\'notes\'', ' class=""', ' class', ' class=  \n "notes"', ' title="class=notes"',
+  ]) {
+    const html = `<aside${attrs}>body</aside>tail`;
+    assert.equal(stripNotes(html) === "tail", OLD.test(attrs), attrs);
+  }
 });
 
 test("deck parsing: same slides, notes and titles as the old regexes on ordinary decks", () => {
