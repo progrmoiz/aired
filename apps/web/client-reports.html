@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Send client reports as a link and see who opened them</title>
+  <meta name="description" content="Send a client report as a link per person. On Pro, see who opened it, how long they read and which slides, and get an email after each visit." />
+  <link rel="canonical" href="https://aired.sh/client-reports" />
+  <link rel="alternate" type="text/markdown" href="/client-reports.md" />
+  <meta property="og:site_name" content="aired" />
+  <meta property="og:url" content="https://aired.sh/client-reports" />
+  <meta property="og:title" content="Send client reports as a link and see who opened them" />
+  <meta property="og:description" content="Send a client report as a link per person. On Pro, see who opened it, how long they read and which slides, and get an email after each visit." />
+  <meta property="og:type" content="article" />
+  <meta property="og:image" content="https://aired.sh/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Send client reports as a link and see who opened them" />
+  <meta name="twitter:description" content="Send a client report as a link per person. On Pro, see who opened it, how long they read and which slides, and get an email after each visit." />
+  <meta name="twitter:image" content="https://aired.sh/og.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        "@id": "https://aired.sh/client-reports#page",
+        "url": "https://aired.sh/client-reports",
+        "name": "Send client reports as a link and see who opened them",
+        "description": "Send a client report as a link per person. On Pro, see who opened it, how long they read and which slides, and get an email after each visit.",
+        "isPartOf": {
+          "@id": "https://aired.sh/#website"
+        },
+        "about": {
+          "@id": "https://aired.sh/#app"
+        },
+        "dateModified": "2026-11-30"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "aired",
+            "item": "https://aired.sh/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Guides",
+            "item": "https://aired.sh/guides"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Client reports",
+            "item": "https://aired.sh/client-reports"
+          }
+        ]
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://aired.sh/#website",
+        "name": "aired",
+        "url": "https://aired.sh/"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://aired.sh/#app",
+        "name": "aired",
+        "url": "https://aired.sh/",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Web, macOS, Windows, Linux",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://aired.sh/client-reports#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Can I see who opened my report on the free plan?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "You see how many times it was opened and how many visits, and you can get an email on the first open. Names, each visit, time on page and slides need Pro."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does my client need an account to open it?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. The link opens in any browser on any device. They never sign up."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do link previews in Slack or email count as opens?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Link previews, email security scanners, crawlers and your own views are left out. An open is a real browser with the page on screen for about a second and a half."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What if my client forwards the link?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Opens through a forwarded link are counted under the name on that link. Make a link for each person, or share the page with only these people, so on Pro you see the email each viewer confirmed."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can aired track a PDF?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. aired tracks web pages: HTML, decks and Markdown docs. You can let viewers download the page as a PDF, but opens are counted on the page."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Will my client see that opens are tracked?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The page shows no notice. aired stores no IP address or cookie, and the privacy policy says what an open records. If you'd rather be upfront, say so when you send the link."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+  <link rel="icon" href="/favicon-16.png" type="image/png" sizes="16x16" />
+  <link rel="preload" href="/fonts/inter-latin-v20.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/fonts/fonts.css" />
+  <link rel="stylesheet" href="/site.css" />
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="/" aria-label="aired home"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>aired</a>
+  <nav aria-label="Main"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides" aria-current="page" class="on">Guides</a></nav>
+  <div class="right"><a class="login" id="nav-auth" href="/auth/login?return=/dashboard">Log in</a><a class="start" href="#publish" data-publish>Start free</a></div>
+</div></header>
+
+<main class="wrap g2">
+  <header class="g2-top">
+    <div class="crumbrow"><nav class="crumbs" aria-label="Breadcrumb"><a href="/">aired</a><span aria-hidden="true">/</span><a href="/guides">Guides</a><span aria-hidden="true">/</span><span>Client reports</span></nav><div class="aimenu" data-agent="client-reports" data-task="send my client report as an aired link and see who opened it"><button type="button" class="aimenu-copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copy page</span></button><button type="button" class="aimenu-more" aria-haspopup="menu" aria-expanded="false" aria-label="More ways to use this page with AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div></div>
+    <h1 class="g2-title">Send a client report and see who opened it</h1>
+    <p class="g2-lead"><b>Publish the report on aired and give each person their own link. On Pro, the dashboard shows who opened it, when, for how long and which slides they read.</b> Any plan can email you when it's first opened.</p>
+    <p class="g2-meta"><span>5 min read</span><span>Updated November 2026</span></p>
+  </header>
+
+  <ol class="g2-steps">
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-file">acme-october.html</span></div><b>Publish the report</b><p>A file, a deck, or a page from Claude or ChatGPT.</p></li>
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Acme – Sarah <em>link 1</em></span><span>Acme – Dev <em>link 2</em></span></span></div><b>Make a link per person</b><p>Every link opens the same page. Pro.</p></li>
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Sarah opened it <em>1m 05s</em></span><span>Slides seen <em>1–4</em></span></span></div><b>See who opened it</b><p>On the dashboard, and by email after the visit.</p></li>
+  </ol>
+
+  <section class="g2-try" id="publish" aria-labelledby="try-title">
+    <div class="g2-try-head"><h2 id="try-title">Do it here</h2><p>Free, no account. A link per person needs Pro.</p></div>
+      <form id="air-form" class="form" aria-label="Publish HTML">
+        <div class="paste-area">
+          <div id="empty-hint" class="hint" aria-hidden="true">Paste HTML or drop a file<small>⌘V to paste · 2 MB max</small></div>
+          <textarea id="html-input" name="html" spellcheck="false" autocomplete="off" aria-label="HTML content"></textarea>
+          <div class="drag-hint">Drop .html file</div>
+        </div>
+        <div class="opts">
+          <button type="button" id="upload-btn" class="upl" title="Upload an .html file"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg>Upload</button>
+          <input id="file-input" type="file" accept=".html,.htm,text/html" hidden />
+          <span><label for="ttl-select">Expires</label><select id="ttl-select"><option value="3600">1 hour</option><option value="86400">1 day</option><option value="604800" selected>7 days</option><option value="2592000">30 days</option><option value="permanent">Never</option></select></span>
+          <span><label for="pin-input">PIN</label><input type="password" id="pin-input" name="pin" placeholder="none" maxlength="20" inputmode="numeric" autocomplete="off" /></span>
+          <span id="char-count" class="kb"></span>
+          <button class="publish" type="submit" id="submit-btn" disabled>Publish</button>
+        </div>
+      </form>
+      <div id="error-msg" class="err hidden" role="alert"></div>
+      <div id="result-card" class="result" aria-live="polite" style="display:none">
+        <div class="box">
+          <div class="row2"><div class="lbl"><span>Your link</span><span class="live2">Live</span></div>
+            <div class="line"><a id="result-url" href="#" target="_blank" rel="noopener"></a><button type="button" id="copy-url-btn" class="copy-btn">Copy</button></div></div>
+          <div class="row2"><div class="lbl"><span>Update token</span><span id="result-expiry"></span></div>
+            <div class="line"><code id="result-token"></code><button type="button" id="copy-token-btn" class="copy-btn">Copy</button></div>
+            <p class="note">Save this token. You need it to update or delete the page.</p></div>
+          <div class="row2 hidden" id="result-saved"><p class="note" style="margin:0">Saved in this browser. <a href="/auth/login?return=/dashboard" style="color:var(--text-2);text-decoration:underline">Sign in</a> to keep this link and see who opened it.</p></div>
+        </div>
+        <button type="button" id="new-btn" class="again">Publish another</button>
+      </div>
+      <p class="proof"><b data-stat="publishes">10,827</b> pages published · opened <b data-stat="views">102,156</b> times</p>
+  </section>
+
+  <article class="prose g2-prose">
+      <h2 id="steps">How to send a report you can track</h2>
+      <ol class="steps">
+        <li><strong>Sign in and publish the report.</strong> Drop the HTML file in the box above, or publish it from the command line or your AI tool. Opens are recorded for pages in an account, not for pages published without one.</li>
+        <li><strong>Open the page in your dashboard.</strong> Find the <strong>Who opened it</strong> card.</li>
+        <li><strong>Make a link for each person (Pro).</strong> Type a name like “Acme – Sarah” and press <strong>Add link</strong>. Copy the link and send it to Sarah.</li>
+        <li><strong>Turn on the email.</strong> Under <strong>Email me when it's opened</strong>, pick First open, or Every visit (Pro).</li>
+        <li><strong>Wait for the open.</strong> When Sarah opens her link, the card shows her name (on Pro), the time, how long the page was on screen and, for a deck, the slides she saw.</li>
+      </ol>
+      <figure class="g2-img">
+        <img src="/img/who-opened-report.webp" width="1396" height="1304" loading="lazy" alt="aired dashboard card titled Who opened it: 1 open, 1 visit, 1 minute 5 seconds on the page. Below, email alerts set to every visit, and two recipient links: Acme – Sarah, opened once on desktop with slides 1 to 4 and the seconds on each, and Acme – Dev, not opened yet." />
+        <figcaption>The “Who opened it” card in the dashboard, on Pro. Sarah opened her link once and read all four slides. Dev hasn't opened it yet.</figcaption>
+      </figure>
+
+      <h3 id="cli">From the command line</h3>
+      <pre><code>npx aired login
+npx aired acme-october.html --permanent
+npx aired links k7Fq2mR9xa add "Acme – Sarah"
+✓ Acme – Sarah: https://aired.sh/p/k7Fq2mR9xa?r=Qp9qYwRe4dq8
+Send this link to them. See who opened it: aired opens k7Fq2mR9xa
+npx aired alerts k7Fq2mR9xa every</code></pre>
+      <p><code>npx aired opens &lt;id&gt;</code> prints the same report as the card. <code>npx aired links &lt;id&gt;</code> lists the links with their opens. Recipient links and every-visit alerts need Pro.</p>
+
+      <h3 id="ai">From Claude, ChatGPT or Cursor</h3>
+      <p>Connect aired to your AI app once (see <a href="/connect">connect your AI app</a>), then ask: “Publish this report to aired and make a recipient link for Sarah at Acme.” aired's connector has a tool for recipient links (Pro), and another that lists who opened the page.</p>
+
+      <h2 id="alert">The email you get</h2>
+      <p>The email waits until the visit is over, up to about 30 minutes, so it can say how long it lasted. It goes only to your account's email. It links to your dashboard and the page, and has no tracking pixels. This is a Pro alert:</p>
+      <div class="g2-mail" aria-label="Example of an open alert email">
+        <p class="g2-mail-head"><span><em>Subject:</em> Acme – Sarah opened “Acme – October SEO report”</span></p>
+        <div class="g2-mail-body">
+          <p class="g2-mail-brand">aired</p>
+          <p>“Acme – October SEO report” was opened.</p>
+          <ul><li>Acme – Sarah opened it 30 Nov 2026, 10:54 UTC for 1 min 5 s (desktop). Slides seen: <span class="nw">1–4</span></li></ul>
+          <p><span class="g2-mail-btn">See every visit</span></p>
+          <p class="g2-mail-foot">You get this because you turned on open alerts for this page. Change or turn them off on the same dashboard page.</p>
+        </div>
+      </div>
+      <p class="note">The alert from a test run of aired on 30 November 2026. In real use it also names the country.</p>
+      <p>On Free, the first-open email says “Someone opened it” and when, without a name or time on page. Turn on the hourly digest for at most one email an hour per page. Without it, a page sends at most one every 5 minutes.</p>
+
+      <h2 id="counts">What counts as an open</h2>
+      <p>An open is a real browser that had the page on screen for about a second and a half. These never count:</p>
+      <ul>
+        <li>Link previews in Slack, iMessage, WhatsApp, Teams and Discord</li>
+        <li>Email security scanners, crawlers and AI fetchers</li>
+        <li>You, when you're signed in</li>
+      </ul>
+      <p>Opens within 30 minutes of each other are one visit. Time only counts while the tab is on screen. aired keeps no IP address, cookie or full browser string, only the device type. If the viewer's browser sends Do Not Track or Global Privacy Control, the open still counts under their link, but time, slides, country and device aren't kept. The <a href="/privacy">privacy policy</a> has the details.</p>
+
+      <h2 id="private">Keep the report private</h2>
+      <ul>
+        <li><strong>PIN.</strong> Free on every page. Send the PIN in a separate message.</li>
+        <li><strong>Only these people.</strong> Viewers type their email and get a 6-digit code. Free lists 3 people a page. Pro lists 500 people and 25 whole domains, like <code>@acme.com</code>. On Pro, you see the email each person confirmed, so you don't need recipient links.</li>
+        <li><strong>Expiry.</strong> 1 hour, 1 day, 7 days, 30 days or never.</li>
+        <li><strong>View limit.</strong> The page stops opening after a set number of views: <code>npx aired set &lt;id&gt; --reads 20</code>.</li>
+      </ul>
+      <p>A recipient link is not a password. If you turn one off, it stops counting, but it still opens the page. To control who can open a page, use a PIN, only these people or an expiry.</p>
+
+      <h2 id="pricing">What's free and what needs Pro</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th></th><th>Free</th><th>Pro</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Publish, PIN, expiry and view limits</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>How many opens and visits</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Email on the first open</td><td>Yes. It says “Someone opened it” and when</td><td>Yes, with who and for how long</td></tr>
+            <tr><td>Recipient links (a link per person)</td><td>No</td><td>200 per page</td></tr>
+            <tr><td>Who opened it, and each visit</td><td>No</td><td>Yes</td></tr>
+            <tr><td>Time on page, country and device</td><td>No</td><td>Yes</td></tr>
+            <tr><td>Slides seen, and time on each (decks)</td><td>No</td><td>Yes</td></tr>
+            <tr><td>Email on every visit, or for one person</td><td>No</td><td>Yes</td></tr>
+            <tr><td>Only these people (email code)</td><td>3 people a page</td><td>500 people and 25 domains a page</td></tr>
+            <tr><td>PDF, PowerPoint and PNG downloads</td><td>Yes</td><td>Yes, with a bigger daily allowance</td></tr>
+            <tr><td>aired badge on your pages</td><td>Shown</td><td>Off</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">Pro is $9 a month billed yearly, or $12 month to month. Plans as set in aired on 30 November 2026; see <a href="/pricing">pricing</a>. Opens are recorded the same way on both plans and kept for 90 days. If you upgrade, you also see the detail (time, slides) of earlier opens, and who opened it if they came through a confirmed email.</p>
+      <div class="g2-cta">
+        <a class="g2-cta-main" href="/pricing">Get Pro to make recipient links</a>
+        <a href="#publish">Or publish now, no account</a>
+      </div>
+
+      <h2 id="make">Make the report with any AI tool</h2>
+      <p>aired publishes any HTML page, so the report can come from anywhere. Ask Claude, ChatGPT or Gemini for “one self-contained HTML file” with your numbers and charts, then publish it. These guides show each tool: <a href="/share-claude-artifacts">Claude</a>, <a href="/share-chatgpt-html">ChatGPT</a>, <a href="/share-gemini-canvas">Gemini</a>. For a report your client clicks through, make it a <a href="/share-slides">deck</a>, and you'll see which slides they read.</p>
+      <p>Found a wrong number after you sent it? Update the page and the same links show the new version. Opens before and after the update stay on the same card.</p>
+
+      <h2 id="install">Let a client keep it on their phone</h2>
+      <p>A public report in your account can be installed like an app from its install link, <code>aired.sh/p/&lt;id&gt;/app</code>. Your client gets an icon on their home screen that opens the latest version, and it still opens without signal. Pages with a PIN, a list of people or a view limit can't be installed, so nothing private is saved on a phone.</p>
+      <figure class="g2-img phone">
+        <img src="/img/install-screen.webp" width="780" height="980" loading="lazy" alt="iPhone screen with a letter A icon, the title Acme – October SEO report, the steps Tap Share in Safari's toolbar and Choose Add to Home Screen, an Open the page button, and a note that the page is hosted on aired and is not an official app of any company." />
+        <figcaption>The install screen on an iPhone. On Android and computers, Chrome and Edge show an Install app button.</figcaption>
+      </figure>
+
+      <h2 id="faq">Questions</h2>
+      <div class="acc">
+        <details open><summary>Can I see who opened my report on the free plan?<i></i></summary><p>You see how many times it was opened and how many visits, and you can get an email on the first open. Names, each visit, time on page and slides need Pro.</p></details>
+        <details><summary>Does my client need an account to open it?<i></i></summary><p>No. The link opens in any browser on any device. They never sign up.</p></details>
+        <details><summary>Do link previews in Slack or email count as opens?<i></i></summary><p>No. Link previews, email security scanners, crawlers and your own views are left out. An open is a real browser with the page on screen for about a second and a half.</p></details>
+        <details><summary>What if my client forwards the link?<i></i></summary><p>Opens through a forwarded link are counted under the name on that link. Make a link for each person, or share the page with only these people, so on Pro you see the email each viewer confirmed.</p></details>
+        <details><summary>Can aired track a PDF?<i></i></summary><p>No. aired tracks web pages: HTML, decks and Markdown docs. You can let viewers download the page as a PDF, but opens are counted on the page.</p></details>
+        <details><summary>Will my client see that opens are tracked?<i></i></summary><p>The page shows no notice. aired stores no IP address or cookie, and the <a href="/privacy">privacy policy</a> says what an open records. If you'd rather be upfront, say so when you send the link.</p></details>
+      </div>
+  </article>
+
+  <section class="more">
+    <div class="sec-head"><p class="eyebrow">Guides</p><h2>More ways to share what you made</h2></div>
+    <div class="gcards">
+      <a class="gcard" href="/proposals"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H4z"/><path d="M12 16v4M8 20h8M8 9l3 3 5-5"/></svg></span><b>Send a proposal or pitch deck</b><span>Know when they open it. PDF and PowerPoint downloads.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/docsend-alternative"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M19 3l2 2-2 2M21 5h-4"/></svg></span><b>A DocSend alternative</b><span>DocSend, Papermark and aired, on price and features.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/share-html-with-client"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span><b>Send a page to a client</b><span>One link that opens on their phone. No download.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/share-slides"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4M8 20h8"/></svg></span><b>Share your slides</b><span>A deck with speaker notes, as one link.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/password-protect-html"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span><b>Password-protect a page</b><span>Add a PIN so only the people you tell can open it.</span><em>Read the guide →</em></a>
+      <a class="gcard" href="/share-claude-artifacts"><span class="ic"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg></span><b>Share a Claude artifact</b><span>Send what Claude made to people who don't use Claude.</span><em>Read the guide →</em></a>
+    </div>
+    <p class="viewers" style="justify-content:flex-start"><a href="/guides">All 19 guides →</a> <span aria-hidden="true">·</span> Publishing from code or an AI agent? <a href="/docs">Read the docs →</a></p>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  <span>aired</span>
+  <nav aria-label="Footer"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/connect">Connect your AI app</a><a href="/html-to-link">HTML to link</a><a href="/share-claude-artifacts">Share Claude artifacts</a><a href="/share-chatgpt-html">Share ChatGPT HTML</a><a href="/share-gemini-canvas">Share a Gemini Canvas</a><a href="/publish-from-claude-code">Publish from Claude Code</a><a href="/publish-from-cursor">Publish from Cursor</a><a href="/password-protect-html">Password-protect HTML</a><a href="/share-html-privately">Share HTML privately</a><a href="/share-html-with-client">Send HTML to a client</a><a href="/share-slides">Share slides</a><a href="/share-vite-app">Share a Vite app</a><a href="/tiiny-host-alternative">Tiiny Host alternative</a><a href="/html-viewer">HTML viewer</a><a href="/html-to-url">HTML to URL</a><a href="/netlify-drop-alternative">Netlify Drop alternative</a><a href="/chatgpt-sites-alternative">ChatGPT Sites alternative</a><a href="/client-reports">Client reports</a><a href="/proposals">Proposals and pitch decks</a><a href="/docsend-alternative">DocSend alternative</a><a href="/abuse">Report abuse</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a><a href="/llms.txt">llms.txt</a><a href="https://github.com/progrmoiz/aired" target="_blank" rel="noopener">GitHub</a></nav>
+</div></footer>
+<script src="/app.js"></script>
+</body>
+</html>
