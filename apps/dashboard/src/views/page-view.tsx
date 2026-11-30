@@ -2,6 +2,7 @@
 // everything you can change after publishing: name, how long it lasts, view
 // limit, who can open it, the PDF button, embedding, comments, new content
 // from a file, and a QR code. #share/<id> opens the same panel at "Who can open it";
+// #page/<id>/opens at "Who opened it" (the open alert email links there);
 // #page/<id>/qr and #page/<id>/replace open it at those parts.
 import { useEffect, useState } from 'react'
 import {
@@ -15,6 +16,7 @@ import { AccessCard } from '@/components/access-card'
 import { PdfCard } from '@/components/pdf-card'
 import { EmbedCard } from '@/components/embed-card'
 import { CommentsCard } from '@/components/comments-card'
+import { OpensCard } from '@/components/opens-card'
 import { QrCard } from '@/components/qr-card'
 import { ReplaceCard } from '@/components/replace-card'
 import { SettingsCard } from '@/components/settings-card'
@@ -77,6 +79,9 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
 
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
         <div className="grid min-w-0 gap-6">
+          <section id="section-opens" aria-label="Who opened it" className="min-w-0 scroll-mt-24">
+            <OpensCard pageId={page.id} />
+          </section>
           <SettingsCard key={`${page.id}:${page.title}:${page.reads}:${page.expiresAt}:${page.permanent}`} page={page} onSaved={saved} />
           <section id="section-access" aria-label="Who can open it" className="min-w-0 scroll-mt-24">
             <AccessCard pageId={page.id} isPro={isPro} onSaved={saved} />
