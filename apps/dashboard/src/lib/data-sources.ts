@@ -46,6 +46,8 @@ export type Source = {
     read_only: { basis: 'server_annotation' | 'owner_confirmed'; confirmed_at?: string | null }
     connection?: { id: string | null; status: string; last_error?: string | null }
   }
+  /** Each viewer connects their own account: counts only, never their rows. */
+  per_viewer?: { rows_mode: 'private' | 'page'; viewers: { connected: number; ok: number; error: number; reconnect: number; last_run_at: string | null }; connect_path: string }
 }
 
 /** A remote MCP server's tool, from POST /api/sources/mcp/tools. */
