@@ -711,3 +711,21 @@ test("import: roles match whole name parts; palette steps and framework internal
   const none = I.importCss(":root{--color-pink-500:#ec4899;--tw-ring-offset-color:#fff}");
   assert.deepEqual(none.change.roles, {});
 });
+
+test("a Free account (billing on, no subscription) keeps one system: the second is refused and the list says 1 of 1", async () => {
+  const s = setup({ pro: [] });
+  assert.equal(s.env.BILLING_ENABLED, "1");
+  assert.equal((await s.req(OTHER, "POST", "/api/design-systems", { name: "One" })).status, 201);
+  for (const [path, body] of [["/api/design-systems", { name: "Two" }], ["/api/design-systems/import", { text: ":root{--primary:#4f46e5}" }], ["/api/design-systems/one/duplicate", {}]] as const) {
+    const r = await s.req(OTHER, "POST", path, body);
+    assert.equal(r.status, 402, path);
+  }
+  const list = (await s.req(OTHER, "GET", "/api/design-systems")).body;
+  assert.equal(list.systems.length, 1);
+  assert.equal(list.limit, 1);
+  // With billing off, everyone is on Free too.
+  const off = setup();
+  await off.req(OTHER, "POST", "/api/design-systems", { name: "One" });
+  assert.equal((await off.req(OTHER, "GET", "/api/design-systems")).body.limit, 1);
+  assert.equal((await off.req(OTHER, "POST", "/api/design-systems", { name: "Two" })).status, 409);
+});
