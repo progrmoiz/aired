@@ -212,7 +212,15 @@ export type BrandOutcome =
     };
 
 /** Content ready to store: the HTML, its sidecar, the title it gets, and the caller's plan (null when anonymous). */
-export type PreparedContent = { content: PageContent; html: string; title: string | null; ent: Entitlements | null; brand?: BrandOutcome };
+export type PreparedContent = {
+  content: PageContent;
+  html: string;
+  title: string | null;
+  ent: Entitlements | null;
+  brand?: BrandOutcome;
+  /** A multi-file site's file set, already written; the page write makes it live (routes/sites.ts). */
+  site?: { set: string };
+};
 
 const slugList = (slugs: string[]) => slugs.slice(0, 20).join(", ");
 
@@ -307,7 +315,7 @@ export async function createFromPublish(
   prepared: PreparedContent,
   route: string,
   /** Who may open it, carried over as stored (a duplicate keeps its original's PIN hash or "only these people"). */
-  carry: { pinHash?: string | null; access?: "people" | null } = {},
+  carry: { pinHash?: string | null; access?: "people" | null; id?: string } = {},
 ): Promise<Response> {
   const spam = spamRefusal(c, prepared.html, prepared.title, route);
   if (spam !== null) return spam;
@@ -327,7 +335,8 @@ export async function createFromPublish(
     dbRules = parsed.rules;
   }
 
-  const id = generateId();
+  // A site's files are written under its id before the page is (routes/sites.ts).
+  const id = carry.id ?? generateId();
   const token = generateToken();
   const tokenHash = await hashToken(token);
   const isPermanent = permanent === true || (permanent !== false && (typeof ttl !== "number" || ttl <= 0) && user !== null);
@@ -360,7 +369,7 @@ export async function createFromPublish(
   // D1 row, R2 HTML and KV cache record, or nothing (lib/page-write.ts).
   let htmlObj: R2Object | null;
   try {
-    htmlObj = await createPage(c.env, metadata, html, now.getTime(), content.sidecar, authorOf(c, false, message));
+    htmlObj = await createPage(c.env, metadata, html, now.getTime(), content.sidecar, authorOf(c, false, message), prepared.site ?? null);
   } catch (err) {
     if (err instanceof StorageUnavailable) {
       console.error("publish storage write failed", { id, err: err.message });
@@ -450,7 +459,7 @@ export async function replaceContent(
   const id = page.row.id;
   const { content, html } = prepared;
   const author = authorOf(c, opts.token !== null, opts.message);
-  const { metadata: updated, expiresAt, htmlEtag, version } = await updatePage(c.env, page, html, prepared.title, Date.now(), content.sidecar, author);
+  const { metadata: updated, expiresAt, htmlEtag, version } = await updatePage(c.env, page, html, prepared.title, Date.now(), content.sidecar, author, prepared.site ?? null);
   // Link-preview screenshot, after the response (lib/og-render.ts).
   c.executionCtx.waitUntil(refreshShot(c.env, id, updated, html, htmlEtag, { replacing: true }));
   recordPublish(c, id, "update", new TextEncoder().encode(html).byteLength);

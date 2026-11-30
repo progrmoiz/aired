@@ -32,8 +32,9 @@ export const CONFIRM_AFTER_MS = 24 * 60 * 60 * 1000;
 // Version files (lib/page-versions.ts) too: housekeeping removes them by their
 // D1 rows, and this catches any a failed write left behind. Cached PDFs
 // (lib/pdf-export.ts pdfKey), exported images (lib/export-formats.ts) and a custom
-// thumbnail (lib/thumbnail.ts) go with their page.
-const PAGE_FILE = /^pages\/([A-Za-z0-9_-]{1,64})\/(?:index\.html|shot\.jpg|tile\.jpg|thumb|doc\.json|versions\/[0-9a-f]{24}\.(?:html|doc\.json)|pdf\/[A-Za-z0-9]{1,12}\/(?:deck-(?:mark|clean)(?:-notes)?|(?:page|doc)-(?:a4|letter)-(?:mark|clean))\.pdf|export\/[A-Za-z0-9]{1,12}\/(?:png-(?:desktop|mobile)-(?:screen|full)-[12]x-(?:mark|clean)\.png|slides-[12]x-(?:mark|clean)\/[1-9]\d{0,2}\.png|layout\.json))$/;
+// thumbnail (lib/thumbnail.ts) go with their page, and so do a multi-file site's
+// files and file lists (lib/site-store.ts: site/<set>/<path>, site/<set>.json).
+const PAGE_FILE = /^pages\/([A-Za-z0-9_-]{1,64})\/(?:index\.html|shot\.jpg|tile\.jpg|thumb|doc\.json|versions\/[0-9a-f]{24}\.(?:html|doc\.json)|pdf\/[A-Za-z0-9]{1,12}\/(?:deck-(?:mark|clean)(?:-notes)?|(?:page|doc)-(?:a4|letter)-(?:mark|clean))\.pdf|export\/[A-Za-z0-9]{1,12}\/(?:png-(?:desktop|mobile)-(?:screen|full)-[12]x-(?:mark|clean)\.png|slides-[12]x-(?:mark|clean)\/[1-9]\d{0,2}\.png|layout\.json)|site\/[0-9a-f]{24}(?:\.json|\/[^\n]{1,240}))$/;
 
 /** The page id of a page file key (HTML or screenshot), or null for anything else. */
 export function pageIdFromKey(key: string): string | null {

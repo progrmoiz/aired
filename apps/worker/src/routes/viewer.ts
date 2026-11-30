@@ -44,6 +44,9 @@ import { loadUserRecord } from "../lib/user-record.ts";
 import { isGithubId } from "../lib/user-link.ts";
 import { iconLetter } from "../lib/app-icon.ts";
 import type { Context } from "hono";
+import { setOf } from "../lib/site-store.ts";
+import { siteNeedsGrant } from "../lib/site-grant.ts";
+import { siteRedirect } from "../lib/site-links.ts";
 
 /** A page that has used up its view limit. */
 function viewLimitReached(): Response {
@@ -76,7 +79,24 @@ viewer.get("/oembed", (c) => {
   return c.redirect(`/api/oembed${search}`, 308);
 });
 
-async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Response> {
+/**
+ * A page of a multi-file site (routes/site-serve.ts): which HTML to serve
+ * and what the site route already knows. Absent for /p/:id and /embed/:id.
+ */
+export type SiteDoc = {
+  /** The R2 key of a page in the site; null for its entry page (pages/<id>/index.html). */
+  key: string | null;
+  /** The entry page's etag: live reload and previews follow the site, not one of its pages. */
+  entryEtag: string | null;
+  /** Under a valid grant (lib/site-grant.ts): the PIN was passed and the view counted. */
+  granted: boolean;
+  /** The view was counted by the redirect that brought the visitor here. */
+  counted: boolean;
+  /** The page's path in the site ("" for the entry page). */
+  path: string;
+};
+
+export async function servePage(c: Context<AppBindings>, embed: boolean, site?: SiteDoc): Promise<Response> {
   const id = c.req.param("id") ?? "";
   const origin = siteOrigin(c.env);
 
@@ -109,8 +129,8 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     return viewLimitReached();
   }
 
-  // Check PIN protection
-  if (metadata.pin !== null) {
+  // Check PIN protection (a site's grant says it was passed: lib/site-grant.ts)
+  if (metadata.pin !== null && site?.granted !== true) {
     // The cookie is an HMAC token from verify-pin, never the PIN itself.
     const allowed = await verifyPinCookie(
       c.env.SESSION_SECRET,
@@ -142,10 +162,14 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Count the view while R2 fetches the HTML: one D1 write (lib/view-counts.ts),
   // atomic, so a view limit holds. No KV write. If D1 fails, the page still
   // opens and the view goes uncounted.
-  const counting = countPageView(c.env.DB, id, metadata.readCount, metadata.reads).catch((err) => {
-    console.error("view count failed", { id, err });
-    return null;
-  });
+  // A site's pages opened under its grant, or right after the redirect that counted the view, don't count again.
+  const skipCount = site !== undefined && (site.granted || site.counted);
+  const counting = skipCount
+    ? Promise.resolve({ counted: true as const, count: metadata.readCount })
+    : countPageView(c.env.DB, id, metadata.readCount, metadata.reads).catch((err) => {
+        console.error("view count failed", { id, err });
+        return null;
+      });
   // Data sources (lib/data-panel.ts): whether this page shows a Data
   // button or table downloads, read alongside the HTML. Owned pages only;
   // not in an embed (the frame is for looking at the page). A D1 error
@@ -156,7 +180,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
         return null;
       })
     : Promise.resolve(null);
-  const obj = await c.env.PAGES_BUCKET.get(`pages/${id}/index.html`);
+  const obj = await c.env.PAGES_BUCKET.get(site?.key ?? `pages/${id}/index.html`);
   const counted = await counting;
   if (obj === null) {
     return notFoundPage(c.env.ASSETS, c.req.url, "Page content not found");
@@ -164,6 +188,14 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   if (counted !== null && !counted.counted) {
     return viewLimitReached();
   }
+  // A multi-file site (lib/site-store.ts): the view is counted, now into the
+  // site's folder, where its relative links work, signed when it's gated.
+  if ((site === undefined && setOf(obj) !== null) || (site !== undefined && !site.granted && siteNeedsGrant(metadata))) {
+    return siteRedirect({
+      secret: c.env.SESSION_SECRET, id, embed, gate: metadata, path: site?.path ?? "", search: new URL(c.req.url).search, nowSec: Math.floor(Date.now() / 1000),
+    });
+  }
+  const etag = site?.entryEtag ?? obj.etag;
   const newReadCount = counted !== null ? counted.count : metadata.readCount + 1;
   // That was the last view the page allows: open tabs reconnect and are
   // refused (the socket route checks the D1 count), as their db calls are.
@@ -180,7 +212,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // The details Pro owners see (lib/view-event.ts): page, owner, country,
   // referrer host and day. Never the IP. writeDataPoint doesn't block.
   const now = Date.now();
-  try {
+  if (!skipCount) try {
     c.env.VIEWS?.writeDataPoint(
       viewEvent({ pageId: id, ownerId: metadata.ownerId, headers: c.req.raw.headers, siteHost: new URL(siteOrigin(c.env)).host, nowMs: now }),
     );
@@ -188,7 +220,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     console.error("view event write failed", { id, err });
   }
   // The public per-country totals (GET /api/stats), in the background.
-  if (counted !== null) {
+  if (counted !== null && !skipCount) {
     const country = viewerCountry(c.req.raw.headers);
     c.executionCtx.waitUntil(
       countCountryView(c.env.DB, country).catch((err) => console.error("country view count failed", { id, err })),
@@ -265,7 +297,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Live reload (lib/live-reload.ts): an open tab picks up a new version
   // of the page within seconds. Tied to the page's gate, like the data layer.
   const liveReload = await liveReloadFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag: obj.etag, nowMs: now,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag, nowMs: now,
   }).catch((err) => {
     console.error("live reload token failed", { id, err });
     return "";
@@ -276,7 +308,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // layer it carries the db token (the room knows the viewer); otherwise a
   // watch token. Off whenever live reload is.
   const channel = liveReload === "" ? "" : await liveChannelFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag: obj.etag, dbToken: dataLayer?.dbToken ?? null, nowMs: now,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag, dbToken: dataLayer?.dbToken ?? null, nowMs: now,
   }).catch((err) => {
     console.error("live channel token failed", { id, err });
     return "";
@@ -298,7 +330,8 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Who opened it (routes/opens.ts): an owned page opened by anyone but its
   // owner or a bot reports an open once it has been on screen a moment,
   // under the visitor's confirmed email or recipient link (?r=) if any.
-  const openBeacon = await openBeaconForRequest(c, {
+  // One open per visit to a site: its other pages opened under the grant don't report another.
+  const openBeacon = site !== undefined && site.granted && site.key !== null ? { script: "", recipient: false } : await openBeaconForRequest(c, {
     id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
   }).catch((err) => {
     console.error("open beacon failed", { id, err: String(err) });

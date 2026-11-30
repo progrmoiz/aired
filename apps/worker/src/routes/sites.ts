@@ -1,0 +1,323 @@
+import { Hono, type Context } from "hono";
+import type { AppBindings } from "../types.js";
+import { capTitle, extractTitle, generateId, parseBody, publishBody, verifyToken, MAX_SIZE } from "@aired/core";
+import { publishRateLimit, rateLimit } from "../middleware/rate-limit.js";
+import { TIERS } from "../lib/rate-limit-tiers.js";
+import { authorizePageWrite } from "../lib/claim-decision.js";
+import { apiError } from "../lib/errors.ts";
+import { billingEnabled, getEntitlements, upgradeUrl, type Entitlements } from "../lib/entitlements.ts";
+import { siteOrigin } from "../lib/origin.ts";
+import { detectSpam, SPAM_REJECTION } from "../lib/spam.js";
+import {
+  createFromPublish,
+  invalidInput,
+  invalidToken,
+  noCredential,
+  ownerAccess,
+  pageFor,
+  replaceContent,
+  replaceRefusal,
+  sentUpdateToken,
+  spamScreened,
+  type PreparedContent,
+} from "../lib/pages-service.ts";
+import type { LoadedPage } from "../lib/page-write.ts";
+import { SITE_LIMITS, type SiteLimits } from "../lib/site-limits.ts";
+import { extensionOf, isHtmlPath, vetSiteFiles, type SiteProblem, type SkippedFile } from "../lib/site-files.ts";
+import { planZip, unpackZip, type ZipPlan } from "../lib/site-unzip.ts";
+import { filesFromMap, optionsFromHeader, pickOptions, SITE_JSON_MAX_BYTES } from "../lib/site-input.ts";
+import { rewriteCss, rewriteHtml, siteIndex } from "../lib/site-rewrite.ts";
+import { dropSets, newSetId, readListing, SetWriter } from "../lib/site-store.ts";
+
+/**
+ * Multi-file sites: a folder or .zip (index.html plus CSS, JS, images,
+ * fonts and other pages) published as one link (lib/site-files.ts has the
+ * rules, lib/site-store.ts the storage, routes/site-serve.ts the serving).
+ *
+ *   POST /api/sites              a new site
+ *   PUT  /api/pages/:id/site     new files for a page (site or not), by its
+ *                                update token or as its signed-in owner
+ *   GET  /api/pages/:id/files    the live file list, for the owner
+ *
+ * The body is a zip (application/zip, options as base64url JSON in
+ * X-Aired-Options), a form (site=@site.zip, options=JSON), or JSON with a
+ * `files` map of path to text or { base64 } (lib/site-input.ts).
+ *
+ * The site is checked before anything is written: names, types, the plan's
+ * file count and sizes, an index.html at the top (a zip's central directory
+ * says all of that without unpacking). Then each file is unpacked, has its
+ * root-relative links made relative (lib/site-rewrite.ts), is spam-screened
+ * if it's a page and the caller is, and goes to R2 under a new set id. Only
+ * then is the page created or updated, through the same service as any
+ * publish (lib/pages-service.ts): token rules, the responses rule, history,
+ * the link preview, and the write of index.html that makes the new set
+ * live. If that refuses, the set is deleted again; if it succeeds, the old
+ * set is.
+ *
+ * Only .ts imports and type imports beyond the routes it shares, so the
+ * HTTP tests run it with app.request().
+ */
+const sites = new Hono<AppBindings>();
+
+type C = Context<AppBindings>;
+
+type Incoming =
+  | { kind: "zip"; zip: Uint8Array; options: Record<string, unknown> }
+  | { kind: "files"; files: unknown; options: Record<string, unknown> };
+
+/** Reads the request in whichever of the three forms it came. */
+async function readIncoming(c: C): Promise<Incoming | Response> {
+  const type = (c.req.header("Content-Type") ?? "").toLowerCase();
+  if (type.startsWith("application/json")) {
+    const length = Number(c.req.header("Content-Length") ?? "0");
+    if (length > SITE_JSON_MAX_BYTES) return apiError(c, 413, "payload_too_large", `A JSON site can be at most ${SITE_JSON_MAX_BYTES / 1024 / 1024} MB. Send a zip for bigger sites.`);
+    const text = await c.req.text();
+    if (text.length > SITE_JSON_MAX_BYTES) return apiError(c, 413, "payload_too_large", "Send a zip for sites this big.");
+    let body: unknown;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return apiError(c, 400, "invalid_json", "The request body isn't valid JSON.");
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return apiError(c, 400, "invalid_input", "Request body must be a JSON object");
+    return { kind: "files", files: (body as Record<string, unknown>).files, options: pickOptions(body) };
+  }
+  if (type.startsWith("multipart/form-data")) {
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch (err) {
+      if (err instanceof Error && err.name === "BodyLimitError") throw err;
+      return apiError(c, 400, "invalid_input", "The form couldn't be read.");
+    }
+    const file = (form.get("site") ?? form.get("zip") ?? form.get("file")) as File | string | null;
+    if (file === null || typeof file === "string") return apiError(c, 400, "invalid_input", "Send the zip as the form's `site` file (curl -F site=@site.zip).", { field: "site" });
+    let options: Record<string, unknown> = {};
+    const raw = form.get("options");
+    if (typeof raw === "string" && raw.trim() !== "") {
+      try {
+        options = pickOptions(JSON.parse(raw));
+      } catch {
+        return apiError(c, 400, "invalid_input", "options must be JSON.", { field: "options" });
+      }
+    }
+    return { kind: "zip", zip: new Uint8Array(await file.arrayBuffer()), options };
+  }
+  if (type === "" || type.startsWith("application/zip") || type.startsWith("application/x-zip") || type.startsWith("application/octet-stream")) {
+    const options = optionsFromHeader(c.req.header("X-Aired-Options"));
+    if (typeof options === "string") return apiError(c, 400, "invalid_input", options);
+    return { kind: "zip", zip: new Uint8Array(await c.req.arrayBuffer()), options };
+  }
+  return apiError(c, 415, "unsupported_media_type", "Send a zip (Content-Type: application/zip), a form with the zip as `site`, or JSON with a `files` map.");
+}
+
+/** A site that didn't fit: the plan's 402 when Pro would take it and the caller can upgrade, else the problem. */
+function refuse(c: C, problem: SiteProblem, ent: Entitlements | null, fitsPro: () => boolean): Response {
+  const limit = problem.code === "site_too_large" || problem.code === "too_many_files";
+  if (limit && ent !== null && ent.plan === "free" && billingEnabled(c.env) && fitsPro()) {
+    return c.json(
+      { error: "This needs Pro", code: "plan_limit", limit: problem.code === "too_many_files" ? "site_files" : "site_size", message: problem.message, upgrade_url: upgradeUrl(siteOrigin(c.env), "site") },
+      402,
+    );
+  }
+  return apiError(c, limit ? 413 : 400, problem.code, problem.message, problem.path !== undefined ? { path: problem.path } : {});
+}
+
+class SpamFound extends Error {}
+
+const dec = new TextDecoder();
+const enc = new TextEncoder();
+
+/**
+ * One file on its way to R2: root-relative links made relative in pages and
+ * stylesheets (kept as uploaded if that would more than double it), and
+ * pages spam-screened when the caller is.
+ */
+function fileStore(writer: SetWriter, has: ReadonlySet<string>, limits: SiteLimits, screened: boolean, entry: { html: string | null }) {
+  return async (path: string, bytes: Uint8Array, contentType: string) => {
+    let out = bytes;
+    const html = isHtmlPath(path);
+    if (html || extensionOf(path) === "css") {
+      const text = dec.decode(bytes);
+      const rewritten = html ? rewriteHtml(text, path, has) : rewriteCss(text, path, has);
+      if (rewritten !== text) {
+        const next = enc.encode(rewritten);
+        if (next.byteLength <= limits.fileBytes && next.byteLength <= bytes.byteLength * 2 + 1024) out = next;
+      }
+      if (html && screened && detectSpam(text, null).spam) throw new SpamFound();
+      if (path === "index.html") entry.html = out === bytes ? text : rewritten;
+    }
+    await writer.add(path, out, contentType);
+  };
+}
+
+async function publishSite(c: C, existingId: string | null): Promise<Response> {
+  const user = c.get("user");
+  const ent = user ? await getEntitlements(c.env, user.id) : null;
+  const limits = ent?.sites ?? SITE_LIMITS.free;
+
+  // An update's page and credentials are checked before anything is uploaded.
+  let page: LoadedPage | null = null;
+  let incoming: Incoming | Response;
+  if (existingId !== null) {
+    const found = await pageFor(c, existingId, "site_update");
+    if (found instanceof Response) return found;
+    page = found;
+  }
+  incoming = await readIncoming(c);
+  if (incoming instanceof Response) return incoming;
+  const options = incoming.options;
+
+  let token: string | null = null;
+  if (page !== null) {
+    token = sentUpdateToken(c, options.update_token);
+    const sent = token;
+    const auth = await authorizePageWrite({
+      ownerId: page.row.ownerId,
+      tokenHash: page.row.tokenHash,
+      token: sent,
+      userId: user?.id ?? null,
+      allowSession: true,
+      matches: (hash) => verifyToken(sent as string, hash),
+    });
+    if (!auth.ok) return auth.reason === "bad_token" ? invalidToken(c) : noCredential(c);
+    if (!auth.viaToken) token = null;
+    const refusal = await replaceRefusal(c, page);
+    if (refusal !== null) return refusal;
+  }
+
+  // The options, checked as a publish's are (the HTML is filled in once index.html is read).
+  const parsed = parseBody(publishBody, { ...options, html: "<!doctype html>", update_token: undefined });
+  if (!parsed.ok) return invalidInput(c, parsed.error, parsed.field);
+
+  // Everything about the site that can be known before unpacking it.
+  let zipPlan: ZipPlan | null = null;
+  let loose: Array<{ path: string; bytes: Uint8Array; contentType: string }> | null = null;
+  let skipped: SkippedFile[];
+  let paths: string[];
+  if (incoming.kind === "zip") {
+    const zip = incoming.zip;
+    const planned = planZip(zip, limits);
+    if (!planned.ok) return refuse(c, planned.problem, ent, () => planZip(zip, SITE_LIMITS.pro).ok);
+    zipPlan = planned.plan;
+    skipped = planned.plan.skipped;
+    paths = planned.plan.files.map((f) => f.path);
+  } else {
+    const files = incoming.files;
+    const mapped = filesFromMap(files, limits);
+    if (!mapped.ok) return refuse(c, mapped.problem, ent, () => {
+      const pro = filesFromMap(files, SITE_LIMITS.pro);
+      return pro.ok && vetSiteFiles(pro.files, SITE_LIMITS.pro).ok;
+    });
+    const vetted = vetSiteFiles(mapped.files, limits);
+    if (!vetted.ok) return refuse(c, vetted.problem, ent, () => vetSiteFiles(mapped.files, SITE_LIMITS.pro).ok);
+    loose = vetted.files;
+    skipped = vetted.skipped;
+    paths = vetted.files.map((f) => f.path);
+  }
+
+  const id = existingId ?? generateId();
+  const writer = new SetWriter(c.env.PAGES_BUCKET, id, newSetId());
+  const entry: { html: string | null } = { html: null };
+  const store = fileStore(writer, siteIndex(paths), limits, spamScreened(c, page?.row.ownerId ?? null), entry);
+  try {
+    if (zipPlan !== null && incoming.kind === "zip") {
+      const unpacked = await unpackZip(incoming.zip, zipPlan, limits, (f) => store(f.path, f.bytes, f.contentType));
+      if (!unpacked.ok) {
+        await writer.abort();
+        return refuse(c, unpacked.problem, ent, () => false);
+      }
+    } else if (loose !== null) {
+      for (const f of loose) await store(f.path, f.bytes, f.contentType);
+    }
+  } catch (err) {
+    await writer.abort();
+    if (err instanceof SpamFound) {
+      console.log({ event: "spam_rejected", route: "api_sites", reason: "site_page" });
+      return apiError(c, 422, "spam_rejected", SPAM_REJECTION);
+    }
+    throw err;
+  }
+
+  const html = entry.html ?? "";
+  // index.html is the page: the plan's page size applies to it (the relative
+  // links a site's page has are what makes it a site, so the single-page
+  // check against them doesn't).
+  const maxBytes = ent !== null ? ent.maxBytes : MAX_SIZE;
+  const htmlBytes = enc.encode(html).byteLength;
+  if (htmlBytes > maxBytes || html.trim() === "") {
+    await writer.abort();
+    return apiError(c, 400, "invalid_html", html.trim() === "" ? "index.html is empty." : `index.html is ${(htmlBytes / 1024 / 1024).toFixed(2)} MB; a page can be at most ${maxBytes / 1024 / 1024} MB on this plan.`);
+  }
+
+  let listing;
+  try {
+    listing = await writer.finish(Date.now());
+  } catch (err) {
+    await writer.abort();
+    console.error("site files write failed", { id, err: String(err) });
+    return apiError(c, 503, "storage_unavailable", "The site's files couldn't be saved. Try again in a minute.");
+  }
+
+  const title = capTitle(parsed.data.title) ?? capTitle(extractTitle(html));
+  const prepared: PreparedContent = {
+    content: { html, title: null, kind: "page", sidecar: null },
+    html,
+    title,
+    ent,
+    site: { set: writer.set },
+  };
+  let res: Response;
+  try {
+    res =
+      page !== null
+        ? await replaceContent(c, page, prepared, { token, ...(parsed.data.message !== undefined ? { message: parsed.data.message } : {}), route: "api_site_update" })
+        : await createFromPublish(c, parsed.data, prepared, "api_sites", { id });
+  } catch (err) {
+    await writer.abort();
+    throw err;
+  }
+  if (res.status !== 200) {
+    await writer.abort();
+    return res;
+  }
+  const body = (await res.json()) as Record<string, unknown>;
+  // The new set is live: every other set of this page goes, after the answer.
+  c.executionCtx.waitUntil(dropSets(c.env.PAGES_BUCKET, id, writer.set).catch((err) => console.error("old site files cleanup failed", { id, err: String(err) })));
+  return c.json({
+    ...body,
+    url: typeof body.url === "string" ? `${body.url}/` : body.url,
+    site: {
+      files: listing.files.length,
+      bytes: listing.bytes,
+      ...(skipped.length > 0 ? { skipped: skipped.slice(0, 50) } : {}),
+    },
+  });
+}
+
+// POST /api/sites — a new multi-file site.
+sites.post("/sites", publishRateLimit, (c) => publishSite(c, null));
+
+// PUT /api/pages/:id/site — new files for an existing page.
+sites.put("/pages/:id/site", rateLimit(TIERS.page_update), (c) => publishSite(c, c.req.param("id") ?? ""));
+
+// GET /api/pages/:id/files — the live site's files (path, size, type), for its
+// owner or with its update token. A single-file page answers site: false.
+sites.get("/pages/:id/files", rateLimit(TIERS.page_options), async (c) => {
+  const id = c.req.param("id") ?? "";
+  const page = await pageFor(c, id, "site_files");
+  if (page instanceof Response) return page;
+  const access = await ownerAccess(c, page, sentUpdateToken(c));
+  if (!access.ok) return apiError(c, access.status, access.code, access.error);
+  let found;
+  try {
+    found = await readListing(c.env.PAGES_BUCKET, id);
+  } catch (err) {
+    console.error("site listing read failed", { id, err: String(err) });
+    return apiError(c, 503, "unavailable", "The file list couldn't be read. Try again in a minute.");
+  }
+  if (found === null) return c.json({ id, site: false, files: [], bytes: 0 });
+  return c.json({ id, site: true, files: found.listing.files, bytes: found.listing.bytes, count: found.listing.files.length });
+});
+
+export { sites };

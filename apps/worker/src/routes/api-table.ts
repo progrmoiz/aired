@@ -28,6 +28,7 @@ import { designSystems } from "./design-systems.ts";
 import { upgradePrompts } from "./upgrade-prompts.ts";
 import { thumbnail } from "./thumbnail.ts";
 import { transfers } from "./transfers.ts";
+import { sites } from "./sites.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -70,6 +71,8 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api", versions],
   ["/api", openapi],
   ["/api", api],
+  // Multi-file sites: POST /api/sites, PUT /api/pages/:id/site, GET /api/pages/:id/files.
+  ["/api", sites],
   ["/api", report],
   ["/api", siteEvent],
   ["/api", upgradePrompts],

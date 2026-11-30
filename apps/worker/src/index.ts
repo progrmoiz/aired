@@ -20,6 +20,7 @@ import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
+import { siteServe } from "./routes/site-serve.ts";
 import { appRoutes } from "./routes/app.ts";
 import { presenter } from "./routes/presenter.ts";
 import { pruneAccessData } from "./lib/access-store.ts";
@@ -243,6 +244,9 @@ app.route("/", pageComments);
 // Installable pages: manifest, app shell, service worker and icons under
 // /p/:id/ (routes/app.ts), before the viewer.
 app.route("/", appRoutes);
+// Multi-file sites: /p/:id/<path> and /embed/:id/<path> (routes/site-serve.ts),
+// after every other /p/:id/... route and before the viewer.
+app.route("/", siteServe);
 // Mount viewer routes
 app.route("/", viewer);
 
