@@ -24,6 +24,9 @@ export const INTERNAL_ROUTES: Record<string, string> = {
   "GET /api/admin/feedback": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/site-events": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/publish-sources": "Operator only (ADMIN_TOKEN); off unless set.",
+  "GET /api/admin/upgrade-funnel": "Operator only (ADMIN_TOKEN); off unless set.",
+  "GET /api/upgrade-prompts": "The dashboard and home page asking which upgrade prompts may show.",
+  "POST /api/upgrade-prompts/events": "The dashboard and home page counting upgrade prompts: shown, dismissed, clicked.",
   "POST /api/billing/webhook": "Stripe's webhook, verified by its signature; not for clients.",
   "POST /api/site-event": "The website's own click counter for guide pages.",
   "POST /api/me/pages/shots": "The dashboard asking for missing tile screenshots.",
@@ -135,6 +138,11 @@ const PUBLISH_ANSWER = obj(
       { description: "Only when brand was sent, or the content asks for it. choose_system: there's no default, so ask once and publish again with a slug; no_default: the owner chose none." },
     ),
     upgrade: obj({ reason: str(), url: str() }),
+    prompt: obj(
+      { place: str(), text: str(), url: str() },
+      ["place", "text", "url"],
+      { description: "Only when the request sent X-Aired-Prompt: cli, for a signed-in Free account, at most once a day: one line the CLI prints after publishing." },
+    ),
   },
   ["id", "url", "expiresAt"],
 );
