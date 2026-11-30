@@ -56,9 +56,12 @@ export async function securityHeadersMiddleware(
 /**
  * Apply CSP and security headers to an HTML response for a published page.
  *
- * Anonymous pages are never indexable: search engines are told not to index
- * them or follow their links. That removes the payoff for backlink spam, which
- * only works if the page ranks and passes link equity from aired.sh.
+ * Only pages their owner listed in the public gallery are indexable
+ * (lib/gallery.ts: signed-in owner, opted in, no PIN or people, past the
+ * wait). Every other page, anonymous ones included, tells search engines not
+ * to index it or follow its links. That keeps private work out of search and
+ * removes the payoff for backlink spam, which only works if the page ranks
+ * and passes link equity from aired.sh.
  *
  * `embed` (GET /embed/:id): framing allowed, and never indexed, since
  * the page itself at /p/:id is the one to find.

@@ -26,6 +26,8 @@ export const INTERNAL_ROUTES: Record<string, string> = {
   "GET /api/admin/publish-sources": "Operator only (ADMIN_TOKEN); off unless set.",
   "POST /api/admin/pages/:id/takedown": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/upgrade-funnel": "Operator only (ADMIN_TOKEN); off unless set.",
+  "GET /api/admin/gallery": "Operator only (ADMIN_TOKEN); off unless set.",
+  "POST /api/admin/gallery/:id": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/upgrade-prompts": "The dashboard and home page asking which upgrade prompts may show.",
   "POST /api/upgrade-prompts/events": "The dashboard and home page counting upgrade prompts: shown, dismissed, clicked.",
   "POST /api/billing/webhook": "Stripe's webhook, verified by its signature; not for clients.",
@@ -740,7 +742,58 @@ const THUMB_TRANSFER_OPERATIONS: Record<string, Op> = {
   },
 };
 
+// The public gallery (routes/gallery.ts, lib/gallery.ts).
+const GALLERY = obj(
+  {
+    gallery: obj(
+      {
+        on: bool("The owner switched Show in gallery on."),
+        listed: bool("It shows at /gallery now (and may be indexed by search engines)."),
+        eligible: bool("It can be switched on: signed-in owner, no PIN, no list of people, no view limit, not hidden."),
+        refusals: arr(obj({ code: { type: "string", enum: ["sign_in_required", "anonymous", "not_owner", "pin", "people", "view_limit", "hidden"] }, message: str() }, ["code", "message"])),
+        shows_at: nullable(str("While waiting: when it will show (new pages wait 24 hours, or until 25 views).")),
+        hidden: bool("An operator, or reports, took it out of the gallery."),
+        hearts: int(),
+        url: str(),
+      },
+      ["on", "listed", "eligible", "refusals", "shows_at", "hidden", "hearts"],
+    ),
+  },
+  ["gallery"],
+);
+const GALLERY_OPERATIONS: Record<string, Op> = {
+  "GET /api/pages/:id/gallery": {
+    summary: "Whether a page is in the public gallery",
+    description: "The owner's view (signed in): switched on or not, listed now or waiting, and why it can't be when it can't. Someone else's page answers 404.",
+    tags: ["Pages"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "The gallery state.", schema: GALLERY },
+    errors: [401, 404, 429, 503],
+  },
+  "PUT /api/pages/:id/gallery": {
+    summary: "Show a page in the public gallery, or stop",
+    description:
+      "{on: true} lists it at aired.sh/gallery and /trending, lets viewers give it a heart from its badge, and lets search engines index it; {on: false} undoes all three. " +
+      "Opt-in, signed-in owner only (an update token can't). Pages with a PIN, a list of people or a view limit can't be listed (409 not_eligible, with refusals), and adding one later takes the page out. New pages show 24 hours after they're switched on, or once they have 25 views.",
+    tags: ["Pages"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ on: bool() }, ["on"]),
+    ok: { description: "The gallery state.", schema: GALLERY },
+    errors: [400, 401, 404, 409, 429, 503],
+  },
+  "POST /api/gallery/:id/report": {
+    summary: "Report a page in the gallery",
+    description: "One report per network per page. Three reports hide the page from the gallery until someone at aired reviews it. For anything illegal or harmful outside the gallery, use POST /api/report.",
+    tags: ["Pages"],
+    auth: ["none"],
+    body: obj({ reason: { type: "string", enum: ["spam", "scam", "adult", "hate", "copyright", "other"] } }, ["reason"]),
+    ok: { description: "Received.", schema: obj({ ok: bool(), message: str() }, ["ok"]) },
+    errors: [400, 404, 429, 503],
+  },
+};
+
 const OPERATIONS: Record<string, Op> = {
+  ...GALLERY_OPERATIONS,
   ...DS_OPERATIONS,
   ...COMMENT_OPERATIONS,
   ...OPENS_OPERATIONS,

@@ -28,6 +28,7 @@ import { designSystems } from "./design-systems.ts";
 import { upgradePrompts } from "./upgrade-prompts.ts";
 import { thumbnail } from "./thumbnail.ts";
 import { transfers } from "./transfers.ts";
+import { galleryApi } from "./gallery.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -59,6 +60,8 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // Custom thumbnails (/api/pages/:id/thumbnail) and ownership transfers (/api/transfers...).
   ["/api", thumbnail],
   ["/api", transfers],
+  // "Show in gallery" and the gallery's Report button (routes/gallery.ts).
+  ["/api", galleryApi],
   ["/api", slides],
   // "See who opened it": opens, recipient links and alerts (routes/opens.ts).
   ["/api", opensApi],

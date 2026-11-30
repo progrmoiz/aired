@@ -15,6 +15,7 @@ import { prunePromptData } from "./lib/upgrade-prompts.ts";
 import { goPro } from "./routes/upgrade-prompts.ts";
 import { runOpenAlerts } from "./lib/open-alerts.ts";
 import { viewerSources } from "./routes/viewer-sources.ts";
+import { gallerySite } from "./routes/gallery.ts";
 import { pruneViewerSources } from "./lib/viewer-sources.ts";
 import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
@@ -231,6 +232,9 @@ app.route("/", openBeacon);
 // Per-viewer data sources: the page's calls (POST /c/:id/vsource*) and aired's
 // own page where each viewer connects their account (routes/viewer-sources.ts).
 app.route("/", viewerSources);
+// Gallery hearts from a page's aired bar (POST /c/:id/heart) and the /gallery
+// and /trending listings (routes/gallery.ts), before the data layer's /c/* routes.
+app.route("/", gallerySite);
 // aired.db, datasets, the live channel's socket and "save as you"
 // (routes/page-db.ts), before collect's catch-all for /c/:id/:op.
 app.route("/", pageDb);

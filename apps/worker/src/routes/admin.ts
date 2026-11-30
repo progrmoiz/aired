@@ -9,6 +9,7 @@ import { siteEventQuery } from "../lib/site-event.ts";
 import { publishSourceQuery } from "../lib/publish-source.ts";
 import { deletePage, loadPage, pageLeftovers, removeLeftovers } from "../lib/page-write.ts";
 import { loadFunnel, parseFunnelDays } from "../lib/upgrade-prompts.ts";
+import { reviewEntry, reviewQueue } from "../lib/gallery.ts";
 
 /**
  * Operator-only endpoints. Off unless the ADMIN_TOKEN secret is set
@@ -266,6 +267,32 @@ admin.get("/upgrade-funnel", async (c) => {
   const days = parseFunnelDays(c.req.query("days"));
   if (days === null) return c.json({ error: "days must be a whole number from 1 to 90" }, 400);
   return c.json(await loadFunnel(c.env.DB, days, Date.now()));
+});
+
+// GET /api/admin/gallery?show=reported|hidden — the gallery's review queue
+// (lib/gallery.ts): pages with reports since their last review (default), or
+// hidden ones. POST /api/admin/gallery/:id {hide: true|false} hides a page
+// from the gallery, or keeps it listed (marked reviewed: it skips the wait and
+// older reports stop counting). Neither touches the page itself; use
+// takedown above for that.
+admin.get("/gallery", async (c) => {
+  const show = c.req.query("show") ?? "reported";
+  if (show !== "reported" && show !== "hidden") return c.json({ error: "show must be reported or hidden" }, 400);
+  return c.json({ pages: await reviewQueue(c.env.DB, show) });
+});
+
+admin.post("/gallery/:id", async (c) => {
+  let body: { hide?: unknown } = {};
+  try {
+    body = (await c.req.json()) ?? {};
+  } catch {
+    return c.json({ error: "Send {\"hide\": true} or {\"hide\": false}" }, 400);
+  }
+  if (typeof body.hide !== "boolean") return c.json({ error: "Send {\"hide\": true} or {\"hide\": false}" }, 400);
+  const entry = await reviewEntry(c.env.DB, c.req.param("id") ?? "", body.hide, Date.now());
+  if (entry === null) return c.json({ error: "That page was never in the gallery" }, 404);
+  log("warn", "admin_gallery_review", { id: entry.pageId, hide: body.hide }, c.get("requestId"));
+  return c.json({ ok: true, entry });
 });
 
 export { admin };

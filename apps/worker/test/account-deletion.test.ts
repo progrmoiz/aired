@@ -28,6 +28,7 @@ function d1() {
   db.exec(migration("0034_design_systems.sql"));
   db.exec(migration("0035_upgrade_prompts.sql"));
   db.exec(migration("0036_transfers_thumbnails.sql"));
+  db.exec(migration("0043_gallery.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {

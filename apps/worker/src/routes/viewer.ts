@@ -43,6 +43,7 @@ import { stripAuthorAppTags } from "../lib/app-tags.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { isGithubId } from "../lib/user-link.ts";
 import { iconLetter } from "../lib/app-icon.ts";
+import { listedState } from "../lib/gallery.ts";
 import type { Context } from "hono";
 
 /** A page that has used up its view limit. */
@@ -156,6 +157,16 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
         return null;
       })
     : Promise.resolve(null);
+  // The public gallery (lib/gallery.ts): only a page its owner listed there
+  // is indexed by search engines and gets the heart. Never one with a PIN, a
+  // list of people or a view limit, nor in an embed. A D1 error leaves it
+  // unlisted (noindex), the safe side.
+  const gallery = !embed && metadata.ownerId !== null && !restricted && metadata.pin === null && metadata.reads === null
+    ? listedState(c.env.DB, id, Date.now()).catch((err) => {
+        console.error("gallery state read failed", { id, err: String(err) });
+        return null;
+      })
+    : Promise.resolve(null);
   const obj = await c.env.PAGES_BUCKET.get(`pages/${id}/index.html`);
   const counted = await counting;
   if (obj === null) {
@@ -199,7 +210,8 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   if (visitor !== null && metadata.ownerId !== null) logVisit(c, id, metadata.ownerId, visitor);
 
   const headers = new Headers();
-  applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted, embed });
+  const listed = (await gallery)?.listed === true;
+  applyPageHeaders(headers, { indexable: listed, embed });
   // A private page is for this browser only: no shared cache keeps a copy.
   if (restricted) headers.set("Cache-Control", "private, no-store");
 
@@ -372,6 +384,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
       downloads,
       embed,
       appInstall: install === null,
+      heart: listed ? { count: (await gallery)!.hearts } : undefined,
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.

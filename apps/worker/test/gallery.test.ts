@@ -1,0 +1,416 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import "./helpers/worker-loader.ts";
+import { fakeD1 } from "./helpers/d1.ts";
+
+// The public gallery and hearts (lib/gallery.ts, routes/gallery.ts) on the
+// real routes and the viewer, over fake bindings (D1 is real SQLite with the
+// real migrations).
+const { Hono } = await import("hono");
+const { viewer } = await import("../src/routes/viewer.ts");
+const { galleryApi, gallerySite } = await import("../src/routes/gallery.ts");
+const { admin } = await import("../src/routes/admin.ts");
+const { insertPageRow, rowFromMetadata } = await import("../src/lib/pages-store.ts");
+const { serializeMetadata, hashToken } = await import("@aired/core");
+const G = await import("../src/lib/gallery.ts");
+const { galleryPage } = await import("../src/lib/gallery-page.ts");
+const { injectAiredBar } = await import("../src/lib/aired-bar.ts");
+const { deleteAccountRows } = await import("../src/lib/billing/forget.ts");
+
+// Workers' crypto.subtle.timingSafeEqual (the admin gate's compare), which node lacks.
+const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual?: (a: ArrayBuffer, b: ArrayBuffer) => boolean };
+if (subtle.timingSafeEqual === undefined) {
+  const { timingSafeEqual } = await import("node:crypto");
+  subtle.timingSafeEqual = (a, b) => a.byteLength === b.byteLength && timingSafeEqual(new Uint8Array(a), new Uint8Array(b));
+}
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const SITE = "https://aired.test";
+const OWNER = 7;
+const ADMIN = "a".repeat(40);
+type Json = Record<string, any>;
+
+// --- Rules -------------------------------------------------------------------
+
+const PUBLIC = { ownerId: OWNER, pin: null, access: null, reads: null };
+
+test("only the signed-in owner of a page with no PIN, people or view limit may list it", () => {
+  assert.deepEqual(G.galleryRefusals(PUBLIC, OWNER, null), []);
+  assert.deepEqual(G.galleryRefusals({ ...PUBLIC, ownerId: null }, OWNER, null), ["anonymous"]);
+  assert.deepEqual(G.galleryRefusals(PUBLIC, null, null), ["sign_in_required"], "an update token alone can't");
+  assert.deepEqual(G.galleryRefusals(PUBLIC, 8, null), ["not_owner"]);
+  assert.deepEqual(G.galleryRefusals({ ...PUBLIC, pin: "pbkdf2$x" }, OWNER, null), ["pin"]);
+  assert.deepEqual(G.galleryRefusals({ ...PUBLIC, access: "people" }, OWNER, null), ["people"]);
+  assert.deepEqual(G.galleryRefusals({ ...PUBLIC, reads: 5 }, OWNER, null), ["view_limit"]);
+  assert.deepEqual(G.galleryRefusals(PUBLIC, OWNER, { hiddenAt: 1 }), ["hidden"], "an operator's hide sticks");
+  assert.deepEqual(G.galleryRefusals({ ownerId: OWNER, pin: "h", access: "people", reads: 1 }, 8, { hiddenAt: 1 }), ["not_owner", "pin", "people", "view_limit", "hidden"]);
+  for (const r of Object.keys(G.REFUSAL_TEXT)) assert.ok(G.REFUSAL_TEXT[r as keyof typeof G.REFUSAL_TEXT].length > 20);
+});
+
+test("new entries wait a day, or for enough views, or for a review", () => {
+  const now = 10 * DAY;
+  const fresh = { onAt: now - HOUR, reviewedAt: null };
+  assert.equal(G.pastWait(fresh, 0, now), false);
+  assert.equal(G.showsAt(fresh, 0, now), now - HOUR + G.GALLERY_WAIT_MS);
+  assert.equal(G.pastWait(fresh, G.GALLERY_MIN_VIEWS - 1, now), false);
+  assert.equal(G.pastWait(fresh, G.GALLERY_MIN_VIEWS, now), true);
+  assert.equal(G.pastWait({ onAt: now - G.GALLERY_WAIT_MS, reviewedAt: null }, 0, now), true);
+  assert.equal(G.pastWait({ ...fresh, reviewedAt: now }, 0, now), true);
+  assert.equal(G.pastWait({ onAt: null, reviewedAt: now }, 999, now), false, "switched off never shows");
+  assert.equal(G.showsAt({ onAt: null, reviewedAt: null }, 0, now), null);
+});
+
+test("trending: hearts count more than views, and age wears scores down", () => {
+  assert.ok(G.trendingScore(0, 1, HOUR) > G.trendingScore(5, 0, HOUR));
+  assert.ok(G.trendingScore(100, 2, HOUR) > G.trendingScore(100, 2, 5 * DAY));
+  assert.ok(G.trendingScore(0, 0, 0) > 0);
+  assert.equal(G.trendingScore(-5, -1, -10), G.trendingScore(0, 0, 0), "never negative");
+});
+
+test("gallery cursors round-trip and junk is ignored", () => {
+  const c = { onAt: 1_733_000_000_000, id: "abc_D-9" };
+  assert.deepEqual(G.decodeGalleryCursor(G.encodeGalleryCursor(c)), c);
+  for (const bad of [undefined, "", "x", "zz.", ".abc", "1.a/b", "1.<script>"]) assert.equal(G.decodeGalleryCursor(bad), null, String(bad));
+});
+
+// --- Over the routes ----------------------------------------------------------
+
+function fakeKv(m: Map<string, string>): KVNamespace {
+  return {
+    async get(k: string, o?: unknown) { const v = m.get(k) ?? null; return v !== null && (o === "json" || (o as { type?: string })?.type === "json") ? JSON.parse(v) : v; },
+    async put(k: string, v: string) { m.set(k, v); },
+    async delete(k: string) { m.delete(k); },
+    async list() { return { keys: [], list_complete: true, cursor: "" }; },
+  } as unknown as KVNamespace;
+}
+function fakeR2(): R2Bucket {
+  const m = new Map<string, string>();
+  return {
+    async put(k: string, v: string) { m.set(k, v); return { key: k, etag: "e1" }; },
+    async get(k: string) { const v = m.get(k); return v === undefined ? null : { text: async () => v, body: v, etag: "e1", customMetadata: {} }; },
+    async head(k: string) { return m.has(k) ? { key: k, etag: "e1" } : null; },
+    async delete() {},
+    async list() { return { objects: [], truncated: false }; },
+  } as unknown as R2Bucket;
+}
+
+async function setup() {
+  const { db, raw } = fakeD1();
+  const kv = new Map<string, string>();
+  const r2 = fakeR2();
+  const tokenHash = await hashToken("at_update_secret");
+  const now = Date.now();
+  const add = async (id: string, ownerId: number | null, extra: Record<string, unknown> = {}) => {
+    const meta = {
+      id, title: `Page ${id}`, size: 100, tokenHash, pin: null, reads: null, readCount: 0, permanent: true,
+      createdAt: new Date(now - 2 * DAY).toISOString(), expiresAt: null, ownerId, project: null, ...extra,
+    };
+    await insertPageRow(db, rowFromMetadata(meta as never, null, now));
+    kv.set(`page:${id}`, serializeMetadata(meta as never));
+    await r2.put(`pages/${id}/index.html`, `<!DOCTYPE html><html><head><title>Page ${id}</title></head><body><h1>Hello ${id}</h1></body></html>`);
+  };
+  const env = {
+    DB: db, PAGES_BUCKET: r2, PAGES_KV: fakeKv(kv), SESSION_SECRET: "test-session-secret-0123456789abcdef", SITE_ORIGIN: SITE, ADMIN_TOKEN: ADMIN,
+    VIEWS: { writeDataPoint() {} },
+  };
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    const uid = c.req.header("X-Test-User");
+    c.set("user" as never, (uid ? { id: Number(uid), login: `u${uid}`, email: null, name: null } : null) as never);
+    c.set("via" as never, (uid ? "key" : null) as never);
+    c.set("requestId" as never, "test" as never);
+    await next();
+  });
+  app.route("/api/admin", admin);
+  app.route("/api", galleryApi);
+  app.route("/", gallerySite);
+  app.route("/", viewer);
+  const pending: Promise<unknown>[] = [];
+  const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); }, passThroughOnException() {} };
+  const fetch = async (path: string, init: RequestInit & { user?: number; ip?: string } = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set("CF-Connecting-IP", init.ip ?? "198.51.100.7");
+    if (init.user !== undefined) headers.set("X-Test-User", String(init.user));
+    const res = await app.fetch(new Request(`${SITE}${path}`, { ...init, headers }), env as never, ctx as never);
+    while (pending.length) await pending.shift();
+    return res;
+  };
+  const sw = (id: string, on: boolean, user: number | null = OWNER) =>
+    fetch(`/api/pages/${id}/gallery`, { method: "PUT", user: user ?? undefined, body: JSON.stringify({ on }), headers: { "Content-Type": "application/json" } });
+  const heart = (id: string, on: boolean, ip = "198.51.100.7") => fetch(`/c/${id}/heart`, { method: "POST", ip, body: JSON.stringify({ on }), headers: { "Content-Type": "text/plain" } });
+  /** Pretend it was switched on long enough ago to show. */
+  const age = (id: string, ms = G.GALLERY_WAIT_MS + HOUR) => raw.prepare("UPDATE gallery_pages SET on_at = on_at - ? WHERE page_id = ?").run(ms, id);
+  return { db, raw, kv, env, fetch, add, sw, heart, age };
+}
+
+test("Show in gallery: owner only, refused for PINs, people, view limits and anonymous pages", async () => {
+  const t = await setup();
+  await t.add("pub", OWNER);
+  await t.add("pinned", OWNER, { pin: "pbkdf2$abc" });
+  await t.add("people", OWNER, { access: "people" });
+  await t.add("limited", OWNER, { reads: 10 });
+  await t.add("anon", null);
+  await t.add("theirs", 8);
+
+  assert.equal((await t.sw("pub", true, null)).status, 401, "not signed in");
+  assert.equal((await t.sw("theirs", true)).status, 404, "someone else's page looks missing");
+  assert.equal((await t.sw("anon", true)).status, 404, "an anonymous page has no owner to switch it");
+  for (const [id, code] of [["pinned", "pin"], ["people", "people"], ["limited", "view_limit"]] as const) {
+    const r = await t.sw(id, true);
+    assert.equal(r.status, 409, id);
+    const body = (await r.json()) as Json;
+    assert.equal(body.error.code, "not_eligible");
+    assert.deepEqual(body.error.refusals.map((x: Json) => x.code), [code]);
+  }
+  assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM gallery_pages").get()!.n, 0, "nothing stored for a refusal");
+
+  const on = (await (await t.sw("pub", true)).json()) as Json;
+  assert.equal(on.gallery.on, true);
+  assert.equal(on.gallery.listed, false, "new entries wait");
+  assert.ok(on.gallery.shows_at, "says when it will show");
+  assert.equal(on.gallery.eligible, true);
+  const read = (await (await t.fetch("/api/pages/pub/gallery", { user: OWNER })).json()) as Json;
+  assert.deepEqual(read.gallery.on, true);
+  assert.equal((await t.sw("pub", "yes" as never)).status, 400);
+});
+
+test("listing: only after the wait (or enough views), never once a PIN, people, limit, transfer or hide appears", async () => {
+  const t = await setup();
+  await t.add("pub", OWNER);
+  await t.add("busy", OWNER);
+  await t.sw("pub", true);
+  await t.sw("busy", true);
+  const listedIds = async () => (await G.listNewest(t.db, Date.now(), null)).items.map((i) => i.id).sort();
+
+  assert.deepEqual(await listedIds(), [], "nothing shows in its first day");
+  t.raw.prepare("INSERT INTO page_views (page_id, count) VALUES (?, ?)").run("busy", G.GALLERY_MIN_VIEWS);
+  assert.deepEqual(await listedIds(), ["busy"], "enough views bring it in early");
+  t.age("pub");
+  assert.deepEqual(await listedIds(), ["busy", "pub"]);
+
+  // Switching on again doesn't restart the wait; off then on does.
+  await t.sw("pub", true);
+  assert.deepEqual(await listedIds(), ["busy", "pub"]);
+  await t.sw("pub", false);
+  assert.deepEqual(await listedIds(), ["busy"]);
+  await t.sw("pub", true);
+  assert.deepEqual(await listedIds(), ["busy"]);
+  t.age("pub");
+
+  // A PIN, a list of people or a view limit added later takes it out at once.
+  for (const [col, val] of [["pin", "pbkdf2$x"], ["access", "people"], ["reads", 100]] as const) {
+    t.raw.prepare(`UPDATE pages SET ${col} = ? WHERE id = 'pub'`).run(val);
+    assert.deepEqual(await listedIds(), ["busy"], col);
+    t.raw.prepare(`UPDATE pages SET ${col} = NULL WHERE id = 'pub'`).run();
+  }
+  // Moving to another owner (a transfer) or losing the owner drops it.
+  t.raw.prepare("UPDATE pages SET owner_id = 8 WHERE id = 'pub'").run();
+  assert.deepEqual(await listedIds(), ["busy"]);
+  t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = 'pub'").run(OWNER);
+  // Deleted or expired pages go.
+  t.raw.prepare("UPDATE pages SET expires_at = ? WHERE id = 'pub'").run(Date.now() - 1);
+  assert.deepEqual(await listedIds(), ["busy"]);
+  t.raw.prepare("UPDATE pages SET expires_at = NULL, deleted_at = ? WHERE id = 'pub'").run(Date.now());
+  assert.deepEqual(await listedIds(), ["busy"]);
+  t.raw.prepare("UPDATE pages SET deleted_at = NULL WHERE id = 'pub'").run();
+  assert.deepEqual(await listedIds(), ["busy", "pub"]);
+
+  // An operator's hide: gone, and the owner can't switch it back.
+  const hide = await t.fetch("/api/admin/gallery/pub", { method: "POST", headers: { "X-Admin-Token": ADMIN, "Content-Type": "application/json" }, body: JSON.stringify({ hide: true }) });
+  assert.equal(hide.status, 200);
+  assert.deepEqual(await listedIds(), ["busy"]);
+  const back = await t.sw("pub", true);
+  assert.equal(back.status, 409);
+  assert.equal(((await back.json()) as Json).error.refusals[0].code, "hidden");
+  assert.equal((await t.fetch("/api/admin/gallery/pub", { method: "POST", headers: { "X-Admin-Token": "wrong".repeat(10) }, body: "{}" })).status, 404, "no token, no admin");
+});
+
+test("/gallery and /trending list only listed pages, escape titles, and later pages aren't indexed", async () => {
+  const t = await setup();
+  await t.add("pub", OWNER, { title: `<img src=x onerror=alert(1)> Launch` });
+  await t.add("quiet", OWNER);
+  await t.add("private", OWNER);
+  await t.sw("pub", true);
+  await t.sw("quiet", true);
+  t.age("pub");
+  const page = await t.fetch("/gallery");
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get("X-Robots-Tag"), null, "the first page is indexable");
+  const html = await page.text();
+  assert.match(html, /href="\/p\/pub"/);
+  assert.doesNotMatch(html, /href="\/p\/quiet"/, "still waiting");
+  assert.doesNotMatch(html, /href="\/p\/private"/, "never switched on");
+  assert.doesNotMatch(html, /<img src=x/, "titles are escaped");
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt; Launch/);
+  assert.match(html, /<link rel="canonical" href="https:\/\/aired\.test\/gallery" \/>/);
+  const trending = await t.fetch("/trending");
+  assert.match(await trending.text(), /href="\/p\/pub"/);
+  const later = await t.fetch(`/gallery?after=${G.encodeGalleryCursor({ onAt: Date.now() + DAY, id: "zzz" })}`);
+  assert.match(later.headers.get("X-Robots-Tag") ?? "", /noindex/);
+  // The empty state reads well.
+  assert.match(galleryPage({ origin: SITE, view: "new", items: [], next: null, paged: false, now: Date.now() }), /Nothing here yet/);
+});
+
+test("trending ranks by hearts and views, newest breaking ties", async () => {
+  const t = await setup();
+  for (const id of ["a", "b", "c"]) { await t.add(id, OWNER); await t.sw(id, true); t.age(id); }
+  t.raw.prepare("UPDATE gallery_pages SET hearts = 5 WHERE page_id = 'b'").run();
+  t.raw.prepare("INSERT INTO page_views (page_id, count) VALUES ('c', 30)").run();
+  assert.deepEqual((await G.listTrending(t.db, Date.now())).map((i) => i.id), ["b", "c", "a"]);
+});
+
+test("hearts: listed pages only, one per network per page, take-back works, counts stay exact", async () => {
+  const t = await setup();
+  await t.add("pub", OWNER);
+  await t.add("other", OWNER);
+  // Not listed yet: no hearts.
+  assert.equal((await t.heart("pub", true)).status, 404);
+  await t.sw("pub", true);
+  assert.equal((await t.heart("pub", true)).status, 404, "still waiting");
+  t.age("pub");
+
+  const first = await t.heart("pub", true);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("Access-Control-Allow-Origin"), "*", "the page's opaque origin can read it");
+  assert.equal(first.headers.get("Access-Control-Allow-Credentials"), null);
+  assert.equal(first.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await first.json(), { listed: true, hearts: 1, mine: true });
+  // The same network again: still one.
+  assert.deepEqual(await (await t.heart("pub", true)).json(), { listed: true, hearts: 1, mine: true });
+  // Another address in the same IPv6 /64 is the same network.
+  await t.heart("pub", true, "2001:db8:1:2::5");
+  assert.deepEqual(await (await t.heart("pub", true, "2001:db8:1:2:ffff::9")).json(), { listed: true, hearts: 2, mine: true });
+  assert.deepEqual(await (await t.heart("pub", true, "203.0.113.50")).json(), { listed: true, hearts: 3, mine: true });
+  // Take one back.
+  assert.deepEqual(await (await t.heart("pub", false)).json(), { listed: true, hearts: 2, mine: false });
+  assert.deepEqual(await (await t.heart("pub", false)).json(), { listed: true, hearts: 2, mine: false }, "taking back twice changes nothing");
+  // GET says what this viewer did.
+  assert.deepEqual(await (await t.fetch("/c/pub/heart", { ip: "203.0.113.50" })).json(), { listed: true, hearts: 2, mine: true });
+  assert.deepEqual(await (await t.fetch("/c/pub/heart", { ip: "203.0.113.51" })).json(), { listed: true, hearts: 2, mine: false });
+  assert.deepEqual(await (await t.fetch("/c/other/heart")).json(), { listed: false, hearts: 0, mine: false });
+  // No address is stored, and the same network's key differs per page.
+  const whos = t.raw.prepare("SELECT who FROM page_reactions").all() as Array<{ who: string }>;
+  for (const w of whos) assert.match(w.who, /^[0-9a-f]{16}$/);
+  assert.ok(!JSON.stringify(t.raw.prepare("SELECT * FROM page_reactions").all()).includes("203.0.113"));
+  await t.sw("other", true); t.age("other");
+  await t.heart("other", true, "203.0.113.50");
+  const keys = t.raw.prepare("SELECT page_id, who FROM page_reactions WHERE page_id IN ('pub','other')").all() as Array<{ page_id: string; who: string }>;
+  const forNet = keys.filter((k) => k.page_id === "other")[0]!.who;
+  assert.ok(!keys.filter((k) => k.page_id === "pub").some((k) => k.who === forNet), "rows can't be joined across pages");
+  // Bad bodies.
+  assert.equal((await t.fetch("/c/pub/heart", { method: "POST", body: "nope" })).status, 400);
+  assert.equal((await t.fetch("/c/pub/heart", { method: "POST", body: JSON.stringify({ on: true, pad: "x".repeat(300) }) })).status, 413);
+  // A PIN added later: the heart stops at once.
+  t.raw.prepare("UPDATE pages SET pin = 'pbkdf2$x' WHERE id = 'pub'").run();
+  assert.equal((await t.heart("pub", true, "203.0.113.99")).status, 404);
+});
+
+test("hearts are rate-limited per network across pages", async () => {
+  const t = await setup();
+  const n = 62;
+  // Switched on in SQL: 62 PUTs would run into the owner's settings limit.
+  for (let i = 0; i < n; i++) { await t.add(`p${i}`, OWNER); await G.setGallery(t.db, `p${i}`, OWNER, true, Date.now()); }
+  t.raw.prepare("UPDATE gallery_pages SET on_at = on_at - ?").run(G.GALLERY_WAIT_MS + HOUR);
+  const statuses: number[] = [];
+  for (let i = 0; i < n; i++) statuses.push((await t.heart(`p${i}`, true, "192.0.2.1")).status);
+  assert.equal(statuses.filter((s) => s === 200).length, 60);
+  const limited = statuses.filter((s) => s === 429).length;
+  assert.equal(limited, 2);
+  // A different network isn't affected.
+  assert.equal((await t.heart("p0", true, "192.0.2.2")).status, 200);
+});
+
+test("reports: one per network, three hide the page until a review, and only new reports count after it", async () => {
+  const t = await setup();
+  await t.add("pub", OWNER);
+  await t.add("never", OWNER);
+  await t.sw("pub", true);
+  t.age("pub");
+  const report = (id: string, ip: string, reason = "spam") =>
+    t.fetch(`/api/gallery/${id}/report`, { method: "POST", ip, body: JSON.stringify({ reason }), headers: { "Content-Type": "application/json" } });
+  assert.equal((await report("never", "192.0.2.1")).status, 404, "only gallery pages");
+  assert.equal((await report("pub", "192.0.2.1", "because")).status, 400);
+  assert.equal((await report("pub", "192.0.2.1")).status, 200);
+  await report("pub", "192.0.2.1");
+  await report("pub", "192.0.2.1", "scam");
+  assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, true, "one network reporting three times is one report");
+  await report("pub", "192.0.2.2", "scam");
+  assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, true);
+  await report("pub", "192.0.2.3", "adult");
+  assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, false, "three networks hide it");
+  assert.equal((await G.getEntry(t.db, "pub"))!.hiddenBy, "reports");
+
+  const queue = (await (await t.fetch("/api/admin/gallery", { headers: { "X-Admin-Token": ADMIN } })).json()) as Json;
+  assert.equal(queue.pages[0].pageId, "pub");
+  assert.equal(queue.pages[0].reports, 3);
+  assert.deepEqual([...queue.pages[0].reasons].sort(), ["adult", "scam", "spam"]);
+
+  // An operator keeps it: listed again, reviewed, and old reports stop counting.
+  await new Promise((r) => setTimeout(r, 5));
+  await t.fetch("/api/admin/gallery/pub", { method: "POST", headers: { "X-Admin-Token": ADMIN, "Content-Type": "application/json" }, body: JSON.stringify({ hide: false }) });
+  assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, true);
+  assert.equal(((await (await t.fetch("/api/admin/gallery", { headers: { "X-Admin-Token": ADMIN } })).json()) as Json).pages.length, 0);
+  await report("pub", "192.0.2.4");
+  await report("pub", "192.0.2.5");
+  assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, true, "two new reports aren't enough");
+});
+
+test("the viewer: only listed pages are indexed and get the heart; everything else stays noindex", async () => {
+  const t = await setup();
+  await t.add("pub", OWNER);
+  await t.add("waiting", OWNER);
+  await t.add("plain", OWNER);
+  await t.add("anon", null);
+  await t.sw("pub", true);
+  await t.sw("waiting", true);
+  t.age("pub");
+
+  const listed = await t.fetch("/p/pub");
+  assert.equal(listed.status, 200);
+  assert.equal(listed.headers.get("X-Robots-Tag"), null, "a listed page may be indexed");
+  const html = await listed.text();
+  assert.match(html, /id="__aired-heart"/);
+  assert.match(html, /https:\/\/aired\.test\/c\/pub\/heart/);
+
+  for (const id of ["waiting", "plain", "anon"]) {
+    const res = await t.fetch(`/p/${id}`);
+    assert.equal(res.status, 200, id);
+    assert.equal(res.headers.get("X-Robots-Tag"), "noindex, nofollow", `${id} isn't opted in, so it isn't indexed`);
+    assert.doesNotMatch(await res.text(), /__aired-heart/, id);
+  }
+  // Never in an embed.
+  const embed = await t.fetch("/embed/pub");
+  assert.match(embed.headers.get("X-Robots-Tag") ?? "", /noindex/);
+  assert.doesNotMatch(await embed.text(), /__aired-heart/);
+});
+
+test("the heart button: in the badge, or alone on a page with no badge, and escaped", () => {
+  const base = { origin: SITE, id: "abc", title: "T", readCount: 3 };
+  const withBadge = injectAiredBar("<html><head></head><body>x</body></html>", { ...base, heart: { count: 12 } });
+  assert.match(withBadge, /id="__aired-heart" class=""/);
+  assert.match(withBadge, /12 hearts/);
+  assert.match(withBadge, /"https:\/\/aired\.test\/c\/abc\/heart"/);
+  const pro = injectAiredBar("<html><head></head><body>x</body></html>", { ...base, badge: false, heart: { count: 1 } });
+  assert.match(pro, /class="__aired-solo"/);
+  assert.doesNotMatch(pro, /id="__aired-bar"/);
+  assert.match(pro, /1 heart\)/);
+  const none = injectAiredBar("<html><head></head><body>x</body></html>", base);
+  assert.doesNotMatch(none, /__aired-heart/);
+});
+
+test("account deletion takes the account's gallery rows, hearts and reports with it", async () => {
+  const t = await setup();
+  await t.add("pub", OWNER);
+  await t.add("keep", 8);
+  await t.sw("pub", true);
+  await t.sw("keep", true, 8);
+  t.age("pub");
+  await t.heart("pub", true);
+  await t.fetch("/api/gallery/pub/report", { method: "POST", body: JSON.stringify({ reason: "spam" }), headers: { "Content-Type": "application/json" } });
+  await deleteAccountRows(t.db, OWNER);
+  const count = (table: string) => (t.raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  assert.equal(count("page_reactions"), 0);
+  assert.equal(count("gallery_reports"), 0);
+  assert.equal(count("gallery_pages"), 1, "other accounts keep theirs");
+});
