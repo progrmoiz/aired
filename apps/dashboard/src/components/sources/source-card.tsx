@@ -4,7 +4,7 @@
 // for the form; Remove asks for a second click.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { HistoryIcon, KeyRoundIcon, PencilIcon, RefreshCwIcon, Trash2Icon } from 'lucide-react'
+import { HistoryIcon, KeyRoundIcon, PencilIcon, PlugIcon, RefreshCwIcon, ShieldCheckIcon, Trash2Icon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -14,7 +14,7 @@ import { SourceForm } from '@/components/sources/source-form'
 import { getJson } from '@/lib/api'
 import { plural, relativeAge } from '@/lib/format'
 import {
-  TRIGGERS, durationWords, kindLabel, secretParts, send, sourcesPath, untilWords,
+  TRIGGERS, connectMcp, durationWords, kindLabel, secretParts, send, sourcesPath, untilWords,
   type Run, type RunResult, type Source, type SourceLimits, type SourceStatus,
 } from '@/lib/data-sources'
 import { cn } from '@/lib/utils'
@@ -25,6 +25,7 @@ const STATUS: Record<SourceStatus, { label: string; dot: string }> = {
   never: { label: 'Not run yet', dot: 'bg-subtle' },
   running: { label: 'Refreshing', dot: 'bg-mark animate-pulse' },
   paused: { label: 'Paused', dot: 'bg-warn' },
+  reconnect: { label: 'Reconnect', dot: 'bg-warn' },
 }
 
 export function StatusBadge({ status }: { status: SourceStatus }) {
@@ -53,6 +54,7 @@ export function SourceCard({ pageId, source, limits, onChange, onRemoved }: {
   const [runsKey, setRunsKey] = useState(0)
   const [armed, setArmed] = useState(false)
   const [removing, setRemoving] = useState(false)
+  const [connecting, setConnecting] = useState(false)
   const disarm = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => { if (disarm.current) clearTimeout(disarm.current) }, [])
 
@@ -70,6 +72,17 @@ export function SourceCard({ pageId, source, limits, onChange, onRemoved }: {
     const w = runWords(source.name, res.data.run)
     if (w.ok) toast.success(w.text)
     else toast.error(w.text)
+  }
+
+  /** An mcp source's OAuth sign-in expired or was revoked: sign in again, then refresh. */
+  async function reconnect() {
+    if (!source.mcp) return
+    setConnecting(true)
+    const res = await connectMcp(source.mcp.server, { ...(source.mcp.connection?.id ? { connection: source.mcp.connection.id } : {}) })
+    setConnecting(false)
+    if (!res.ok) { toast.error(res.error.message); return }
+    toast.success(`Connected ${res.connection.host}`)
+    await refresh()
   }
 
   async function remove() {
@@ -143,7 +156,20 @@ export function SourceCard({ pageId, source, limits, onChange, onRemoved }: {
             {source.last_error}{source.fail_count > 1 && <span className="text-destructive/80"> · failed {source.fail_count} times in a row</span>}
           </p>
         )}
-        {source.status === 'paused' && <p className="text-[13px] text-warn">Paused, so it doesn’t refresh on its schedule. Refresh it now to start it again.</p>}
+        {source.status === 'paused' && <p className="text-[13px] text-warn">Paused, so it doesn’t refresh on its schedule. {source.kind === 'mcp' && source.last_error ? `${source.last_error} ` : ''}{source.kind === 'mcp' ? 'Fix it with Edit, or refresh it to try again.' : 'Refresh it now to start it again.'}</p>}
+        {source.status === 'reconnect' && (
+          <p className="text-[13px] text-warn" role="status">
+            The sign-in to {source.mcp ? new URL(source.mcp.server).hostname : 'the server'} expired or was revoked{source.mcp?.connection?.last_error ? ` (${source.mcp.connection.last_error})` : ''}. Reconnect to keep it refreshing; the last rows stay on the page.
+          </p>
+        )}
+        {source.mcp && (
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <ShieldCheckIcon className="size-3 opacity-70" aria-hidden="true" />
+            {source.mcp.read_only.basis === 'owner_confirmed'
+              ? <>Read-only on your word{source.mcp.read_only.confirmed_at ? `, confirmed ${new Date(source.mcp.read_only.confirmed_at).toLocaleDateString()}` : ''}: the server doesn’t mark <span className="font-mono">{source.mcp.tool}</span>.</>
+              : <>The server marks <span className="font-mono">{source.mcp.tool}</span> read-only. aired checks again before every refresh.</>}
+          </p>
+        )}
         {source.note && source.status === 'ok' && <p className="text-xs text-warn">{source.note}</p>}
       </div>
 
@@ -151,6 +177,9 @@ export function SourceCard({ pageId, source, limits, onChange, onRemoved }: {
         <Button variant="outline" size="sm" onClick={refresh} disabled={refreshing || source.status === 'running'} aria-busy={refreshing || undefined}>
           <RefreshCwIcon className={cn(refreshing && 'animate-spin')} />{refreshing ? 'Refreshing…' : 'Refresh now'}
         </Button>
+        {source.status === 'reconnect' && source.mcp && (
+          <Button size="sm" onClick={reconnect} disabled={connecting} aria-busy={connecting || undefined}><PlugIcon />{connecting ? 'Waiting for you to approve…' : 'Reconnect'}</Button>
+        )}
         <Button variant="ghost" size="sm" aria-expanded={history} onClick={() => setHistory((h) => !h)}><HistoryIcon />Run history</Button>
         <Button variant="ghost" size="sm" onClick={() => setEditing(true)}><PencilIcon />Edit</Button>
         <Button variant={armed ? 'destructive' : 'ghost'} size="sm" className={cn('ml-auto', armed && 'text-destructive')} onClick={remove} onBlur={() => { if (armed && !removing) setArmed(false) }} disabled={removing}>
