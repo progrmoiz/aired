@@ -81,7 +81,8 @@ export function underAnonRules(row: AnonRow): boolean {
 
 /**
  * The latest a page without an account may run to without being restored:
- * 30 days after it was made, or its expiry now if a restore set it later.
+ * 30 days after it was made, or its expiry now when that's later, which only
+ * a restore can make it (updates and set_options stay at or under this).
  */
 export function anonCeiling(row: AnonRow): number {
   return Math.max(row.expiresAt ?? 0, row.createdAt + ANON_MAX_MS);
@@ -109,7 +110,11 @@ export function anonExpiryAllowed(row: AnonRow, change: { permanent: true } | { 
   if (row.ownerId !== null) return true;
   if ("permanent" in change) return row.permanent;
   if (row.createdAt < ANON_RULES_SINCE) return change.ttlSeconds <= ANON_MAX_TTL_SECONDS;
-  return now + change.ttlSeconds * 1000 <= anonCeiling(row) + 60_000;
+  // No slack: the ceiling is 30 days from publish, or the expiry a restore
+  // set, and a set_options can never move it, so repeating one can't creep
+  // the page forward. (ttl is whole seconds, so a client asking for what's
+  // left lands on or under it.)
+  return now + change.ttlSeconds * 1000 <= anonCeiling(row);
 }
 
 /**

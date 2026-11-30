@@ -21,13 +21,13 @@ import { detectSpam, SPAM_REJECTION } from "./spam.js";
 import { claimUrl } from "./claim-url.js";
 import { hashPin } from "./pin-hash.js";
 import { readUpdateToken } from "./page-token.js";
-import { createPage, loadPage, StorageUnavailable, updatePage, type LoadedPage } from "./page-write.ts";
+import { createPage, loadPage, PlanLimitReached, StorageUnavailable, updatePage, type LoadedPage } from "./page-write.ts";
 import { OWNER_REQUIRED_MESSAGE, pageAccess, replaceAllowed } from "./page-options.ts";
 import { pageHasResponses } from "./collect-store.ts";
 import { billingEnabled, getEntitlements, planLimitError, upgradeUrl, type Entitlements } from "./entitlements.js";
 import { siteOrigin } from "./origin.ts";
 import { cliPromptText, limitPrompt, promptClickUrl, promptState, recordMark, type LimitPlace } from "./upgrade-prompts.ts";
-import { ownerPlanCounts } from "./pages-store.ts";
+import { ownerPlanCounts, type PlanCaps } from "./pages-store.ts";
 import { ANON_PIN_MESSAGE, SIGN_IN_REQUIRED, anonKeepNote, anonTtl, livePagesMessage, protectedPagesMessage } from "./free-limits.ts";
 import { refreshShot } from "./og-render.js";
 import { apiError } from "./errors.ts";
@@ -311,11 +311,8 @@ export async function planPageRefusal(
   want: { permanent: boolean; protected: boolean },
   ent?: Entitlements | null,
 ): Promise<Response | null> {
-  if ((!want.permanent && !want.protected) || !billingEnabled(c.env)) return null;
-  const plan = ent ?? (await getEntitlements(c.env, ownerId));
-  const permanentCap = want.permanent ? plan.livePages : null;
-  const protectedCap = want.protected ? plan.protectedPages : null;
-  if (permanentCap === null && protectedCap === null) return null;
+  const caps = await planCaps(c, ownerId, want, ent);
+  if (caps === null) return null;
   let counts: { permanent: number; protected: number };
   try {
     counts = await ownerPlanCounts(c.env.DB, ownerId, Date.now());
@@ -323,14 +320,37 @@ export async function planPageRefusal(
     console.error("plan page count failed", { ownerId, err: String(err) });
     return apiError(c, 503, "unavailable", "Could not check your plan's page limits. Please try again.");
   }
-  const hit: { place: LimitPlace; limit: number; message: string } | null =
-    protectedCap !== null && counts.protected >= protectedCap
-      ? { place: "protected_pages", limit: protectedCap, message: protectedPagesMessage(protectedCap) }
-      : permanentCap !== null && counts.permanent >= permanentCap
-        ? { place: "live_pages", limit: permanentCap, message: livePagesMessage(permanentCap) }
-        : null;
-  if (hit === null) return null;
-  const url = await limitPrompt(c.env.DB, ownerId, hit.place, siteOrigin(c.env), Date.now());
+  const full = (caps.protectedPages !== null && counts.protected >= caps.protectedPages) || (caps.livePages !== null && counts.permanent >= caps.livePages);
+  return full ? capRefusal(c, caps, counts) : null;
+}
+
+/**
+ * The caps a write must hold inside itself (lib/pages-store.ts PlanCaps):
+ * for a Free account with billing on, the limits of the kinds this write
+ * adds. Null when nothing is capped. The count above (planPageRefusal)
+ * gives the clear answer; the write's own guard is what holds when many
+ * requests arrive at once.
+ */
+export async function planCaps(c: C, ownerId: number, want: { permanent: boolean; protected: boolean }, ent?: Entitlements | null): Promise<PlanCaps | null> {
+  if ((!want.permanent && !want.protected) || !billingEnabled(c.env)) return null;
+  const plan = ent ?? (await getEntitlements(c.env, ownerId));
+  const livePages = want.permanent ? plan.livePages : null;
+  const protectedPages = want.protected ? plan.protectedPages : null;
+  return livePages === null && protectedPages === null ? null : { ownerId, livePages, protectedPages };
+}
+
+/**
+ * The 402 for a write its caps stopped: which limit (a PIN past the 3
+ * first, then pages that never expire), as that limit's upgrade prompt
+ * (lib/upgrade-prompts.ts limitPrompt).
+ */
+export async function capRefusal(c: C, caps: PlanCaps, counts?: { permanent: number; protected: number }): Promise<Response> {
+  const have = counts ?? (await ownerPlanCounts(c.env.DB, caps.ownerId, Date.now()).catch(() => null));
+  const pinHit = caps.protectedPages !== null && (caps.livePages === null || (have !== null && have.protected >= caps.protectedPages));
+  const hit: { place: LimitPlace; limit: number; message: string } = pinHit
+    ? { place: "protected_pages", limit: caps.protectedPages!, message: protectedPagesMessage(caps.protectedPages!) }
+    : { place: "live_pages", limit: caps.livePages!, message: livePagesMessage(caps.livePages!) };
+  const url = await limitPrompt(c.env.DB, caps.ownerId, hit.place, siteOrigin(c.env), Date.now());
   return c.json({ ...planLimitError(hit.place, siteOrigin(c.env)), error: hit.message, upgrade_url: url, max: hit.limit }, 402);
 }
 
@@ -376,9 +396,11 @@ export async function createFromPublish(
   if (user === null && wantsPin) return anonPinRefusal(c);
   const anon = user === null ? anonTtl({ ttl, permanent }) : null;
   const isPermanent = anon === null && (permanent === true || (permanent !== false && (typeof ttl !== "number" || ttl <= 0)));
+  let caps: PlanCaps | null = null;
   if (user !== null) {
     const refusal = await planPageRefusal(c, user.id, { permanent: isPermanent, protected: wantsPin }, ent);
     if (refusal !== null) return refusal;
+    caps = await planCaps(c, user.id, { permanent: isPermanent, protected: wantsPin }, ent);
   }
 
   const id = generateId();
@@ -413,8 +435,10 @@ export async function createFromPublish(
   // D1 row, R2 HTML and KV cache record, or nothing (lib/page-write.ts).
   let htmlObj: R2Object | null;
   try {
-    htmlObj = await createPage(c.env, metadata, html, now.getTime(), content.sidecar, authorOf(c, false, message));
+    // The caps are held in the insert itself: requests at the same moment can't all pass.
+    htmlObj = await createPage(c.env, metadata, html, now.getTime(), content.sidecar, authorOf(c, false, message), caps);
   } catch (err) {
+    if (err instanceof PlanLimitReached && caps !== null) return capRefusal(c, caps);
     if (err instanceof StorageUnavailable) {
       console.error("publish storage write failed", { id, err: err.message });
       return apiError(c, 503, "storage_unavailable", STORAGE_FULL);

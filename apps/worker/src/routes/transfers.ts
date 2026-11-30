@@ -8,7 +8,7 @@ import { billingEnabled, getEntitlements, planLimitError } from "../lib/entitlem
 import { limitPrompt } from "../lib/upgrade-prompts.ts";
 import { emailSenderFor, transferDecidedEmail, transferMadeEmail, transferOfferEmail } from "../lib/email-sender.ts";
 import { loadPage, refreshCache, type LoadedPage } from "../lib/page-write.ts";
-import { metadataFromRow, ownerPlanCounts, releasedRows, transferPagesStatement } from "../lib/pages-store.ts";
+import { metadataFromRow, ownerPlanCounts, releasedRows, transferCapsSql, transferPagesStatement } from "../lib/pages-store.ts";
 import { pendingPageRevokes, sendRevokes, type PendingRevoke } from "../lib/source-revoke.ts";
 import { detachBrandLogos } from "../lib/transfer-brand.ts";
 import { refreshShot } from "../lib/og-render.js";
@@ -415,10 +415,20 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
     const now = Date.now();
     const nonce = crypto.randomUUID();
     const tokenHash = unusableTokenHash();
+    // The Free plan's caps, held in the batch's first statement: two accepts at once can't both pass.
+    const caps = billingEnabled(c.env) && (ent.livePages !== null || ent.protectedPages !== null) ? { ownerId: uid, livePages: ent.livePages, protectedPages: ent.protectedPages } : null;
     const results = await c.env.DB.batch(
-      acceptStatements(c.env.DB, { transfer: t, toUser: uid, nonce, pageIds: movable, reconnect, tokenHash, now }, (moved, args) => transferPagesStatement(c.env.DB, uid, tokenHash, now, moved, args)),
+      acceptStatements(c.env.DB, { transfer: t, toUser: uid, nonce, pageIds: movable, reconnect, tokenHash, now }, (moved, args) => transferPagesStatement(c.env.DB, uid, tokenHash, now, moved, args), transferCapsSql(caps, movable, now)),
     );
     if (!(await acceptWon(c.env.DB, t.id, nonce))) {
+      // Still pending: the caps stopped it (another write took the last place). Say which.
+      if (caps !== null) {
+        const pending = await offerById(c.env.DB, t.id, Date.now());
+        if (pending !== null && pending.status === "pending") {
+          const over = await transferOverPlan(c, uid, ent, rows);
+          if (over !== null) return over;
+        }
+      }
       const after = await offerById(c.env.DB, t.id, Date.now());
       return after !== null && after.status !== "pending" ? notOpen(c, after) : apiError(c, 409, "conflict", "The offer changed while accepting. Open the link again.");
     }

@@ -219,6 +219,53 @@ export async function insertPageRow(db: D1Database, row: PageRow): Promise<boole
   return result.meta.changes === 1;
 }
 
+/**
+ * The Free plan's caps a write must stay under (lib/free-limits.ts): pages
+ * that never expire and pages with a PIN, null for no cap. Checked inside
+ * the write itself, so requests at the same moment can't all pass a count
+ * made before any of them wrote.
+ */
+export type PlanCaps = { ownerId: number; livePages: number | null; protectedPages: number | null };
+
+const LIVE_OF = (alias: string) => `${alias}.owner_id = ? AND ${alias}.deleted_at IS NULL AND (${alias}.expires_at IS NULL OR ${alias}.expires_at > ?)`;
+
+/**
+ * The SQL that holds a write under its caps, and its arguments: the owner's
+ * live pages of each kind, not counting `exceptId` (the page being changed),
+ * stay under the cap. Empty when nothing is capped.
+ */
+function capsSql(caps: PlanCaps | null | undefined, want: { permanent: boolean; pin: boolean }, now: number, exceptId: string | null): { sql: string; args: unknown[] } {
+  const parts: string[] = [];
+  const args: unknown[] = [];
+  const except = exceptId !== null ? ' AND c.id <> ?' : '';
+  if (caps && want.permanent && caps.livePages !== null) {
+    parts.push(`(SELECT COUNT(*) FROM pages c WHERE ${LIVE_OF('c')} AND c.permanent = 1${except}) < ?`);
+    args.push(caps.ownerId, now, ...(exceptId !== null ? [exceptId] : []), caps.livePages);
+  }
+  if (caps && want.pin && caps.protectedPages !== null) {
+    parts.push(`(SELECT COUNT(*) FROM pages c WHERE ${LIVE_OF('c')} AND c.pin IS NOT NULL${except}) < ?`);
+    args.push(caps.ownerId, now, ...(exceptId !== null ? [exceptId] : []), caps.protectedPages);
+  }
+  return { sql: parts.join(' AND '), args };
+}
+
+/**
+ * Insert a new page, only while its owner stays under `caps` (one
+ * statement). 'taken' when the id already has a row, 'limit' when a cap
+ * stopped it.
+ */
+export async function insertPageRowWithin(db: D1Database, row: PageRow, caps: PlanCaps | null, now: number): Promise<'ok' | 'taken' | 'limit'> {
+  const guard = capsSql(caps, { permanent: row.permanent, pin: row.pin !== null }, now, null);
+  if (guard.sql === '') return (await insertPageRow(db, row)) ? 'ok' : 'taken';
+  const v = toDb(row);
+  const result = await db
+    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard.sql}`)
+    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments, v.installable, v.thumb, ...guard.args)
+    .run();
+  if (result.meta.changes === 1) return 'ok';
+  return (await db.prepare('SELECT 1 AS x FROM pages WHERE id = ?').bind(row.id).first()) !== null ? 'taken' : 'limit';
+}
+
 /** Undo a create whose KV write failed: the page was never visible. */
 export async function removePageRow(db: D1Database, id: string): Promise<void> {
   await db.prepare('DELETE FROM pages WHERE id = ?').bind(id).run();
@@ -286,6 +333,8 @@ export async function updatePageOptions(
   id: string,
   change: PageOptionsColumns,
   now: number,
+  /** The Free plan's caps, for a change that makes the page permanent or gives it a PIN: held in the same statement. */
+  caps: PlanCaps | null = null,
 ): Promise<boolean> {
   const sets: string[] = [];
   const args: unknown[] = [];
@@ -305,9 +354,10 @@ export async function updatePageOptions(
   if (change.allowComments !== undefined) col('allow_comments', change.allowComments ? 1 : 0);
   if (change.installable !== undefined) col('installable', change.installable ? 1 : 0);
   col('updated_at', now);
+  const guard = capsSql(caps, { permanent: change.permanent === true, pin: typeof change.pin === 'string' }, now, id);
   const result = await db
-    .prepare(`UPDATE pages SET ${sets.join(', ')} WHERE id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`)
-    .bind(...args, id, now)
+    .prepare(`UPDATE pages SET ${sets.join(', ')} WHERE id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)${guard.sql !== '' ? ` AND ${guard.sql}` : ''}`)
+    .bind(...args, id, now, ...guard.args)
     .run();
   return result.meta.changes === 1;
 }
@@ -369,7 +419,8 @@ export async function replacePageToken(db: D1Database, id: string, ownerId: numb
  * Read its result with releasedRows.
  */
 export function releaseOwnerPagesStatement(db: D1Database, ownerId: number, now: number): D1PreparedStatement {
-  return db.prepare(`UPDATE pages SET owner_id = NULL, allow_comments = 0, updated_at = ? WHERE owner_id = ? RETURNING ${COLUMNS}`).bind(now, ownerId);
+  // released_at (migrations/0038_free_plan.sql): once such a page expires it's never restored or claimed back.
+  return db.prepare(`UPDATE pages SET owner_id = NULL, allow_comments = 0, released_at = ?, updated_at = ? WHERE owner_id = ? RETURNING ${COLUMNS}`).bind(now, now, ownerId);
 }
 
 /** The live pages a release statement returned, as they are now, for refreshing their KV records. */
@@ -396,7 +447,13 @@ export async function releaseOwnerPages(db: D1Database, ownerId: number, now: nu
 
 /** Release one page of this owner (pages found only through the old KV index). */
 export async function releaseOwnerPage(db: D1Database, id: string, ownerId: number, now: number): Promise<void> {
-  await db.prepare('UPDATE pages SET owner_id = NULL, allow_comments = 0, updated_at = ? WHERE id = ? AND owner_id = ?').bind(now, id, ownerId).run();
+  await db.prepare('UPDATE pages SET owner_id = NULL, allow_comments = 0, released_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?').bind(now, now, id, ownerId).run();
+}
+
+/** Whether an account deletion released this page (migrations/0038_free_plan.sql): it's never restored or claimed back once expired. */
+export async function wasReleased(db: D1Database, id: string): Promise<boolean> {
+  const r = await db.prepare('SELECT released_at FROM pages WHERE id = ?').bind(id).first<{ released_at: number | null }>();
+  return r !== null && r.released_at !== null;
 }
 
 /** A PIN rehashed from its pre-hashing form; only if it's still the old value. */
@@ -547,7 +604,7 @@ export async function keptPageIds(db: D1Database, ids: string[], now: number, ke
   const { results } = await db
     .prepare(
       `SELECT id FROM pages WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
-       AND (expires_at IS NULL OR expires_at > ? OR (owner_id IS NULL AND permanent = 0 AND expires_at > ?))`,
+       AND (expires_at IS NULL OR expires_at > ? OR (owner_id IS NULL AND permanent = 0 AND released_at IS NULL AND expires_at > ?))`,
     )
     .bind(JSON.stringify(ids), now, keepAnonSince)
     .all<{ id: string }>();
@@ -564,7 +621,7 @@ export async function restorePageRow(db: D1Database, id: string, tokenHash: stri
   const r = await db
     .prepare(
       `UPDATE pages SET expires_at = ?, updated_at = ?
-       WHERE id = ? AND owner_id IS NULL AND deleted_at IS NULL AND permanent = 0 AND token_hash = ?
+       WHERE id = ? AND owner_id IS NULL AND deleted_at IS NULL AND permanent = 0 AND released_at IS NULL AND token_hash = ?
        AND expires_at IS NOT NULL AND expires_at <= ? RETURNING ${COLUMNS}`,
     )
     .bind(expiresAt, now, id, tokenHash, now)
@@ -576,18 +633,40 @@ export async function restorePageRow(db: D1Database, id: string, tokenHash: stri
  * The expiry of a page an owner just claimed: cleared (permanent) or set.
  * Only while this owner holds it and it isn't deleted.
  */
-export async function setClaimedExpiry(db: D1Database, id: string, ownerId: number, expiresAt: number | null, now: number): Promise<PageRow | null> {
+export async function setClaimedExpiry(db: D1Database, id: string, ownerId: number, expiresAt: number | null, now: number, caps: PlanCaps | null = null): Promise<PageRow | null> {
+  // Clearing the expiry counts against the owner's pages that never expire, in the same statement.
+  const guard = capsSql(caps, { permanent: expiresAt === null, pin: false }, now, id);
   const r = await db
-    .prepare(`UPDATE pages SET permanent = ?, expires_at = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL RETURNING ${COLUMNS}`)
-    .bind(expiresAt === null ? 1 : 0, expiresAt, now, id, ownerId)
+    .prepare(`UPDATE pages SET permanent = ?, expires_at = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL${guard.sql !== '' ? ` AND ${guard.sql}` : ''} RETURNING ${COLUMNS}`)
+    .bind(expiresAt === null ? 1 : 0, expiresAt, now, id, ownerId, ...guard.args)
     .first<DbRow>();
   return r === null ? null : fromDb(r);
 }
 
 /**
+ * The guard for a transfer's accept (lib/transfer.ts acceptStatements): the
+ * recipient's live pages of each kind, plus those among the pages it takes,
+ * stay within its caps. Empty when nothing is capped.
+ */
+export function transferCapsSql(caps: PlanCaps | null, pageIds: string[], now: number): { sql: string; args: unknown[] } {
+  if (caps === null || pageIds.length === 0) return { sql: '', args: [] };
+  const list = pageIds.map(() => '?').join(', ');
+  const parts: string[] = [];
+  const args: unknown[] = [];
+  for (const [cap, cond] of [[caps.livePages, 'permanent = 1'], [caps.protectedPages, 'pin IS NOT NULL']] as const) {
+    if (cap === null) continue;
+    parts.push(`(SELECT COUNT(*) FROM pages c WHERE ${LIVE_OF('c')} AND c.${cond}) + (SELECT COUNT(*) FROM pages m WHERE m.id IN (${list}) AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?) AND m.${cond}) <= ?`);
+    args.push(caps.ownerId, now, ...pageIds, now, cap);
+  }
+  return { sql: parts.join(' AND '), args };
+}
+
+/**
  * Pages in an account whose expiry falls in [from, to), for the warning
  * email (lib/expiry-warnings.ts): only pages that ran at least `minSpanMs`
- * (an expiry the owner chose for an hour needs no warning a week ahead).
+ * (an expiry the owner chose for an hour needs no warning a week ahead),
+ * and not ones already warned (their `expwarn:<id>` slot in rate_limits is
+ * still open), so warned pages never take the batch from the rest.
  */
 export async function ownedPagesExpiringBetween(
   db: D1Database,
@@ -595,15 +674,17 @@ export async function ownedPagesExpiringBetween(
   to: number,
   minSpanMs: number,
   limit: number,
+  now: number = Date.now(),
 ): Promise<Array<{ id: string; ownerId: number; title: string | null; expiresAt: number }>> {
   const { results } = await db
     .prepare(
       `SELECT id, owner_id, title, expires_at FROM pages
        WHERE owner_id IS NOT NULL AND deleted_at IS NULL AND permanent = 0
        AND expires_at >= ? AND expires_at < ? AND expires_at - created_at >= ?
+       AND NOT EXISTS (SELECT 1 FROM rate_limits w WHERE w.bucket = 'expwarn:' || pages.id AND w.expires_at > ?)
        ORDER BY owner_id, expires_at LIMIT ?`,
     )
-    .bind(from, to, minSpanMs, limit)
+    .bind(from, to, minSpanMs, now, limit)
     .all<{ id: string; owner_id: number; title: string | null; expires_at: number }>();
   return results.map((r) => ({ id: r.id, ownerId: r.owner_id, title: r.title, expiresAt: r.expires_at }));
 }

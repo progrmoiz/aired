@@ -246,7 +246,8 @@ test("page-write: setPageOptions writes D1 first, rebuilds KV from the row and r
   const fn = code.slice(code.indexOf("export async function setPageOptions"));
   const body = fn.slice(0, fn.indexOf("\n}\n"));
   assert.ok(body.indexOf("updatePageOptions(env.DB") < body.indexOf("PAGES_KV.put"), "D1 before KV");
-  assert.match(body, /if \(!\(await updatePageOptions\(env\.DB, row\.id, change, now\)\)\) throw new PageGone/);
+  // The Free plan's caps ride in the same update; nothing written means the page went (PageGone) or a cap held (PlanLimitReached).
+  assert.match(body, /if \(!\(await updatePageOptions\(env\.DB, row\.id, change, now, caps\)\)\) \{[\s\S]*?throw new PlanLimitReached[\s\S]*?throw new PageGone/);
   // The KV record is built from the row as written, PIN included, never a stale KV copy
   // (only a PIN still stored as typed, awaiting its rehash, is kept from KV).
   assert.ok(body.indexOf("const written = await getPageRow(env.DB, row.id);") < body.indexOf("PAGES_KV.put"));

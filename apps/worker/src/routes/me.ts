@@ -57,8 +57,8 @@ import {
   releasedRows,
   replacePageToken,
   resolvePage,
-  ownerPlanCounts,
   setClaimedExpiry,
+  wasReleased,
   type PageRow,
   type ProjectFilter,
 } from '../lib/pages-store.ts';
@@ -894,7 +894,12 @@ async function claimPage(
     if (page === null) {
       // Expired, but still restorable: a 30-day page whose files are kept.
       const gone = await getPageRow(env.DB, pageId);
-      if (gone !== null && restorable(gone, startedAt) && claimClearsExpiry(gone) && (await env.PAGES_BUCKET.head(`pages/${pageId}/index.html`)) !== null) {
+      // Never a page whose owner deleted their account (released), or one taken down.
+      if (
+        gone !== null && restorable(gone, startedAt) && claimClearsExpiry(gone) &&
+        !(await wasReleased(env.DB, pageId)) && (await env.PAGES_KV.get(`takedown:${pageId}`)) === null &&
+        (await env.PAGES_BUCKET.head(`pages/${pageId}/index.html`)) !== null
+      ) {
         page = { row: gone, kv: null };
       }
     }
@@ -946,13 +951,19 @@ async function claimPage(
     try {
       const now = Date.now();
       const ent = await getEntitlements(env, userId);
-      const full = billingEnabled(env) && ent.livePages !== null && (await ownerPlanCounts(env.DB, userId, now)).permanent >= ent.livePages;
-      const expiresAt = !full ? null : row.expiresAt !== null && row.expiresAt > now ? row.expiresAt : now + ANON_MAX_MS;
-      const updated = await setClaimedExpiry(env.DB, pageId, userId, expiresAt, now);
+      const cap = billingEnabled(env) ? ent.livePages : null;
+      // Clearing the expiry is held under the cap inside the write: claims at the same moment can't all pass.
+      let updated = await setClaimedExpiry(env.DB, pageId, userId, null, now, cap === null ? null : { ownerId: userId, livePages: cap, protectedPages: null });
+      let full = false;
+      if (updated === null && cap !== null) {
+        // At the cap: it keeps an expiry (a page that had already expired gets 30 days again).
+        full = true;
+        updated = await setClaimedExpiry(env.DB, pageId, userId, row.expiresAt !== null && row.expiresAt > now ? row.expiresAt : now + ANON_MAX_MS, now);
+      }
       if (updated !== null) {
         after = updated;
         await refreshCache(env.PAGES_KV, updated, now);
-        kept = full ? { expiry: 'kept', note: livePagesMessage(ent.livePages!) } : { expiry: 'cleared' };
+        kept = full ? { expiry: 'kept', note: livePagesMessage(cap!) } : { expiry: 'cleared' };
       }
     } catch (err) {
       // The claim stands; the page keeps its expiry and can be made permanent later.

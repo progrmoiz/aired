@@ -14,12 +14,19 @@ import {
   filesKeptUntil,
   restorable,
 } from "../src/lib/free-limits.ts";
-import { keptPageIds, ownedPagesExpiringBetween, ownerPlanCounts } from "../src/lib/pages-store.ts";
+import { keptPageIds, ownedPagesExpiringBetween, ownerPlanCounts, releaseOwnerPagesStatement, transferCapsSql } from "../src/lib/pages-store.ts";
 import { sendExpiryWarnings, expiryWarningEmail, warningRunDue, WARN_MIN_SPAN_MS } from "../src/lib/expiry-warnings.ts";
 import { COUNTDOWN_SCRIPT, countdownText, renderAiredBar } from "../src/lib/aired-bar.ts";
 import { LIMIT_PLACES, PROMPT_PLACES } from "../src/lib/upgrade-prompts.ts";
 import { FREE_LIVE_PAGES, FREE_PROTECTED_PAGES, entitlementsFor } from "../src/lib/entitlements.ts";
 import { OPEN_LIMITS } from "../src/lib/open-limits.ts";
+
+// Workers' crypto.subtle.timingSafeEqual (the admin gate's compare), which node lacks.
+const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual?: (a: ArrayBuffer, b: ArrayBuffer) => boolean };
+if (subtle.timingSafeEqual === undefined) {
+  const { timingSafeEqual } = await import("node:crypto");
+  subtle.timingSafeEqual = (a, b) => a.byteLength === b.byteLength && timingSafeEqual(new Uint8Array(a), new Uint8Array(b));
+}
 
 // The Free-plan rules of the 1 Dec 2026 pricing study (lib/free-limits.ts):
 // no-account pages last 30 days and take no PIN; a Free account keeps 25
@@ -531,4 +538,147 @@ test("free-limits: ttl caps, update ceilings, set_options bounds, which claims c
   assert.equal(restorable({ ...expired, ownerId: USER }, now), false);
   assert.equal(filesKeptUntil({ ownerId: null, expiresAt: now }), now + RESTORE_WINDOW_MS);
   assert.equal(filesKeptUntil({ ownerId: USER, expiresAt: now }), now);
+});
+
+// --- Review round 1: limits hold under parallel requests; no creeping, hogging or restoring what shouldn't be ---
+
+test("parallel: 25 PIN publishes at once from a Free account with none make exactly 3; 10 forever publishes at 24 make exactly 1", async () => {
+  const s = setup();
+  // 25: under the hourly publish limit (30), so only the PIN cap can refuse.
+  const res = await Promise.all(Array.from({ length: 25 }, (_, i) => s.post("/api/publish", { html: `<h1>${i}</h1>`, pin: "4821", ttl: 86400 }, as(USER))));
+  const statuses = res.map((r) => r.status);
+  assert.equal(statuses.filter((x) => x === 200).length, 3, statuses.join(","));
+  assert.equal(statuses.filter((x) => x === 402).length, 22);
+  for (const r of res.filter((x) => x.status === 402)) assert.equal((await errorOf(r)).limit, "protected_pages");
+  assert.equal((await ownerPlanCounts(s.env.DB, USER, Date.now())).protected, 3);
+
+  for (let i = 0; i < 24; i++) await seedPage(s, `f${i}`, { owner: OTHER, permanent: true });
+  const many = await Promise.all(Array.from({ length: 10 }, (_, i) => s.post("/api/publish", { html: `<h1>${i}</h1>` }, as(OTHER))));
+  assert.equal(many.filter((r) => r.status === 200).length, 1, many.map((r) => r.status).join(","));
+  assert.equal((await ownerPlanCounts(s.env.DB, OTHER, Date.now())).permanent, 25);
+  // No half-made page is left behind by a refused insert.
+  assert.equal((s.raw.prepare("SELECT count(*) AS n FROM pages WHERE owner_id = ?").get(OTHER) as { n: number }).n, 25);
+});
+
+test("parallel: set_options adding a PIN to 10 pages at once leaves exactly 3 with one; making 5 permanent at 23 leaves 25", async () => {
+  const s = setup();
+  for (let i = 0; i < 10; i++) await seedPage(s, `o${i}`, { owner: USER, createdAt: Date.now() - 1000, expiresAt: Date.now() + 10 * DAY });
+  const res = await Promise.all(Array.from({ length: 10 }, (_, i) => s.post(`/api/pages/o${i}`, { pin: "4821" }, as(USER), "PATCH")));
+  assert.equal(res.filter((r) => r.status === 200).length, 3, res.map((r) => r.status).join(","));
+  for (const r of res.filter((x) => x.status !== 200)) {
+    assert.equal(r.status, 402);
+    assert.equal((await errorOf(r)).limit, "protected_pages");
+  }
+  assert.equal((await ownerPlanCounts(s.env.DB, USER, Date.now())).protected, 3);
+
+  for (let i = 0; i < 23; i++) await seedPage(s, `k${i}`, { owner: OTHER, permanent: true });
+  for (let i = 0; i < 5; i++) await seedPage(s, `e${i}`, { owner: OTHER, createdAt: Date.now() - 1000, expiresAt: Date.now() + 10 * DAY });
+  const perm = await Promise.all(Array.from({ length: 5 }, (_, i) => s.post(`/api/pages/e${i}`, { permanent: true }, as(OTHER), "PATCH")));
+  assert.equal(perm.filter((r) => r.status === 200).length, 2, perm.map((r) => r.status).join(","));
+  assert.equal((await ownerPlanCounts(s.env.DB, OTHER, Date.now())).permanent, 25);
+});
+
+test("parallel: 5 claims at once into a Free account at 24 clear exactly 1 expiry; the rest keep theirs", async () => {
+  const s = setup();
+  // Its own account: the claim rate limit (5 an hour) is per account and kept in memory.
+  const CLAIMER = 31;
+  for (let i = 0; i < 24; i++) await seedPage(s, `p${i}`, { owner: CLAIMER, permanent: true });
+  const pubs = await Promise.all(Array.from({ length: 5 }, () => publish(s)));
+  const res = await Promise.all(pubs.map((p) => s.post("/api/me/claim", { id: p.body.id, update_token: p.body.update_token }, as(CLAIMER))));
+  const outs = (await Promise.all(res.map((r) => r.json()))) as Json[];
+  assert.ok(outs.every((o) => o.ok === true));
+  assert.equal(outs.filter((o) => o.expiry === "cleared").length, 1, JSON.stringify(outs.map((o) => o.expiry)));
+  assert.equal(outs.filter((o) => o.expiry === "kept").length, 4);
+  assert.equal((await ownerPlanCounts(s.env.DB, CLAIMER, Date.now())).permanent, 25);
+});
+
+test("set_options can't creep a no-account page forward: no slack past 30 days from publish, however often it's sent", () => {
+  const now = ANON_RULES_SINCE + 100 * DAY;
+  const created = now - 10 * DAY;
+  const row = { ownerId: null, permanent: false, createdAt: created, expiresAt: created + ANON_MAX_MS };
+  const left = (row.expiresAt - now) / 1000;
+  assert.equal(anonExpiryAllowed(row, { ttlSeconds: left }, now), true);
+  assert.equal(anonExpiryAllowed(row, { ttlSeconds: left + 30 }, now), false, "30 s past the ceiling: refused (it used to pass)");
+  // A minute later, the same request again: the ceiling hasn't moved, so it can't creep.
+  assert.equal(anonExpiryAllowed(row, { ttlSeconds: left }, now + 60_000), false);
+  // A restored page's ceiling is its restored expiry, which set_options can't move either.
+  const restored = { ...row, createdAt: now - 50 * DAY, expiresAt: now + 20 * DAY };
+  assert.equal(anonExpiryAllowed(restored, { ttlSeconds: 20 * 86400 }, now), true);
+  assert.equal(anonExpiryAllowed(restored, { ttlSeconds: 20 * 86400 + 1 }, now), false);
+});
+
+test("expiry warnings: pages already warned don't take the batch, so another owner's page still gets its warning", async () => {
+  const s = setup();
+  const now = Date.now();
+  for (const id of ["a1", "a2", "a3"]) {
+    await seedPage(s, id, { owner: USER, createdAt: now - 30 * DAY, expiresAt: now + 6.5 * DAY });
+    s.raw.prepare("INSERT INTO rate_limits (bucket, window_start, count, expires_at) VALUES (?, ?, 1, ?)").run(`expwarn:${id}`, now, now + 5 * DAY);
+  }
+  await seedPage(s, "b1", { owner: OTHER, createdAt: now - 30 * DAY, expiresAt: now + 6.6 * DAY });
+  const found = await ownedPagesExpiringBetween(s.env.DB, now + 6 * DAY, now + 7 * DAY, WARN_MIN_SPAN_MS, 2, now);
+  assert.deepEqual(found.map((p) => p.id), ["b1"]);
+});
+
+test("restore refuses a taken-down page (its expired row is marked deleted too), a released page, and spam", async () => {
+  const s = setup();
+  const env = s.env as Record<string, unknown>;
+  env.ADMIN_TOKEN = "a".repeat(40);
+  const now = Date.now();
+  const token = await seedPage(s, "takendown1", { owner: null, createdAt: now - 35 * DAY, expiresAt: now - 5 * DAY });
+  const down = await s.call("/api/admin/pages/takendown1/takedown", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Token": "a".repeat(40) }, body: JSON.stringify({ reason: "phishing" }) });
+  assert.equal(down.status, 200);
+  assert.ok((s.raw.prepare("SELECT deleted_at FROM pages WHERE id = 'takendown1'").get() as { deleted_at: number | null }).deleted_at !== null, "the expired row is marked deleted");
+  assert.equal((await s.post("/api/pages/takendown1/restore", { update_token: token })).status, 404);
+  assert.equal((await s.post("/api/me/claim", { id: "takendown1", update_token: token }, as(32))).status, 403);
+  // An expired row with no files left can still be taken down (marked), not a 404.
+  await seedPage(s, "barepage1", { owner: null, createdAt: now - 35 * DAY, expiresAt: now - 5 * DAY });
+  await s.env.PAGES_BUCKET.delete("pages/barepage1/index.html");
+  assert.equal((await s.call("/api/admin/pages/barepage1/takedown", { method: "POST", headers: { "Content-Type": "application/json", "X-Admin-Token": "a".repeat(40) }, body: JSON.stringify({ reason: "spam" }) })).status, 200);
+
+  // Released when its owner deleted their account: never restored, claimed back or kept by the sweep.
+  const rel = await seedPage(s, "released", { owner: null, createdAt: now - 35 * DAY, expiresAt: now - 5 * DAY });
+  s.raw.prepare("UPDATE pages SET released_at = ? WHERE id = 'released'").run(now - 6 * DAY);
+  assert.equal((await s.post("/api/pages/released/restore", { update_token: rel })).status, 404);
+  assert.deepEqual([...(await keptPageIds(s.env.DB, ["released"], now, now - RESTORE_WINDOW_MS))], []);
+
+  // Spam is refused at restore as at publish.
+  const sp = await seedPage(s, "spammy", { owner: null, createdAt: now - 35 * DAY, expiresAt: now - 5 * DAY });
+  await s.env.PAGES_BUCKET.put("pages/spammy/index.html", '<a href="https://best-casino.example/">Play</a>');
+  const spam = await s.post("/api/pages/spammy/restore", { update_token: sp });
+  assert.equal(spam.status, 422);
+  assert.equal((await errorOf(spam)).code, "spam_rejected");
+  assert.equal(row(s, "spammy").expires_at! < now, true, "still expired");
+});
+
+test("transfer guard: the accept's first statement only passes while the recipient stays within 25 forever and 3 PIN pages", async () => {
+  const s = setup();
+  for (let i = 0; i < 24; i++) await seedPage(s, `r${i}`, { owner: USER, permanent: true, pin: i < 2 ? "pbkdf2$x" : null });
+  await seedPage(s, "g1", { owner: OTHER, permanent: true });
+  await seedPage(s, "g2", { owner: OTHER, permanent: true, pin: "pbkdf2$y" });
+  await seedPage(s, "g3", { owner: OTHER, permanent: false, createdAt: Date.now() - 1000, expiresAt: Date.now() + DAY });
+  const passes = async (ids: string[], caps = { ownerId: USER, livePages: 25 as number | null, protectedPages: 3 as number | null }) => {
+    const g = transferCapsSql(caps, ids, Date.now());
+    const r = (await s.env.DB.prepare(`SELECT CASE WHEN ${g.sql} THEN 1 ELSE 0 END AS ok`).bind(...g.args).first()) as { ok: number };
+    return r.ok === 1;
+  };
+  assert.equal(await passes(["g1"]), true, "24 + 1 = 25");
+  assert.equal(await passes(["g1", "g2"]), false, "24 + 2 = 26");
+  assert.equal(await passes(["g3"]), true, "an expiring page doesn't count");
+  assert.equal(await passes(["g2"]), true, "2 + 1 = 3 PIN pages");
+  await seedPage(s, "r99", { owner: USER, permanent: false, pin: "pbkdf2$z", createdAt: Date.now() - 1000, expiresAt: Date.now() + DAY });
+  assert.equal(await passes(["g2"], { ownerId: USER, livePages: null, protectedPages: 3 }), false, "3 + 1 = 4 PIN pages");
+  assert.deepEqual(transferCapsSql(null, ["g1"], Date.now()), { sql: "", args: [] });
+});
+
+test("account deletion marks released pages, so once expired they're never restored or claimed back", async () => {
+  const s = setup();
+  const now = Date.now();
+  const token = await seedPage(s, "mine1", { owner: USER, createdAt: now - 35 * DAY, expiresAt: now + DAY });
+  await s.env.DB.batch([releaseOwnerPagesStatement(s.env.DB, USER, now)]);
+  const r = s.raw.prepare("SELECT owner_id, released_at FROM pages WHERE id = 'mine1'").get() as { owner_id: number | null; released_at: number | null };
+  assert.equal(r.owner_id, null);
+  assert.equal(r.released_at, now);
+  s.raw.prepare("UPDATE pages SET expires_at = ? WHERE id = 'mine1'").run(now - DAY);
+  assert.equal((await s.post("/api/pages/mine1/restore", { update_token: token })).status, 404);
+  assert.equal((await s.post("/api/me/claim", { id: "mine1", update_token: token }, as(33))).status, 403);
 });

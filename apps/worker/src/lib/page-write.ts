@@ -2,7 +2,7 @@ import { kvKeys, parseMetadata, serializeMetadata } from "@aired/core";
 import type { PageMetadata } from "@aired/core";
 import {
   getPageRow,
-  insertPageRow,
+  insertPageRowWithin,
   isLive,
   markPageDeleted,
   metadataFromRow,
@@ -13,6 +13,7 @@ import {
   updatePageOptions,
   type PageOptionsColumns,
   type PageRow,
+  type PlanCaps,
 } from "./pages-store.ts";
 import { forgetShots } from "./og-render.js";
 import { expiryAfterUpdate } from "./free-limits.ts";
@@ -82,6 +83,9 @@ function kvOptions(expiresAt: number | null, now: number): KVNamespacePutOptions
 
 export class StorageUnavailable extends Error {}
 
+/** A write the Free plan's caps stopped (lib/free-limits.ts), checked inside the write itself. */
+export class PlanLimitReached extends Error {}
+
 const limitHit = (err: unknown) => (err instanceof Error ? err.message : String(err)).includes("limit exceeded");
 
 /**
@@ -99,15 +103,18 @@ export async function createPage(
   sidecar: DocSidecar | null = null,
   /** Who published it, for the page's history (lib/page-versions.ts). */
   author: VersionAuthor = UNKNOWN_AUTHOR,
+  /** The Free plan's caps the owner must stay under, held in the insert itself; null for none. */
+  caps: PlanCaps | null = null,
 ): Promise<R2Object | null> {
   const row = rowFromMetadata(page, null, now);
-  let inserted: boolean;
+  let inserted: "ok" | "taken" | "limit";
   try {
-    inserted = await insertPageRow(env.DB, row);
+    inserted = await insertPageRowWithin(env.DB, row, caps, now);
   } catch (err) {
     throw new StorageUnavailable(`pages insert failed: ${String(err)}`);
   }
-  if (!inserted) throw new Error(`page id ${page.id} is already taken`);
+  if (inserted === "limit") throw new PlanLimitReached("the owner is at a Free plan cap");
+  if (inserted === "taken") throw new Error(`page id ${page.id} is already taken`);
   let htmlObj: R2Object | null;
   try {
     htmlObj = await env.PAGES_BUCKET.put(`pages/${page.id}/index.html`, html, HTML_TYPE);
@@ -251,9 +258,18 @@ export async function setPageOptions(
   page: LoadedPage,
   change: PageOptionsColumns,
   now = Date.now(),
+  /** The Free plan's caps, held in the update itself (lib/free-limits.ts); null for none. */
+  caps: PlanCaps | null = null,
 ): Promise<{ row: PageRow; metadata: PageMetadata }> {
   const { row, kv } = page;
-  if (!(await updatePageOptions(env.DB, row.id, change, now))) throw new PageGone("page was deleted or expired");
+  if (!(await updatePageOptions(env.DB, row.id, change, now, caps))) {
+    // Nothing changed: the page went, or a cap stopped it (another write got the last place).
+    if (caps !== null) {
+      const now2 = await getPageRow(env.DB, row.id);
+      if (now2 !== null && isLive(now2, now)) throw new PlanLimitReached("the owner is at a Free plan cap");
+    }
+    throw new PageGone("page was deleted or expired");
+  }
   const written = await getPageRow(env.DB, row.id);
   if (written === null || !isLive(written, now)) throw new PageGone("page was deleted during the change");
   const legacyPin = change.pin === undefined && kv !== null && kv.pin !== null && !isPinHash(kv.pin) ? kv.pin : null;

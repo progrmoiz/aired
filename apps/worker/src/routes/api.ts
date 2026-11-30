@@ -8,8 +8,8 @@ import { readUpdateToken } from "../lib/page-token.js";
 import { TIERS } from "../lib/rate-limit-tiers.js";
 import { hashPin } from "../lib/pin-hash.js";
 import { authorizePageWrite } from "../lib/claim-decision.js";
-import { deletePage, PageGone, refreshCache, setPageOptions, type LoadedPage } from "../lib/page-write.ts";
-import { getPageRow, isLive, restorePageRow } from "../lib/pages-store.ts";
+import { deletePage, PageGone, PlanLimitReached, refreshCache, setPageOptions, type LoadedPage } from "../lib/page-write.ts";
+import { getPageRow, isLive, restorePageRow, wasReleased, type PlanCaps } from "../lib/pages-store.ts";
 import { claimUrl } from "../lib/claim-url.js";
 import { changedSettings, pageDetails, parseOptions, settingsChange } from "../lib/page-options.ts";
 import { ANON_EXPIRY_MESSAGE, ANON_MAX_DAYS, ANON_MAX_MS, RESTORE_WINDOW_DAYS, SIGN_IN_REQUIRED, anonExpiryAllowed, restorable } from "../lib/free-limits.ts";
@@ -32,6 +32,8 @@ import {
   anonPinRefusal,
   invalidToken,
   noCredential,
+  capRefusal,
+  planCaps,
   planPageRefusal,
   ownerAccess,
   pageFor,
@@ -287,13 +289,15 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
     if (change.expiry !== undefined && !anonExpiryAllowed(page.row, change.expiry, now)) {
       return apiError(c, 403, SIGN_IN_REQUIRED, ANON_EXPIRY_MESSAGE, { field: "permanent" in change.expiry ? "permanent" : "ttl" });
     }
-  } else {
-    // A Free account: one more page that never expires, or one more with a PIN.
-    const refusal = await planPageRefusal(c, page.row.ownerId, {
-      permanent: change.expiry !== undefined && "permanent" in change.expiry && !page.row.permanent,
-      protected: newPin,
-    });
+  }
+  // A Free account: one more page that never expires, or one more with a PIN.
+  // Counted here for the clear answer, and held in the write itself (caps).
+  let caps: PlanCaps | null = null;
+  if (page.row.ownerId !== null) {
+    const want = { permanent: change.expiry !== undefined && "permanent" in change.expiry && !page.row.permanent, protected: newPin };
+    const refusal = await planPageRefusal(c, page.row.ownerId, want);
     if (refusal !== null) return refusal;
+    caps = await planCaps(c, page.row.ownerId, want);
   }
   if (toPeople && change.access !== undefined) {
     const ent = await getEntitlements(c.env, page.row.ownerId);
@@ -318,8 +322,9 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
 
   let row;
   try {
-    ({ row } = await setPageOptions(c.env, page, columns, now));
+    ({ row } = await setPageOptions(c.env, page, columns, now, caps));
   } catch (err) {
+    if (err instanceof PlanLimitReached && caps !== null) return capRefusal(c, caps);
     if (err instanceof PageGone) return apiError(c, 404, "not_found", "Page not found");
     console.error("page options write failed", { id, err });
     return apiError(c, 503, "unavailable", "Could not change this page's settings. Please try again.");
@@ -374,9 +379,18 @@ api.post("/pages/:id/restore", requireCsrfHeader, rateLimit(TIERS.page_options),
   if (row.ownerId !== null || row.permanent) {
     return apiError(c, 409, "not_restorable", "Only pages published without an account can be restored after they expire.");
   }
-  if (!restorable(row, now) || (await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`)) === null) {
+  // Never a page taken down (its row is marked deleted too: routes/admin.ts), or one
+  // whose owner deleted their account (released; restorePageRow checks it in the write).
+  if ((await c.env.PAGES_KV.get(`takedown:${id}`)) !== null || (await wasReleased(c.env.DB, id))) {
+    return apiError(c, 404, "not_found", "Page not found");
+  }
+  const html = restorable(row, now) ? await c.env.PAGES_BUCKET.get(`pages/${id}/index.html`) : null;
+  if (html === null) {
     return apiError(c, 410, "restore_window_over", `This page expired more than ${RESTORE_WINDOW_DAYS} days ago, and its files are gone.`);
   }
+  // The publish screen again: a page without an account is always checked for spam.
+  const spam = spamRefusal(c, await html.text(), row.title, "api_restore", null);
+  if (spam !== null) return spam;
   let restored;
   try {
     restored = await restorePageRow(c.env.DB, id, row.tokenHash, now + ANON_MAX_MS, now);
