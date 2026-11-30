@@ -156,4 +156,3 @@ export function livePagesMessage(limit: number): string {
 export function protectedPagesMessage(limit: number): string {
   return `Your Free plan keeps ${limit} password-protected pages, and you have ${limit}. Remove a PIN from another page, or get Pro for unlimited password pages.`;
 }
-
