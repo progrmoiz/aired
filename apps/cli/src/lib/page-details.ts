@@ -34,6 +34,7 @@ export function printPageDetails(page: PageDetails): void {
   ]
   if (page.allowPdf !== undefined) lines.push(['PDF:     ', page.allowPdf ? 'viewers can download it' : 'only you (aired pdf)'])
   if (page.embedUrl !== undefined) lines.push(['Embed:   ', page.embedUrl ?? pc.dim(`not now: ${page.embedBlocked ?? 'it isn\'t public'}`)])
+  if (page.appUrl !== undefined) lines.push(['App:     ', page.appUrl ?? pc.dim(`not installable now: ${page.appBlocked ?? 'it isn\'t public'}`)])
   if (page.allowComments !== undefined) lines.push(['Comments:', ' ' + (page.allowComments ? 'on (aired comments ' + page.id + ')' : 'off')])
   if (page.project !== null) lines.push(['Project: ', page.project])
   for (const [label, value] of lines) process.stdout.write(pc.dim(label!) + value + '\n')

@@ -46,6 +46,8 @@ export type PageRow = {
   allowEmbed: boolean;
   /** Viewers may leave comments (migrations/0022_page_comments.sql). */
   allowComments: boolean;
+  /** May be installed as an app while it's public (migrations/0030_page_installable.sql); off for pages from before it. */
+  installable: boolean;
 };
 
 type DbRow = {
@@ -69,10 +71,11 @@ type DbRow = {
   allow_pdf: number;
   allow_embed: number;
   allow_comments: number;
+  installable: number;
 };
 
 const COLUMNS =
-  'id, owner_id, workspace_id, project, title, size, token_hash, prev_token_hash, claimed_at, pin, reads, permanent, created_at, expires_at, deleted_at, updated_at, access, allow_pdf, allow_embed, allow_comments';
+  'id, owner_id, workspace_id, project, title, size, token_hash, prev_token_hash, claimed_at, pin, reads, permanent, created_at, expires_at, deleted_at, updated_at, access, allow_pdf, allow_embed, allow_comments, installable';
 
 function fromDb(r: DbRow): PageRow {
   return {
@@ -96,6 +99,7 @@ function fromDb(r: DbRow): PageRow {
     allowPdf: r.allow_pdf === 1,
     allowEmbed: r.allow_embed !== 0,
     allowComments: r.allow_comments === 1,
+    installable: r.installable === 1,
   };
 }
 
@@ -121,6 +125,7 @@ function toDb(row: PageRow): DbRow {
     allow_pdf: row.allowPdf ? 1 : 0,
     allow_embed: row.allowEmbed ? 1 : 0,
     allow_comments: row.allowComments ? 1 : 0,
+    installable: row.installable ? 1 : 0,
   };
 }
 
@@ -159,6 +164,7 @@ export function rowFromMetadata(meta: PageMetadata, claim: ClaimRecord | null, n
     allowPdf: meta.allowPdf === true,
     allowEmbed: meta.allowEmbed !== false,
     allowComments: meta.allowComments === true,
+    installable: meta.installable === true,
   };
 }
 
@@ -181,6 +187,7 @@ export function metadataFromRow(row: PageRow, readCount: number): PageMetadata {
     allowPdf: row.allowPdf,
     allowEmbed: row.allowEmbed,
     allowComments: row.allowComments,
+    installable: row.installable,
   };
 }
 
@@ -198,8 +205,8 @@ export async function getPageRow(db: D1Database, id: string): Promise<PageRow | 
 export async function insertPageRow(db: D1Database, row: PageRow): Promise<boolean> {
   const v = toDb(row);
   const result = await db
-    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments)
+    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments, v.installable)
     .run();
   return result.meta.changes === 1;
 }
@@ -257,6 +264,7 @@ export type PageOptionsColumns = {
   allowEmbed?: boolean;
   project?: string | null;
   allowComments?: boolean;
+  installable?: boolean;
 };
 
 /**
@@ -287,6 +295,7 @@ export async function updatePageOptions(
   if (change.allowEmbed !== undefined) col('allow_embed', change.allowEmbed ? 1 : 0);
   if (change.project !== undefined) col('project', change.project);
   if (change.allowComments !== undefined) col('allow_comments', change.allowComments ? 1 : 0);
+  if (change.installable !== undefined) col('installable', change.installable ? 1 : 0);
   col('updated_at', now);
   const result = await db
     .prepare(`UPDATE pages SET ${sets.join(', ')} WHERE id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`)

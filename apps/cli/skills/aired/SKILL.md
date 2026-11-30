@@ -99,6 +99,10 @@ aired set <id> --clear-pin --permanent
 
 Over MCP it's `set_options`; `get_page` reads the settings back (whether a PIN is on, never the PIN, and `allow_pdf`). Every update keeps the old content: `aired versions <id>` and `aired restore <id> <n>` (`list_versions`, `restore_version`). Details in `aired-report`.
 
+## Install it as an app
+
+Public pages in an account install like apps from their install link, `https://aired.sh/p/<id>/app`, no App Store: open it, then on iPhone Safari > Share > Add to Home Screen; on Android or desktop Chrome and Edge, Install app. They open full screen with the page's name, icon and colour, and open offline with the last saved version. After publishing a tracker, checklist, poll or anything people come back to, tell the user: "You can install this page as an app: open <install link> and choose Install, or Add to Home Screen on iPhone." The link is `app_url` from `get_page`; give that link, not the /p/ one, since browsers only offer to install from it. PIN, `--only` and view-limited pages can't be installed. It's on for new pages; pages published before the feature need `aired set <id> --installable` (`installable: true`). aired renames apps whose titles name a brand or read like a bank, sign-in or wallet, so don't promise the title as the app name for those.
+
 ## When aired gets in the way
 
 Send one note per task with `aired feedback --kind friction "..."` or `send_feedback`, and tell the user the id it returns. Never include page HTML, tokens or PINs. It isn't a support channel.

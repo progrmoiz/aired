@@ -37,6 +37,11 @@ import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import { pageDataFlags } from "../lib/source-store.ts";
 import { dataPanelFor } from "../lib/data-panel.ts";
 import { refreshStaleOnOpen } from "../lib/source-runner.ts";
+import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark, ownerNamed, standaloneNotice } from "../lib/app-install.ts";
+import { stripAuthorAppTags } from "../lib/app-tags.ts";
+import { loadUserRecord } from "../lib/user-record.ts";
+import { isGithubId } from "../lib/user-link.ts";
+import { iconLetter } from "../lib/app-icon.ts";
 import type { Context } from "hono";
 
 /** A page that has used up its view limit. */
@@ -165,7 +170,11 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     c.executionCtx.waitUntil(pushToRoom(c.env, id, { t: "recheck" }));
   }
 
-  const html = await obj.text();
+  // The author's own home-screen tags go (lib/app-tags.ts, HTMLRewriter):
+  // aired adds its own, brand-checked ones. rawHtml is only read for the
+  // page's look.
+  const rawHtml = await obj.text();
+  const html = await stripAuthorAppTags(rawHtml);
 
   // The details Pro owners see (lib/view-event.ts): page, owner, country,
   // referrer host and day. Never the IP. writeDataPoint doesn't block.
@@ -331,6 +340,23 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     if (flags.sources > 0) c.executionCtx.waitUntil(refreshStaleOnOpen(c.env, id).catch((err) => console.error("stale refresh failed", { id, err: String(err) })));
   }
 
+  // Installable as an app (lib/app-install.ts): a public page in an account
+  // whose owner left the switch on gets a manifest and iOS's tags, and its
+  // response tells the page's service worker whether it may keep a copy
+  // for offline. Never a copy that names its viewer or holds the owner's
+  // tokens ("keep": the last anonymous copy stays).
+  const install = embed ? "embed" : installRefusal(metadata, now);
+  const personal = known !== null || visitor !== null || (viewerUser != null && viewerUser.id === metadata.ownerId);
+  applyOfflineHeaders(headers, offlineMark({ refusal: install === "embed" ? "off" : install, embed, personal }), metadata.permanent ? null : metadata.expiresAt);
+  // Only Pro pages use their own icon; a title that poses as a brand gets
+  // the neutral name (the owner's name is only looked up then, rarely).
+  let look = install === null ? appLook(rawHtml, metadata.title, iconLetter, { pro: plan === "pro" }) : null;
+  if (look !== null && look.flagged !== null && metadata.ownerId !== null) {
+    const rec = await loadUserRecord(c.env.PAGES_KV, metadata.ownerId).catch(() => null);
+    look = ownerNamed(look, rec?.name ?? (rec !== null && isGithubId(metadata.ownerId) ? rec.login : null), iconLetter);
+  }
+  const appTags = look !== null ? appHeadTags(siteOrigin(c.env), id, look, html, { pro: plan === "pro" }) : "";
+
   // The shim must run before page scripts, so it goes in after the bar's
   // own <head> injection.
   const wrappedHtml = injectEarlyScript(
@@ -345,11 +371,12 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
       pdfHref,
       downloads,
       embed,
+      appInstall: install === null,
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
+      appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

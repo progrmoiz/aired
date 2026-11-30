@@ -37,6 +37,8 @@ export const pageShape = {
   allow_embed: z.boolean().optional().describe("The owner's switch for embedding (on by default): other sites may show the page in an iframe while it's public"),
   embed_url: nullableString.optional().describe("Put this in an <iframe> to show the page on another site (a blog, docs, a wiki). null when it can't be embedded now: a PIN, named people, a view limit, or allow_embed off"),
   allow_comments: z.boolean().optional().describe("Whether viewers can leave comments from a panel on the page (off by default). list_comments reads them"),
+  installable: z.boolean().optional().describe("The owner's switch for installing as an app (on for new pages, off for pages from before the feature; aired may rename an app that poses as a brand): people can add the page to a home screen or install it from Chrome and Edge, and it opens full screen, even offline, while it's public"),
+  app_url: nullableString.optional().describe("The install link (/p/<id>/app): it opens the page's install screen (Install button, or Share > Add to Home Screen on iPhone). null when it can't be installed now: a PIN, named people, a view limit, not in an account, or installable off"),
 };
 
 /** One comment's author, as the owner sees them. */
@@ -405,6 +407,8 @@ export function pageOut(body: unknown, origin: string): PageOut {
     ...(typeof p.allowEmbed === "boolean" ? { allow_embed: p.allowEmbed } : {}),
     ...("embedUrl" in p ? { embed_url: str(p.embedUrl) } : {}),
     ...(typeof p.allowComments === "boolean" ? { allow_comments: p.allowComments } : {}),
+    ...(typeof p.installable === "boolean" ? { installable: p.installable } : {}),
+    ...("appUrl" in p ? { app_url: str(p.appUrl) } : {}),
   };
 }
 
@@ -582,6 +586,7 @@ export function pageText(p: PageOut & { allowed?: { emails: string[]; domains: s
     ...(p.allow_pdf !== undefined ? [`Viewers can download a PDF: ${p.allow_pdf ? "yes" : "no"}`] : []),
     ...(p.embed_url !== undefined ? [p.embed_url !== null ? `Embed: <iframe src="${p.embed_url}">` : `Embed: not now (${p.allow_embed === false ? "allow_embed is off" : "it has a PIN, named people or a view limit"})`] : []),
     ...(p.allow_comments !== undefined ? [`Viewers can comment: ${p.allow_comments ? "yes" : "no"}`] : []),
+    ...(p.app_url !== undefined ? [p.app_url !== null ? `Install as an app: ${p.app_url} (open it, then Install, or Share > Add to Home Screen on iPhone)` : `Install as an app: not now (${p.installable === false ? "installable is off" : "it has a PIN, named people or a view limit, or isn't in an account"})`] : []),
     ...(p.project !== null ? [`Project: ${p.project}`] : []),
   ].join("\n");
 }
@@ -610,6 +615,7 @@ export const setOptionsInput = {
   allow_embed: z.boolean().optional().describe("false stops other sites showing the page in an iframe (/embed/<id>, oEmbed); true (the default) allows it while the page is public"),
   project: z.string().nullable().optional().describe("Move it to this project in your dashboard (up to 64 characters; a new name makes a new project), or null to take it out of its project"),
   allow_comments: z.boolean().optional().describe("true puts a Comment button on the page: anyone who can open it can leave comments (with their name and email), which list_comments reads. false (the default) turns them off. Pages in your account only"),
+  installable: z.boolean().optional().describe("false stops people installing the page as an app (home screen, full screen, offline copy) and makes installed copies delete their offline copy; true allows it while the page is public and in your account (the default for new pages; older pages start off)"),
   public_results: z.boolean().optional().describe("Data layer: true lets every viewer read all entries with aired.collect.all(), as for a poll. Needs sign-in"),
   accept_responses: z.boolean().optional().describe("Data layer: false stops new entries (close a form or poll), true opens it again. Needs sign-in"),
 };
@@ -783,7 +789,7 @@ export function collectPatchBody(args: { public_results?: boolean; accept_respon
 
 /** Whether set_options changes any page setting (not just the data-layer ones). */
 export function changesPageSettings(args: Record<string, unknown>): boolean {
-  return ["title", "pin", "ttl_seconds", "permanent", "view_limit", "access", "allow_pdf", "allow_embed", "allow_comments", "project"].some((k) => args[k] !== undefined);
+  return ["title", "pin", "ttl_seconds", "permanent", "view_limit", "access", "allow_pdf", "allow_embed", "allow_comments", "installable", "project"].some((k) => args[k] !== undefined);
 }
 
 /** set_options arguments as a PATCH /api/pages/:id body. */
@@ -798,6 +804,7 @@ export function patchBody(args: {
   allow_embed?: boolean;
   project?: string | null;
   allow_comments?: boolean;
+  installable?: boolean;
   update_token?: string;
 }): Record<string, unknown> {
   const body: Record<string, unknown> = {};
@@ -811,6 +818,7 @@ export function patchBody(args: {
   if (args.allow_embed !== undefined) body.allow_embed = args.allow_embed;
   if (args.project !== undefined) body.project = args.project;
   if (args.allow_comments !== undefined) body.allow_comments = args.allow_comments;
+  if (args.installable !== undefined) body.installable = args.installable;
   if (args.update_token !== undefined) body.update_token = args.update_token;
   return body;
 }

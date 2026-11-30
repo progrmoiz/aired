@@ -95,6 +95,11 @@ export function detectSpam(html: string, title: string | null): SpamVerdict {
   return { spam: false };
 }
 
+/** A title that names a gambling operator, offer or review (lib/app-brand.ts uses it for app names). */
+export function gamblingTitle(title: string): boolean {
+  return GAMBLING_TITLE.test(title);
+}
+
 /** Error shown to a publisher whose page is rejected. */
 export const SPAM_REJECTION =
   "This page looks like gambling promotion, which aired.sh does not host. If this is a mistake, sign in with `aired login` and publish again.";
