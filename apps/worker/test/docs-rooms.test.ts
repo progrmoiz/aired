@@ -783,3 +783,53 @@ test("a locked page stays locked when it moves to another account; its new owner
   assert.equal((await t.post("/api/pages/movepage/room-only", { on: false }, t.as(OTHER), "PUT")).status, 200);
   assert.equal((await t.view("/p/movepage")).res.status, 200);
 });
+
+// --- Third review round ------------------------------------------------------------------------
+
+test("a locked page that moved to another account stays locked when the first account is deleted", async () => {
+  const t = await setup();
+  const { deleteAccountRows } = await import("../src/lib/billing/forget.ts");
+  const { releaseOwnerPagesStatement } = await import("../src/lib/pages-store.ts");
+  await t.addPage("movedel1", OWNER);
+  await lockedRoom(t, ["movedel1"]);
+  t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = 'movedel1'").run(OTHER);
+  const meta = JSON.parse((await t.env.PAGES_KV.get("page:movedel1"))!);
+  await t.env.PAGES_KV.put("page:movedel1", JSON.stringify({ ...meta, ownerId: OTHER }));
+  // The first owner deletes their account, as me.ts does it.
+  const { deleteRoomLockedPages } = await import("../src/lib/room-lock.ts");
+  assert.deepEqual(await deleteRoomLockedPages(t.env as never, OWNER, () => {}), [], "it isn't theirs any more");
+  await deleteAccountRows(t.env.DB, OWNER, [releaseOwnerPagesStatement(t.env.DB, OWNER, Date.now())]);
+  await pruneRooms(t.env.DB, Date.now(), 90 * 86_400_000);
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM page_room_only WHERE page_id = 'movedel1'").get() as Json).n, 1);
+  assert.equal((await t.view("/p/movedel1")).res.status, 403, "still locked");
+  assert.equal((await t.view("/p/movedel1", t.as(OTHER))).res.status, 200);
+});
+
+test("account deletion deletes every locked page, however many, expired ones included", async () => {
+  const t = await setup({ pro: [OWNER] });
+  const { deleteRoomLockedPages } = await import("../src/lib/room-lock.ts");
+  const ids = Array.from({ length: 620 }, (_, i) => `bulk${String(i).padStart(4, "0")}`);
+  const now = Date.now();
+  for (const id of ids) {
+    t.raw.prepare("INSERT INTO pages (id, owner_id, title, size, token_hash, permanent, created_at, updated_at, expires_at) VALUES (?, ?, 'x', 1, 'h', ?, ?, ?, ?)").run(id, OWNER, id === "bulk0001" ? 0 : 1, now, now, id === "bulk0001" ? now - 1000 : null);
+    t.raw.prepare("INSERT INTO page_room_only (page_id, owner_id, created_at) VALUES (?, ?, ?)").run(id, OWNER, now);
+  }
+  const gone = await deleteRoomLockedPages(t.env as never, OWNER, () => {});
+  assert.equal(gone.length, 620, "more than one batch");
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM pages WHERE owner_id = ? AND deleted_at IS NULL").get(OWNER) as Json).n, 0);
+});
+
+test("rooms that expire tell their pages' open tabs to re-check, once", async () => {
+  const t = await setup();
+  const { pushExpiredRoomGates } = await import("../src/lib/room-lock.ts");
+  await t.addPage("exppage1", OWNER);
+  const room = (await makeRoom(t, { name: "Deal", access: "pin", pin: "2468", items: ["exppage1"], ttl: 60 })).body;
+  const pushed: string[] = [];
+  const push = async (id: string) => { pushed.push(id); };
+  assert.equal(await pushExpiredRoomGates(t.env as never, Date.now(), push), 0, "not expired yet");
+  const later = Date.parse(room.expires_at) + 1000;
+  assert.equal(await pushExpiredRoomGates(t.env as never, later, push), 1);
+  assert.deepEqual(pushed, ["exppage1"]);
+  assert.equal(await pushExpiredRoomGates(t.env as never, later + 300_000, push), 0, "only rooms expired since the last run");
+  assert.match(readFileSync(new URL("../src/index.ts", import.meta.url), "utf8"), /\["room_expiry", \(e\) => pushExpiredRoomGates\(e\)/);
+});

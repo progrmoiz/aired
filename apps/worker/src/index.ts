@@ -30,6 +30,7 @@ import { transferPage } from "./routes/transfers.ts";
 import { documentsSite } from "./routes/documents.ts";
 import { roomsSite } from "./routes/rooms.ts";
 import { pruneRooms } from "./lib/rooms-store.ts";
+import { pushExpiredRoomGates } from "./lib/room-lock.ts";
 import { pruneDocFiles } from "./lib/docs-store.ts";
 import { ROOM_VIEWS_KEEP_DAYS } from "./lib/doc-limits.ts";
 import { handleMcp } from "./routes/mcp.js";
@@ -431,6 +432,8 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["data_sources", runDataSources],
     // "Email me when it's opened": visits that have gone quiet (lib/open-alerts.ts).
     ["open_alerts", (e) => runOpenAlerts(e).then(() => undefined)],
+    // Data rooms that expired since the last run: their pages' open tabs re-check their gate (lib/room-lock.ts).
+    ["room_expiry", (e) => pushExpiredRoomGates(e).then(() => undefined)],
     // Link-preview screenshots put off by a burst of updates (lib/og-render.ts).
     ["og_shots_due", (e) => runDueShots(e, parseMetadata).then(() => undefined)],
   ];

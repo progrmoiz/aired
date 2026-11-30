@@ -384,6 +384,25 @@ export function accountRoomDeletes(db: D1Database, uid: number): D1PreparedState
     db.prepare("DELETE FROM room_people WHERE room_id IN (SELECT id FROM rooms WHERE owner_id = ?)").bind(uid),
     db.prepare("DELETE FROM room_items WHERE room_id IN (SELECT id FROM rooms WHERE owner_id = ?)").bind(uid),
     db.prepare("DELETE FROM rooms WHERE owner_id = ?").bind(uid),
-    db.prepare("DELETE FROM page_room_only WHERE owner_id = ?").bind(uid),
+    // No page_room_only rows here: a lock belongs to its page, not to whoever set it, so a
+    // locked page that moved to another account stays locked. The account's own locked
+    // pages were deleted before this batch (lib/room-lock.ts); housekeeping clears their rows.
   ];
+}
+
+/**
+ * Rooms that expired in (since, now]: their items' open tabs are told to
+ * re-check their gate (a locked page's gate changes when a room holding it
+ * expires), so live sockets close when the room does, not on their next call.
+ * The page ids, at most `max`.
+ */
+export async function itemsOfRoomsExpiredBetween(db: D1Database, since: number, now: number, max = 2000): Promise<string[]> {
+  const res = await db
+    .prepare(
+      `SELECT DISTINCT i.page_id AS id FROM rooms r JOIN room_items i ON i.room_id = r.id
+       WHERE r.deleted_at IS NULL AND r.expires_at IS NOT NULL AND r.expires_at > ? AND r.expires_at <= ? LIMIT ?`,
+    )
+    .bind(since, now, max)
+    .all<{ id: string }>();
+  return (res.results ?? []).map((r) => r.id);
 }
