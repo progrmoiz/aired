@@ -112,6 +112,7 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
     <TransferContext.Provider value={(ids) => setTransfer({ ids })}>
     <div className="grid min-w-0 gap-8">
       {claim.visible && <ClaimBanner claim={claim} />}
+      {ready && tab === 'mine' && filter !== 'soon' && <ExpiringBanner pages={all} isPro={isPro} onShow={() => { reset(); setFilter('soon') }} />}
 
       {pages.status === 'loading' && <LoadingGrid />}
 
@@ -355,6 +356,38 @@ function DownloadMenu({ page }: { page: Page }) {
   )
 }
 
+/* ─── Pages expiring this week ─── */
+// The dashboard's part of the 7-day warning (the owner also gets an email:
+// Worker lib/expiry-warnings.ts). Free keeps 25 pages that never expire.
+function ExpiringBanner({ pages, isPro, onShow }: { pages: Page[]; isPro: boolean; onShow: () => void }) {
+  const soon = pages.filter(isExpiringSoon)
+  if (soon.length === 0) return null
+  const first = soon.length === 1 ? soon[0]! : null
+  return (
+    <Card className="gap-1 px-5 py-4" role="status" aria-label="Pages expiring this week">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-input bg-background"><ClockIcon className="size-[18px]" /></span>
+        <div className="min-w-[200px] flex-1">
+          <p className="text-[15px] font-medium">{first ? `“${first.title || first.id}” expires ${relativeExpiry(first)}` : `${plural(soon.length, 'page')} expire this week`}</p>
+          <p className="text-[13px] text-subtle">
+            To keep {first ? 'it' : 'one'}, open it and set Expires to Never.{!isPro && ' Free keeps 25 pages that never expire; Pro keeps as many as you like.'}
+          </p>
+        </div>
+        {first
+          ? <a href={`#page/${encodeURIComponent(first.id)}`} className={buttonVariants({ variant: 'outline' })}>Open it</a>
+          : <Button variant="outline" onClick={onShow}>Show them</Button>}
+      </div>
+    </Card>
+  )
+}
+
+function relativeExpiry(p: Page): string {
+  const t = expiresMs(p)
+  if (t === null) return 'soon'
+  const days = Math.ceil((t - Date.now()) / 86400e3)
+  return days <= 1 ? 'today' : `in ${days} days`
+}
+
 /* ─── Claim banner ─── */
 function ClaimBanner({ claim }: { claim: ReturnType<typeof useClaim> }) {
   const n = claim.entries.length
@@ -365,7 +398,7 @@ function ClaimBanner({ claim }: { claim: ReturnType<typeof useClaim> }) {
         <span className="grid size-10 shrink-0 place-items-center rounded-lg border border-input bg-background"><DownloadIcon className="size-[18px]" /></span>
         <div className="min-w-[200px] flex-1">
           <p className="text-[15px] font-medium">{n > 0 ? `${plural(n, 'page')} published in this browser without an account` : 'Some pages could not be added'}</p>
-          {n > 0 ? <p className="text-[13px] text-subtle">Add them to your account to keep them here, see their views and stop them expiring.</p>
+          {n > 0 ? <p className="text-[13px] text-subtle">Pages without an account last 30 days. Add them to your account to keep them, see their views and stop them expiring.</p>
             : <p className="text-[13px] text-subtle">They stay saved in this browser, so you can try again.</p>}
         </div>
         <div className="flex gap-2">

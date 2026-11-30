@@ -273,6 +273,20 @@
 
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
 
+  // ── Signed out: a link lasts 30 days at most and can't have a PIN ──
+  // (the Worker enforces both: lib/free-limits.ts). The form says so up front.
+  fetch("/api/me", { credentials: "same-origin" }).then(function (r) {
+    if (r.status === 200) return;
+    pin.value = "";
+    pin.disabled = true;
+    pin.placeholder = "sign in";
+    pin.title = "A PIN needs an account (free). Sign in first.";
+    pin.setAttribute("data-anon", "1");
+    var never = ttl.querySelector('option[value="permanent"]');
+    if (never) { never.disabled = true; never.textContent = "Never (sign in)"; }
+    if (ttl.value === "604800" || ttl.value === "permanent") ttl.value = "2592000";
+  }, function () {});
+
   // ── Get a link ──
   var busy = false;
   var current = null; // { id, url, token } of the link made in this tab
@@ -283,7 +297,7 @@
     result.hidden = true;
     current = null;
     ttl.disabled = false;
-    pin.disabled = false;
+    pin.disabled = pin.getAttribute("data-anon") === "1";
     submit.textContent = "Get a link";
   }
 
@@ -389,7 +403,7 @@
       // Signed out: the claim link adds the page to an account. Signed in, it's already there.
       var claim = $("hv-claim");
       claim.href = data.claim_url || "/dashboard";
-      claim.textContent = data.claim_url ? "Add it to your account" : "It's in your dashboard";
+      claim.textContent = data.claim_url ? "sign in free to keep it" : "It's in your dashboard";
     }
 
     result.hidden = false;
