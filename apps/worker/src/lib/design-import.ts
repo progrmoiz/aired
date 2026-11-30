@@ -479,13 +479,17 @@ export function tagsIn(html: string, name: string, max = 200, limit = IMPORT_LIM
   const lower = html.slice(0, limit).toLowerCase();
   const out: Array<{ attrs: Map<string, string>; end: number }> = [];
   const open = `<${name}`;
-  for (let i = lower.indexOf(open); i !== -1 && out.length < max; i = lower.indexOf(open, i + open.length)) {
+  for (let i = lower.indexOf(open); i !== -1 && out.length < max; ) {
     const next = lower[i + open.length];
-    if (next !== " " && next !== ">" && next !== "\n" && next !== "\t" && next !== "\r" && next !== "/") continue;
+    if (next !== " " && next !== ">" && next !== "\n" && next !== "\t" && next !== "\r" && next !== "/") {
+      i = lower.indexOf(open, i + open.length);
+      continue;
+    }
     const end = lower.indexOf(">", i);
     if (end === -1) break;
-    if (end - i > 2048) continue;
-    out.push({ attrs: tagAttrs(html.slice(i + open.length, end)), end: end + 1 });
+    // The next search starts after this tag's end, long or not, so each character is scanned once.
+    if (end - i <= 2048) out.push({ attrs: tagAttrs(html.slice(i + open.length, end)), end: end + 1 });
+    i = lower.indexOf(open, end + 1);
   }
   return out;
 }
@@ -642,7 +646,7 @@ export async function importUrl(rawUrl: string, deps: UrlImportDeps): Promise<Im
       const r = await safeFetch(u.toString(), { method: "GET", headers }, firstPart(IMPORT_LIMITS.stylesheetBytes, IMPORT_LIMITS.stylesheetBytes * 5));
       css += "\n" + r.text.slice(0, IMPORT_LIMITS.stylesheetBytes);
     } catch (err) {
-      notes.push(`Skipped the stylesheet ${u.hostname}${u.pathname.slice(0, 60)}: ${(err instanceof Error ? err.message : "couldn't fetch it").replace(/\.+$/, "")}.`);
+      notes.push(`Skipped a stylesheet on ${u.hostname.slice(0, 80)}: ${(err instanceof Error ? err.message : "couldn't fetch it").replace(/\.+$/, "")}.`);
     }
     if (css.length > IMPORT_LIMITS.cssBytes) break;
   }

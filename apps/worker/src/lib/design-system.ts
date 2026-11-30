@@ -126,8 +126,11 @@ export function tokenName(input: unknown, max = 48): string | null {
     .replace(/^-+|-+$/g, "")
     .slice(0, max)
     .replace(/-+$/, "");
-  return s !== "" && NAME_RE.test(s) ? s : null;
+  return s !== "" && NAME_RE.test(s) && !PROTO_NAMES.has(s) ? s : null;
 }
+
+/** Names that are properties of every JS object: never a theme or token id (they're keys in per-theme value maps). */
+const PROTO_NAMES = new Set(["constructor", "prototype", "proto", "__proto__", "hasownproperty", "tostring", "valueof", "isprototypeof", "tolocalestring", "propertyisenumerable"]);
 
 /** A system's slug from its name ("Acme (client)" → "acme-client"); "brand" when nothing is left. */
 export function slugify(name: string): string {
@@ -784,8 +787,12 @@ export function tokensCss(t: SystemTokens): string {
   return lines.join("\n") + "\n";
 }
 
-/** Text safe inside a CSS comment. */
-const cssComment = (s: string) => s.replace(/\*\//g, "* /").replace(/[<>\\]/g, "");
+/**
+ * Text safe inside a CSS comment, by allow-list: letters, digits, spaces and
+ * . , & ( ) ' _ - only. No * or / survives, so nothing can end the comment
+ * (a name like "x *\/ :root{…} /*" or "*</" can't), and no < or \ either.
+ */
+export const cssComment = (s: string): string => s.replace(/[^\p{L}\p{N} .,&()'_-]/gu, "").slice(0, 80);
 
 /**
  * The type styles aired's Markdown renderer applies, by their names: h1, h2,

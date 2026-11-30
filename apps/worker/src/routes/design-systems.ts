@@ -325,6 +325,9 @@ ds.post("/api/design-systems", rateLimit(TIERS.design), async (c) => {
   }
 });
 
+/** Hosts a website import refuses: aired's own (and their subdomains) and every workers.dev address, aired's included. */
+export const importHosts = (env: { SITE_ORIGIN?: string }): string[] => [...ownHosts(env), "workers.dev"];
+
 /** What kind of text an import is, from what was said or what it looks like. */
 function importKind(b: Record<string, unknown>): "css" | "markdown" | "tokens" | "url" | null {
   const k = typeof b.kind === "string" ? b.kind.toLowerCase() : "";
@@ -350,7 +353,8 @@ ds.post("/api/design-systems/import", rateLimit(TIERS.design), rateLimit(TIERS.d
   try {
     if (kind === "url") {
       if (typeof b.url !== "string" || b.url.length > 2000) return apiError(c, 400, "invalid_input", "url must be an https:// link to the brand's website.", { field: "url" });
-      draft = await importUrl(b.url, { resolve: dohResolver(), ownHosts: ownHosts(c.env) });
+      // Never aired itself: its site hosts (and their subdomains, www included) and any workers.dev address.
+      draft = await importUrl(b.url, { resolve: dohResolver(), ownHosts: importHosts(c.env) });
     } else {
       if (typeof b.text !== "string" || b.text.trim() === "") return apiError(c, 400, "invalid_input", "text is required: the CSS, Markdown or tokens.json to read.", { field: "text" });
       if (b.text.length > 512 * 1024) return apiError(c, 413, "payload_too_large", "That file is over 512 KB.");
@@ -414,7 +418,7 @@ ds.post("/api/design-systems/import", rateLimit(TIERS.design), rateLimit(TIERS.d
     if (!(await accountExists(c, o))) return gone(c, o);
     const s = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
     const full = systemFull(siteOrigin(c.env), s);
-    return c.json({ system: full, notes: draft.notes, warnings: full.contrast.filter((x) => !x.pass).map((x) => `${x.fg} on ${x.bg} in ${x.theme} is ${x.ratio.toFixed(1)}:1`), created: true }, 201);
+    return c.json({ system: full, notes: draft.notes.slice(0, 20).map((n) => n.slice(0, 300)), warnings: full.contrast.filter((x) => !x.pass).map((x) => `${x.fg} on ${x.bg} in ${x.theme} is ${x.ratio.toFixed(1)}:1`), created: true }, 201);
   } catch (err) {
     console.error("design system import save failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -465,7 +469,8 @@ ds.patch("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
         ...(applied.readme !== undefined ? { readme: applied.readme } : {}),
         ...(applied.components !== undefined ? { components: applied.components } : {}),
         ...(typeof b.new_slug === "string" ? { slug: b.new_slug } : {}),
-        // Sharing again makes a new link; making it private drops the old one.
+        // Sharing while already shared keeps the same link. Making it private drops the token,
+        // so sharing after that makes a new link and the old one never works again.
         ...(b.share === "link" ? { share: "link" as const, shareToken: s.shareToken ?? newShareToken() } : b.share === "private" ? { share: "private" as const } : {}),
       });
     } catch (err) {

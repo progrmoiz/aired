@@ -1059,7 +1059,7 @@ curl -X POST https://aired.sh/p/a1b2c3d4e5/access/verify \
             <tr><td><code>POST</code></td><td><code>/api/design-systems/:slug/preview</code></td><td>A sample deck or doc drawn in the system</td></tr>
           </tbody>
         </table></div>
-        <p><code>/api/brand</code> (<code>GET</code>, <code>PUT</code>, <code>DELETE</code>, <code>PUT /api/brand/logo/light|dark</code>, <code>GET /api/brand/fonts</code>) still works: it reads and changes the default system in the old brand kit shape.</p>
+        <p><code>/api/brand</code> (<code>GET</code>, <code>PUT</code>, <code>DELETE</code>, <code>PUT /api/brand/logo/light|dark</code>, <code>GET /api/brand/fonts</code>) still works: it reads and changes the default system in the old brand kit shape. <code>DELETE /api/brand</code> only removes a default that is still a plain brand kit; one with a README or components answers 409 and names <code>aired brand delete &lt;slug&gt; --yes</code>.</p>
       </section>
 
       <!-- ─── Who opened it ─── -->

@@ -39,7 +39,7 @@ import {
   type KitOwner,
 } from "../lib/brand-store.ts";
 import { renderMarkdownPage } from "../lib/doc-render.ts";
-import { applyTokens, checkComponents, defaultTokens, DEFAULT_COMPONENTS, DEFAULT_README } from "../lib/design-system.ts";
+import { applyTokens, defaultTokens } from "../lib/design-system.ts";
 import { createDesignSystem } from "./design-systems.ts";
 
 /**
@@ -94,17 +94,17 @@ const noDefault = async (c: C, o: KitOwner) => {
 };
 
 /**
- * The default system, making a first one (the brand kit's way: no starter
- * README or components were asked for, but they help) when the account has
- * none. "no_default" when there are systems and none is the default.
+ * The default system, making a first one when the account has none: a
+ * plain brand kit (no README or components), so the old DELETE /api/brand
+ * can still remove it. "no_default" when there are systems and none is the default.
  */
 async function defaultOrFirst(c: C, o: KitOwner, name?: string): Promise<DesignSystem | "no_default" | Response> {
   const def = await getDefaultSystem(c.env.DB, o);
   if (def !== null) return def;
   if ((await listSystems(c.env.DB, o)).length > 0) return "no_default";
-  const comps = checkComponents(DEFAULT_COMPONENTS);
+  // A plain brand kit, as the old API made: no README or components until the owner adds them.
   const fresh = applyTokens(defaultTokens(name ?? DEFAULT_SETTINGS.name), {});
-  const made = await createDesignSystem(c, o, { name: name ?? DEFAULT_SETTINGS.name, tokens: fresh.ok ? fresh.tokens : defaultTokens(), readme: DEFAULT_README, components: comps.ok ? comps.components : [] });
+  const made = await createDesignSystem(c, o, { name: name ?? DEFAULT_SETTINGS.name, tokens: fresh.ok ? fresh.tokens : defaultTokens(), readme: null, components: [] });
   if (made instanceof Response) return made;
   return made.system;
 }
@@ -217,7 +217,13 @@ brand.delete("/api/brand", rateLimit(TIERS.brand), async (c) => {
   if (o === null) return signIn(c);
   try {
     const def = await getDefaultSystem(c.env.DB, o);
-    return c.json({ ok: true, cleared: def === null ? false : await deleteSystem(c.env, o, def.id) });
+    if (def === null) return c.json({ ok: true, cleared: false });
+    // A default that is still just a brand kit (no README, no components) goes as before.
+    // One that has grown into a design system isn't deleted by an older client's "clear".
+    if ((def.readme !== null && def.readme.trim() !== "") || def.components.length > 0) {
+      return apiError(c, 409, "design_system", `Your brand kit is now the design system "${def.slug}", with a README and components, so it isn't deleted this way. Delete it with aired brand delete ${def.slug} --yes, DELETE /api/design-systems/${def.slug}, or the dashboard.`, { system: def.slug });
+    }
+    return c.json({ ok: true, cleared: await deleteSystem(c.env, o, def.id) });
   } catch (err) {
     console.error("brand kit clear failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);

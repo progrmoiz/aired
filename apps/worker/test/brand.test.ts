@@ -395,7 +395,7 @@ test("publish injects the kit only when asked: a Markdown deck is drawn in it, H
   const page = `<!doctype html><html><head><title>Report</title></head><body><h1 style="color:var(--brand-primary)">Hi</h1></body></html>`;
   const html = await s.publish(OWNER, { html: page, brand: true });
   assert.equal(html.body.brand.applied, true);
-  assert.match(html.html, /<head><link id="aired-brand-fonts"[^>]*><style id="aired-brand" data-system="acme">:root\{[^<]*\}<\/style><title>Report<\/title>/);
+  assert.match(html.html, /<head><link id="aired-brand-fonts"[^>]*><style id="aired-brand">:root\{[^<]*\}<\/style><title>Report<\/title>/);
   assert.ok(!html.html.includes('class="brand-logo"') && !html.html.includes("© Acme"), "no logo or footer drawn into HTML");
   assert.equal(html.html.replace(/<link id="aired-brand-fonts"[^>]*><style id="aired-brand"[^>]*>[^<]*<\/style>/, ""), page);
   assert.equal((await s.publish(OWNER, { html: page })).html, page);

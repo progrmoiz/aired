@@ -328,7 +328,7 @@ export async function safeFetch(rawUrl: string, init: RequestInit, opts: SafeFet
     if (res.status < 200 || res.status >= 300) {
       await res.body?.cancel().catch(() => {});
       const challenge = res.status === 401 ? (res.headers.get("WWW-Authenticate") ?? undefined)?.slice(0, 2000) : undefined;
-      throw new SourceFetchError("http_error", `The source answered ${res.status}${res.statusText ? ` ${res.statusText}` : ""}.`, res.status, challenge);
+      throw new SourceFetchError("http_error", `The source answered ${res.status}.`, res.status, challenge);
     }
     const body = await readCapped(res, opts.maxBytes, opts.stopWhen);
     return { status: res.status, headers: res.headers, text: body.text, bytes: body.bytes, url: check.url.toString(), ...(body.raw !== undefined ? { raw: body.raw } : {}) };
