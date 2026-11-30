@@ -76,6 +76,9 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM design_system_prefs WHERE owner_id = ?').bind(uid),
     // Which upgrade prompts it saw and clicked (the anonymous totals stay).
     db.prepare('DELETE FROM upgrade_prompt_marks WHERE user_id = ?').bind(uid),
+    // The Team waitlist: entries made signed in, and any for the account's emails.
+    db.prepare(`DELETE FROM team_waitlist WHERE user_id = ? OR email IN (${theirEmails})`).bind(uid, uid, uid),
+    db.prepare('DELETE FROM founding_pro WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM api_keys WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM subscriptions WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM billing_customers WHERE user_id = ?').bind(uid),

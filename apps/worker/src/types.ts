@@ -48,6 +48,13 @@ export type Env = {
    * text must match a real Stripe offer before it's turned on.
    */
   FOUNDING_OFFER?: string;
+  /**
+   * Founding Pro (lib/founding.ts): the id of a Stripe coupon taking $29 off
+   * the yearly Pro price once ($79 first year, renews at $108). Unset: the
+   * offer is off and nothing changes. The cap (50) and end date (31 Jan 2027)
+   * are enforced in code, not by the coupon.
+   */
+  STRIPE_FOUNDING_COUPON?: string;
   /** Stripe restricted API key (rk_…). Secret keys (sk_…) are refused. */
   STRIPE_SECRET_KEY?: string;
   /** Stripe webhook signing secret (whsec_…). */

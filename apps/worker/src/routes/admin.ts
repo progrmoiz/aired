@@ -9,6 +9,8 @@ import { siteEventQuery } from "../lib/site-event.ts";
 import { publishSourceQuery } from "../lib/publish-source.ts";
 import { deletePage, loadPage, pageLeftovers, removeLeftovers } from "../lib/page-write.ts";
 import { loadFunnel, parseFunnelDays } from "../lib/upgrade-prompts.ts";
+import { countWaitlist } from "../lib/team-waitlist.ts";
+import { FOUNDING_CAP, foundingCoupon, foundingOn, foundingTaken } from "../lib/founding.ts";
 
 /**
  * Operator-only endpoints. Off unless the ADMIN_TOKEN secret is set
@@ -266,6 +268,27 @@ admin.get("/upgrade-funnel", async (c) => {
   const days = parseFunnelDays(c.req.query("days"));
   if (days === null) return c.json({ error: "days must be a whole number from 1 to 90" }, 400);
   return c.json(await loadFunnel(c.env.DB, days, Date.now()));
+});
+
+// GET /api/admin/team-waitlist — how many asked for Team (lib/team-waitlist.ts):
+// totals, distinct company domains, signed in, last 7 days and per day. Counts
+// only, never an address. Pass mark for the 1–14 Dec test: 5+ teams.
+admin.get("/team-waitlist", async (c) => c.json(await countWaitlist(c.env.DB, Date.now())));
+
+// GET /api/admin/founding — Founding Pro (lib/founding.ts): whether it's on,
+// and places claimed, held and left.
+admin.get("/founding", async (c) => {
+  const now = Date.now();
+  const claimed = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM founding_pro WHERE claimed_at IS NOT NULL").first<{ n: number }>();
+  const taken = await foundingTaken(c.env.DB, now);
+  return c.json({
+    on: foundingOn(c.env, now),
+    coupon_set: foundingCoupon(c.env) !== null,
+    cap: FOUNDING_CAP,
+    claimed: Number(claimed?.n ?? 0),
+    held: taken - Number(claimed?.n ?? 0),
+    left: Math.max(0, FOUNDING_CAP - taken),
+  });
 });
 
 export { admin };

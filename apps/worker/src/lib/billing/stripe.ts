@@ -37,6 +37,8 @@ export type CheckoutInput = {
   email: string | null;
   /** Site origin for the success and cancel URLs, e.g. https://aired.sh */
   origin: string;
+  /** Founding Pro coupon and session expiry (yearly only; see lib/founding.ts). */
+  founding?: { coupon: string; expiresAt: number } | null;
 };
 
 export async function createCheckout(env: StripeEnv, input: CheckoutInput): Promise<{ url: string }> {
