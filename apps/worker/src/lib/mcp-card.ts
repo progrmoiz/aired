@@ -109,10 +109,70 @@ export function cardTitle(a: { title?: string | null; html?: string; markdown?: 
   if (given !== null) return given;
   if (typeof a.markdown === "string") {
     const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(a.markdown);
-    const fmTitle = fm ? /^title:[ \t]*["']?(.*?)["']?[ \t]*$/m.exec(fm[1]!)?.[1] : undefined;
-    return clean(fmTitle) ?? clean(/^#[ \t]+(.+?)[ \t#]*$/m.exec(fm ? a.markdown.slice(fm[0].length) : a.markdown)?.[1]);
+    const fmTitle = fm ? firstLine(fm[1]!, frontMatterTitle) : null;
+    return clean(fmTitle) ?? clean(firstLine(fm ? a.markdown.slice(fm[0].length) : a.markdown, h1Text));
   }
-  if (typeof a.html === "string") return clean(/<title[^>]*>([^<]*)<\/title>/i.exec(a.html)?.[1]);
+  if (typeof a.html === "string") return clean(htmlTitle(a.html));
+  return null;
+}
+
+// The title readers below take what anyone publishes, so they stay linear in
+// its size: lines and tags are found with indexOf and trimmed by hand, never
+// with a lazy or [^>]* regex that rescans the rest of the input from every
+// position (quadratic, or worse, on a crafted page). No imports (see above),
+// so this can't share @aired/core's extractTitle; it works the same way.
+
+/** The first line `pick` gives a value for (the value may be ""), or null. */
+function firstLine(text: string, pick: (line: string) => string | null): string | null {
+  for (let i = 0; i <= text.length; ) {
+    let j = text.indexOf("\n", i);
+    if (j === -1) j = text.length;
+    const v = pick(text.slice(i, j));
+    if (v !== null) return v;
+    i = j + 1;
+  }
+  return null;
+}
+
+const isSpace = (ch: string | undefined) => ch === " " || ch === "\t";
+
+/** `text` without the trailing characters in `chars`. */
+function trimEnd(text: string, chars: string): string {
+  let end = text.length;
+  while (end > 0 && chars.includes(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+
+/** A "# Heading" line's text, without closing #s: an h1 only. An empty one doesn't count. */
+function h1Text(line: string): string | null {
+  if (line[0] !== "#" || !isSpace(line[1])) return null;
+  const text = trimEnd(line, " \t#\r").slice(2).trim();
+  return text === "" ? null : text;
+}
+
+/** A front matter `title:` line's value, without quotes. */
+function frontMatterTitle(line: string): string | null {
+  if (!line.startsWith("title:")) return null;
+  let v = trimEnd(line.slice(6), " \t\r").trimStart();
+  if (v.startsWith('"') || v.startsWith("'")) v = v.slice(1);
+  if (v.endsWith('"') || v.endsWith("'")) v = v.slice(0, -1);
+  return v;
+}
+
+/** The text of the first <title>, as /<title[^>]*>([^<]*)<\/title>/i took it. */
+function htmlTitle(html: string): string | null {
+  const lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+  for (let i = 0; (i = lower.indexOf("<title", i)) !== -1; ) {
+    const next = lower[i + 6];
+    i += 6;
+    if (!(next === undefined || " \t\n\r\f/>".includes(next))) continue;
+    const open = lower.indexOf(">", i);
+    if (open === -1) return null;
+    const lt = lower.indexOf("<", open + 1);
+    if (lt === -1) return null;
+    if (lower.startsWith("</title>", lt)) return html.slice(open + 1, lt);
+    i = lt;
+  }
   return null;
 }
 

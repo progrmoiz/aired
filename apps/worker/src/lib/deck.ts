@@ -1,6 +1,6 @@
 /**
  * Slide decks: parsing and the small viewer that runs inside a published
- * deck. No runtime imports, so tests load it directly.
+ * deck. Imports only import-free modules, so tests load it directly.
  *
  * A deck is either:
  *   - Markdown split into slides on lines that are just `---` (outside code
@@ -19,6 +19,8 @@
  * F for fullscreen, S for the speaker view, and `#/3` in the URL opens
  * slide 3. It only uses what the page sandbox already allows.
  */
+
+import { tagsIn } from "./html-tags.ts";
 
 /** The logical slide size; slides are scaled to fit the window. */
 export const SLIDE_WIDTH = 1280;
@@ -156,8 +158,8 @@ const capNote = (n: string): string => (n.length > MAX_NOTE_CHARS ? n.slice(0, M
 
 /** Whether HTML marks itself as a deck: <meta name="aired" content="deck">. */
 export function htmlIsDeck(html: string): boolean {
-  for (const m of html.matchAll(/<meta\b[^>]*>/gi)) {
-    const tag = m[0];
+  // tagsIn, not a <meta[^>]*> regex: linear on a page full of unclosed "<meta". Every meta, as before.
+  for (const tag of tagsIn(html, "meta", Infinity)) {
     if (/\bname\s*=\s*["']?aired["'\s/>]/i.test(tag) && /\bcontent\s*=\s*["']?deck["'\s/>]/i.test(tag)) return true;
   }
   return false;
@@ -223,10 +225,45 @@ const NOTES_ASIDE = /<aside\b[^>]*\bclass\s*=\s*(?:"[^"]*\bnotes\b[^"]*"|'[^']*\
 
 /** The first heading's text in a piece of HTML, for slide titles. */
 export function firstHeading(html: string): string | null {
-  const m = /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/i.exec(html);
-  if (m === null) return null;
-  const t = htmlText(m[2]!).replace(/\s+/g, " ").trim();
+  const inner = headingInner(html);
+  if (inner === null) return null;
+  const t = htmlText(inner).replace(/\s+/g, " ").trim();
   return t === "" ? null : t.slice(0, 200);
+}
+
+/**
+ * What's inside the first <hN>…</hN>, as /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/i
+ * took it, in one pass: that regex rescans the rest of a slide for every
+ * unclosed "<h1", which is quadratic on a crafted deck.
+ */
+function headingInner(html: string): string | null {
+  const lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+  // Levels with no usable closing tag after a heading of theirs: later
+  // headings of that level have none either, so each level is scanned once.
+  const noClose = new Set<string>();
+  for (let i = 0; (i = lower.indexOf("<h", i)) !== -1; ) {
+    const level = lower[i + 2];
+    const after = lower[i + 3];
+    i += 2;
+    if (level === undefined || level < "1" || level > "6") continue;
+    // \b after the digit: the next character isn't a letter, digit or _.
+    if (after !== undefined && /\w/.test(after)) continue;
+    if (noClose.has(level)) continue;
+    const open = lower.indexOf(">", i);
+    if (open === -1) return null;
+    // The first closing tag of the same level that ends in optional space and ">".
+    const close = "</h" + level;
+    for (let j = open + 1; (j = lower.indexOf(close, j)) !== -1; ) {
+      let k = j + close.length;
+      while (k < lower.length && /\s/.test(lower[k]!)) k++;
+      if (lower[k] === ">") return html.slice(open + 1, j);
+      j = k;
+    }
+    // None for this level; a heading of another level might still have one, as the regex would find.
+    noClose.add(level);
+    i = open + 1;
+  }
+  return null;
 }
 
 export type HtmlDeck = {

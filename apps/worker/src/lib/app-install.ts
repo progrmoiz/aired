@@ -61,6 +61,9 @@
  */
 
 import { impersonationRisk } from "./app-brand.ts";
+import { attr, elementText, tagsIn } from "./html-tags.ts";
+
+export { tagsIn };
 
 export type InstallPage = {
   ownerId: number | null;
@@ -159,48 +162,10 @@ export function normalizeColor(value: string | undefined | null): string | null 
 const HEAD_MAX = 384 * 1024;
 const DOC_MAX = 256 * 1024;
 const STYLE_MAX = 64 * 1024;
-const TAGS_MAX = 400;
 
 function headOf(html: string): string {
   const end = html.search(/<\/head>|<body[\s>]/i);
   return html.slice(0, Math.min(end === -1 ? 65536 : end, HEAD_MAX));
-}
-
-const isTagEnd = (c: number) => c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 47 || c === 62; // space, tab, LF, CR, FF, / or >
-
-/** The opening tags named `name` in `text`, in one pass. */
-export function tagsIn(text: string, name: string): string[] {
-  const lower = text.toLowerCase();
-  const needle = "<" + name;
-  const out: string[] = [];
-  let i = 0;
-  while (out.length < TAGS_MAX && (i = lower.indexOf(needle, i)) !== -1) {
-    if (!isTagEnd(lower.charCodeAt(i + needle.length))) { i += needle.length; continue; }
-    const end = lower.indexOf(">", i);
-    if (end === -1) break;
-    out.push(text.slice(i, end + 1));
-    i = end + 1;
-  }
-  return out;
-}
-
-/** The text inside the first <name>…</name>, or null. */
-function elementText(text: string, name: string): string | null {
-  const lower = text.toLowerCase();
-  let i = 0;
-  while ((i = lower.indexOf("<" + name, i)) !== -1) {
-    if (!isTagEnd(lower.charCodeAt(i + name.length + 1))) { i += name.length + 1; continue; }
-    const open = lower.indexOf(">", i);
-    if (open === -1) return null;
-    const close = lower.indexOf("</" + name, open);
-    return close === -1 ? null : text.slice(open + 1, close);
-  }
-  return null;
-}
-
-function attr(tag: string, name: string): string | undefined {
-  const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i"));
-  return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
 }
 
 /** The page's own <meta name="theme-color">: one without a media query first. */

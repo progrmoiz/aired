@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
-import { parseMetadata, serializeMetadata } from "@aired/core";
+import { extractTitle, parseMetadata, serializeMetadata } from "@aired/core";
 import { getPageRow, updatePagePin } from "../lib/pages-store.ts";
 import { applyPageHeaders } from "../middleware/security.js";
 import { countCountryView, countPageView } from "../lib/view-counts.ts";
@@ -202,9 +202,8 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // A private page is for this browser only: no shared cache keeps a copy.
   if (restricted) headers.set("Cache-Control", "private, no-store");
 
-  // Extract title from HTML for OG tags
-  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/i);
-  const pageTitle = titleMatch?.[1]?.trim() || metadata.title || "Shared page";
+  // Extract title from HTML for OG tags (linear: a crafted page can't make this slow).
+  const pageTitle = extractTitle(html) || metadata.title || "Shared page";
 
   // Pro owners get no badge. Anonymous pages skip the lookup; if it fails,
   // show the badge rather than break the page.

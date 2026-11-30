@@ -13,8 +13,10 @@
  * - Short timeouts, a 100 KB cap, and only real image bytes (sniffed, not
  *   trusted from Content-Type): ico, png, gif, webp, svg.
  *
- * No imports, so tests load it directly.
+ * Imports only import-free modules, so tests load it directly.
  */
+
+import { attr as tagAttr, tagsIn } from './html-tags.ts';
 
 export const ICON_MAX_BYTES = 100 * 1024;
 const HTML_MAX_BYTES = 256 * 1024;
@@ -214,8 +216,9 @@ export async function readPrefix(res: Response, max: number): Promise<Uint8Array
  */
 export function iconLinks(html: string, base: string): string[] {
   const found: { url: string; score: number }[] = [];
-  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
-    const attr = (name: string) => new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)?.slice(2).find((v) => v !== undefined) ?? '';
+  // tagsIn, not a <link[^>]*> regex: linear on a page full of unclosed "<link".
+  for (const tag of tagsIn(html, 'link')) {
+    const attr = (name: string) => tagAttr(tag, name) ?? '';
     const rel = attr('rel').toLowerCase().split(/\s+/);
     if (!rel.includes('icon') && !rel.includes('apple-touch-icon') && !rel.includes('apple-touch-icon-precomposed')) continue;
     const href = attr('href').trim();

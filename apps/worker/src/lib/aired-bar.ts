@@ -21,6 +21,7 @@
 import { embedHeadTags, renderEmbedBadge } from "./embed.ts";
 import type { DownloadLink } from "./export-formats.ts";
 import { installHint } from "./app-install.ts";
+import { attr, tagsIn } from "./html-tags.ts";
 
 export interface AiredBarOptions {
   /** siteOrigin(env): where the badge, report link and OG image point. */
@@ -114,7 +115,8 @@ export function pageMeta(html: string): { has: Set<string>; description?: string
   let description: string | undefined;
   const headEnd = html.search(/<\/head>|<body[\s>]/i);
   const head = html.slice(0, headEnd === -1 ? 65536 : headEnd);
-  for (const tag of head.match(/<meta\b[^>]*>/gi) ?? []) {
+  // tagsIn, not a <meta[^>]*> regex: linear on a page full of unclosed "<meta".
+  for (const tag of tagsIn(head, "meta")) {
     const key = (attr(tag, "property") ?? attr(tag, "name"))?.trim().toLowerCase();
     if (!key || !META_KEYS.has(key)) continue;
     const content = attr(tag, "content");
@@ -126,11 +128,6 @@ export function pageMeta(html: string): { has: Set<string>; description?: string
     }
   }
   return { has, description: description || undefined };
-}
-
-function attr(tag: string, name: string): string | undefined {
-  const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i"));
-  return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
 }
 
 function decodeEntities(s: string): string {

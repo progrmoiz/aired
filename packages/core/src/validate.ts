@@ -52,11 +52,28 @@ export function hasRelativePaths(html: string): boolean {
 
 /**
  * Extract the <title> from an HTML string, or return null.
+ *
+ * Linear in the page's size: found with indexOf, not a `<title[^>]*>` regex,
+ * which rescans to the end of the page for every unclosed "<title" and is
+ * quadratic on a crafted page. Its text is what comes before the next "<",
+ * as the regex took it.
  */
 export function extractTitle(html: string): string | null {
-  const match = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
-  if (match && match[1]) {
-    return match[1].trim() || null;
+  // ASCII-only lowercase keeps every index the same as in `html`.
+  const lower = html.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+  let i = 0;
+  while ((i = lower.indexOf("<title", i)) !== -1) {
+    const next = lower.charCodeAt(i + 6);
+    i += 6;
+    // "<title" followed by a name character is another tag (<titlex>).
+    if (!(next === 32 || next === 9 || next === 10 || next === 13 || next === 12 || next === 47 || next === 62)) continue;
+    const open = lower.indexOf(">", i);
+    if (open === -1) return null;
+    const lt = lower.indexOf("<", open + 1);
+    // The regex wanted "</title>" right after the text; anything else, try the next <title.
+    if (lt === -1) return null;
+    if (lower.startsWith("</title>", lt)) return html.slice(open + 1, lt).trim() || null;
+    i = lt;
   }
   return null;
 }
