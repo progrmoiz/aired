@@ -512,3 +512,17 @@ test("MCP list_workspaces and share_page call the API as the signed-in caller; b
   assert.equal((hosted.match(/\.\.\.WORKSPACE_INPUT,/g) ?? []).length, 2);
   assert.equal((stdio.match(/\.\.\.WORKSPACE_INPUT,/g) ?? []).length, 1);
 });
+
+test("a team-scoped API key only reaches routes that know about workspaces", async () => {
+  const { teamKeyAllowed } = await import("../src/lib/workspace-access.ts");
+  for (const [m, p] of [["POST", "/api/publish"], ["PUT", "/api/pages/abc123"], ["DELETE", "/api/pages/abc123"], ["GET", "/api/pages/abc123/details"], ["POST", "/api/pages/abc123/shares"], ["GET", "/api/me/pages"], ["GET", "/api/workspaces"], ["GET", "/api/workspaces/ws_1/members"]] as const) {
+    assert.equal(teamKeyAllowed(m, p), true, `${m} ${p}`);
+  }
+  // Older routes that compare the owner with the person's id stay closed to team keys.
+  for (const [m, p] of [["GET", "/api/pages/abc123/opens"], ["POST", "/api/pages/abc123/duplicate"], ["GET", "/api/pages/abc123/comments"], ["POST", "/api/transfers"], ["GET", "/api/me/analytics"], ["GET", "/api/pages/abc123/sources"], ["POST", "/api/me/claim"], ["GET", "/api/pages/abc123/access"], ["GET", "/api/me/pages/abc123/preview"], ["PUT", "/api/pages/../x"], ["GET", "/api/me/keys"]] as const) {
+    assert.equal(teamKeyAllowed(m, p), false, `${m} ${p}`);
+  }
+  const { readFileSync } = await import("node:fs");
+  const auth = readFileSync(new URL("../src/middleware/auth.ts", import.meta.url), "utf8");
+  assert.match(auth, /found\.workspaceId !== null && !teamKeyAllowed\(c\.req\.method, new URL\(c\.req\.url\)\.pathname\)/, "the key check runs before the account is loaded");
+});

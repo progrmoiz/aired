@@ -219,3 +219,28 @@ export async function publishOwner(c: C): Promise<{ ownerId: number | null; crea
   }
   return { ownerId: -acting.workspace.id, createdBy: user.id };
 }
+
+/**
+ * The routes an API key scoped to a team workspace may call: the ones that
+ * decide access through this module (publish, a page's read/update/settings/
+ * delete/details, its versions, its shares, the page and project lists, the
+ * workspace routes, feedback). Older routes still compare a page's owner
+ * with the person's id, which would let a team key reach that person's
+ * personal pages; until each is taught about workspaces, a team key gets a
+ * 403 there. Personal keys and sessions are unaffected.
+ */
+const TEAM_KEY_ROUTES: ReadonlyArray<[string, RegExp]> = [
+  ['POST', /^\/api\/publish$/],
+  ['GET|PUT|PATCH|DELETE', /^\/api\/pages\/[A-Za-z0-9_-]{1,64}$/],
+  ['GET', /^\/api\/pages\/[A-Za-z0-9_-]{1,64}\/details$/],
+  ['GET|POST|DELETE', /^\/api\/pages\/[A-Za-z0-9_-]{1,64}\/shares$/],
+  ['PUT', /^\/api\/pages\/[A-Za-z0-9_-]{1,64}\/general-access$/],
+  ['GET', /^\/api\/me$/],
+  ['GET', /^\/api\/me\/(pages|projects)$/],
+  ['GET|POST|PATCH|PUT|DELETE', /^\/api\/workspaces(\/.*)?$/],
+  ['POST', /^\/api\/feedback$/],
+];
+
+export function teamKeyAllowed(method: string, path: string): boolean {
+  return TEAM_KEY_ROUTES.some(([methods, re]) => methods.split('|').includes(method.toUpperCase()) && re.test(path));
+}

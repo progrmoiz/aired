@@ -8,6 +8,7 @@ import { readSessionCookie, readWorkosSessionCookie, setSessionCookie, setWorkos
 import { loadUserRecord, signedInUser } from '../lib/user-record.js';
 import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
 import { MAX_RENEW_AGE_SECONDS, WEB_SESSION_SECONDS } from '../lib/session-lifetime.ts';
+import { teamKeyAllowed } from '../lib/workspace-access.ts';
 
 /**
  * Auth middleware.
@@ -243,6 +244,13 @@ async function keyAuth(c: Context<AppBindings>, next: Next, presented: string): 
   const validSince = Date.parse(c.env.SESSION_VALID_SINCE ?? '');
   if (!isNaN(validSince) && found.createdAt < validSince) {
     return c.json({ error: 'Invalid or revoked API key' }, 401);
+  }
+
+  // A key scoped to a team workspace only reaches routes that know about
+  // workspaces (lib/workspace-access.ts teamKeyAllowed): elsewhere it could
+  // act on its person's personal pages.
+  if (found.workspaceId !== null && !teamKeyAllowed(c.req.method, new URL(c.req.url).pathname)) {
+    return c.json({ error: { code: 'key_scope', message: "This API key belongs to a team workspace and can't use this endpoint yet. Use a personal key, or sign in." } }, 403);
   }
 
   // The account behind the key. Account deletion removes it (and the key).
