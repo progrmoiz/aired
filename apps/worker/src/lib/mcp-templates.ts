@@ -25,13 +25,13 @@ export const CONTENT_INPUT = {
     ),
 };
 
-/** publish_html and update_page: the account's brand kit (get_brand_kit, set_brand_kit). */
+/** publish_html and update_page: one of the account's design systems (list_design_systems, get_design_system). */
 export const BRAND_INPUT = {
   brand: z
-    .boolean()
+    .union([z.boolean(), z.string()])
     .optional()
     .describe(
-      "Apply your saved brand kit (signed in). Markdown docs and decks come out in its colours, fonts, logo and footer. HTML pages get only its CSS variables (--brand-primary, --brand-font-body, …) and the font link in <head>, so write the page with var(--brand-…) (get_brand_kit has the list); add <meta name=\"aired-brand\" content=\"fonts\"> to also set body and heading fonts",
+      "Apply a design system (signed in): true for the account's default, or a system's slug from list_design_systems (\"acme\"). Markdown docs and decks come out in its theme colours, type styles, logo (once) and footer. HTML pages get only its CSS variables (--brand-primary, --color-<token>, --text-<style>-size, …) and the font link in <head>, so write the page with var(--…) (get_design_system has tokens.css); add <meta name=\"aired-brand\" content=\"fonts\"> to also set body and heading fonts. With no default the answer lists the systems: ask the person once, then publish again with the slug",
     ),
 };
 

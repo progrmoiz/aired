@@ -24,6 +24,7 @@ import { access } from "./access.ts";
 import { library } from "./library.ts";
 import { opensApi } from "./opens.ts";
 import { brand } from "./brand.ts";
+import { designSystems } from "./design-systems.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -44,6 +45,9 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // The brand kit (/api/brand...) and its public logos (/brand/:kit/:variant),
   // full paths in the router itself (routes/brand.ts).
   ["/", brand],
+  // Design systems (/api/design-systems...) and their brand books (/ds/:key...),
+  // full paths in the router itself (routes/design-systems.ts).
+  ["/", designSystems],
   // Pins, projects and "Shared with you" (/api/me/...) and duplicate: before
   // /api/me, so its own sign-in check answers in the API's error shape.
   ["/api", library],

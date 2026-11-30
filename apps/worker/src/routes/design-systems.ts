@@ -1,0 +1,756 @@
+import { Hono, type Context } from "hono";
+import type { AppBindings } from "../types.js";
+import { generateId } from "@aired/core";
+import { apiError } from "../lib/errors.ts";
+import { siteOrigin } from "../lib/origin.ts";
+import { rateLimit } from "../middleware/rate-limit.js";
+import { TIERS } from "../lib/rate-limit-tiers.ts";
+import { brandCss, checkLogo, fontsHref, isDark, logoFromBase64, logoUrl, LOGO_VARIANTS, type LogoRef, type LogoVariant } from "../lib/brand-kit.ts";
+import { renderMarkdownPage } from "../lib/doc-render.ts";
+import {
+  DEFAULT_COMPONENTS,
+  DEFAULT_README,
+  applyTokens,
+  changeFromTokensJson,
+  checkComponents,
+  checkReadme,
+  componentPreviewHtml,
+  contrastReport,
+  defaultTokens,
+  pickTheme,
+  settingsFor,
+  slugify,
+  systemFonts,
+  systemFontsHref,
+  typeCss,
+  tokensCss,
+  tokensJson,
+  tokenVarsFor,
+  validSlug,
+  type SystemTokens,
+} from "../lib/design-system.ts";
+import {
+  brandForPublish,
+  copyLogos,
+  createSystem,
+  deleteOwnerKits,
+  deleteSystem,
+  freeSlug,
+  getSystem,
+  listSystems,
+  noDefaultChosen,
+  removeLogo,
+  saveLogo,
+  setDefault,
+  systemForBook,
+  updateSystem,
+  type DesignSystem,
+  type KitOwner,
+} from "../lib/brand-store.ts";
+import { importCss, importMarkdown, importUrl, SourceFetchError, type ImportDraft } from "../lib/design-import.ts";
+import { buildZip, exportEntries } from "../lib/design-zip.ts";
+import { bookHtml, PREVIEW_CSP, BOOK_CSP } from "../lib/design-book.ts";
+import { getEntitlements, planLimitError, billingEnabled } from "../lib/entitlements.js";
+import { loadUserRecord } from "../lib/user-record.ts";
+import { dohResolver } from "../lib/source-net.ts";
+import { ownHosts } from "../lib/source-runner.ts";
+
+/**
+ * Design systems (lib/design-system.ts): several per account, one default.
+ *
+ *   GET    /api/design-systems                      the list, the default and what agents should do
+ *   POST   /api/design-systems                      a new one ({name, slug?, ...tokens, readme?, components?})
+ *   POST   /api/design-systems/import               one from CSS, Markdown (DESIGN.md), tokens.json or a website URL
+ *   POST   /api/design-systems/default              {slug} makes it the default; {slug: null} chooses "no default"
+ *   GET    /api/design-systems/:slug                everything: tokens, README, components, tokens.css, contrast
+ *   PATCH  /api/design-systems/:slug                change any part; {new_slug} renames, {share} shares the book
+ *   DELETE /api/design-systems/:slug
+ *   POST   /api/design-systems/:slug/duplicate
+ *   PUT    /api/design-systems/:slug/logo/:variant  a logo (raw body or JSON {data}); DELETE removes it
+ *   GET    /api/design-systems/:slug/export         a ZIP: README.md, tokens.json, tokens.css, assets, components
+ *   GET    /api/design-systems/:slug/tokens.css
+ *   POST   /api/design-systems/:slug/preview        a sample deck or doc drawn in the system (dashboard)
+ *
+ * The brand book, read-only (lib/design-book.ts), at /ds/<key>, where key is
+ * the system's id (its owner, signed in) or its share token (anyone, while
+ * shared by link): the page, README.md, tokens.json, tokens.css, export.zip
+ * and each component's sandboxed preview.
+ *
+ * Signed in, any credential: a system is always the caller's own. Plan
+ * limits on how many (lib/design-limits.ts) apply when billing is on.
+ */
+const ds = new Hono<AppBindings>();
+type C = Context<AppBindings>;
+
+const UNAVAILABLE = "Could not reach the design system store. Please try again.";
+const newId = () => generateId(16);
+const newShareToken = () => generateId(24);
+
+const owner = (c: C): KitOwner | null => {
+  const u = c.get("user");
+  return u === null || u === undefined ? null : { kind: "user", id: u.id };
+};
+const signIn = (c: C) => apiError(c, 401, "unauthorized", "Sign in to use design systems: they belong to an aired account.");
+const accountExists = async (c: C, o: KitOwner): Promise<boolean> => (await loadUserRecord(c.env.PAGES_KV, o.id)) !== null;
+const gone = async (c: C, o: KitOwner): Promise<Response> => {
+  await deleteOwnerKits(c.env, o).catch((err) => console.error("design system cleanup after account deletion failed", err));
+  return signIn(c);
+};
+
+async function readJson(c: C): Promise<Record<string, unknown> | Response> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch (err) {
+    if (err instanceof Error && err.name === "BodyLimitError") throw err;
+    return apiError(c, 400, "invalid_json", "The request body isn't valid JSON.");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return apiError(c, 400, "invalid_input", "Send a JSON object.", { field: "body" });
+  return body as Record<string, unknown>;
+}
+
+function logoOut(origin: string, id: string, variant: LogoVariant, ref: LogoRef | null) {
+  return ref === null ? null : { url: logoUrl(origin, id, variant, ref)!, type: ref.type, bytes: ref.bytes, width: ref.width, height: ref.height };
+}
+
+/** The brand book's link: by id for the owner; by share token for anyone while shared. */
+const bookUrl = (origin: string, s: DesignSystem) => `${origin}/ds/${s.id}`;
+const shareUrl = (origin: string, s: DesignSystem) => (s.share === "link" && s.shareToken !== null ? `${origin}/ds/${s.shareToken}` : null);
+
+/** A system in a list: who it is, not everything in it. */
+export function systemSummary(origin: string, s: DesignSystem) {
+  return {
+    id: s.id,
+    slug: s.slug,
+    name: s.tokens.name,
+    is_default: s.isDefault,
+    themes: s.tokens.themes.map((t) => t.id),
+    counts: { colors: s.tokens.colors.length, type_styles: s.tokens.type.length, components: s.components.length },
+    has_readme: s.readme !== null && s.readme.trim() !== "",
+    logo: { light: logoOut(origin, s.id, "light", s.logo.light), dark: logoOut(origin, s.id, "dark", s.logo.dark) },
+    share: s.share,
+    book_url: bookUrl(origin, s),
+    share_url: shareUrl(origin, s),
+    updated_at: new Date(s.updatedAt).toISOString(),
+  };
+}
+
+/** A system with everything an agent or the dashboard needs. */
+export function systemFull(origin: string, s: DesignSystem) {
+  const light = logoOut(origin, s.id, "light", s.logo.light);
+  const dark = logoOut(origin, s.id, "dark", s.logo.dark);
+  const settings = settingsFor(s.tokens);
+  const t = s.tokens;
+  return {
+    ...systemSummary(origin, s),
+    tokens: {
+      themes: t.themes,
+      colors: t.colors,
+      roles: t.roles,
+      type: t.type,
+      spacing: t.spacing,
+      radii: t.radii,
+      shadows: t.shadows,
+      fonts: t.fonts,
+      footer: t.footer,
+      radius: t.radius,
+      density: t.density,
+    },
+    readme: s.readme,
+    components: s.components.map((c) => ({ name: c.name, slug: c.slug, group: c.group, html: c.html, css: c.css, usage: c.usage, height: c.height })),
+    tokens_css: tokensCss(t),
+    css: brandCss(settings, { light: light?.url ?? null, dark: dark?.url ?? null }),
+    fonts_href: systemFontsHref(t) ?? fontsHref([settings.fonts.heading, settings.fonts.body]),
+    contrast: contrastReport(t),
+    settings,
+    source: s.source,
+  };
+}
+
+/** What an agent should do about defaults, in words (list_design_systems shows it). */
+function defaultAdvice(systems: DesignSystem[], noDefault: boolean): { mode: "set" | "unset" | "none"; advice: string } {
+  const def = systems.find((s) => s.isDefault);
+  if (def !== undefined) return { mode: "set", advice: `Use "${def.slug}" (the default) without asking, unless the person names another.` };
+  if (systems.length === 0) return { mode: noDefault ? "none" : "unset", advice: "There are no design systems yet. Use aired's own look, or offer to make one (set_design_system, or import one from the brand's website)." };
+  if (noDefault) return { mode: "none", advice: "The owner chose no default: don't apply a design system unless the person names one." };
+  return { mode: "unset", advice: `There's no default. Ask the person once which to use (${systems.map((s) => s.slug).join(", ")}), then publish with brand: "<slug>".` };
+}
+
+async function limitFor(c: C, o: KitOwner): Promise<number> {
+  return (await getEntitlements(c.env, o.id)).designSystems.systems;
+}
+
+const limitError = (c: C, limit: number) =>
+  billingEnabled(c.env) && limit < 10
+    ? c.json({ ...planLimitError("design_systems", siteOrigin(c.env), "design-systems"), message: `Your plan keeps ${limit} design system${limit === 1 ? "" : "s"}. Pro keeps more.` }, 402)
+    : apiError(c, 409, "limit_reached", `You have the most design systems your plan keeps (${limit}). Delete one first.`);
+
+/** The parts of a body that change a system, checked: tokens, README, components. */
+function applyBody(base: { tokens: SystemTokens; readme: string | null }, b: Record<string, unknown>) {
+  const theme = typeof b.theme === "string" ? b.theme : undefined;
+  const tok = applyTokens(base.tokens, b, theme !== undefined ? { theme } : {});
+  if (!tok.ok) return tok;
+  let readme: string | null | undefined;
+  if (b.readme !== undefined) {
+    if (b.readme === null || b.readme === "") readme = null;
+    else {
+      const r = checkReadme(b.readme);
+      if (!r.ok) return { ok: false as const, error: r.error, field: "readme" };
+      readme = r.readme;
+    }
+  }
+  let components: ReturnType<typeof checkComponents> | undefined;
+  if (b.components !== undefined) {
+    components = checkComponents(b.components);
+    if (!components.ok) return components;
+  }
+  return { ok: true as const, tokens: tok.tokens, warnings: tok.warnings, readme, components: components?.ok ? components.components : undefined };
+}
+
+/** Logos sent inline as base64 (logo_light / logo_dark), checked before anything is written. */
+function inlineLogos(b: Record<string, unknown>): { ok: true; logos: Array<[LogoVariant, ReturnType<typeof checkLogo> | null]> } | { ok: false; error: string; field: string } {
+  const logos: Array<[LogoVariant, ReturnType<typeof checkLogo> | null]> = [];
+  for (const variant of LOGO_VARIANTS) {
+    const v = b[`logo_${variant}`];
+    if (v === undefined) continue;
+    if (v === null || v === "") { logos.push([variant, null]); continue; }
+    if (typeof v !== "string") return { ok: false, error: `logo_${variant} must be the image as base64 or a data: URI, or null to remove it.`, field: `logo_${variant}` };
+    const bytes = logoFromBase64(v);
+    if (bytes === null) return { ok: false, error: `logo_${variant} isn't valid base64 or a data: URI.`, field: `logo_${variant}` };
+    const checked = checkLogo(bytes);
+    if (!checked.ok) return { ok: false, error: checked.error, field: `logo_${variant}` };
+    logos.push([variant, checked]);
+  }
+  return { ok: true, logos };
+}
+
+async function writeLogos(c: C, o: KitOwner, id: string, logos: Array<[LogoVariant, ReturnType<typeof checkLogo> | null]>) {
+  for (const [variant, logo] of logos) {
+    if (logo === null) await removeLogo(c.env, o, id, variant);
+    else if (logo.ok) await saveLogo(c.env, o, id, variant, logo);
+  }
+}
+
+/**
+ * Create a system for the owner: a free slug, within the plan's limit,
+ * then logos and the default if asked. Shared by create, import and duplicate.
+ */
+async function create(
+  c: C,
+  o: KitOwner,
+  input: { name: string; slug?: unknown; tokens: SystemTokens; readme: string | null; components: DesignSystem["components"]; source?: Record<string, unknown> | null },
+): Promise<{ ok: true; system: DesignSystem } | Response> {
+  if (input.slug !== undefined && !validSlug(input.slug)) return apiError(c, 400, "invalid_input", "slug must be 1 to 40 lowercase letters, digits and dashes, and not a reserved word (default, none, import …).", { field: "slug" });
+  const limit = await limitFor(c, o);
+  const want = typeof input.slug === "string" ? input.slug : slugify(input.name);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const slug = typeof input.slug === "string" ? want : await freeSlug(c.env.DB, o, want);
+    const r = await createSystem(c.env.DB, o, { slug, tokens: input.tokens, readme: input.readme, components: input.components, source: input.source ?? null }, newId, limit);
+    if (r.ok) return r;
+    if (r.reason === "limit") return limitError(c, limit);
+    if (typeof input.slug === "string") return apiError(c, 409, "slug_taken", `You already have a design system called "${input.slug}".`, { field: "slug" });
+  }
+  return apiError(c, 503, "unavailable", UNAVAILABLE);
+}
+
+// --- The list and the default ------------------------------------------------------------
+
+ds.get("/api/design-systems", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  c.header("Cache-Control", "private, no-store");
+  try {
+    const [systems, noDefault, limit] = await Promise.all([listSystems(c.env.DB, o), noDefaultChosen(c.env.DB, o), limitFor(c, o)]);
+    const origin = siteOrigin(c.env);
+    const { mode, advice } = defaultAdvice(systems, noDefault);
+    return c.json({ systems: systems.map((s) => systemSummary(origin, s)), default: systems.find((s) => s.isDefault)?.slug ?? null, default_mode: mode, advice, limit });
+  } catch (err) {
+    console.error("design system list failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+ds.post("/api/design-systems/default", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  const b = await readJson(c);
+  if (b instanceof Response) return b;
+  if (b.slug !== null && typeof b.slug !== "string") return apiError(c, 400, "invalid_input", 'Send {"slug": "<slug>"} to make one the default, or {"slug": null} for no default.', { field: "slug" });
+  try {
+    if (b.slug === null) {
+      await setDefault(c.env.DB, o, null);
+      return c.json({ ok: true, default: null, default_mode: "none" });
+    }
+    const s = await getSystem(c.env.DB, o, b.slug);
+    if (s === null) return apiError(c, 404, "not_found", `You have no design system called "${b.slug}".`, { field: "slug" });
+    await setDefault(c.env.DB, o, s.id);
+    return c.json({ ok: true, default: s.slug, default_mode: "set" });
+  } catch (err) {
+    console.error("design system default failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+// --- Create and import -------------------------------------------------------------------
+
+ds.post("/api/design-systems", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  const b = await readJson(c);
+  if (b instanceof Response) return b;
+  const name = typeof b.name === "string" ? b.name : "";
+  const base = defaultTokens(name.trim() === "" ? "My brand" : name);
+  const starter = b.starter !== false;
+  const applied = applyBody({ tokens: base, readme: null }, b);
+  if (!applied.ok) return apiError(c, 400, "invalid_input", applied.error, { field: applied.field });
+  const logos = inlineLogos(b);
+  if (!logos.ok) return apiError(c, 400, "invalid_input", logos.error, { field: logos.field });
+  let components = applied.components;
+  if (components === undefined) {
+    const d = checkComponents(starter ? DEFAULT_COMPONENTS : []);
+    components = d.ok ? d.components : [];
+  }
+  try {
+    if (!(await accountExists(c, o))) return signIn(c);
+    const made = await create(c, o, { name: applied.tokens.name, slug: b.slug, tokens: applied.tokens, readme: applied.readme !== undefined ? applied.readme : starter ? DEFAULT_README : null, components });
+    if (made instanceof Response) return made;
+    await writeLogos(c, o, made.system.id, logos.logos);
+    if (b.make_default === true) await setDefault(c.env.DB, o, made.system.id);
+    if (!(await accountExists(c, o))) return gone(c, o);
+    const s = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
+    return c.json({ system: systemFull(siteOrigin(c.env), s), warnings: applied.warnings, created: true }, 201);
+  } catch (err) {
+    console.error("design system create failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+/** What kind of text an import is, from what was said or what it looks like. */
+function importKind(b: Record<string, unknown>): "css" | "markdown" | "tokens" | "url" | null {
+  const k = typeof b.kind === "string" ? b.kind.toLowerCase() : "";
+  if (k === "css" || k === "markdown" || k === "tokens" || k === "url") return k;
+  if (k === "md" || k === "design.md") return "markdown";
+  if (k === "json" || k === "tokens.json") return "tokens";
+  if (typeof b.url === "string") return "url";
+  if (typeof b.text !== "string") return null;
+  const t = b.text.trimStart();
+  if (t.startsWith("{")) return "tokens";
+  if (t.startsWith("#") || t.startsWith("---") || t.includes("\n## ")) return "markdown";
+  return "css";
+}
+
+ds.post("/api/design-systems/import", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  const b = await readJson(c);
+  if (b instanceof Response) return b;
+  const kind = importKind(b);
+  if (kind === null) return apiError(c, 400, "invalid_input", 'Send {"text": "<CSS, Markdown or tokens.json>"} or {"url": "https://…"}.', { field: "text" });
+  let draft: ImportDraft;
+  try {
+    if (kind === "url") {
+      if (typeof b.url !== "string" || b.url.length > 2000) return apiError(c, 400, "invalid_input", "url must be an https:// link to the brand's website.", { field: "url" });
+      draft = await importUrl(b.url, { resolve: dohResolver(), ownHosts: ownHosts(c.env) });
+    } else {
+      if (typeof b.text !== "string" || b.text.trim() === "") return apiError(c, 400, "invalid_input", "text is required: the CSS, Markdown or tokens.json to read.", { field: "text" });
+      if (b.text.length > 512 * 1024) return apiError(c, 413, "payload_too_large", "That file is over 512 KB.");
+      if (kind === "tokens") {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(b.text);
+        } catch {
+          return apiError(c, 400, "invalid_input", "That isn't valid JSON.", { field: "text" });
+        }
+        const change = changeFromTokensJson(parsed);
+        if (change === null) return apiError(c, 400, "invalid_input", 'That JSON has no tokens: expected lists like "colors": [{"name", "value", "usage"}].', { field: "text" });
+        draft = { change, readme: null, logo: null, notes: [], source: { kind: "tokens.json" } };
+      } else if (kind === "markdown") {
+        const m = importMarkdown(b.text);
+        draft = { change: m.change, readme: m.readme, logo: null, notes: m.notes, source: { kind: "markdown" } };
+      } else {
+        const m = importCss(b.text);
+        draft = { change: m.change, readme: null, logo: null, notes: m.notes, source: { kind: "css" } };
+      }
+    }
+  } catch (err) {
+    if (err instanceof SourceFetchError) return apiError(c, 422, "import_failed", `Couldn't read that website: ${err.message}`, { field: "url" });
+    console.error("design system import failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+  // A name given wins over one the import found.
+  if (typeof b.name === "string" && b.name.trim() !== "") draft.change.name = b.name;
+  const nameFound = typeof draft.change.name === "string" && draft.change.name.trim() !== "" ? draft.change.name : "Imported brand";
+  // Each family is checked on its own: one bad token family is left out (and said) rather than failing it all.
+  let tokens = defaultTokens(nameFound);
+  const order = ["themes", "colors", "roles", "type", "spacing", "radii", "shadows", "fonts", "name", "footer", "radius", "density"];
+  for (const key of order) {
+    if (draft.change[key] === undefined) continue;
+    const step: Record<string, unknown> = { [key]: draft.change[key] };
+    if (key === "colors" && draft.change.themes !== undefined) step.themes = draft.change.themes;
+    const r = applyTokens(tokens, step);
+    if (r.ok) tokens = r.tokens;
+    else draft.notes.push(`Left out ${key}: ${r.error}`);
+  }
+  const comps = checkComponents(DEFAULT_COMPONENTS);
+  try {
+    if (!(await accountExists(c, o))) return signIn(c);
+    const made = await create(c, o, { name: tokens.name, slug: b.slug, tokens, readme: draft.readme ?? DEFAULT_README, components: comps.ok ? comps.components : [], source: draft.source });
+    if (made instanceof Response) return made;
+    if (draft.logo !== null) {
+      await saveLogo(c.env, o, made.system.id, isDark(settingsFor(tokens).colors.background) ? "dark" : "light", draft.logo);
+    }
+    if (b.make_default === true) await setDefault(c.env.DB, o, made.system.id);
+    if (!(await accountExists(c, o))) return gone(c, o);
+    const s = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
+    const full = systemFull(siteOrigin(c.env), s);
+    return c.json({ system: full, notes: draft.notes, warnings: full.contrast.filter((x) => !x.pass).map((x) => `${x.fg} on ${x.bg} in ${x.theme} is ${x.ratio.toFixed(1)}:1`), created: true }, 201);
+  } catch (err) {
+    console.error("design system import save failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+// --- One system --------------------------------------------------------------------------
+
+async function mine(c: C, o: KitOwner): Promise<DesignSystem | Response> {
+  const slug = c.req.param("slug") ?? "";
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(slug)) return apiError(c, 404, "not_found", "No design system by that name.");
+  const s = await getSystem(c.env.DB, o, slug);
+  return s ?? apiError(c, 404, "not_found", `You have no design system called "${slug}".`);
+}
+
+ds.get("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  c.header("Cache-Control", "private, no-store");
+  try {
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    return c.json({ system: systemFull(siteOrigin(c.env), s) });
+  } catch (err) {
+    console.error("design system read failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+ds.patch("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  const b = await readJson(c);
+  if (b instanceof Response) return b;
+  const logos = inlineLogos(b);
+  if (!logos.ok) return apiError(c, 400, "invalid_input", logos.error, { field: logos.field });
+  if (b.new_slug !== undefined && !validSlug(b.new_slug)) return apiError(c, 400, "invalid_input", "new_slug must be 1 to 40 lowercase letters, digits and dashes, and not a reserved word.", { field: "new_slug" });
+  if (b.share !== undefined && b.share !== "private" && b.share !== "link") return apiError(c, 400, "invalid_input", 'share is "private" (only you) or "link" (anyone with the link, read-only).', { field: "share" });
+  try {
+    if (!(await accountExists(c, o))) return signIn(c);
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    const applied = applyBody(s, b);
+    if (!applied.ok) return apiError(c, 400, "invalid_input", applied.error, { field: applied.field });
+    try {
+      await updateSystem(c.env.DB, o, s.id, {
+        tokens: applied.tokens,
+        ...(applied.readme !== undefined ? { readme: applied.readme } : {}),
+        ...(applied.components !== undefined ? { components: applied.components } : {}),
+        ...(typeof b.new_slug === "string" ? { slug: b.new_slug } : {}),
+        // Sharing again makes a new link; making it private drops the old one.
+        ...(b.share === "link" ? { share: "link" as const, shareToken: s.shareToken ?? newShareToken() } : b.share === "private" ? { share: "private" as const } : {}),
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message === "slug_taken") return apiError(c, 409, "slug_taken", `You already have a design system called "${String(b.new_slug)}".`, { field: "new_slug" });
+      throw err;
+    }
+    await writeLogos(c, o, s.id, logos.logos);
+    if (b.make_default === true) await setDefault(c.env.DB, o, s.id);
+    if (!(await accountExists(c, o))) return gone(c, o);
+    const after = await getSystem(c.env.DB, o, typeof b.new_slug === "string" ? b.new_slug : s.slug);
+    return c.json({ system: systemFull(siteOrigin(c.env), after ?? s), warnings: applied.warnings });
+  } catch (err) {
+    console.error("design system update failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+ds.delete("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  try {
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    await deleteSystem(c.env, o, s.id);
+    const systems = await listSystems(c.env.DB, o);
+    return c.json({ ok: true, deleted: s.slug, default: systems.find((x) => x.isDefault)?.slug ?? null });
+  } catch (err) {
+    console.error("design system delete failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+ds.post("/api/design-systems/:slug/duplicate", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  const b = await readJson(c);
+  if (b instanceof Response) return b;
+  try {
+    if (!(await accountExists(c, o))) return signIn(c);
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    const name = typeof b.name === "string" && b.name.trim() !== "" ? b.name : `${s.tokens.name} copy`;
+    const renamed = applyTokens(s.tokens, { name });
+    if (!renamed.ok) return apiError(c, 400, "invalid_input", renamed.error, { field: renamed.field });
+    const made = await create(c, o, { name: renamed.tokens.name, slug: b.slug, tokens: renamed.tokens, readme: s.readme, components: s.components, source: s.source });
+    if (made instanceof Response) return made;
+    await copyLogos(c.env, o, s, made.system.id);
+    if (!(await accountExists(c, o))) return gone(c, o);
+    const after = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
+    return c.json({ system: systemFull(siteOrigin(c.env), after), created: true }, 201);
+  } catch (err) {
+    console.error("design system duplicate failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+const variantOf = (c: C): LogoVariant | null => {
+  const v = c.req.param("variant");
+  return v === "light" || v === "dark" ? v : null;
+};
+
+ds.put("/api/design-systems/:slug/logo/:variant", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  const variant = variantOf(c);
+  if (variant === null) return apiError(c, 404, "not_found", "The logo variant is light or dark.");
+  let bytes: Uint8Array | null;
+  if ((c.req.header("Content-Type") ?? "").toLowerCase().startsWith("application/json")) {
+    const b = await readJson(c);
+    if (b instanceof Response) return b;
+    bytes = typeof b.data === "string" ? logoFromBase64(b.data) : null;
+    if (bytes === null) return apiError(c, 400, "invalid_input", 'Send the image as the raw body, or JSON {"data": "<base64 or data: URI>"}.', { field: "data" });
+  } else bytes = new Uint8Array(await c.req.arrayBuffer());
+  const checked = checkLogo(bytes);
+  if (!checked.ok) return apiError(c, checked.error.includes("KB") ? 413 : 415, checked.error.includes("KB") ? "payload_too_large" : "unsupported_media_type", checked.error);
+  try {
+    if (!(await accountExists(c, o))) return signIn(c);
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    const after = await saveLogo(c.env, o, s.id, variant, checked);
+    if (!(await accountExists(c, o))) return gone(c, o);
+    return c.json({ system: systemFull(siteOrigin(c.env), after ?? s) });
+  } catch (err) {
+    console.error("design system logo save failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+ds.delete("/api/design-systems/:slug/logo/:variant", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  const variant = variantOf(c);
+  if (variant === null) return apiError(c, 404, "not_found", "The logo variant is light or dark.");
+  try {
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    const removed = await removeLogo(c.env, o, s.id, variant);
+    const after = await getSystem(c.env.DB, o, s.slug);
+    return c.json({ ok: true, removed, system: systemFull(siteOrigin(c.env), after ?? s) });
+  } catch (err) {
+    console.error("design system logo remove failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+/** Everything in a system's export, with its logo bytes read from R2. */
+async function exportZip(c: C, s: DesignSystem): Promise<Response> {
+  const logos: Array<{ variant: "light" | "dark"; ref: LogoRef; bytes: Uint8Array }> = [];
+  for (const variant of LOGO_VARIANTS) {
+    const ref = s.logo[variant];
+    if (ref === null) continue;
+    const obj = await c.env.PAGES_BUCKET.get(ref.key);
+    if (obj !== null) logos.push({ variant, ref, bytes: new Uint8Array(await obj.arrayBuffer()) });
+  }
+  const zip = buildZip(exportEntries({ slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt }));
+  return new Response(zip, {
+    headers: {
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="${s.slug}-design-system.zip"`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+ds.get("/api/design-systems/:slug/export", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  try {
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    return await exportZip(c, s);
+  } catch (err) {
+    console.error("design system export failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+const cssResponse = (css: string, cache: string) =>
+  new Response(css, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": cache, "X-Content-Type-Options": "nosniff" } });
+
+ds.get("/api/design-systems/:slug/tokens.css", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  try {
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    return cssResponse(tokensCss(s.tokens), "private, no-store");
+  } catch (err) {
+    console.error("design system css failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+const PREVIEW_DECK = `# Quarterly update
+
+Q3 2026 · the numbers and what's next
+
+---
+
+## What we shipped
+
+- Checkout in **two steps** instead of five
+- A [new dashboard](#) for account managers
+- 14 fixes from customer feedback
+
+> "Support tickets halved." — a retail customer
+`;
+
+const PREVIEW_DOC = `# Monthly report
+
+Prepared for Acme Co · 1 December 2026
+
+## Summary
+
+Visits grew **18%** on October, mostly from [search](#). Sign-ups followed, up 11%.
+
+| | October | November |
+| --- | ---: | ---: |
+| Visits | 24,180 | 28,530 |
+| Sign-ups | 612 | 680 |
+
+> Next month: the pricing page, where most visitors leave.
+`;
+
+/** The dashboard's live preview: a sample deck or doc drawn by the real renderer in the system (with unsaved changes, if sent). */
+ds.post("/api/design-systems/:slug/preview", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  const b = await readJson(c);
+  if (b instanceof Response) return b;
+  try {
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    const draft = applyTokens(s.tokens, typeof b.change === "object" && b.change !== null ? b.change : {});
+    if (!draft.ok) return apiError(c, 400, "invalid_input", draft.error, { field: draft.field });
+    const saved = await brandForPublish(c.env, o, true, s.slug, typeof b.theme === "string" ? b.theme : null);
+    const theme = pickTheme(draft.tokens, typeof b.theme === "string" ? b.theme : null);
+    const deck = b.kind !== "doc";
+    const page = renderMarkdownPage(deck ? PREVIEW_DECK : PREVIEW_DOC, {
+      deck,
+      brand: { settings: settingsFor(draft.tokens, theme.id), logo: saved.kind === "ok" ? saved.render.logo : null, fonts: systemFonts(draft.tokens), typeCss: { doc: typeCss(draft.tokens, "doc"), deck: typeCss(draft.tokens, "deck") } },
+    });
+    return c.json({ html: page.html, warnings: draft.warnings, vars: tokenVarsFor(draft.tokens, theme.id) });
+  } catch (err) {
+    console.error("design system preview failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+// --- The brand book ----------------------------------------------------------------------
+
+const BOOK_KEY = /^[A-Za-z0-9]{8,32}$/;
+const bookNotFound = () =>
+  new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+
+async function book(c: C): Promise<{ system: DesignSystem; owner: boolean; key: string } | Response> {
+  const key = c.req.param("key") ?? "";
+  if (!BOOK_KEY.test(key)) return bookNotFound();
+  try {
+    const found = await systemForBook(c.env.DB, key, owner(c));
+    return found === null ? bookNotFound() : { ...found, key };
+  } catch (err) {
+    console.error("brand book read failed", err);
+    return new Response("Unavailable", { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+}
+
+/** Headers every brand book file gets: never cached for others, never indexed, never framed elsewhere. */
+function bookHeaders(type: string, extra: Record<string, string> = {}): Record<string, string> {
+  return { "Content-Type": type, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer", ...extra };
+}
+
+ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
+  const b = await book(c);
+  if (b instanceof Response) return b;
+  const s = b.system;
+  const html = bookHtml({
+    key: b.key,
+    slug: s.slug,
+    tokens: s.tokens,
+    readme: s.readme,
+    components: s.components,
+    logo: s.logo,
+    systemId: s.id,
+    isDefault: b.owner && s.isDefault,
+    owner: b.owner,
+    share: s.share,
+    theme: c.req.query("theme") ?? null,
+    updatedAt: s.updatedAt,
+  });
+  return new Response(html, { headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": BOOK_CSP, "X-Frame-Options": "SAMEORIGIN" }) });
+});
+
+ds.get("/ds/:key/README.md", rateLimit(TIERS.design_book), async (c) => {
+  const b = await book(c);
+  if (b instanceof Response) return b;
+  return new Response(b.system.readme ?? `# ${b.system.tokens.name}\n`, { headers: bookHeaders("text/markdown; charset=utf-8", { "Content-Security-Policy": "default-src 'none'; sandbox" }) });
+});
+
+ds.get("/ds/:key/tokens.json", rateLimit(TIERS.design_book), async (c) => {
+  const b = await book(c);
+  if (b instanceof Response) return b;
+  return new Response(JSON.stringify(tokensJson(b.system.tokens, { slug: b.system.slug, source: b.system.source }), null, 2), { headers: bookHeaders("application/json; charset=utf-8", { "Content-Security-Policy": "default-src 'none'; sandbox" }) });
+});
+
+ds.get("/ds/:key/tokens.css", rateLimit(TIERS.design_book), async (c) => {
+  const b = await book(c);
+  if (b instanceof Response) return b;
+  return new Response(tokensCss(b.system.tokens), { headers: bookHeaders("text/css; charset=utf-8") });
+});
+
+ds.get("/ds/:key/export.zip", rateLimit(TIERS.design_book), async (c) => {
+  const b = await book(c);
+  if (b instanceof Response) return b;
+  try {
+    return await exportZip(c, b.system);
+  } catch (err) {
+    console.error("brand book export failed", err);
+    return new Response("Unavailable", { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+});
+
+/**
+ * A component's live preview: a document of its own, served with a CSP
+ * that sandboxes it (no script, an opaque origin, no forms) and loads only
+ * Google Fonts; the brand book frames it with sandbox="" too.
+ */
+ds.get("/ds/:key/components/:comp/preview", rateLimit(TIERS.design_book), async (c) => {
+  const b = await book(c);
+  if (b instanceof Response) return b;
+  const comp = b.system.components.find((x) => x.slug === c.req.param("comp"));
+  if (comp === undefined) return bookNotFound();
+  return new Response(componentPreviewHtml(b.system.tokens, comp, c.req.query("theme")), {
+    headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": PREVIEW_CSP, "X-Frame-Options": "SAMEORIGIN", "Cross-Origin-Resource-Policy": "same-origin" }),
+  });
+});
+
+export { ds as designSystems, create as createDesignSystem, systemFull as designSystemFull };

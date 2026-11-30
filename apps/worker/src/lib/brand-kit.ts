@@ -374,13 +374,20 @@ export function brandVars(s: BrandSettings, logo: { light: string | null; dark: 
     ["--brand-space", String(DENSITY_SCALE[s.density])],
   ];
   c.chart.forEach((hex, i) => vars.push([`--brand-chart-${i + 1}`, hex]));
+  const lv = brandLogoVars(s, logo);
+  return vars.map(([k, v]) => `${k}:${v}`).join(";") + (lv !== "" ? `;${lv}` : "");
+}
+
+/** The logo variables alone (--brand-logo, -light, -dark), or "" when there's no logo. */
+export function brandLogoVars(s: BrandSettings, logo: { light: string | null; dark: string | null } = { light: null, dark: null }): string {
   // URLs aired made from the kit id and a hash: letters, digits, / . : - only.
   const url = (u: string | null) => (u !== null && /^https?:\/\/[A-Za-z0-9.:\-/?=_]+$/.test(u) ? `url("${u}")` : null);
-  const own = isDark(c.background) ? (logo.dark ?? logo.light) : (logo.light ?? logo.dark);
+  const own = isDark(s.colors.background) ? (logo.dark ?? logo.light) : (logo.light ?? logo.dark);
+  const out: string[] = [];
   for (const [name, u] of [["--brand-logo", url(own)], ["--brand-logo-light", url(logo.light)], ["--brand-logo-dark", url(logo.dark)]] as const) {
-    if (u !== null) vars.push([name, u]);
+    if (u !== null) out.push(`${name}:${u}`);
   }
-  return vars.map(([k, v]) => `${k}:${v}`).join(";");
+  return out.join(";");
 }
 
 /** The whole block get_brand_kit gives agents: variables, plus base fonts they can keep or drop. */
@@ -403,7 +410,7 @@ function headText(html: string): string {
 }
 
 /** A tag's attributes, read from one short tag (linear: no part of the pattern can backtrack across another). */
-function tagAttrs(tag: string): Map<string, string> {
+export function tagAttrs(tag: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const a of tag.matchAll(/([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
     const name = a[1]!.toLowerCase();
@@ -438,7 +445,7 @@ export function asksForBrandFonts(html: string): boolean {
 /** An earlier publish's block (the variables <style> and the font <link>), cut out with indexOf. */
 function withoutOldBlock(html: string): string {
   let out = html;
-  for (const [open, close] of [['<style id="aired-brand">', "</style>"], ['<link id="aired-brand-fonts"', ">"]] as const) {
+  for (const [open, close] of [['<style id="aired-brand">', "</style>"], ['<style id="aired-brand" ', "</style>"], ['<link id="aired-brand-fonts"', ">"]] as const) {
     let from = 0;
     for (;;) {
       const i = out.indexOf(open, from);
@@ -474,15 +481,26 @@ function findTag(html: string, name: string): { start: number; end: number } | n
  * in the page changes. Republishing replaces an earlier block instead of
  * adding a second. Every search is a linear indexOf scan of the page's start.
  */
-export function injectBrandHtml(html: string, s: BrandSettings, logo?: { light: string | null; dark: string | null }): string {
+export function injectBrandHtml(
+  html: string,
+  s: BrandSettings,
+  logo?: { light: string | null; dark: string | null },
+  extra: { vars?: string; fonts?: string[]; system?: string } = {},
+): string {
   const clean = withoutOldBlock(html);
   const fonts = asksForBrandFonts(clean)
     ? `:where(body){font-family:var(--brand-font-body)}:where(h1,h2,h3,h4,h5,h6){font-family:var(--brand-font-heading)}`
     : "";
-  const href = fontsHref([s.fonts.heading, s.fonts.body]);
+  const href = fontsHref(extra.fonts ?? [s.fonts.heading, s.fonts.body]);
+  // extra.vars is a design system's token variables (lib/design-system.ts tokenVarsFor), built from
+  // checked values only; the system's slug is [a-z0-9-] (checked again here before it goes in an attribute).
+  const system = extra.system !== undefined && /^[a-z0-9][a-z0-9-]{0,39}$/.test(extra.system) ? ` data-system="${extra.system}"` : "";
+  // A design system's variables already hold --brand-*; only the logo's are added.
+  const lv = brandLogoVars(s, logo);
+  const vars = extra.vars !== undefined ? extra.vars + (lv !== "" ? `:root{${lv}}` : "") : `:root{${brandVars(s, logo)}}`;
   const block =
     (href !== null ? `<link id="aired-brand-fonts" rel="stylesheet" href="${href}">` : "") +
-    `<style id="aired-brand">:root{${brandVars(s, logo)}}${fonts}</style>`;
+    `<style id="aired-brand"${system}>${vars}${fonts}</style>`;
   const head = findTag(clean, "head");
   if (head !== null) return clean.slice(0, head.end) + block + clean.slice(head.end);
   const root = findTag(clean, "html");
@@ -498,7 +516,14 @@ export function injectBrandHtml(html: string, s: BrandSettings, logo?: { light: 
 // --- For aired's Markdown docs and decks -------------------------------------------
 
 /** What doc-render needs: the settings and the logo to draw, as a data: URI (or null). */
-export type RenderBrand = { settings: BrandSettings; logo: string | null };
+export type RenderBrand = {
+  settings: BrandSettings;
+  logo: string | null;
+  /** Every font family to load (a design system's type styles too); heading and body when absent. */
+  fonts?: string[];
+  /** A design system's type styles as CSS for a doc and for a deck (lib/design-system.ts typeCss), built from checked values. */
+  typeCss?: { doc: string; deck: string };
+};
 
 export const densityScale = (d: Density): number => DENSITY_SCALE[d];
 

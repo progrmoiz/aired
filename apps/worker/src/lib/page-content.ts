@@ -49,27 +49,70 @@ export type ContentInput = { html?: string; markdown?: string; deck?: boolean };
  * gets only its CSS variables and font link (lib/brand-kit.ts injectBrandHtml).
  * `logoUrls` are the kit's public logo links, for --brand-logo in HTML.
  */
-export type ContentBrand = RenderBrand & { logoUrls: { light: string | null; dark: string | null } };
+export type ContentBrand = RenderBrand & {
+  logoUrls: { light: string | null; dark: string | null };
+  /** The design system's token variables for HTML pages (lib/design-system.ts tokenVarsFor), and its slug. */
+  vars?: string;
+  system?: string;
+};
 
 export const sidecarKey = (id: string): string => `pages/${id}/doc.json`;
 
+/** Which design system a publish asked for: a slug, or null for the default; and a theme, if one was named. */
+export type BrandAsk = { slug: string | null; theme: string | null };
+
+const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+/** A brand value from front matter or a meta tag: on (the default), off, or a system's slug. */
+function brandValue(v: string): "on" | "off" | string | null {
+  const t = v.trim().toLowerCase();
+  if (t === "true" || t === "yes" || t === "on" || t === "default") return "on";
+  if (t === "false" || t === "no" || t === "off" || t === "none") return "off";
+  return SLUG.test(t) ? t : null;
+}
+
 /**
- * Whether a publish wants the account's brand kit: `brand: true` in the
- * body, or (unless the body says `brand: false`) the content asks for it
- * itself, so a page keeps its brand across updates without the flag:
- * Markdown front matter `brand: true`, or an HTML page whose <head> has
- * `<meta name="aired-brand" ...>`.
+ * Whether, and with which design system, a publish wants to be branded:
+ * `brand: true` (the default system) or `brand: "<slug>"` in the body, or
+ * (unless the body says `brand: false`) the content asks itself, so a page
+ * keeps its brand across updates without the flag: Markdown front matter
+ * `brand: true` or `brand: <slug>` (and `theme: <theme id>`), or an HTML
+ * page whose <head> has `<meta name="aired-brand" ...>`, whose content may
+ * hold `system:<slug>` and `theme:<id>` besides `fonts`. A body's slug wins
+ * over the content's. Null when no brand is wanted.
  */
-export function wantsBrand(input: ContentInput & { brand?: boolean }): boolean {
-  if (input.brand === true) return true;
-  if (input.brand === false) return false;
+export function brandAsk(input: ContentInput & { brand?: boolean | string }): BrandAsk | null {
+  if (input.brand === false) return null;
+  let fromContent: BrandAsk | null = null;
   if (typeof input.markdown === "string") {
-    const v = (splitFrontMatter(input.markdown).data.brand ?? "").toLowerCase();
-    return v === "true" || v === "yes" || v === "on";
+    const data = splitFrontMatter(input.markdown).data;
+    const v = brandValue(data.brand ?? "");
+    const theme = typeof data.theme === "string" && SLUG.test(data.theme.trim().toLowerCase()) ? data.theme.trim().toLowerCase() : null;
+    if (v === "on") fromContent = { slug: null, theme };
+    else if (v !== null && v !== "off") fromContent = { slug: v, theme };
+    else if (input.brand !== undefined) fromContent = { slug: null, theme };
+  } else {
+    // The first 64 KB only, tag by tag with indexOf (lib/brand-kit.ts brandMeta): this runs on
+    // every publish, before the size check.
+    const meta = brandMeta(input.html ?? "");
+    if (meta !== null) {
+      let slug: string | null = null;
+      let theme: string | null = null;
+      for (const w of meta.toLowerCase().split(/[\s,]+/).slice(0, 8)) {
+        if (w.startsWith("system:") && SLUG.test(w.slice(7))) slug = w.slice(7);
+        else if (w.startsWith("theme:") && SLUG.test(w.slice(6))) theme = w.slice(6);
+      }
+      fromContent = { slug, theme };
+    }
   }
-  // The first 64 KB only, tag by tag with indexOf (lib/brand-kit.ts brandMeta): this runs on
-  // every publish, before the size check.
-  return brandMeta(input.html ?? "") !== null;
+  if (typeof input.brand === "string") return { slug: input.brand, theme: fromContent?.theme ?? null };
+  if (input.brand === true) return fromContent ?? { slug: null, theme: null };
+  return fromContent;
+}
+
+/** Whether a publish wants a design system at all (brandAsk). */
+export function wantsBrand(input: ContentInput & { brand?: boolean | string }): boolean {
+  return brandAsk(input) !== null;
 }
 
 /** The publish body's content as a page. Markdown wins when both are sent. */
@@ -83,7 +126,7 @@ export function buildContent(input: ContentInput, brand: ContentBrand | null = n
       sidecar: { v: 1, kind: r.kind, format: "markdown", source: input.markdown, slides: r.kind === "deck" ? r.notes.length : 0, notes: r.notes, titles: r.titles },
     };
   }
-  const html = brand === null ? (input.html ?? "") : injectBrandHtml(input.html ?? "", brand.settings, brand.logoUrls);
+  const html = brand === null ? (input.html ?? "") : injectBrandHtml(input.html ?? "", brand.settings, brand.logoUrls, { vars: brand.vars, fonts: brand.fonts, system: brand.system });
   if (input.deck === true || htmlIsDeck(html)) {
     const deck = parseHtmlDeck(html);
     if (deck.notes.length > 0) {

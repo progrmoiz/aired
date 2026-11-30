@@ -98,6 +98,13 @@ export const TIERS = {
   // Brand kit reads and changes (routes/brand.ts), per account. A change
   // writes D1, a logo upload R2 too. Durable, so the limit holds across isolates.
   brand:         { bucketPrefix: 'rl:brand',  limit: 120, windowSeconds: 3600, durable: true },
+  // Design system reads and changes (routes/design-systems.ts), per account.
+  // The dashboard's editor reads and saves often; an import also fetches a
+  // website. Durable, so the limit holds across isolates.
+  design:        { bucketPrefix: 'rl:design', limit: 300, windowSeconds: 3600, durable: true },
+  // Brand book pages and their files (/ds/:key...), per network: each reads
+  // D1 (and R2 for an export). Public when shared by link.
+  design_book:   { bucketPrefix: 'rl:dsbook', limit: 600, windowSeconds: 3600, network: true },
   // CLI device sign-in polls: one every 5 seconds for up to 10 minutes.
   device_poll:   { bucketPrefix: 'rl:devpoll', limit: 400, windowSeconds: 3600 },
 } as const satisfies Record<string, RateLimitTier>;
