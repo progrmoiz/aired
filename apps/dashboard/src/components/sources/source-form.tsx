@@ -650,7 +650,7 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
             <div className="grid gap-2 rounded-lg border border-input px-3 py-2.5 text-sm">
               <label className="flex items-start gap-2.5">
                 <input type="checkbox" className="mt-0.5 size-4 accent-current" checked={d.perViewer} onChange={(e) => set('perViewer', e.target.checked)} aria-invalid={bad('config.per_viewer')} />
-                <span><b className="font-medium">Each viewer connects their own account.</b> <span className="text-muted-foreground">On a page shared with named people, each person signs in to this server themselves and sees only their own rows. You see how many connected, never their data. Only tools the server marks read-only run; no schedule.{editing && source?.config.per_viewer === true ? ' Changing the server, tool, arguments or who sees the rows disconnects everyone.' : ''}</span></span>
+                <span><b className="font-medium">Each viewer connects their own account.</b> <span className="text-muted-foreground">On a page shared with named people, each person signs in to this server themselves and sees only their own rows. You see how many connected, never their data. Only tools the server marks read-only run; no schedule.{editing && source?.config.per_viewer === true ? ' Changing the server, tool, arguments, transform or who sees the rows disconnects everyone.' : ''}</span></span>
               </label>
               {d.perViewer && (
                 <Field id={id('viewer-rows')} label="Who sees a viewer’s rows">

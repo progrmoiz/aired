@@ -80,10 +80,12 @@ export const VIEWER_ROWS_MAX_BYTES = 512 * 1024;
 export const VIEWER_IDLE_MS = 30 * 86_400_000;
 /** A per-viewer source with no "refresh on open" setting caches a viewer's rows this long. */
 export const VIEWER_DEFAULT_CACHE_SECONDS = 15 * 60;
-/** Runs for viewers of one server host at once, across every page (like HOST_CONCURRENCY for the cron). */
-export const VIEWER_HOST_CONCURRENCY = 4;
-/** How long one viewer run holds its lease. */
-export const VIEWER_LEASE_MS = 60_000;
+/** Runs for viewers of one server host at once, across every page and owner. */
+export const VIEWER_HOST_CONCURRENCY = 16;
+/** Of those, the most one owner's pages may hold, so one owner can't keep a host busy for everyone else. */
+export const VIEWER_HOST_CONCURRENCY_PER_OWNER = 2;
+/** How long one viewer run holds its lease beyond the plan's time per run. */
+export const VIEWER_LEASE_EXTRA_MS = 5_000;
 
 /** A source's name: what the page reads it by (aired.data.get(name)). */
 export const SOURCE_NAME = /^[a-z][a-z0-9_]{0,39}$/;

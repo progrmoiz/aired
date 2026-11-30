@@ -217,8 +217,8 @@ var vsrc={status:function(name){return vs(String(name),false)},refresh:function(
 disconnect:function(name){name=String(name);if(!D.on)return Promise.reject(fail("unavailable","Reload the page to use aired.sources."));
 return post("vsource/disconnect",D.token,{name:name}).then(function(j){if(named[name]&&named[name].pv)pullViewer(name).catch(function(){});return !!j.disconnected})},
 connect:function(name){name=String(name);if(!C.on||!D.on)return Promise.reject(fail("unavailable","Reload the page to connect."));
-var w=null;try{w=window.open(C.page+"/source/"+encodeURIComponent(name),"_blank")}catch(e){}
-return new Promise(function(res,rej){var n=0,t=setInterval(function(){n++;vs(name,false).then(function(j){if(j.connected){clearInterval(t);res(j)}else if(n>200||(w&&w.closed&&n>3)){clearInterval(t);if(w&&w.closed)res(j);else rej(fail("timeout","Not connected yet."))}},function(e){if(e&&(e.code==="not_found"||e.code==="named_people_only")){clearInterval(t);rej(e)}})},3000)})}};
+try{window.open(C.page+"/source/"+encodeURIComponent(name),"_blank","noopener")}catch(e){}
+return new Promise(function(res,rej){var n=0,t=setInterval(function(){n++;vs(name,false).then(function(j){if(j.connected){clearInterval(t);res(j)}else if(n>200){clearInterval(t);rej(fail("timeout","Not connected yet."))}},function(e){if(e&&(e.code==="not_found"||e.code==="named_people_only")){clearInterval(t);rej(e)}})},3000)})}};
 var a=window.aired&&typeof window.aired==="object"?window.aired:{};a.collect=collect;a.data=data;a.viewer=viewer;a.db=db;a.room=room;
 var srcs=a.sources&&typeof a.sources==="object"?a.sources:{};for(var sk in vsrc)srcs[sk]=vsrc[sk];a.sources=srcs;window.aired=a;
 function notice(){var els=d.querySelectorAll("[data-aired-notice]");for(var i=0;i<els.length;i++)if(!els[i].textContent)els[i].textContent=N}

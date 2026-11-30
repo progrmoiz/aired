@@ -64,7 +64,7 @@ import {
 } from "../lib/source-connections.ts";
 import { CALLBACK_PATH, OWN_CALLBACK_PATH } from "./source-connect.ts";
 import { deletePageDataset, writePageData } from "../lib/page-data-write.ts";
-import { clearViewerRows, consentHash, dropSourceViewers, isPerViewer, viewerCounts } from "../lib/viewer-sources.ts";
+import { consentHash, dropSourceViewers, isPerViewer, sourceConsent, viewerCounts } from "../lib/viewer-sources.ts";
 
 /**
  * Data sources, the owner's side (lib/source-*.ts):
@@ -669,6 +669,23 @@ sources.patch("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.resp
   if (fields.schedule === "5m" && s.schedule !== "5m" && (await fastSourceCount(c.env.DB, s.ownerId, s.id)) >= limits.fastSourcesPerAccount) {
     return planRefusal(c, ent.plan, `Your plan has room for ${limits.fastSourcesPerAccount} sources refreshing every 5 minutes. Use 15m or hourly for the rest.`);
   }
+  // Viewers agreed to a server, tool, arguments, result, transform, rows mode and scope. Any
+  // change to those (or leaving per-viewer mode) deletes every viewer's token (revoked) and
+  // rows first, so they agree again and an owner can't point their tokens at something else.
+  // If that fails, nothing is saved.
+  let viewersDropped = 0;
+  if (wasPerViewer) {
+    const next = { config: fields.config ?? s.config, transform: fields.transform !== undefined ? fields.transform : s.transform };
+    const stays = s.kind === "mcp" && next.config.per_viewer === true && (await consentHash(next.config, next.transform)) === (await sourceConsent(s));
+    if (!stays) {
+      try {
+        viewersDropped = await dropSourceViewers(c.env, s.id);
+      } catch (err) {
+        log("error", "viewer_source_drop_failed", { source: s.id, err: redact(String(err)) });
+        return apiError(c, 503, "unavailable", "Couldn't disconnect this source's viewers, so nothing was changed. Try again.");
+      }
+    }
+  }
   const now = Date.now();
   const settingsChanged = fields.config !== undefined || fields.transform !== undefined || fields.schedule !== undefined;
   const schedule = fields.schedule ?? s.schedule;
@@ -690,19 +707,6 @@ sources.patch("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.resp
     now,
   );
   if (updated === null) return apiError(c, 404, "not_found", "Source not found");
-  // Viewers agreed to a server, tool, arguments, result, rows mode and scope. Any change to
-  // those (or leaving per-viewer mode) deletes every viewer's token and rows: they must agree
-  // again, so an owner can't point their tokens at something else. A new transform only
-  // drops the rows it shaped.
-  let viewersDropped = 0;
-  if (wasPerViewer) {
-    const agreed = await consentHash(s.config);
-    if (!isPerViewer(updated) || (await consentHash(updated.config)) !== agreed) {
-      viewersDropped = await dropSourceViewers(c.env, s.id).catch(() => 0);
-    } else if (fields.transform !== undefined) {
-      await clearViewerRows(c.env.DB, s.id, now).catch(() => {});
-    }
-  }
   let run: RunResult | null = null;
   if (body.run === true && !isPerViewer(updated)) run = await runSource(c.env, s.id, "manual").catch(() => null);
   const fresh = run === null ? updated : ((await getSource(c.env.DB, page.row.id, s.id)) ?? updated);

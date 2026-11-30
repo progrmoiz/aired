@@ -39,7 +39,6 @@ import {
 import { ownHosts } from "../lib/source-runner.ts";
 import {
   connectedViewers,
-  consentHash,
   getViewerSource,
   isPerViewer,
   isStale,
@@ -48,6 +47,7 @@ import {
   revokeConnection,
   rowsMode,
   runViewerSource,
+  sourceConsent,
   startViewerSource,
   touchViewerSource,
   viewerIdFor,
@@ -191,9 +191,10 @@ function stateView(origin: string, page: LoadedPage, s: SourceRow, row: ViewerSo
     tool: s.config.tool,
     rows_mode: mode,
     connected,
-    status: row === null || row.connectionId === null ? "not_connected" : row.status,
-    updated_at: iso(row?.lastOkAt ?? null),
-    version: row?.version ?? 0,
+    // Private: whether a run worked is itself a fact about the viewer's data, so the page's code only learns connected or not.
+    status: mode === "private" ? (connected ? "connected" : "not_connected") : row === null || row.connectionId === null ? "not_connected" : row.status,
+    updated_at: mode === "private" ? null : iso(row?.lastOkAt ?? null),
+    version: mode === "private" ? 0 : (row?.version ?? 0),
     connect_url: `${origin}/p/${encodeURIComponent(page.row.id)}/source/${encodeURIComponent(s.name)}`,
   };
   if (mode === "page") {
@@ -257,6 +258,9 @@ function htmlHeaders(): Headers {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "X-Robots-Tag": "noindex",
+    // Opened from the page's code (aired.sources.connect): no handle back to this tab, so that code can't later send it somewhere else.
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
   });
 }
 
@@ -328,6 +332,8 @@ async function cookieViewer(c: C, id: string): Promise<CookieViewer | Response> 
     return htmlPage(503, "Try again", "<h1>This page can't be opened right now</h1><p>Try again in a minute.</p>");
   }
   if (page === null || page.row.ownerId === null) return htmlPage(404, "Not found", "<h1>Not found</h1>");
+  // A page past its view limit is gone for its viewers here too.
+  if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0).catch(() => true)) return htmlPage(410, "Gone", "<h1>This page is gone</h1>");
   if (page.row.access !== "people") return htmlPage(404, "Not found", "<h1>Not found</h1><p>Only pages shared with named people let each person connect their own account.</p>");
   const user = c.get("user");
   if (user !== null && user !== undefined && user.id === page.row.ownerId) return { kind: "owner", page };
@@ -368,7 +374,9 @@ function rowsTable(rows: unknown[]): string {
 function consentText(owner: string, s: SourceRow): string {
   const app = esc(hostOf(s));
   const ask = `<p class="lead"><b>${esc(owner)}</b> asks to show your <b>${app}</b> data on this page. Only you will see it.</p>`;
-  const what = `<p>aired will call <b>${esc(String(s.config.tool))}</b> on <b>${app}</b> with your account when you open this page or refresh it. It only calls a tool that ${app} itself marks read-only, with settings ${esc(owner)} chose and can't change without asking you again.</p>`;
+  const args = JSON.stringify(s.config.arguments ?? {});
+  const details = `<p class="meta">Arguments: <code>${esc(args.length > 300 ? `${args.slice(0, 299)}…` : args)}</code>${typeof s.config.scope === "string" ? ` · Access asked for: <code>${esc(s.config.scope)}</code>` : " · Access asked for: only the read scopes the server offers"}${s.transform ? " · The rows are reshaped before they're shown" : ""}</p>`;
+  const what = `<p>aired will call <b>${esc(String(s.config.tool))}</b> on <b>${app}</b> with your account when you open this page or refresh it. It only calls a tool that ${app} itself marks read-only, with settings ${esc(owner)} chose and can't change without asking you again.</p>${details}`;
   if (rowsMode(s.config) === "page") {
     return `${ask}${what}<p>aired never shows your rows to ${esc(owner)} or to anyone else on the list.</p><p class="warn">This page's own code, which ${esc(owner)} wrote, gets your rows to draw them in your browser. Like any web page's code, it could send what it shows you elsewhere. Connect only if you trust ${esc(owner)} with this data.</p>`;
   }
@@ -504,7 +512,7 @@ async function startConnect(c: C, page: LoadedPage, s: SourceRow, email: string,
     const verifier = randomToken();
     const state = randomToken();
     const binding = randomToken();
-    const consent = await consentHash(s.config);
+    const consent = await sourceConsent(s);
     const expiresAt = now + MCP_OAUTH_FLOW_SECONDS * 1000;
     const flow: Flow = {
       verifier, client: shared.client, client_ref: shared.id, as, redirect_uri: shared.redirect_uri,
@@ -554,7 +562,7 @@ export async function finishViewerFlow(c: C, row: ConnectionRow, flow: Flow, cod
   const entries = await getAccessEntries(c.env.DB, vf.page).catch(() => [] as string[]);
   if (!onList(vf.email, entries) || (await viewerIdFor(c.env, vf.page, vf.email)) !== vf.viewer) return refuse(403, "This page isn't shared with you any more.", "The viewer isn't on the list.");
   const s = await getSource(c.env.DB, vf.page, vf.source).catch(() => null);
-  if (s === null || !isPerViewer(s) || s.ownerId !== row.ownerId || (await consentHash(s.config)) !== vf.consent) {
+  if (s === null || !isPerViewer(s) || s.ownerId !== row.ownerId || (await sourceConsent(s)) !== vf.consent) {
     return refuse(409, "The page's owner changed what this source asks while you were signing in.", "The source changed during the sign-in.");
   }
   let tokens;
@@ -571,6 +579,15 @@ export async function finishViewerFlow(c: C, row: ConnectionRow, flow: Flow, cod
   }
   const sealed = await sealConnection(c.env, row.id, row.origin, { tokens, client: flow.client, token_endpoint: flow.as.token_endpoint, resource: flow.as.resource, issuer: flow.as.issuer, revocation_endpoint: flow.as.revocation_endpoint ?? null }, flow.client_ref);
   await completeConnection(c.env.DB, row.id, sealed, flow.client_ref, now);
+  // The plan's viewers per page, again: two sign-ins started at once can't both take the last place.
+  const limits = sourceLimits((await getEntitlements(c.env, row.ownerId)).plan);
+  const others = (await connectedViewers(c.env.DB, vf.page)).filter((v) => v !== vf.viewer);
+  if (others.length >= limits.viewersPerPage) {
+    const mine = await getViewerConnection(c.env.DB, row.id, row.principalId);
+    if (mine !== null) await revokeConnection(c.env, mine).catch(() => false);
+    await c.env.DB.prepare("DELETE FROM source_connections WHERE id = ? AND principal_kind = 'viewer'").bind(row.id).run();
+    return refuse(409, `This page has room for ${limits.viewersPerPage} people's own accounts on its owner's plan, and they're all taken.`, "The page is full.");
+  }
   const old = await linkConnection(c.env.DB, { pageId: vf.page, sourceId: vf.source, viewerId: vf.viewer, connectionId: row.id, consent: vf.consent }, now);
   const linked = await getViewerSource(c.env.DB, vf.page, vf.source, vf.viewer);
   if (linked === null || linked.connectionId !== row.id) {

@@ -29,6 +29,7 @@ import type { Secrets } from "./source-secrets.ts";
 import { MCP_ARGS_MAX_BYTES } from "./source-limits.ts";
 import { noAuth, RESULT_MODES, runMcpTool, staticAuth, type McpAuth, type ResultMode } from "./source-mcp.ts";
 import { maskSecretPath } from "./source-mask.ts";
+import { readScopes } from "./source-oauth.ts";
 export { looksSecretPath, maskSecretPath, secretSegment } from "./source-mask.ts";
 
 export const SOURCE_KINDS = ["url", "google_sheet", "airtable", "notion", "github", "postgres_http", "mcp"] as const;
@@ -363,7 +364,9 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
         if (auth !== "oauth" || Object.keys(s).length > 0) return { ok: false, error: "config.per_viewer needs config.auth oauth: each viewer signs in with their own account", field: "config.auth" };
         if (connection !== null) return { ok: false, error: "config.per_viewer uses each viewer's own sign-in, never config.connection", field: "config.connection" };
         if (c.confirm_read_only === true) return { ok: false, error: "config.per_viewer only runs tools the server marks read-only: your confirmation can't speak for a viewer's account", field: "config.confirm_read_only" };
-        if (typeof c.scope === "string" && /write|admin|manage|delete|edit|update|create|modify/i.test(c.scope)) return { ok: false, error: "config.scope can only ask for read scopes on a viewer's account", field: "config.scope" };
+        // Only read scopes on someone else's account: each one must say it reads (issues:read, read, org.read…).
+        // A broad scope that doesn't (repo, a Google API URL, mcp) isn't asked of viewers.
+        if (typeof c.scope === "string" && readScopes(c.scope) !== c.scope.split(" ").join(" ")) return { ok: false, error: "config.scope can only ask viewers for read scopes, each naming read (like issues:read)", field: "config.scope" };
       }
       return {
         ok: true,

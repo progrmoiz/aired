@@ -30,7 +30,7 @@
  *   principal (getViewerConnection). The owner's own connection APIs never
  *   list, count or delete it.
  * - consent: the hash of what the viewer agreed to (server, tool,
- *   arguments, result, rows mode, scope). The owner changing any of it
+ *   arguments, result, transform, rows mode, scope). The owner changing any of it
  *   deletes every viewer's token and rows for that source (dropSourceViewers):
  *   viewers must agree again. A run also refuses a token whose consent
  *   doesn't match the source as it is now.
@@ -57,7 +57,7 @@ import { datasetMeta, fetchRows, ownHosts, runError, type RunDeps } from "./sour
 import { sourceHost } from "./source-kinds.ts";
 import { takeDurableSlot } from "./durable-limit.ts";
 import { pushToRoom, type RoomEnv } from "./room-push.ts";
-import { sourceLimits, VIEWER_DEFAULT_CACHE_SECONDS, VIEWER_HOST_CONCURRENCY, VIEWER_IDLE_MS, VIEWER_LEASE_MS, VIEWER_ROWS_MAX_BYTES } from "./source-limits.ts";
+import { sourceLimits, VIEWER_DEFAULT_CACHE_SECONDS, VIEWER_HOST_CONCURRENCY, VIEWER_HOST_CONCURRENCY_PER_OWNER, VIEWER_IDLE_MS, VIEWER_LEASE_EXTRA_MS, VIEWER_ROWS_MAX_BYTES } from "./source-limits.ts";
 import type { SourceRow } from "./source-store.ts";
 import type { McpAuth } from "./source-mcp.ts";
 
@@ -86,10 +86,18 @@ function canonical(v: unknown): string {
   return JSON.stringify(v ?? null);
 }
 
-/** What a viewer agrees to, as a hash: changing any of it needs their agreement again. */
-export async function consentHash(config: Record<string, unknown>): Promise<string> {
-  return sha256Hex(canonical({ server: config.server, tool: config.tool, arguments: config.arguments ?? {}, result: config.result ?? "auto", viewer_rows: rowsMode(config), scope: config.scope ?? null }));
+/**
+ * What a viewer agrees to, as a hash: changing any of it needs their
+ * agreement again. The transform is in it too: an owner who could reshape
+ * the rows freely could turn each run's ok or error (which they see as
+ * counts) into a yes/no question about a viewer's data.
+ */
+export async function consentHash(config: Record<string, unknown>, transform: unknown = null): Promise<string> {
+  return sha256Hex(canonical({ server: config.server, tool: config.tool, arguments: config.arguments ?? {}, result: config.result ?? "auto", viewer_rows: rowsMode(config), scope: config.scope ?? null, transform: transform ?? null }));
 }
+
+/** A source's consent hash: its settings and transform. */
+export const sourceConsent = (s: { config: Record<string, unknown>; transform: unknown }): Promise<string> => consentHash(s.config, s.transform);
 
 /** How long a viewer's rows are good for before opening the page runs the tool again. */
 export function cacheSeconds(s: { staleAfter: number | null }): number {
@@ -316,11 +324,6 @@ export async function dropPageViewers(env: { DB: D1Database }, pageId: string): 
   ]);
 }
 
-/** The owner changed the transform: the rows were shaped another way, so they go (the tokens stay). */
-export async function clearViewerRows(db: D1Database, sourceId: string, now: number): Promise<void> {
-  await db.prepare("UPDATE viewer_sources SET rows = NULL, meta = NULL, row_count = NULL, last_ok_at = NULL, updated_at = ? WHERE source_id = ?").bind(now, sourceId).run();
-}
-
 /**
  * The page's people list changed (or the page stopped being "only these
  * people"): viewers no longer on it lose their tokens and rows at once.
@@ -356,7 +359,8 @@ export async function pruneViewerSources(env: ViewerSourcesEnv, now: number, max
     [now, now - VIEWER_IDLE_MS, max],
     { revoke: true, revokeMax: 10 },
   );
-  const pages = await env.DB.prepare("SELECT DISTINCT page_id FROM viewer_sources LIMIT ?").bind(max).all<{ page_id: string }>();
+  // A different sample each hour, so no page is always left out.
+  const pages = await env.DB.prepare("SELECT page_id FROM (SELECT DISTINCT page_id FROM viewer_sources) ORDER BY RANDOM() LIMIT ?").bind(max).all<{ page_id: string }>();
   for (const p of pages.results) n += await pruneViewersOffList(env, p.page_id).catch(() => 0);
   // A viewer's sign-in whose row is gone (a flow started and abandoned, or a row deleted before its connection).
   await env.DB
@@ -389,7 +393,7 @@ export async function runViewerSource(env: ViewerSourcesEnv, source: SourceRow, 
   const started = now();
   if (!isPerViewer(source)) return { status: "skipped", reason: "not_connected" };
   const limits = sourceLimits((await getEntitlements(env, source.ownerId)).plan);
-  const consent = await consentHash(source.config);
+  const consent = await sourceConsent(source);
   const host = sourceHost(source.kind, source.config);
   const hour = hourOf(started);
   const claimed = await env.DB
@@ -399,16 +403,17 @@ export async function runViewerSource(env: ViewerSourcesEnv, source: SourceRow, 
          AND (lease_until IS NULL OR lease_until < ?)
          AND (runs_hour != ? OR runs_count < ?)
          AND (SELECT COUNT(*) FROM viewer_sources o WHERE o.host = ? AND o.lease_until >= ?) < ?
+         AND (SELECT COUNT(*) FROM viewer_sources o WHERE o.host = ? AND o.owner_id = ? AND o.lease_until >= ?) < ?
        RETURNING *`,
     )
-    .bind(started + VIEWER_LEASE_MS, hour, hour, started, source.pageId, source.id, viewerId, consent, started, hour, limits.viewerRunsPerHour, host, started, VIEWER_HOST_CONCURRENCY)
+    .bind(started + limits.timeoutMs + VIEWER_LEASE_EXTRA_MS, hour, hour, started, source.pageId, source.id, viewerId, consent, started, hour, limits.viewerRunsPerHour, host, started, VIEWER_HOST_CONCURRENCY, host, source.ownerId, started, VIEWER_HOST_CONCURRENCY_PER_OWNER)
     .first<DbRow>();
   if (claimed === null) {
     const cur = await getViewerSource(env.DB, source.pageId, source.id, viewerId);
     if (cur === null || cur.connectionId === null) return { status: "skipped", reason: "not_connected" };
-    // Agreed to other settings than the source has now: never run with that token.
+    // Agreed to other settings than the source has now: that token is never used again, and goes (revoked).
     if (cur.consent !== consent) {
-      await env.DB.prepare("UPDATE viewer_sources SET status = 'reconnect', rows = NULL, meta = NULL, row_count = NULL, updated_at = ? WHERE page_id = ? AND source_id = ? AND viewer_id = ?").bind(started, source.pageId, source.id, viewerId).run();
+      await removeViewer(env, source.pageId, source.id, viewerId, deps.fetcher ? { fetcher: deps.fetcher } : {}).catch(() => false);
       return { status: "skipped", reason: "not_connected" };
     }
     if (cur.leaseUntil !== null && cur.leaseUntil >= started) return { status: "skipped", reason: "busy" };

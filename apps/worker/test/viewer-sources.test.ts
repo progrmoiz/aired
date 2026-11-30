@@ -501,7 +501,14 @@ test("rows mode private: the page's code learns only whether the viewer is conne
   const r = await t.vsource(await t.dbToken(ALICE), { name: "issues" });
   assert.equal(r.body.connected, true);
   assert.equal(r.body.rows_mode, "private");
+  assert.equal(r.body.status, "connected");
+  assert.equal(r.body.updated_at, null);
   assert.equal(r.body.rows, null);
+  // A failing run looks the same to the page's code: ok or error would be a fact about the data.
+  mcp.tools = [{ name: "my_issues", annotations: { readOnlyHint: false } }];
+  const failed = await t.vsource(await t.dbToken(ALICE), { name: "issues", refresh: true });
+  assert.deepEqual([failed.body.status, failed.body.error, failed.body.connected], ["connected", null, true]);
+  resetMcp();
   assert.equal(r.body.meta, null);
   noSecrets(JSON.stringify(r.body), "the page's code in private mode");
   const mine = await t.viewerPage(await t.acc(ALICE));
@@ -576,7 +583,7 @@ test("connect: a server whose sign-in is run by another site is refused for view
 
 // --- The owner changing what viewers agreed to ------------------------------------------------
 
-test("owner changes: new arguments, tool, server or rows mode drop every viewer's token (revoked) and rows; a transform drops only rows", async () => {
+test("owner changes: new arguments, transform, server or rows mode drop every viewer's token (revoked) and rows first; a description doesn't", async () => {
   const t = await setup();
   const s = await addSource(t, { viewer_rows: "private" });
   await t.connect(ALICE);
@@ -588,10 +595,14 @@ test("owner changes: new arguments, tool, server or rows mode drop every viewer'
   assert.equal(d.viewers_disconnected, 0);
   assert.equal((await viewerCounts(t.db, s.id)).connected, 2);
 
-  // A transform: the rows go (they were shaped another way), the tokens stay.
-  await t.owner("PATCH", `/api/pages/team/sources/${s.id}`, { transform: { fields: ["id"] } });
-  assert.equal((await viewerCounts(t.db, s.id)).connected, 2);
-  assert.equal((await getViewerSource(t.db, "team", s.id, await t.vid(ALICE)))!.rows, null);
+  // A transform is a new agreement too: reshaping freely would let the owner ask yes/no questions about the rows.
+  const tr = await json(await t.owner("PATCH", `/api/pages/team/sources/${s.id}`, { transform: { fields: ["id"] } }));
+  assert.equal(tr.viewers_disconnected, 2);
+  assert.equal((await viewerCounts(t.db, s.id)).connected, 0);
+  await t.connect(ALICE);
+  await t.connect(BOB);
+  // The consent page says the rows are reshaped.
+  assert.match((await t.viewerPage(await t.acc(CAROL))).html, /reshaped before they/);
 
   // The owner widens the arguments to read more: every token goes, revoked at the server.
   const before = as.revoked.length;
@@ -628,13 +639,15 @@ test("a run refuses a token whose consent doesn't match the source as it is now"
   t.raw.prepare("UPDATE page_sources SET config = json_set(config, '$.arguments', json('{\"state\":\"all\"}')) WHERE id = ?").run(s.id);
   const source = (await getSource(t.db, "team", s.id))!;
   const calls = mcp.calls.length;
+  const revoked = as.revoked.length;
   const r = await runViewerSource(t.env as never, source, await t.vid(ALICE), "manual");
   assert.deepEqual(r, { status: "skipped", reason: "not_connected" });
   assert.equal(mcp.calls.length, calls, "the tool was never called");
-  const row = (await getViewerSource(t.db, "team", s.id, await t.vid(ALICE)))!;
-  assert.equal(row.status, "reconnect");
-  assert.equal(row.rows, null);
-  assert.notEqual(row.consent, await consentHash(source.config));
+  // That token is gone for good (revoked): switching the settings back can't revive it.
+  assert.equal(await getViewerSource(t.db, "team", s.id, await t.vid(ALICE)), null);
+  assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE principal_kind = 'viewer'").get()!.n, 0);
+  assert.equal(as.revoked.length - revoked, 1);
+  void consentHash;
 });
 
 // --- Deleting tokens ------------------------------------------------------------------------
@@ -739,12 +752,21 @@ test("limits: viewers per page, runs per viewer per hour, and runs per page per 
     SOURCE_LIMITS.free.pageViewerRunsPerHour = 0;
     const page = await t.vsource(await t.dbToken(BOB), { name: "issues", refresh: true });
     assert.deepEqual(page.body.refresh, { status: "skipped", reason: "page_limit" });
-    // The per-host cap: other runs holding leases on the same host.
+    // The per-host caps: another owner's busy runs don't block this owner; this owner's own share does; so does the global cap.
     SOURCE_LIMITS.free.pageViewerRunsPerHour = 1000;
+    const lease = (owner: number, i: number) => t.raw.prepare("INSERT INTO viewer_sources (page_id, source_id, viewer_id, owner_id, email, consent, host, lease_until, last_used_at, created_at, updated_at) VALUES ('other', 'src_x', ?, ?, 'z@x', 'c', 'mcp.example.com', ?, 0, 0, 0)").run(`e_${String(owner)}${String(i).padStart(19, "0")}`, owner, Date.now() + 60_000);
+    for (let i = 0; i < 6; i++) lease(8, i);
+    const others = await t.vsource(await t.dbToken(BOB), { name: "issues", refresh: true });
+    assert.equal(others.body.refresh, undefined, "six of another owner's runs at once don't block this owner");
     t.raw.prepare("UPDATE viewer_sources SET lease_until = ? WHERE viewer_id = ?").run(Date.now() + 60_000, await t.vid(ALICE));
-    for (let i = 0; i < 4; i++) t.raw.prepare("INSERT INTO viewer_sources (page_id, source_id, viewer_id, owner_id, email, consent, host, lease_until, last_used_at, created_at, updated_at) VALUES ('other', 'src_x', ?, 8, 'z@x', 'c', 'mcp.example.com', ?, 0, 0, 0)").run(`e_${String(i).repeat(20)}`, Date.now() + 60_000);
-    const host = await t.vsource(await t.dbToken(BOB), { name: "issues", refresh: true });
-    assert.deepEqual(host.body.refresh, { status: "skipped", reason: "host_busy" });
+    lease(7, 0);
+    const own = await t.vsource(await t.dbToken(BOB), { name: "issues", refresh: true });
+    assert.deepEqual(own.body.refresh, { status: "skipped", reason: "host_busy" }, "this owner's share (2) is taken");
+    t.raw.prepare("DELETE FROM viewer_sources WHERE owner_id = 7 AND page_id = 'other'").run();
+    t.raw.prepare("UPDATE viewer_sources SET lease_until = NULL WHERE viewer_id = ?").run(await t.vid(ALICE));
+    for (let i = 6; i < 16; i++) lease(8, i);
+    const global = await t.vsource(await t.dbToken(BOB), { name: "issues", refresh: true });
+    assert.deepEqual(global.body.refresh, { status: "skipped", reason: "host_busy" }, "the host's global cap (16)");
   } finally {
     Object.assign(SOURCE_LIMITS.free, saved);
   }
@@ -780,7 +802,7 @@ test("runtime: aired.sources gets the data layer; connect opens aired's page; su
   assert.ok(usesDataLayer(`<script>aired.sources.connect("issues")</script>`));
   const js = collectRuntime({ enabled: true, origin: SITE, id: "team", token: "t", viewer: "v", db: { token: "d1.x", viewer: { id: "e_x", kind: "email", email: ALICE, name: null } } });
   assert.ok(js.includes(`"page":"https://aired.test/p/team"`));
-  assert.ok(js.includes(`window.open(C.page+"/source/"+encodeURIComponent(name),"_blank")`));
+  assert.ok(js.includes(`window.open(C.page+"/source/"+encodeURIComponent(name),"_blank","noopener")`), "no handle back to aired's tab");
   assert.ok(js.includes(`post("vsource",D.token,`), "per-viewer calls carry the db token");
   assert.ok(js.includes(`if(j.per_viewer){s.pv=true;return pullViewer(name)}`));
   assert.ok(js.includes(`CH.on("vsource"`));
@@ -825,4 +847,50 @@ test("runtime in a browser: aired.data.subscribe(name) gets this viewer's own ro
     window.happyDOM.abort();
     await window.happyDOM.close();
   }
+});
+
+test("review fixes: consent shows arguments and scope; no opener; view limit; read scopes only; the viewer cap holds at the callback", async () => {
+  const t = await setup();
+  // Scopes asked of viewers must each name read.
+  for (const scope of ["repo", "https://www.googleapis.com/auth/drive", "mcp", "issues:read issues:write"]) {
+    const res = await t.owner("POST", "/api/pages/team/sources", perViewer({ scope }));
+    assert.equal(res.status, 400, scope);
+  }
+  await addSource(t, { scope: "issues:read", viewer_rows: "private" });
+  const page = await t.viewerPage(await t.acc(ALICE));
+  assert.match(page.html, /Arguments: <code>\{&quot;state&quot;:&quot;open&quot;\}<\/code>/);
+  assert.match(page.html, /Access asked for: <code>issues:read<\/code>/);
+  assert.equal(page.res.headers.get("Cross-Origin-Opener-Policy"), "same-origin");
+  assert.equal(page.res.headers.get("Cross-Origin-Resource-Policy"), "same-origin");
+
+  // Two sign-ins started while one place is left: the second to come back is refused, its token deleted.
+  const saved = { ...SOURCE_LIMITS.free };
+  try {
+    SOURCE_LIMITS.free.viewersPerPage = 1;
+    const start = async (email: string) => {
+      const cookie = await t.acc(email);
+      const { nonce } = await t.viewerPage(cookie);
+      const res = await t.post(cookie, { nonce, action: "connect" });
+      const m = /aired_vf_(con_[A-Za-z0-9_-]+)=([A-Za-z0-9_-]+)/.exec(res.headers.get("Set-Cookie")!)!;
+      return { res, flow: `aired_vf_${m[1]}=${m[2]}`, email };
+    };
+    const a = await start(ALICE);
+    const b = await start(BOB);
+    const finish = async (s: Awaited<ReturnType<typeof start>>) => {
+      const l = approve(s.res.headers.get("Location")!, s.email);
+      return t.fetchApp(`${l.cb}?code=${l.code}&state=${l.state}`, { cookie: s.flow });
+    };
+    assert.equal((await finish(a)).status, 303);
+    const late = await finish(b);
+    assert.equal(late.status, 409);
+    assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE principal_kind = 'viewer' AND status = 'ok'").get() as { n: number }).n, 1);
+  } finally {
+    Object.assign(SOURCE_LIMITS.free, saved);
+  }
+
+  // Past its view limit, the page is gone on aired's own page too.
+  t.raw.prepare("UPDATE pages SET reads = 1 WHERE id = 'team'").run();
+  t.raw.prepare("INSERT OR REPLACE INTO page_views (page_id, count) VALUES ('team', 5)").run();
+  const gone = await t.fetchApp("/p/team/source/issues", { cookie: await t.acc(ALICE) });
+  assert.equal(gone.status, 410);
 });
