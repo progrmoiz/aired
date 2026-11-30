@@ -97,6 +97,20 @@ export function BrandView() {
   const [preview, setPreview] = useState('')
   const [kind, setKind] = useState<'deck' | 'doc'>('deck')
   const [logoBusy, setLogoBusy] = useState(false)
+  // The preview frame's width: a deck's 1280px slides are zoomed to fit it.
+  const frame = useRef<HTMLDivElement>(null)
+  const [frameWidth, setFrameWidth] = useState(560)
+  useEffect(() => {
+    const el = frame.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setFrameWidth(el.clientWidth || 560))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  // No scripts run in the frame (sandbox=""), so the slides sit one under the other; zoomed to the frame.
+  const shown = preview === '' ? '' : preview.replace(/<\/head>/i, kind === 'deck'
+    ? `<style>html{zoom:${(frameWidth / 1280).toFixed(4)};overflow-x:hidden}body{background:var(--aired-bg)}.slide{margin-bottom:24px}</style></head>`
+    : '<style>html{overflow-x:hidden}</style></head>')
 
   useEffect(() => {
     fetch('/api/brand', { credentials: 'same-origin' }).then(async (res) => {
@@ -279,9 +293,9 @@ export function BrandView() {
               <ToggleGroupItem value="doc">Doc</ToggleGroupItem>
             </ToggleGroup>
           </div>
-          <div className="overflow-hidden rounded-xl border border-border bg-tint" style={{ aspectRatio: kind === 'deck' ? '16 / 10' : '4 / 5' }}>
+          <div ref={frame} className="overflow-hidden rounded-xl border border-border bg-tint" style={{ aspectRatio: kind === 'deck' ? '16 / 9.6' : '4 / 5' }}>
             {preview
-              ? <iframe title="Brand kit preview" srcDoc={preview} sandbox="allow-scripts" className="h-full w-full border-0" />
+              ? <iframe title="Brand kit preview" srcDoc={shown} sandbox="" className="h-full w-full border-0" />
               : <div className="h-full w-full animate-pulse" aria-busy="true" />}
           </div>
           <p className="text-xs text-subtle">Drawn the way aired draws a Markdown {kind} published with <code>brand: true</code>. HTML pages get the colours and fonts as CSS variables.</p>
