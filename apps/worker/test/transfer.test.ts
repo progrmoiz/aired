@@ -416,6 +416,21 @@ test("the plan, at the same moment: two accepts that would each take the recipie
   assert.equal(one("SELECT count(*) AS n FROM page_transfers WHERE status = 'pending'")!.n, 1, "the refused offer stays open");
 });
 
+test("the plan: an account already past 25 forever pages (an ex-Pro account) can still accept an expiring page; a forever one is a 402, not a 409", async () => {
+  const { api, add, offer, lastCode, as, one, veteran } = await setup({ billing: true });
+  await veteran(OWNER);
+  for (let i = 0; i < 40; i++) await add(`old${i}`, RECIPIENT);
+  await add("soon1", OWNER, { permanent: false, expiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString() });
+  await offer(["soon1"], "client@acme.com");
+  assert.equal((await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT))).status, 200);
+  assert.equal(one("SELECT owner_id FROM pages WHERE id = 'soon1'")!.owner_id, RECIPIENT);
+  await add("keep1", OWNER);
+  await offer(["keep1"], "client@acme.com");
+  const res = await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT));
+  assert.equal(res.status, 402);
+  assert.equal((await json(res)).error.limit, "live_pages");
+});
+
 test("view: the recipient sees who it's from and the pages; anyone else only the masked address", async () => {
   const { api, add, offer, lastCode, as } = await setup();
   await add("pg1", OWNER);

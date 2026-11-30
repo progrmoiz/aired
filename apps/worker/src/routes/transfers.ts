@@ -328,16 +328,29 @@ transfers.post("/transfers/view", rateLimit(TIERS.transfer_code), async (c) => {
  * never expire or with a PIN (lib/free-limits.ts). The 402 (that limit's
  * upgrade prompt) keeps the offer open. Only with billing on, like every limit.
  */
-async function transferOverPlan(c: C, uid: number, ent: Awaited<ReturnType<typeof getEntitlements>>, rows: Array<{ permanent: boolean; pin: boolean }>): Promise<Response | null> {
+async function transferOverPlan(
+  c: C,
+  uid: number,
+  ent: Awaited<ReturnType<typeof getEntitlements>>,
+  rows: Array<{ permanent: boolean; pin: boolean }>,
+  /** The accept's own guard already refused: name the limit even if the count has moved since. */
+  refused = false,
+): Promise<Response | null> {
   if (!billingEnabled(c.env)) return null;
   const incoming = { permanent: rows.filter((r) => r.permanent).length, protected: rows.filter((r) => r.pin).length };
-  if ((ent.livePages === null || incoming.permanent === 0) && (ent.protectedPages === null || incoming.protected === 0)) return null;
+  const pinCapped = ent.protectedPages !== null && incoming.protected > 0;
+  const liveCapped = ent.livePages !== null && incoming.permanent > 0;
+  if (!pinCapped && !liveCapped) return null;
   const have = await ownerPlanCounts(c.env.DB, uid, Date.now());
+  const pinOver = pinCapped && have.protected + incoming.protected > ent.protectedPages!;
+  const liveOver = liveCapped && have.permanent + incoming.permanent > ent.livePages!;
+  // Over a cap now; or, when the guard already refused, the capped kind it brings (live first).
+  const place: "live_pages" | "protected_pages" | null = pinOver ? "protected_pages" : liveOver ? "live_pages" : refused ? (liveCapped ? "live_pages" : "protected_pages") : null;
   const hit: { place: "live_pages" | "protected_pages"; message: string; max: number } | null =
-    ent.protectedPages !== null && incoming.protected > 0 && have.protected + incoming.protected > ent.protectedPages
-      ? { place: "protected_pages", max: ent.protectedPages, message: `These pages would give you ${have.protected + incoming.protected} password-protected pages. Your Free plan keeps ${ent.protectedPages}. Remove a PIN from some of yours first, or get Pro for unlimited.` }
-      : ent.livePages !== null && incoming.permanent > 0 && have.permanent + incoming.permanent > ent.livePages
-        ? { place: "live_pages", max: ent.livePages, message: `These pages would give you ${have.permanent + incoming.permanent} pages that never expire. Your Free plan keeps ${ent.livePages}. Delete or set an expiry on some of yours first, or get Pro for unlimited.` }
+    place === "protected_pages"
+      ? { place, max: ent.protectedPages!, message: `These pages would give you ${have.protected + incoming.protected} password-protected pages. Your Free plan keeps ${ent.protectedPages}. Remove a PIN from some of yours first, or get Pro for unlimited.` }
+      : place === "live_pages"
+        ? { place, max: ent.livePages!, message: `These pages would give you ${have.permanent + incoming.permanent} pages that never expire. Your Free plan keeps ${ent.livePages}. Delete or set an expiry on some of yours first, or get Pro for unlimited.` }
         : null;
   if (hit === null) return null;
   const url = await limitPrompt(c.env.DB, uid, hit.place, siteOrigin(c.env), Date.now());
@@ -421,12 +434,12 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
       acceptStatements(c.env.DB, { transfer: t, toUser: uid, nonce, pageIds: movable, reconnect, tokenHash, now }, (moved, args) => transferPagesStatement(c.env.DB, uid, tokenHash, now, moved, args), transferCapsSql(caps, movable, now)),
     );
     if (!(await acceptWon(c.env.DB, t.id, nonce))) {
-      // Still pending: the caps stopped it (another write took the last place). Say which.
+      // Still pending: the caps stopped it (another write took the last place). That's the
+      // plan-limit 402, never a conflict, even if the count has moved again since.
       if (caps !== null) {
         const pending = await offerById(c.env.DB, t.id, Date.now());
         if (pending !== null && pending.status === "pending") {
-          const over = await transferOverPlan(c, uid, ent, rows);
-          if (over !== null) return over;
+          return (await transferOverPlan(c, uid, ent, rows, true)) ?? apiError(c, 409, "conflict", "The offer changed while accepting. Open the link again.");
         }
       }
       const after = await offerById(c.env.DB, t.id, Date.now());

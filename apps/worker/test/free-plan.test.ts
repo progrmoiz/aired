@@ -682,3 +682,34 @@ test("account deletion marks released pages, so once expired they're never resto
   assert.equal((await s.post("/api/pages/mine1/restore", { update_token: token })).status, 404);
   assert.equal((await s.post("/api/me/claim", { id: "mine1", update_token: token }, as(33))).status, 403);
 });
+
+test("transfer guard only counts a kind the transfer brings: an account already past 25 forever pages can still take an expiring one, and is refused a forever one with a 402", async () => {
+  const s = setup();
+  for (let i = 0; i < 40; i++) await seedPage(s, `x${i}`, { owner: USER, permanent: true });
+  await seedPage(s, "exp1", { owner: OTHER, permanent: false, createdAt: Date.now() - 1000, expiresAt: Date.now() + DAY });
+  await seedPage(s, "for1", { owner: OTHER, permanent: true });
+  const passes = async (ids: string[]) => {
+    const g = transferCapsSql({ ownerId: USER, livePages: 25, protectedPages: 3 }, ids, Date.now());
+    return ((await s.env.DB.prepare(`SELECT CASE WHEN ${g.sql} THEN 1 ELSE 0 END AS ok`).bind(...g.args).first()) as { ok: number }).ok === 1;
+  };
+  assert.equal(await passes(["exp1"]), true, "no forever or PIN page comes in");
+  assert.equal(await passes(["for1"]), false);
+});
+
+test("migration 0038 marks pages released before it: claimed into an account, then left without an owner", async () => {
+  const { fakeD1 } = await import("./helpers/d1.ts");
+  const { readFileSync } = await import("node:fs");
+  const d1 = fakeD1();
+  const ins = (id: string, owner: number | null, claimedAt: number | null) =>
+    d1.raw.prepare("INSERT INTO pages (id, owner_id, title, size, token_hash, claimed_at, permanent, created_at, updated_at, released_at) VALUES (?, ?, 't', 1, 'h', ?, 1, 1, 5, NULL)").run(id, owner, claimedAt);
+  ins("claimedgone", null, 3);
+  ins("anonymous", null, null);
+  ins("stillowned", 7, 3);
+  // The backfill is the migration's UPDATE, run again over these rows.
+  const sql = readFileSync(new URL("../migrations/0038_free_plan.sql", import.meta.url), "utf8");
+  d1.raw.exec(sql.slice(sql.indexOf("UPDATE pages")));
+  const rel = (id: string) => (d1.raw.prepare("SELECT released_at FROM pages WHERE id = ?").get(id) as { released_at: number | null }).released_at;
+  assert.equal(rel("claimedgone"), 5);
+  assert.equal(rel("anonymous"), null);
+  assert.equal(rel("stillowned"), null);
+});

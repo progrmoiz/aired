@@ -644,9 +644,9 @@ export async function setClaimedExpiry(db: D1Database, id: string, ownerId: numb
 }
 
 /**
- * The guard for a transfer's accept (lib/transfer.ts acceptStatements): the
- * recipient's live pages of each kind, plus those among the pages it takes,
- * stay within its caps. Empty when nothing is capped.
+ * The guard for a transfer's accept (lib/transfer.ts acceptStatements): for
+ * each kind the pages it takes include, the recipient's live pages of that
+ * kind plus those stay within its cap. Empty when nothing is capped.
  */
 export function transferCapsSql(caps: PlanCaps | null, pageIds: string[], now: number): { sql: string; args: unknown[] } {
   if (caps === null || pageIds.length === 0) return { sql: '', args: [] };
@@ -655,8 +655,11 @@ export function transferCapsSql(caps: PlanCaps | null, pageIds: string[], now: n
   const args: unknown[] = [];
   for (const [cap, cond] of [[caps.livePages, 'permanent = 1'], [caps.protectedPages, 'pin IS NOT NULL']] as const) {
     if (cap === null) continue;
-    parts.push(`(SELECT COUNT(*) FROM pages c WHERE ${LIVE_OF('c')} AND c.${cond}) + (SELECT COUNT(*) FROM pages m WHERE m.id IN (${list}) AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?) AND m.${cond}) <= ?`);
-    args.push(caps.ownerId, now, ...pageIds, now, cap);
+    // Only a kind the transfer brings counts: an account already past a cap (an ex-Pro
+    // account with 40 forever pages) can still take pages that add none of that kind.
+    const incoming = `(SELECT COUNT(*) FROM pages m WHERE m.id IN (${list}) AND m.deleted_at IS NULL AND (m.expires_at IS NULL OR m.expires_at > ?) AND m.${cond})`;
+    parts.push(`(${incoming} = 0 OR (SELECT COUNT(*) FROM pages c WHERE ${LIVE_OF('c')} AND c.${cond}) + ${incoming} <= ?)`);
+    args.push(...pageIds, now, caps.ownerId, now, ...pageIds, now, cap);
   }
   return { sql: parts.join(' AND '), args };
 }
