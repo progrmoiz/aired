@@ -12,7 +12,7 @@ Source: https://aired.sh/share-html-privately
 
 ## Five settings that keep a page private
 
-1. **A PIN.** Type one before you publish. The page doesn't load until it's entered, and the check happens on the server. See [password-protect an HTML page](https://aired.sh/password-protect-html).
+1. **A PIN.** Sign in (free) and type one before you publish. The page doesn't load until it's entered, and the check happens on the server. See [password-protect an HTML page](https://aired.sh/password-protect-html).
 2. **Only these people.** Signed in, list the email addresses that may open it. Each person gets a one-time code by email, so a forwarded link doesn't let anyone else in. See [below](https://aired.sh/share-html-privately#named).
 3. **A short life.** Pick 1 hour or 1 day for something quick. The link stops working when the time is up.
 4. **A view limit.** With the CLI or the API, add `--reads 5` or `"reads": 5` and the page is gone after five opens.
@@ -82,7 +82,7 @@ Delete the page with its update token, or from your dashboard if you published w
 
 ### Can I see who opened it?
 
-With named people, yes: your dashboard lists each person who opened the page, and when. For other pages, signed-in users see a view count.
+With named people, yes: your dashboard lists each person who opened the page, and when. For other pages, signed-in users see a view count, and can give one person their own link to see when they opened it (a link for each person is Pro).
 
 ### Can I use a PIN and named people together?
 

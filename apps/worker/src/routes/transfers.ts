@@ -4,10 +4,11 @@ import { rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.js";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
-import { getEntitlements, planLimitError } from "../lib/entitlements.ts";
+import { billingEnabled, getEntitlements, planLimitError } from "../lib/entitlements.ts";
+import { limitPrompt } from "../lib/upgrade-prompts.ts";
 import { emailSenderFor, transferDecidedEmail, transferMadeEmail, transferOfferEmail } from "../lib/email-sender.ts";
 import { loadPage, refreshCache, type LoadedPage } from "../lib/page-write.ts";
-import { metadataFromRow, releasedRows, transferPagesStatement } from "../lib/pages-store.ts";
+import { metadataFromRow, ownerPlanCounts, releasedRows, transferCapsSql, transferPagesStatement } from "../lib/pages-store.ts";
 import { pendingPageRevokes, sendRevokes, type PendingRevoke } from "../lib/source-revoke.ts";
 import { detachBrandLogos } from "../lib/transfer-brand.ts";
 import { refreshShot } from "../lib/og-render.js";
@@ -322,12 +323,46 @@ transfers.post("/transfers/view", rateLimit(TIERS.transfer_code), async (c) => {
 });
 
 /** Of the offer's pages, those that can still move (live and still the sender's), as they are now. */
-async function stillMovable(c: C, t: TransferRow, items: TransferItem[]): Promise<Array<{ id: string; title: string | null; size: number }>> {
-  const out: Array<{ id: string; title: string | null; size: number }> = [];
+/**
+ * Whether taking these pages would put a Free account past its pages that
+ * never expire or with a PIN (lib/free-limits.ts). The 402 (that limit's
+ * upgrade prompt) keeps the offer open. Only with billing on, like every limit.
+ */
+async function transferOverPlan(
+  c: C,
+  uid: number,
+  ent: Awaited<ReturnType<typeof getEntitlements>>,
+  rows: Array<{ permanent: boolean; pin: boolean }>,
+  /** The accept's own guard already refused: name the limit even if the count has moved since. */
+  refused = false,
+): Promise<Response | null> {
+  if (!billingEnabled(c.env)) return null;
+  const incoming = { permanent: rows.filter((r) => r.permanent).length, protected: rows.filter((r) => r.pin).length };
+  const pinCapped = ent.protectedPages !== null && incoming.protected > 0;
+  const liveCapped = ent.livePages !== null && incoming.permanent > 0;
+  if (!pinCapped && !liveCapped) return null;
+  const have = await ownerPlanCounts(c.env.DB, uid, Date.now());
+  const pinOver = pinCapped && have.protected + incoming.protected > ent.protectedPages!;
+  const liveOver = liveCapped && have.permanent + incoming.permanent > ent.livePages!;
+  // Over a cap now; or, when the guard already refused, the capped kind it brings (live first).
+  const place: "live_pages" | "protected_pages" | null = pinOver ? "protected_pages" : liveOver ? "live_pages" : refused ? (liveCapped ? "live_pages" : "protected_pages") : null;
+  const hit: { place: "live_pages" | "protected_pages"; message: string; max: number } | null =
+    place === "protected_pages"
+      ? { place, max: ent.protectedPages!, message: `These pages would give you ${have.protected + incoming.protected} password-protected pages. Your Free plan keeps ${ent.protectedPages}. Remove a PIN from some of yours first, or get Pro for unlimited.` }
+      : place === "live_pages"
+        ? { place, max: ent.livePages!, message: `These pages would give you ${have.permanent + incoming.permanent} pages that never expire. Your Free plan keeps ${ent.livePages}. Delete or set an expiry on some of yours first, or get Pro for unlimited.` }
+        : null;
+  if (hit === null) return null;
+  const url = await limitPrompt(c.env.DB, uid, hit.place, siteOrigin(c.env), Date.now());
+  return c.json({ ...planLimitError(hit.place, siteOrigin(c.env), "transfer"), error: hit.message, upgrade_url: url, max: hit.max }, 402);
+}
+
+async function stillMovable(c: C, t: TransferRow, items: TransferItem[]): Promise<Array<{ id: string; title: string | null; size: number; permanent: boolean; pin: boolean }>> {
+  const out: Array<{ id: string; title: string | null; size: number; permanent: boolean; pin: boolean }> = [];
   const now = Date.now();
   for (const i of items) {
     const page = await loadPage(c.env, i.pageId, now);
-    if (page !== null && page.row.ownerId === t.fromOwner) out.push({ id: page.row.id, title: page.row.title, size: page.row.size });
+    if (page !== null && page.row.ownerId === t.fromOwner) out.push({ id: page.row.id, title: page.row.title, size: page.row.size, permanent: page.row.permanent, pin: page.row.pin !== null });
   }
   return out;
 }
@@ -381,6 +416,9 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
     if (big.length > 0) {
       return c.json({ ...planLimitError("page_size", siteOrigin(c.env), "transfer"), error: tooBigMessage(big, ent.maxBytes), pages: big.map((p) => p.pageId) }, 402);
     }
+    // The Free plan's page limits (lib/free-limits.ts): pages that never expire, and with a PIN.
+    const over = await transferOverPlan(c, uid, ent, rows);
+    if (over !== null) return over;
 
     // Read before the batch: what to tell the new owner, and viewers' tokens to revoke after.
     const reconnect = await sourcesToReconnect(c.env.DB, movable);
@@ -390,10 +428,20 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
     const now = Date.now();
     const nonce = crypto.randomUUID();
     const tokenHash = unusableTokenHash();
+    // The Free plan's caps, held in the batch's first statement: two accepts at once can't both pass.
+    const caps = billingEnabled(c.env) && (ent.livePages !== null || ent.protectedPages !== null) ? { ownerId: uid, livePages: ent.livePages, protectedPages: ent.protectedPages } : null;
     const results = await c.env.DB.batch(
-      acceptStatements(c.env.DB, { transfer: t, toUser: uid, nonce, pageIds: movable, reconnect, tokenHash, now }, (moved, args) => transferPagesStatement(c.env.DB, uid, tokenHash, now, moved, args)),
+      acceptStatements(c.env.DB, { transfer: t, toUser: uid, nonce, pageIds: movable, reconnect, tokenHash, now }, (moved, args) => transferPagesStatement(c.env.DB, uid, tokenHash, now, moved, args), transferCapsSql(caps, movable, now)),
     );
     if (!(await acceptWon(c.env.DB, t.id, nonce))) {
+      // Still pending: the caps stopped it (another write took the last place). That's the
+      // plan-limit 402, never a conflict, even if the count has moved again since.
+      if (caps !== null) {
+        const pending = await offerById(c.env.DB, t.id, Date.now());
+        if (pending !== null && pending.status === "pending") {
+          return (await transferOverPlan(c, uid, ent, rows, true)) ?? apiError(c, 409, "conflict", "The offer changed while accepting. Open the link again.");
+        }
+      }
       const after = await offerById(c.env.DB, t.id, Date.now());
       return after !== null && after.status !== "pending" ? notOpen(c, after) : apiError(c, 409, "conflict", "The offer changed while accepting. Open the link again.");
     }

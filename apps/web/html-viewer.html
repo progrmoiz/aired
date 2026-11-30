@@ -105,7 +105,7 @@
             "name": "How long do links last?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "You choose: 1 day, 7 days, 30 days or never. The default is 7 days. Without an account you can make 20 links an hour."
+              "text": "You choose: 1 day, 7 days or 30 days. Without an account the default is 30 days, and that's the longest; sign in (free) to keep it for good. Without an account you can make 20 links an hour."
             }
           },
           {
@@ -219,7 +219,7 @@
           <div class="row2"><div class="lbl"><span>Change it later</span></div>
             <p class="note" style="margin-top:0">While this tab is open, edit the HTML above and press <b>Update link</b>. The link stays the same. To change it another day, keep this update token:</p>
             <div class="line" style="margin-top:8px"><code id="hv-token"></code><button type="button" id="hv-copy-token" class="copy-btn">Copy</button></div>
-            <p class="note">Signed out, it's also saved in this browser. <a id="hv-claim" href="/auth/login?return=/dashboard" style="color:var(--text-2);text-decoration:underline">Add it to your account</a> and you can update it from the dashboard, or from a terminal with <code id="hv-cli"></code> after <code>aired login</code>. From code, send the token with new HTML to <code>PUT /api/pages/&lt;id&gt;</code> (<a href="/docs#api" style="color:var(--text-2);text-decoration:underline">API docs</a>).</p></div>
+            <p class="note">Signed out, it's also saved in this browser, and it lasts 30 days: <a id="hv-claim" href="/auth/login?return=/dashboard" style="color:var(--text-2);text-decoration:underline">sign in free to keep it</a>. Then you can update it from the dashboard, or from a terminal with <code id="hv-cli"></code> after <code>aired login</code>. From code, send the token with new HTML to <code>PUT /api/pages/&lt;id&gt;</code> (<a href="/docs#api" style="color:var(--text-2);text-decoration:underline">API docs</a>).</p></div>
         </div>
         <button type="button" id="hv-new" class="again">Open another page</button>
       </div>
@@ -236,7 +236,7 @@
       <h2 id="how">How sharing works</h2>
       <ol class="steps">
         <li>Open your page above: drop the file, choose it, or paste the code. Check it at desktop, tablet and phone width.</li>
-        <li>Press <strong>Get a link</strong>. Choose how long it lasts: 1 day, 7 days, 30 days or never. Add a PIN if only some people should see it.</li>
+        <li>Press <strong>Get a link</strong>. Choose how long it lasts: 1 day, 7 days or 30 days, or never once you sign in (free). Signed in, you can add a PIN if only some people should see it.</li>
         <li>The link is copied for you. Paste it into Slack, WhatsApp, iMessage or an email. The preview shows the page's title and a picture of it.</li>
         <li>To change the page, edit it above and press <strong>Update link</strong> while the tab is open. Or keep the update token and change it later.</li>
       </ol>
@@ -258,7 +258,7 @@
       <div class="acc">
         <details open><summary>Is my file uploaded?<i></i></summary><p>No, not while you look at it. Your browser reads the file and shows it in a frame on this page. It's sent to aired only when you press Get a link. If the page loads pictures or scripts from other websites, your browser fetches those, as it would if you opened the file yourself.</p></details>
         <details><summary>Does it run JavaScript?<i></i></summary><p>Yes. Scripts, charts and canvas drawings run in a sandboxed frame. The sandbox keeps the page away from this site and your aired account, so it can't read your sign-in or your other pages. The shared link runs the page the same way.</p></details>
-        <details><summary>How long do links last?<i></i></summary><p>You choose: 1 day, 7 days, 30 days or never. The default is 7 days. Without an account you can make 20 links an hour.</p></details>
+        <details><summary>How long do links last?<i></i></summary><p>You choose: 1 day, 7 days or 30 days. Without an account the default is 30 days, and that's the longest; sign in (free) to keep it for good. Without an account you can make 20 links an hour.</p></details>
         <details><summary>Do viewers need an account?<i></i></summary><p>No. Anyone with the link can open it in any browser, on a phone or a computer. If you add a PIN, they type it first.</p></details>
         <details><summary>How do I share a folder with images?<i></i></summary><p>Run <code>npx aired ./folder</code> in a terminal. It puts the CSS, scripts and images into one page and gives you a link. Or ask the AI tool that made it for one self-contained HTML file and open that here.</p></details>
       </div>

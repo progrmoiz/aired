@@ -97,7 +97,7 @@
             "name": "How long does the link last?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Seven days by default. You can pick 1 hour, 1 day, 30 days or permanent before you publish."
+              "text": "Without an account, 30 days. Sign in (free) to keep it for good. You can also pick 1 hour, 1 day or 7 days before you publish."
             }
           },
           {
@@ -113,7 +113,7 @@
             "name": "Can I keep the page private?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Add a PIN and only people who know it can open the page. Pages published without an account are also hidden from search engines."
+              "text": "Sign in (free) and add a PIN, and only people who know it can open the page. Pages published without an account are also hidden from search engines."
             }
           },
           {
@@ -162,7 +162,7 @@
 
   <ol class="g2-steps">
     <li><div class="g2-vis" aria-hidden="true"><span class="g2-file">report.html</span></div><b>Drop your page</b><p>The file, or code from Claude, ChatGPT, Gemini or your editor.</p></li>
-    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Expires <em>7 days</em></span><span>PIN <em>optional</em></span></span></div><b>Pick how long it lasts</b><p>An hour, a week or for good. Add a PIN if it's private.</p></li>
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Expires <em>7 days</em></span><span>PIN <em>optional</em></span></span></div><b>Pick how long it lasts</b><p>Up to 30 days, or for good with a free account. Sign in to add a PIN.</p></li>
     <li><div class="g2-vis" aria-hidden="true"><span class="g2-link">aired.sh/p/q3-report</span></div><b>Send the link</b><p>By email, Slack or WhatsApp. It opens as a page, not code.</p></li>
   </ol>
 
@@ -202,8 +202,8 @@
       <h2 id="how">How to share an HTML file as a link</h2>
       <ol class="steps">
         <li><strong>Get the HTML.</strong> Drop the file on the box above, or copy the code from Claude, ChatGPT, Gemini or your editor and paste it in.</li>
-        <li><strong>Pick how long it lasts.</strong> Links last 7 days unless you change it. Choose 1 hour for something quick, or permanent for a page you want to keep.</li>
-        <li><strong>Add a PIN if it's private.</strong> Visitors then type the PIN before they see the page.</li>
+        <li><strong>Pick how long it lasts.</strong> Without an account, links last 30 days. Choose 1 hour for something quick, or sign in (free) and choose permanent for a page you want to keep.</li>
+        <li><strong>Add a PIN if it's private.</strong> Sign in first (free). Visitors then type the PIN before they see the page.</li>
         <li><strong>Publish and send.</strong> Copy the link and share it. It opens on any phone or computer.</li>
       </ol>
       <p>Keep the update token shown after you publish. It's a private key for that page: with it you can replace or delete the page later. If you <a href="/auth/login?return=/dashboard">sign in with GitHub</a>, your pages are also listed in a dashboard where you can see views and delete them.</p>
@@ -248,9 +248,9 @@
       <h2 id="faq">Questions</h2>
       <div class="acc">
         <details open><summary>Is it free to turn HTML into a link?<i></i></summary><p>Yes. Publishing and viewing are free, and you don't need an account.</p></details>
-        <details><summary>How long does the link last?<i></i></summary><p>Seven days by default. You can pick 1 hour, 1 day, 30 days or permanent before you publish.</p></details>
+        <details><summary>How long does the link last?<i></i></summary><p>Without an account, 30 days. Sign in (free) to keep it for good. You can also pick 1 hour, 1 day or 7 days before you publish.</p></details>
         <details><summary>Can I change the page after I share the link?<i></i></summary><p>Yes. Keep the update token you get after publishing. With it, the aired CLI, the API or your AI agent can replace the page and the link stays the same.</p></details>
-        <details><summary>Can I keep the page private?<i></i></summary><p>Add a PIN and only people who know it can open the page. Pages published without an account are also hidden from search engines.</p></details>
+        <details><summary>Can I keep the page private?<i></i></summary><p>Sign in (free) and add a PIN, and only people who know it can open the page. Pages published without an account are also hidden from search engines.</p></details>
         <details><summary>Does the link work on phones?<i></i></summary><p>Yes. It is a normal web page, so it opens in any browser on any phone, tablet or computer.</p></details>
         <details><summary>My page uses separate CSS, JavaScript or image files. Will it work?<i></i></summary><p>Put everything in one HTML file, or publish the folder with <code>npx aired ./folder</code>, which puts the styles, scripts and images inside the page for you.</p></details>
       </div>

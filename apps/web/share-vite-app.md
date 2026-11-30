@@ -15,7 +15,7 @@ Source: https://aired.sh/share-vite-app
 1. **Add the single-file plugin.** In your app's folder, run `npm i -D vite-plugin-singlefile`. It puts every script, stylesheet, font and imported image inside `index.html`.
 2. **Add a second build config.** Save the file below as `vite.singlefile.config.ts` next to `vite.config.ts`. Your normal build stays as it is.
 3. **Build it.** Run `npx vite build -c vite.singlefile.config.ts`. You get one file, `dist-single/index.html`.
-4. **Publish it.** Run `npx aired dist-single/index.html --permanent`, or drop the file into the box above.
+4. **Publish it.** Run `npx aired dist-single/index.html --permanent`, or drop the file into the box above. `--permanent` needs an account (`npx aired login`); without one the link lasts 30 days.
 5. **Open the link yourself first, then send it.** If it's blank or says "Not Found", see [the three usual causes](https://aired.sh/share-vite-app#gotchas).
 
 ```

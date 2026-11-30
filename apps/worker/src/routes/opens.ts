@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseMetadata, verifyToken } from "@aired/core";
 import { apiError } from "../lib/errors.ts";
-import { getEntitlements, planLimitError } from "../lib/entitlements.ts";
+import { billingEnabled, getEntitlements, planLimitError } from "../lib/entitlements.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { pageFor } from "../lib/pages-service.ts";
 import { rateLimit } from "../middleware/rate-limit.js";
@@ -301,7 +301,14 @@ opensApi.post("/pages/:id/links", async (c) => {
   }
   try {
     const link = await createLink(c.env.DB, page.id, page.ownerId, name, ent.opens.linksPerPage, Date.now());
-    if (link === null) return apiError(c, 409, "limit_reached", `This page has ${ent.opens.linksPerPage} recipient links, the most it can have.`, { limit: ent.opens.linksPerPage });
+    if (link === null) {
+      // Free's one link per page: more is Pro, so the refusal is the upgrade prompt.
+      if (ent.plan === "free" && billingEnabled(c.env)) {
+        const { code, limit, upgrade_url } = planLimitError("recipient_links", siteOrigin(c.env), "recipient-links");
+        return apiError(c, 402, code, `Free includes ${ent.opens.linksPerPage} recipient link per page. Pro gives each person their own link, with time on page, slides and an email on every visit.`, { limit, upgrade_url, max: ent.opens.linksPerPage });
+      }
+      return apiError(c, 409, "limit_reached", `This page has ${ent.opens.linksPerPage} recipient links, the most it can have.`, { limit: ent.opens.linksPerPage });
+    }
     return c.json(linkOut(c, page.id, link), 201);
   } catch (err) {
     return unavailable(c, "link_create_failed", page.id, err);

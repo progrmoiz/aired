@@ -26,7 +26,7 @@ Documents, dashboards, reports, prototypes, mood boards, galleries, presentation
 
 - 2 MB max per publish.
 - 20 publishes per hour per IP.
-- Default TTL 7 days. Permanent available.
+- Without an account a page lasts 30 days (sign in free to keep it). Signed in, pages are permanent by default.
 
 ## Agent context
 

@@ -9,6 +9,7 @@
  */
 import {
   accountOut,
+  anonKeepLine,
   contentOut,
   feedbackOut,
   getPageOut,
@@ -76,6 +77,8 @@ export function apiErrorResult(status: number, body: unknown, origin: string): T
     );
   }
   if (status === 401) return text([message, signInRequiredText(origin)], true);
+  // A PIN, no expiry or more than 30 days on a page without an account (lib/free-limits.ts).
+  if (b.code === 'sign_in_required') return text([message, signInRequiredText(origin)], true);
   if (status === 429) return text([message, 'Wait a while before publishing again.'], true);
   return text([message], true);
 }
@@ -130,7 +133,8 @@ export function anonymousPublishResult(body: unknown, origin: string): ToolResul
     expiryLine(b.expiresAt),
     '',
     'Pass update_token and id to update the same URL.',
-    `To keep this page in an aired account, open: ${String(b.claim_url)}`,
+    // Without an account a page lasts 30 days at most (lib/free-limits.ts).
+    anonKeepLine(String(b.claim_url)),
     ...brandLines(b),
   ];
   if (c.kind === 'deck') {

@@ -1,4 +1,5 @@
 import { Command } from 'commander'
+import { restoreExpired } from './restore.js'
 import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
@@ -150,12 +151,15 @@ export function makeVersionsCommand(globalOpts: () => GlobalOpts): Command {
 
 export function makeRestoreCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('restore')
-    .description('Put an earlier version of a page back. It goes live as a new version, so this can be undone the same way')
+    .description('Put an earlier version of a page back (it goes live as a new version, so this can be undone the same way). With no version: bring back an expired page published without an account, for 30 more days')
     .argument('<id>', 'Page ID')
-    .argument('<version>', "Version number, from 'aired versions'")
+    .argument('[version]', "Version number, from 'aired versions'. Leave it out to restore an expired page")
     .option('-m, --message <note>', "A short note kept with this version in the page's history")
-    .action(async (id: string, version: string, cmdOpts: { message?: string }) => {
+    .option('--token <token>', "With no version: the page's update token (default: the one stored when you published it)")
+    .action(async (id: string, version: string | undefined, cmdOpts: { message?: string; token?: string }) => {
       const opts = globalOpts()
+      // No version: an expired page without an account, back by its token (commands/restore.ts).
+      if (version === undefined) return restoreExpired(id, cmdOpts.token, opts)
       const baseUrl = resolveApiUrl(opts)
       const n = Number(version)
       if (!Number.isInteger(n) || n < 1) {

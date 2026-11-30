@@ -28,9 +28,9 @@
       "body_schema": {
         "html": "string, required, max 2 MB",
         "title": "string, optional",
-        "ttl": "number (seconds), optional, default 604800",
-        "permanent": "boolean, optional, overrides ttl",
-        "pin": "string, optional",
+        "ttl": "number (seconds), optional; without an account default and max 2592000 (30 days)",
+        "permanent": "boolean, optional, overrides ttl; needs an account (without one, capped to 30 days)",
+        "pin": "string, optional; needs an account (403 sign_in_required without one)",
         "reads": "number, optional, auto-delete after N views",
         "id": "string, optional, present means update",
         "update_token": "string, optional, required when id is present"
@@ -39,7 +39,9 @@
         "id": "string",
         "url": "string",
         "update_token": "string",
-        "expiresAt": "ISO 8601 string or null for permanent"
+        "expiresAt": "ISO 8601 string or null for permanent",
+        "claim_url": "string, without an account: a person opens it signed in to keep the page",
+        "expiry_note": "string, without an account: the page lasts 30 days at most"
       }
     },
     "update": {
@@ -113,6 +115,7 @@
   "limits": {
     "max_bytes": 2097152,
     "rate_limit_per_hour_per_ip": 5,
-    "default_ttl_seconds": 604800
+    "default_ttl_seconds": 2592000,
+    "max_ttl_seconds_without_account": 2592000
   }
 }

@@ -369,6 +369,68 @@ test("the plan: a page bigger than the recipient's plan holds blocks the accept 
   assert.equal((await api.post("/api/transfers/accept", { code }, as(RECIPIENT))).status, 200);
 });
 
+test("the plan: pages that would put a Free recipient past 25 that never expire or 3 with a PIN block the accept; the offer stays open", async () => {
+  const { api, add, offer, lastCode, as, one, veteran } = await setup({ billing: true });
+  await veteran(OWNER);
+  for (let i = 0; i < 24; i++) await add(`mine${i}`, RECIPIENT, { pin: i < 3 ? "pbkdf2$x" : null });
+  await add("a", OWNER);
+  await add("b", OWNER);
+  await offer(["a", "b"], "client@acme.com");
+  const code = lastCode();
+  const res = await api.post("/api/transfers/accept", { code }, as(RECIPIENT));
+  assert.equal(res.status, 402);
+  const e = (await json(res)).error;
+  assert.equal(e.limit, "live_pages");
+  assert.match(e.message, /would give you 26 pages that never expire\. Your Free plan keeps 25/);
+  assert.equal(e.upgrade_url, "https://aired.test/go/pro?from=live_pages");
+  assert.equal(one("SELECT status FROM page_transfers")!.status, "pending");
+  assert.equal(one("SELECT owner_id FROM pages WHERE id = 'a'")!.owner_id, OWNER);
+  // Room for both: it goes through.
+  api.raw.prepare("UPDATE pages SET deleted_at = 1 WHERE id = 'mine23'").run();
+  assert.equal((await api.post("/api/transfers/accept", { code }, as(RECIPIENT))).status, 200);
+
+  // A PIN page past the recipient's 3.
+  await add("locked", OWNER, { pin: "pbkdf2$y" });
+  await offer(["locked"], "client@acme.com");
+  const pin = await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT));
+  assert.equal(pin.status, 402);
+  assert.equal((await json(pin)).error.limit, "protected_pages");
+});
+
+test("the plan, at the same moment: two accepts that would each take the recipient's 25th forever page: one goes through, the other is a 402 and stays open", async () => {
+  const { api, add, offer, lastCode, as, one, veteran } = await setup({ billing: true });
+  await veteran(OWNER);
+  for (let i = 0; i < 24; i++) await add(`mine${i}`, RECIPIENT);
+  await add("x1", OWNER);
+  await add("x2", OWNER);
+  await offer(["x1"], "client@acme.com");
+  const c1 = lastCode();
+  await offer(["x2"], "client@acme.com");
+  const c2 = lastCode();
+  const res = await Promise.all([c1, c2].map((code) => api.post("/api/transfers/accept", { code }, as(RECIPIENT))));
+  const statuses = res.map((r) => r.status).sort();
+  assert.deepEqual(statuses, [200, 402]);
+  const refused = res.find((r) => r.status === 402)!;
+  assert.equal((await json(refused)).error.limit, "live_pages");
+  assert.equal(one("SELECT count(*) AS n FROM pages WHERE owner_id = ? AND permanent = 1 AND deleted_at IS NULL", RECIPIENT)!.n, 25);
+  assert.equal(one("SELECT count(*) AS n FROM page_transfers WHERE status = 'pending'")!.n, 1, "the refused offer stays open");
+});
+
+test("the plan: an account already past 25 forever pages (an ex-Pro account) can still accept an expiring page; a forever one is a 402, not a 409", async () => {
+  const { api, add, offer, lastCode, as, one, veteran } = await setup({ billing: true });
+  await veteran(OWNER);
+  for (let i = 0; i < 40; i++) await add(`old${i}`, RECIPIENT);
+  await add("soon1", OWNER, { permanent: false, expiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString() });
+  await offer(["soon1"], "client@acme.com");
+  assert.equal((await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT))).status, 200);
+  assert.equal(one("SELECT owner_id FROM pages WHERE id = 'soon1'")!.owner_id, RECIPIENT);
+  await add("keep1", OWNER);
+  await offer(["keep1"], "client@acme.com");
+  const res = await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT));
+  assert.equal(res.status, 402);
+  assert.equal((await json(res)).error.limit, "live_pages");
+});
+
 test("view: the recipient sees who it's from and the pages; anyone else only the masked address", async () => {
   const { api, add, offer, lastCode, as } = await setup();
   await add("pg1", OWNER);

@@ -72,6 +72,7 @@ aired update abc123 dashboard-v2.html
 |---------|-------------|
 | `list` | Your pages: id, title, link, last update, views (`--project`, `--limit`; signed out: the pages you have tokens for) |
 | `pull <id>` | Download a page's current source to edit and update: `<id>.md` or `<id>.html` (`-o <file>`, `--force`) |
+| `restore <id> [version]` | Put an earlier version back. With no version: bring back an expired page published without an account, for another 30 days (within 30 days of its expiry; `--token` if this computer didn't publish it) |
 | `setup` | Add aired to Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex and Gemini CLI, and the skills to Claude Code (`--dry-run`, `--yes`, `--tool <names>`, `--transport local\|hosted`, `--no-skills`) |
 | `tokens` | List stored tokens |
 | `tokens prune` | Remove tokens for pages that no longer exist |
@@ -82,9 +83,9 @@ aired update abc123 dashboard-v2.html
 | Flag | Description |
 |------|-------------|
 | `-t, --title <title>` | Custom title |
-| `-p, --pin <pin>` | PIN-protect the page |
-| `--ttl <duration>` | Expiry: `1h`, `24h`, `7d`, `30d` |
-| `--permanent` | No expiry |
+| `-p, --pin <pin>` | PIN-protect the page (needs an account) |
+| `--ttl <duration>` | Expiry: `1h`, `24h`, `7d`, `30d` (without an account, `30d` at most) |
+| `--permanent` | No expiry (needs an account; signed in, pages are permanent by default) |
 | `--reads <n>` | Max read count before page is gone |
 
 ---
@@ -164,9 +165,9 @@ Every command outputs structured JSON. Exit codes are consistent:
 ## Accounts (optional)
 
 Sign in to manage all your pages in one place.
-Anonymous publish still works without an account.
+Anonymous publish still works without an account, but the page lasts 30 days at most and can't have a PIN. Signing in (free) keeps it: `aired login` adds the pages published from that computer to your account. For 30 days after one expires, `aired restore <id>` brings it back for another 30 days.
 
-**Pro** ($9/month billed yearly, or $12 monthly) removes the aired badge and raises the limits to 10 MB pages and 500 publishes a day. Free stays free. See [aired.sh/pricing](https://aired.sh/pricing).
+A free account keeps 25 pages that never expire and 3 with a PIN (past that, publish with `--ttl`, up to a year). **Pro** ($9/month billed yearly, or $12 monthly) removes the aired badge and raises the limits to 10 MB pages, 500 publishes a day, and any number of pages that never expire or have a PIN. Free stays free. See [aired.sh/pricing](https://aired.sh/pricing).
 
 ```bash
 npx aired login              # browser flow

@@ -7,14 +7,14 @@ Source: https://aired.sh/html-to-link
 ## How to do it
 
 1. **Drop your page** The file, or code from Claude, ChatGPT, Gemini or your editor.
-2. **Pick how long it lasts** An hour, a week or for good. Add a PIN if it's private.
+2. **Pick how long it lasts** Up to 30 days, or for good with a free account. Sign in to add a PIN.
 3. **Send the link** By email, Slack or WhatsApp. It opens as a page, not code.
 
 ## How to share an HTML file as a link
 
 1. **Get the HTML.** Drop the file on the box above, or copy the code from Claude, ChatGPT, Gemini or your editor and paste it in.
-2. **Pick how long it lasts.** Links last 7 days unless you change it. Choose 1 hour for something quick, or permanent for a page you want to keep.
-3. **Add a PIN if it's private.** Visitors then type the PIN before they see the page.
+2. **Pick how long it lasts.** Without an account, links last 30 days. Choose 1 hour for something quick, or sign in (free) and choose permanent for a page you want to keep.
+3. **Add a PIN if it's private.** Sign in first (free). Visitors then type the PIN before they see the page.
 4. **Publish and send.** Copy the link and share it. It opens on any phone or computer.
 
 Keep the update token shown after you publish. It's a private key for that page: with it you can replace or delete the page later. If you [sign in with GitHub](https://aired.sh/auth/login?return=/dashboard), your pages are also listed in a dashboard where you can see views and delete them.
@@ -57,7 +57,7 @@ Yes. Publishing and viewing are free, and you don't need an account.
 
 ### How long does the link last?
 
-Seven days by default. You can pick 1 hour, 1 day, 30 days or permanent before you publish.
+Without an account, 30 days. Sign in (free) to keep it for good. You can also pick 1 hour, 1 day or 7 days before you publish.
 
 ### Can I change the page after I share the link?
 
@@ -65,7 +65,7 @@ Yes. Keep the update token you get after publishing. With it, the aired CLI, the
 
 ### Can I keep the page private?
 
-Add a PIN and only people who know it can open the page. Pages published without an account are also hidden from search engines.
+Sign in (free) and add a PIN, and only people who know it can open the page. Pages published without an account are also hidden from search engines.
 
 ### Does the link work on phones?
 

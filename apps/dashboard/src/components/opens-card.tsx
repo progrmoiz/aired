@@ -286,6 +286,9 @@ function Recipients({ report, base, onChange }: { report: Report; base: string; 
   const recipients = report.recipients ?? []
   const links = new Map(report.links.map((l) => [l.id, l]))
   const atCap = report.links.length >= report.plan.links_per_page
+  // Free (1 Dec 2026): one named link per page, who and when; the rest is Pro.
+  const free = !report.plan.time_on_page
+  const prompts = useUpgradePrompts()
 
   async function add() {
     if (!name.trim()) return
@@ -316,6 +319,12 @@ function Recipients({ report, base, onChange }: { report: Report; base: string; 
         ? <p className="mt-3 text-xs text-muted-foreground">No recipients yet.</p>
         : <ul className="mt-3 grid gap-2">{recipients.map((r) => <RecipientRow key={r.key} r={r} link={r.link_id ? links.get(r.link_id) : undefined} alert={report.alerts.find((a) => a.recipient === r.key) ?? null} canAlert={report.plan.recipient_alerts} base={base} onChange={onChange} />)}</ul>}
       {report.totals.others.opens > 0 && <p className="mt-2 text-xs text-subtle">{plural(report.totals.others.opens, 'open')} through the plain link.</p>}
+      {free && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Free includes {plural(report.plan.links_per_page, 'recipient link')} per page, with who opened it and when. More links, time on page, slides and an email on every visit are Pro.
+          {prompts?.eligible && <> <button type="button" onClick={() => goPro('recipient_link')} className="font-medium text-foreground underline-offset-4 hover:underline">Get Pro</button></>}
+        </p>
+      )}
     </div>
   )
 }

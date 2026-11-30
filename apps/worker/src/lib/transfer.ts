@@ -420,6 +420,12 @@ export function acceptStatements(
   db: D1Database,
   a: { transfer: TransferRow; toUser: number; nonce: string; pageIds: string[]; reconnect: ReconnectSource[]; tokenHash: string; now: number },
   pagesStatement: (won: string, wonArgs: unknown[]) => D1PreparedStatement,
+  /**
+   * A condition the offer is taken under (the recipient's Free plan caps,
+   * lib/pages-store.ts transferCapsSql). It sits in the first statement, so
+   * when it fails the offer stays pending and nothing else in the batch moves.
+   */
+  guard: { sql: string; args: unknown[] } = { sql: "", args: [] },
 ): D1PreparedStatement[] {
   const { transfer: t, toUser, nonce, pageIds, reconnect, tokenHash, now } = a;
   // Every statement moves only the pages this accept marked, and only if this accept took the offer:
@@ -430,8 +436,8 @@ export function acceptStatements(
   const list = pageIds.map(() => "?").join(", ");
   return [
     db
-      .prepare("UPDATE page_transfers SET status = 'accepted', to_user_id = ?, nonce = ?, decided_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ? AND accept_after <= ?")
-      .bind(toUser, nonce, now, t.id, now, now),
+      .prepare(`UPDATE page_transfers SET status = 'accepted', to_user_id = ?, nonce = ?, decided_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ? AND accept_after <= ?${guard.sql !== "" ? ` AND ${guard.sql}` : ""}`)
+      .bind(toUser, nonce, now, t.id, now, now, ...guard.args),
     db
       .prepare(
         `UPDATE page_transfer_items SET moved = 1 WHERE transfer_id = ? AND ${won}

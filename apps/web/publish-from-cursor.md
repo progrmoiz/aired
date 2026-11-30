@@ -45,7 +45,7 @@ With a skill, the agent publishes with aired's command-line tool, which needs No
 - **“Publish index.html to aired”** for a single page. CSS, scripts and images next to it are packed in.
 - **“Build the app, then publish dist/ to aired”** for an app. The built folder becomes one page. For Vite and React apps, see [share a Vite app](https://aired.sh/share-vite-app).
 - **“Turn these notes into a Markdown deck and publish it to aired”** for slides with speaker notes. See [share your slides](https://aired.sh/share-slides).
-- **“Publish it with the PIN 4821”** so only people you tell can open it.
+- **“Publish it with the PIN 4821”** so only people you tell can open it (signed in).
 
 In Cursor's chat, aired's answer shows as a small card with a picture of the page, its link, and who can open it.
 
@@ -81,7 +81,7 @@ Cloud agents don't read your ~/.cursor/mcp.json. They use the servers set up at 
 
 ### How long does the link last?
 
-Seven days by default. Ask for 1 hour, 1 day, 30 days or permanent.
+Without an account, 30 days. Signed in, pages are permanent unless you ask for 1 hour, 1 day or 30 days.
 
 ### Is it free?
 

@@ -53,7 +53,13 @@ import { withAssetCache } from "./lib/asset-cache.js";
 import { runDueShots } from "./lib/og-due.ts";
 import { parseMetadata } from "@aired/core";
 import { preserveSweptFiles, runBackup } from "./lib/backup-bindings.ts";
-import { livePageIds } from "./lib/pages-store.ts";
+import { keptPageIds, ownedPagesExpiringBetween } from "./lib/pages-store.ts";
+import { RESTORE_WINDOW_MS } from "./lib/free-limits.ts";
+import { WARNED_SECONDS, sendExpiryWarnings, warningRunDue } from "./lib/expiry-warnings.ts";
+import { emailSenderFor } from "./lib/email-sender.ts";
+import { takeDurableSlot } from "./lib/durable-limit.ts";
+import { ownerEmail } from "./lib/opens-store.ts";
+import { siteOrigin } from "./lib/origin.ts";
 import { API_KEY_PREFIX, kvKeys } from "@aired/core";
 import { loadUserRecord, signedInUser } from "./lib/user-record.js";
 import { bearerToken } from "./lib/page-token.js";
@@ -276,7 +282,9 @@ async function runExpiredSweep(env: Env): Promise<void> {
         };
       },
       pageExists: async (id) => (await env.PAGES_KV.get(kvKeys.page(id))) !== null,
-      livePages: (ids) => livePageIds(env.DB, ids, Date.now()),
+      // Live pages, and expired pages without an account still in their
+      // 30-day restore window (lib/free-limits.ts), keep their files.
+      livePages: (ids) => { const now = Date.now(); return keptPageIds(env.DB, ids, now, now - RESTORE_WINDOW_MS); },
       // Copied to the backup bucket first (trash/, 14 days): a KV record lost
       // by mistake must not take the only copy of a page with it.
       preserve: (files) => preserveSweptFiles(env, files),
@@ -392,6 +400,28 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
  * at a time, each with its own deadline, so one slow source can't hold up
  * the others or the jobs before it.
  */
+/**
+ * "Your page expires in a week" (lib/expiry-warnings.ts): once an hour,
+ * one email per owner for pages in an account entering their last week.
+ */
+async function runExpiryWarnings(env: Env): Promise<void> {
+  const now = Date.now();
+  if (!warningRunDue(now)) return;
+  const sender = emailSenderFor(env);
+  const result = await sendExpiryWarnings(
+    {
+      expiring: (from, to, minSpan, limit) => ownedPagesExpiringBetween(env.DB, from, to, minSpan, limit),
+      firstWarning: (id) => takeDurableSlot(env.DB, `expwarn:${id}`, { limit: 1, windowSeconds: WARNED_SECONDS }, Date.now()),
+      ownerEmail: (ownerId) => ownerEmail(env.DB, ownerId),
+      send: sender === null ? null : (m) => sender.send(m),
+      origin: siteOrigin(env),
+      log: (entry) => log("warn", String(entry.event), entry),
+    },
+    now,
+  );
+  if (result.looked > 0) log("info", "expiry_warnings", result);
+}
+
 async function runDataSources(env: Env): Promise<void> {
   const result = await runDueSources(env);
   if (result.due > 0) log("info", "data_sources", result);
@@ -411,6 +441,8 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["backup", runBackup],
     ["housekeeping", runHousekeeping],
     ["data_sources", runDataSources],
+    // "Your page expires in a week" to owners (lib/expiry-warnings.ts), hourly.
+    ["expiry_warnings", runExpiryWarnings],
     // "Email me when it's opened": visits that have gone quiet (lib/open-alerts.ts).
     ["open_alerts", (e) => runOpenAlerts(e).then(() => undefined)],
     // Link-preview screenshots put off by a burst of updates (lib/og-render.ts).

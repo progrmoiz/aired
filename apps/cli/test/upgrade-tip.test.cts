@@ -25,7 +25,7 @@ test('tipLine prints the server line once, without control codes; anything else 
 })
 
 test('recipientLinksNeedPro explains the feature and the price', () => {
-  assert.match(recipientLinksNeedPro('https://aired.sh/pricing?ref=x'), /their own link to the page.*which slides\. Pro is \$9 a month billed yearly, or \$12 monthly: https:\/\/aired\.sh\/pricing\?ref=x$/)
+  assert.match(recipientLinksNeedPro('https://aired.sh/pricing?ref=x'), /Free includes 1 recipient link per page.*their own link.*which slides\. Pro is \$9 a month billed yearly, or \$12 monthly: https:\/\/aired\.sh\/pricing\?ref=x$/)
   assert.match(recipientLinksNeedPro(null), /\$12 monthly\.$/)
 })
 

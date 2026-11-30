@@ -7,7 +7,7 @@ Source: https://aired.sh/html-to-url
 ## How to do it
 
 1. **Paste the code** Or drop the .html file. Up to 2 MB.
-2. **Pick how long it lasts** An hour, a week or for good. Add a PIN if it's private.
+2. **Pick how long it lasts** Up to 30 days, or for good with a free account. Sign in to add a PIN.
 3. **Copy the URL** Send it anywhere. It opens as a page, not code.
 
 ## Three ways to turn HTML into a URL
@@ -22,7 +22,7 @@ Paste the code in the box above, or drop the .html file, and click **Publish**. 
 npx aired page.html
 ```
 
-This prints the URL. It works for a folder too (`npx aired ./folder`), and puts the CSS, scripts and images inside one page. Add `--ttl 30d`, `--permanent` or `--pin 4821` to change how long it lasts or lock it. See the [CLI docs](https://aired.sh/docs#cli).
+This prints the URL. It works for a folder too (`npx aired ./folder`), and puts the CSS, scripts and images inside one page. Add `--ttl 30d`, `--permanent` or `--pin 4821` to change how long it lasts or lock it (`--permanent` and `--pin` need an account: `npx aired login`). See the [CLI docs](https://aired.sh/docs#cli).
 
 ### 3. From code or a script
 
@@ -59,7 +59,7 @@ Yes. Drop the file in the box, or run `npx aired file.html` in a terminal.
 
 ### Does the URL expire?
 
-After 7 days by default. Before you publish, you can choose 1 hour, 1 day, 30 days or never.
+After 30 days without an account. Sign in (free) to keep it for good. Before you publish, you can also choose 1 hour, 1 day or 7 days.
 
 ### Can I change the page and keep the same URL?
 

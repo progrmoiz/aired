@@ -41,6 +41,8 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Which Free page limit the error is (its "See Pro" click is counted for that place).
+  const [limitPlace, setLimitPlace] = useState<'live_pages' | 'protected_pages' | null>(null)
   const [needsPro, setNeedsPro] = useState(false)
   /** The page just published: the dialog shows its link, the open alert and (Free) the Pro prompt. */
   const [done, setDone] = useState<{ id: string; url: string } | null>(null)
@@ -87,7 +89,12 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
       if (!res.ok) {
         if (data.code === 'plan_limit') {
           setNeedsPro(true)
-          setError(data.limit === 'publish_rate'
+          // The Free plan's page limits (25 that never expire, 3 with a PIN): the API's message says what to do.
+          const pageLimit = data.limit === 'live_pages' || data.limit === 'protected_pages'
+          setLimitPlace(pageLimit ? (data.limit as 'live_pages' | 'protected_pages') : null)
+          setError(pageLimit && typeof data.error === 'string'
+            ? data.limit === 'live_pages' ? `${data.error} Choose how long it lasts above to publish it now.` : data.error
+            : data.limit === 'publish_rate'
             ? 'You’ve published a lot in a short time, more than the Free plan allows. Try again later, or get Pro for a higher limit.'
             : 'This page is bigger than the Free plan allows. Pro takes pages up to 10 MB.')
           return
@@ -160,7 +167,7 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
 
           {error && (
             <p className="text-sm text-destructive" role="alert">
-              {error}{needsPro && <> <a href="#billing" onClick={() => setOpen(false)} className="font-medium text-foreground underline underline-offset-4">See Pro</a></>}
+              {error}{needsPro && <> <a href="#billing" onClick={() => { if (limitPlace !== null) promptEvent(limitPlace, 'clicked'); setOpen(false) }} className="font-medium text-foreground underline underline-offset-4">See Pro</a></>}
             </p>
           )}
 

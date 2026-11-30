@@ -63,7 +63,7 @@ Over MCP, call `publish_html` with `{ "markdown": "<the report>", "title": "Nove
 |---|---|---|
 | Only named people | `aired set <id> --only jane@acme.com,sam@acme.com` | `{ "id": "<id>", "access": { "mode": "people", "emails": ["jane@acme.com"] } }` |
 | Everyone at a company (Pro) | `aired set <id> --only @acme.com` | `"access": { "mode": "people", "domains": ["acme.com"] }` |
-| Anyone with a PIN | `aired set <id> --pin 4821` | `{ "id": "<id>", "pin": "4821" }` |
+| Anyone with a PIN (signed in; Free keeps 3) | `aired set <id> --pin 4821` | `{ "id": "<id>", "pin": "4821" }` |
 | Anyone with the link | `aired set <id> --public` | `"access": { "mode": "public" }` |
 
 Add an end date or a view limit to any of these: `--ttl 7d`, `--reads 20` (`ttl_seconds`, `view_limit`).
@@ -107,7 +107,7 @@ Give each person their own recipient link, so the user sees who opened it, when,
 - Send each link only to the person it names. On a page shared with named people, the confirmed email is the recipient: no link needed.
 - An open counts only in a real browser after about 1.5 s on screen, so a Slack or iMessage preview, an email scanner or the user's own look doesn't show up as the client opening it.
 - `aired links <id> rm <link>` turns a link off: it still opens the page but stops counting. To stop someone opening it, use a PIN or "only these people".
-- Free: total opens and a first-open email. Recipient links, per-recipient detail and every-visit alerts are Pro.
+- Free: total opens, a first-open email, and 1 recipient link per page that names who opened it, when and how often. More links, time on page, slides and every-visit alerts are Pro.
 
 ## Send it as a PDF
 
@@ -134,4 +134,4 @@ On Free the PDF has a small "Made with aired · aired.sh" footer; on Pro it has 
 - **Updating a page that expires sets it to 7 days from then.** If it should end sooner, run `aired set <id> --ttl 24h` after the update.
 - **A page that has collected responses** (it uses `aired.collect`) can be updated or restored only by its owner, signed in: the update token gets `403 owner_required`.
 - **Private pages hide their title and views** from the public metadata and link preview, so a link pasted in chat doesn't show the title.
-- Named people and domains need a page in your account. An anonymous page can only have a PIN.
+- Named people, domains and PINs need a page in your account. A page published without an account can't be private (`sign_in_required`) and lasts 30 days at most: sign in first.

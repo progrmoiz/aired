@@ -8,6 +8,7 @@ import { analyticsConfig, runQuery } from "../lib/analytics.ts";
 import { siteEventQuery } from "../lib/site-event.ts";
 import { publishSourceQuery } from "../lib/publish-source.ts";
 import { deletePage, loadPage, pageLeftovers, removeLeftovers } from "../lib/page-write.ts";
+import { getPageRow, markPageDeleted } from "../lib/pages-store.ts";
 import { loadFunnel, parseFunnelDays } from "../lib/upgrade-prompts.ts";
 
 /**
@@ -201,14 +202,23 @@ admin.post("/pages/:id/takedown", async (c) => {
       return c.json({ error: "Could not delete the page. Try again." }, 503);
     }
   } else {
-    // Not live: only what the viewer could still serve is left to remove.
+    // Not live: an expired page's row is marked deleted too, so it can't be
+    // restored or claimed back in its 30-day window (lib/free-limits.ts);
+    // then what the viewer could still serve is removed.
+    let rowMarked = false;
     try {
+      const gone = await getPageRow(c.env.DB, id);
+      if (gone !== null && gone.deletedAt === null) {
+        ({ ownerId, title } = gone);
+        await markPageDeleted(c.env.DB, id, Date.now());
+        rowMarked = true;
+      }
       leftovers = await pageLeftovers(c.env, id);
     } catch (err) {
       log("error", "admin_page_takedown_failed", { id, stage: "leftovers", error: String(err) }, requestId);
       return c.json({ error: "Could not read the page. Try again." }, 503);
     }
-    if (!leftovers) return c.json({ error: "No page with that id" }, 404);
+    if (!leftovers && !rowMarked) return c.json({ error: "No page with that id" }, 404);
     try {
       await removeLeftovers(c.env, id);
       contentRemoved = true;

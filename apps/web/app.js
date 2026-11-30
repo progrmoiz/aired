@@ -33,6 +33,26 @@
   // ── State ──
   let currentUrl = "";
   let currentToken = "";
+  let signedOut = false;
+
+  // ── Signed out: a link lasts 30 days at most and can't have a PIN ──
+  // (the Worker enforces both: lib/free-limits.ts). The form says so up front.
+  const anonNote = document.getElementById("anon-note");
+  function defaultTtl() { return signedOut ? "2592000" : "604800"; }
+  function applySignedOut() {
+    signedOut = true;
+    pinInput.value = "";
+    pinInput.disabled = true;
+    pinInput.placeholder = "sign in";
+    pinInput.title = "A PIN needs an account (free). Sign in first.";
+    var never = ttlSelect.querySelector('option[value="permanent"]');
+    if (never) { never.disabled = true; never.textContent = "Never (sign in)"; }
+    if (ttlSelect.value === "604800" || ttlSelect.value === "permanent") ttlSelect.value = "2592000";
+    if (anonNote) anonNote.classList.remove("hidden");
+  }
+  fetch("/api/me", { credentials: "same-origin" })
+    .then(function (res) { if (res.status !== 200) applySignedOut(); })
+    .catch(function () {});
 
   // ── Char count ──
   const emptyHint = document.getElementById("empty-hint");
@@ -199,7 +219,8 @@
 
     if (data.expiresAt && data.expiresAt !== null) {
       const d = new Date(data.expiresAt);
-      resultExpiry.textContent = `Expires ${formatDate(d)}`;
+      // Without an account (claim_url): 30 days at most, a free sign-in keeps it.
+      resultExpiry.textContent = data.claim_url ? `Expires ${formatDate(d)} · sign in free to keep it` : `Expires ${formatDate(d)}`;
     } else {
       resultExpiry.textContent = "No expiry";
     }
@@ -379,7 +400,7 @@
     htmlInput.value = "";
     fromMarkdownFile = false;
     pinInput.value = "";
-    ttlSelect.value = "604800";
+    ttlSelect.value = defaultTtl();
     updateCharCount();
     currentUrl = "";
     currentToken = "";

@@ -105,7 +105,7 @@
             "name": "Does the URL expire?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "After 7 days by default. Before you publish, you can choose 1 hour, 1 day, 30 days or never."
+              "text": "After 30 days without an account. Sign in (free) to keep it for good. Before you publish, you can also choose 1 hour, 1 day or 7 days."
             }
           },
           {
@@ -155,7 +155,7 @@
 
   <ol class="g2-steps">
     <li><div class="g2-vis" aria-hidden="true"><span class="g2-file">&lt;h1&gt;Hello&lt;/h1&gt;</span></div><b>Paste the code</b><p>Or drop the .html file. Up to 2 MB.</p></li>
-    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Expires <em>7 days</em></span><span>PIN <em>none</em></span></span></div><b>Pick how long it lasts</b><p>An hour, a week or for good. Add a PIN if it's private.</p></li>
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Expires <em>7 days</em></span><span>PIN <em>none</em></span></span></div><b>Pick how long it lasts</b><p>Up to 30 days, or for good with a free account. Sign in to add a PIN.</p></li>
     <li><div class="g2-vis" aria-hidden="true"><span class="g2-link">aired.sh/p/x7Kq2mPa9d</span></div><b>Copy the URL</b><p>Send it anywhere. It opens as a page, not code.</p></li>
   </ol>
 
@@ -199,7 +199,7 @@
 
       <h3>2. From a terminal</h3>
       <pre><code>npx aired page.html</code></pre>
-      <p>This prints the URL. It works for a folder too (<code>npx aired ./folder</code>), and puts the CSS, scripts and images inside one page. Add <code>--ttl 30d</code>, <code>--permanent</code> or <code>--pin 4821</code> to change how long it lasts or lock it. See the <a href="/docs#cli">CLI docs</a>.</p>
+      <p>This prints the URL. It works for a folder too (<code>npx aired ./folder</code>), and puts the CSS, scripts and images inside one page. Add <code>--ttl 30d</code>, <code>--permanent</code> or <code>--pin 4821</code> to change how long it lasts or lock it (<code>--permanent</code> and <code>--pin</code> need an account: <code>npx aired login</code>). See the <a href="/docs#cli">CLI docs</a>.</p>
 
       <h3>3. From code or a script</h3>
       <pre><code>curl -X POST https://aired.sh/api/publish \
@@ -224,7 +224,7 @@
       <div class="acc">
         <details open><summary>How do I turn HTML into a URL for free?<i></i></summary><p>Paste the code in the box on this page and click Publish. It's free and needs no account.</p></details>
         <details><summary>Can I get a URL for an HTML file on my computer?<i></i></summary><p>Yes. Drop the file in the box, or run <code>npx aired file.html</code> in a terminal.</p></details>
-        <details><summary>Does the URL expire?<i></i></summary><p>After 7 days by default. Before you publish, you can choose 1 hour, 1 day, 30 days or never.</p></details>
+        <details><summary>Does the URL expire?<i></i></summary><p>After 30 days without an account. Sign in (free) to keep it for good. Before you publish, you can also choose 1 hour, 1 day or 7 days.</p></details>
         <details><summary>Can I change the page and keep the same URL?<i></i></summary><p>Yes. Keep the update token you get after publishing. With it, the CLI, the API or your AI agent can replace the page, and the URL stays the same.</p></details>
         <details><summary>Does JavaScript work at the URL?<i></i></summary><p>Yes. Scripts run in a sandbox that keeps the page away from aired.sh and from your account.</p></details>
       </div>

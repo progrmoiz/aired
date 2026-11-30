@@ -66,20 +66,24 @@ test("create_recipient_link makes a named link; list_recipient_links shows it; b
   assert.match(list.content[0]!.text, /link "Acme – Sarah" \([A-Za-z0-9]{12}\) · 1 open, 1 visit, last .* UTC, 42s/);
 });
 
-test("Free: create_recipient_link says a person must upgrade; list shows totals without who", async () => {
+test("Free: one recipient link per page, then create_recipient_link says a person must upgrade; list shows who, not for how long", async () => {
   const t = await setup([]);
   const { handlers } = t.tools(OWNER);
-  const made = await handlers.get("create_recipient_link")!({ id: "pg", name: "Acme" });
+  const first = await handlers.get("create_recipient_link")!({ id: "pg", name: "Acme" });
+  assert.equal(first.isError, undefined);
+  const made = await handlers.get("create_recipient_link")!({ id: "pg", name: "Globex" });
   assert.equal(made.isError, true);
-  assert.match(made.content[0]!.text, /part of Pro[\s\S]*A person needs to open this link to upgrade: https:\/\/aired\.test\/pricing\?ref=recipient-links/);
-  t.api.raw.prepare("INSERT INTO page_opens (page_id, load_id, owner_id, recipient, opened_at, last_at, ms) VALUES ('pg', ?, ?, 'e:sam@client.com', ?, ?, 0)").run("M".repeat(22), OWNER, Date.now(), Date.now());
+  assert.match(made.content[0]!.text, /Free includes 1 recipient link per page[\s\S]*A person needs to open this link to upgrade: https:\/\/aired\.test\/pricing\?ref=recipient-links/);
+  t.api.raw.prepare("INSERT INTO page_opens (page_id, load_id, owner_id, recipient, opened_at, last_at, ms) VALUES ('pg', ?, ?, 'e:sam@client.com', ?, ?, 4000)").run("M".repeat(22), OWNER, Date.now(), Date.now());
   const list = await handlers.get("list_recipient_links")!({ id: "pg" });
   const l = z.object(opensOutputShapes.list_recipient_links).parse(list.structuredContent);
   assert.equal(l.opens, 1);
-  assert.equal(l.per_recipient, false);
-  assert.deepEqual(l.recipients, []);
-  assert.ok(!list.content[0]!.text.includes("sam@client.com"));
-  assert.match(list.content[0]!.text, /part of Pro/);
+  assert.equal(l.per_recipient, true);
+  const sam = l.recipients.find((r) => r.name === "sam@client.com")!;
+  assert.equal(sam.opens, 1);
+  assert.equal(sam.total_seconds, null);
+  assert.ok(list.content[0]!.text.includes("sam@client.com"));
+  assert.match(list.content[0]!.text, /1 recipient link per page[\s\S]*are Pro/);
 });
 
 test("the tools need sign-in, a page id, and a page of your own", async () => {

@@ -97,7 +97,7 @@
             "name": "Is there a free DocSend alternative?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Papermark has a free plan with page-by-page analytics. aired is free to publish, with total opens and an email on the first open. Names, time and slides on aired need Pro."
+              "text": "Papermark has a free plan with page-by-page analytics. aired is free to publish, with total opens, an email on the first open, and names on 1 recipient link per page. More links, time and slides on aired need Pro."
             }
           },
           {
@@ -155,11 +155,11 @@
   <ol class="g2-steps g2-facts" data-md-title="At a glance">
     <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Personal <em>$10–15</em></span><span>Standard <em>$45–65</em></span></span></div><b>DocSend: per user</b><p>A month, per user. A free 14-day trial, then paid.</p></li>
     <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Free <em>$0</em></span><span>Pro <em>$29–35</em></span></span></div><b>Papermark: free plan</b><p>Page analytics on Free. Pro is per plan, not per user.</p></li>
-    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Free <em>$0</em></span><span>Pro <em>$9–12</em></span></span></div><b>aired: free to publish</b><p>Who opened it, time and slides on Pro.</p></li>
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-send"><span>Free <em>$0</em></span><span>Pro <em>$9–12</em></span></span></div><b>aired: free to publish</b><p>Who opened it on 1 link per page, free. Time and slides on Pro.</p></li>
   </ol>
 
   <section class="g2-try" id="publish" aria-labelledby="try-title">
-    <div class="g2-try-head"><h2 id="try-title">Do it here</h2><p>Free, no account. Recipient links need Pro.</p></div>
+    <div class="g2-try-head"><h2 id="try-title">Do it here</h2><p>Free. Who opened it needs a free account; a link per person needs Pro.</p></div>
       <form id="air-form" class="form" aria-label="Publish HTML">
         <div class="paste-area">
           <div id="empty-hint" class="hint" aria-hidden="true">Paste HTML or drop a file<small>⌘V to paste · 2 MB max</small></div>
@@ -216,9 +216,9 @@
           </thead>
           <tbody>
             <tr><td>What you share</td><td>Documents and other files</td><td>Documents, such as PDFs. HTML and Markdown on Business</td><td>Web pages: HTML, slide decks and Markdown docs. No PDF files</td></tr>
-            <tr><td>Who opened it</td><td>Each visitor's visits, on every plan</td><td>Page-by-page analytics on Free, kept 30 days (1 year on Pro)</td><td>Who, when, how long and which slides on Pro, kept 90 days. Free: total opens and an email on the first open</td></tr>
+            <tr><td>Who opened it</td><td>Each visitor's visits, on every plan</td><td>Page-by-page analytics on Free, kept 30 days (1 year on Pro)</td><td>Who, when, how long and which slides on Pro, kept 90 days. Free: total opens, an email on the first open, and who and when on 1 link per page</td></tr>
             <tr><td>Alert when it's opened</td><td>Real-time notifications, every plan</td><td>Email notifications</td><td>Email after the visit: first open on Free, every visit or one person on Pro</td></tr>
-            <tr><td>Password</td><td>Link access controls, every plan</td><td>Free</td><td>PIN, free</td></tr>
+            <tr><td>Password</td><td>Link access controls, every plan</td><td>Free</td><td>PIN, free on 3 pages</td></tr>
             <tr><td>Email check before opening</td><td>Advanced</td><td>Business</td><td>Free for 3 people a page; Pro 500 people and 25 domains</td></tr>
             <tr><td>Expiry and view limits</td><td>Not checked</td><td>Expiry free</td><td>Both free</td></tr>
             <tr><td>Your own domain</td><td>Branded subdomain, from Standard</td><td>Business</td><td>Not yet</td></tr>
@@ -249,7 +249,7 @@
       </ul>
 
       <h2 id="how">How tracking works on aired</h2>
-      <p>You make a recipient link per person, like “Acme – Sarah”. Each one opens the same page and records opens under that name. Or share the page with only these people: each viewer confirms their email with a code, and on Pro you see each email.</p>
+      <p>You make a recipient link per person, like “Acme – Sarah”. Each one opens the same page and records opens under that name. Or share the page with only these people: each viewer confirms their email with a code, and you see each email.</p>
       <figure class="g2-img">
         <img src="/img/who-opened-report.webp" width="1396" height="1304" loading="lazy" alt="aired dashboard card titled Who opened it: 1 open, 1 visit, 1 minute 5 seconds on the page. Below, email alerts set to every visit, and two recipient links: Acme – Sarah, opened once on desktop with slides 1 to 4 and the seconds on each, and Acme – Dev, not opened yet." />
         <figcaption>The “Who opened it” card in the dashboard, on Pro. Sarah opened her link once and read all four slides. Dev hasn't opened it yet.</figcaption>
@@ -260,7 +260,7 @@
       <ol class="steps">
         <li>Start from your deck's source, not the PDF. aired hosts web pages, not PDF files.</li>
         <li>If you only have the PDF, ask Claude or ChatGPT to rebuild it as an HTML deck. Check it in the <a href="/html-viewer">HTML viewer</a>.</li>
-        <li>Sign in, publish it, and make a recipient link for each investor or client (Pro).</li>
+        <li>Sign in, publish it, and make a recipient link for each investor or client (1 per page on Free; Pro for more).</li>
         <li>Turn on the open email, and viewer downloads if they'll want a PDF.</li>
         <li>Send the new links. Keep DocSend until the old links have done their job.</li>
       </ol>
@@ -272,11 +272,13 @@
             <tr><th></th><th>Free</th><th>Pro</th></tr>
           </thead>
           <tbody>
-            <tr><td>Publish, PIN, expiry and view limits</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Publish, expiry and view limits</td><td>Yes</td><td>Yes</td></tr>
+            <tr><td>Links that never expire</td><td>25</td><td>No limit</td></tr>
+            <tr><td>PIN</td><td>3 pages</td><td>No limit</td></tr>
             <tr><td>How many opens and visits</td><td>Yes</td><td>Yes</td></tr>
-            <tr><td>Email on the first open</td><td>Yes. It says “Someone opened it” and when</td><td>Yes, with who and for how long</td></tr>
-            <tr><td>Recipient links (a link per person)</td><td>No</td><td>200 per page</td></tr>
-            <tr><td>Who opened it, and each visit</td><td>No</td><td>Yes</td></tr>
+            <tr><td>Email on the first open</td><td>Yes, with who and when</td><td>Yes, with who and for how long</td></tr>
+            <tr><td>Recipient links (a link per person)</td><td>1 per page</td><td>200 per page</td></tr>
+            <tr><td>Who opened it, when and how often</td><td>Yes, on that link</td><td>Yes, and each visit</td></tr>
             <tr><td>Time on page, country and device</td><td>No</td><td>Yes</td></tr>
             <tr><td>Slides seen, and time on each (decks)</td><td>No</td><td>Yes</td></tr>
             <tr><td>Email on every visit, or for one person</td><td>No</td><td>Yes</td></tr>
@@ -286,16 +288,16 @@
           </tbody>
         </table>
       </div>
-      <p class="note">Pro is $9 a month billed yearly, or $12 month to month. Plans as set in aired on 30 November 2026; see <a href="/pricing">pricing</a>. Opens are recorded the same way on both plans and kept for 90 days. If you upgrade, you also see the detail (time, slides) of earlier opens, and who opened it if they came through a confirmed email.</p>
+      <p class="note">Pro is $9 a month billed yearly, or $12 month to month. Plans as set in aired on 1 December 2026; see <a href="/pricing">pricing</a>. Opens are recorded the same way on both plans and kept for 90 days. If you upgrade, you also see the detail (time, slides) of earlier opens.</p>
       <div class="g2-cta">
-        <a class="g2-cta-main" href="/pricing">Get Pro to make recipient links</a>
+        <a class="g2-cta-main" href="/pricing">Get Pro for a link per person</a>
         <a href="#publish">Or publish now, no account</a>
       </div>
 
       <h2 id="faq">Questions</h2>
       <div class="acc">
         <details open><summary>Is DocSend free?<i></i></summary><p>No. DocSend has a free 14-day trial, then paid plans. Personal is $15 a user a month, or $10 billed yearly, on docsend.com on 30 November 2026.</p></details>
-        <details><summary>Is there a free DocSend alternative?<i></i></summary><p>Papermark has a free plan with page-by-page analytics. aired is free to publish, with total opens and an email on the first open. Names, time and slides on aired need Pro.</p></details>
+        <details><summary>Is there a free DocSend alternative?<i></i></summary><p>Papermark has a free plan with page-by-page analytics. aired is free to publish, with total opens, an email on the first open, and names on 1 recipient link per page. More links, time and slides on aired need Pro.</p></details>
         <details><summary>What's the difference between DocSend and Papermark?<i></i></summary><p>DocSend is part of Dropbox and charges per user. Papermark is open source, has a free plan, and charges per plan with extra members on Business.</p></details>
         <details><summary>Can aired host a PDF?<i></i></summary><p>No. aired hosts web pages: HTML, slide decks and Markdown docs. Viewers can download a page as a PDF if you allow it.</p></details>
         <details><summary>Does aired have data rooms?<i></i></summary><p>No. For a data room with NDAs, watermarks and audit logs, DocSend and Papermark both sell one.</p></details>

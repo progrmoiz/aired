@@ -1,6 +1,6 @@
 # Password-protect an HTML page
 
-**Add a PIN when you publish.** aired checks it on the server, so nobody sees your page until they type it. Free, with no account and no code.
+**Add a PIN when you publish.** aired checks it on the server, so nobody sees your page until they type it. Free with a free account, and no code.
 
 Source: https://aired.sh/password-protect-html
 
@@ -20,7 +20,7 @@ On aired the check happens on the server. Until the PIN is right, the browser ne
 
 | Method | Really hides the page | Setup | Cost |
 | --- | --- | --- | --- |
-| aired PIN | Yes, checked on the server | Type a PIN, publish | Free |
+| aired PIN | Yes, checked on the server | Sign in, type a PIN, publish | Free on 3 pages |
 | JavaScript prompt in the page | No, the content is in the source | Paste a script | Free |
 | StatiCrypt, a free tool that encrypts the file | Yes, the file is encrypted | Run a command, then host the file somewhere | Free, open source |
 | A password on your own web server (.htaccess) | Yes | A web server you manage | Your hosting |
@@ -47,7 +47,7 @@ With the CLI or API you can also set a view limit, so the link stops working aft
 
 ### Can I password-protect an HTML file for free?
 
-Yes. Add a PIN when you publish on aired. Publishing, PINs and viewing are free, with no account.
+Yes. Sign in (free) and add a PIN when you publish on aired. A free account keeps 3 pages with a PIN; Pro has no limit. Viewers never need an account.
 
 ### Is a PIN on aired the same as a password?
 

@@ -16,11 +16,12 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired watch <path>` | Publish a file or folder, then update the page on every save (`--id` to update an existing page). A project folder is rebuilt on each save |
 | `aired versions <id>` | A page's history: every version kept, newest first. `--name <n> "…"` names one; `--diff [a] [b]` shows what changed (`--source` for the HTML) |
 | `aired restore <id> <version>` | Put an earlier version back (it goes live as a new version) |
+| `aired restore <id>` | No version: bring back an expired page published without an account, for another 30 days. Works for 30 days after it expired, with the stored update token (`--token <token>` otherwise) |
 | `aired set <id>` | Change who can open it, its expiry, view limit or title without uploading again |
 | `aired check <id>` | Open the page in a real browser and report errors (exits 1 if broken) |
 | `aired pdf <id>` | Download the page as a PDF (a deck: one slide per page) |
 | `aired export <id>` | Download the page as PNG, PowerPoint (decks), PDF, Markdown or HTML (`--format`, or `-o deck.pptx`) |
-| `aired links <id>` | Recipient links: `add "Acme – Sarah"` makes a named link for one person, no action lists them with opens, `rename <link> <name>`, `rm <link>` turns one off. Pro by default. Signed in |
+| `aired links <id>` | Recipient links: `add "Acme – Sarah"` makes a named link for one person, no action lists them with opens, `rename <link> <name>`, `rm <link>` turns one off. Free: 1 per page; Pro: 200. Signed in |
 | `aired opens <id>` | Who opened the page: opens, visits, time on page, slides, per recipient link or confirmed email (`--days 7`, `30` or `90`). Signed in |
 | `aired alerts <id> [off\|first\|every]` | Email me when it's opened (`--digest`, `--link <link>`, `--email <email>`). Signed in |
 | `aired thumbnail <id> [file]` | The image the dashboard and link previews show: a PNG, JPEG or WebP file (up to 3 MB), `--slide N` of a deck, `--scroll PX` down the page, or `--reset` to the automatic screenshot. Pages with a PIN, named people or a view limit keep a title card in link previews. Owner or update token |
@@ -35,9 +36,9 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired delete <id>` | Delete a page |
 | `aired feedback` | Report a bug, friction or idea in aired itself |
 | `aired tokens` | List stored update tokens (`aired tokens prune` removes ones for pages that are gone) |
-| `aired login` | Sign in (browser; `--device` for SSH) |
+| `aired login` | Sign in (browser; `--device` for SSH). Adds the pages published from this machine to your account, which clears their 30-day expiry |
 | `aired whoami` / `aired logout` | Show or end the sign-in |
-| `aired claim --all` | Move pages published from this machine into your account |
+| `aired claim --all` | Move pages published from this machine into your account (their 30-day expiry goes; on Free, past 25 pages that never expire, they keep an expiry) |
 | `aired doctor` | Check Node.js, the API and the token store |
 | `aired --mcp` | Start the local MCP server (stdio) |
 
@@ -46,9 +47,9 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | Flag | Effect |
 |---|---|
 | `-t, --title <title>` | Page title |
-| `-p, --pin <pin>` | PIN-protect the page |
-| `--ttl <duration>` | Expire after `1h`, `24h`, `7d`, `30d` |
-| `--permanent` | Never expire |
+| `-p, --pin <pin>` | PIN-protect the page. Needs an account (403 `sign_in_required` without one); Free keeps 3 |
+| `--ttl <duration>` | Expire after `1h`, `24h`, `7d`, `30d` (without an account, 30 days at most) |
+| `--permanent` | Never expire. Needs an account; signed in, it's the default (Free keeps 25 pages that never expire) |
 | `--reads <n>` | Stop opening after this many views |
 | `--project <name>` / `--no-project` | Group it on the dashboard (taken from the git repo or folder by default) |
 | `--deck` | Show as slides (Markdown split on `---`, or HTML `<section>` slides) |
@@ -108,7 +109,7 @@ aired set abc123 --public                    # anyone with the link again
 aired set abc123 --project "Client work"     # move it to a project in your dashboard (--clear-project takes it out)
 ```
 
-Also `--clear-title` and `--clear-reads`, `--allow-pdf` / `--no-allow-pdf` to give viewers a Download PDF button or take it away (off by default; not on pages with a view limit), and `--no-allow-embed` / `--allow-embed` to stop or allow other sites framing the page (on by default; see `aired embed`), and `--allow-comments` / `--no-allow-comments` to put a Comment button on the page or take it away (off by default; pages in your account; read them with `aired comments`), and `--no-installable` / `--installable` to stop or allow installing it as an app (on for new public pages in your account, off for pages from before the feature; `aired set <id>` prints the install link as `App:`). PINs are 4–64 characters, TTLs a minute to a year (use `--permanent` beyond that), titles up to 200 characters. It uses the stored update token, else your sign-in or `AIRED_API_KEY` (your own pages only). `--only` needs sign-in and a page in your account.
+Also `--clear-title` and `--clear-reads`, `--allow-pdf` / `--no-allow-pdf` to give viewers a Download PDF button or take it away (off by default; not on pages with a view limit), and `--no-allow-embed` / `--allow-embed` to stop or allow other sites framing the page (on by default; see `aired embed`), and `--allow-comments` / `--no-allow-comments` to put a Comment button on the page or take it away (off by default; pages in your account; read them with `aired comments`), and `--no-installable` / `--installable` to stop or allow installing it as an app (on for new public pages in your account, off for pages from before the feature; `aired set <id>` prints the install link as `App:`). PINs are 4–64 characters, TTLs a minute to a year (use `--permanent` beyond that), titles up to 200 characters. On a page published without an account, a new PIN, `--permanent` or an expiry past 30 days from its publish is refused (`sign_in_required`): sign in and claim it first. It uses the stored update token, else your sign-in or `AIRED_API_KEY` (your own pages only). `--only` needs sign-in and a page in your account.
 
 ## aired comments
 
@@ -135,7 +136,7 @@ aired alerts abc123 every --digest        # every visit, at most one email an ho
 aired links abc123 rm Xk3pQ9aB2cDe        # turn it off: still opens the page, stops counting
 ```
 
-Send each person their own link. An open counts only in a real browser after about 1.5 s on screen: link previews, bots, email scanners and you never count. On a page shared with named people, the recipient is the confirmed email. Free shows total opens and sends a first-open email; recipient links, per-recipient detail and every-visit alerts are Pro. `--json` prints the API's answer.
+Send each person their own link. An open counts only in a real browser after about 1.5 s on screen: link previews, bots, email scanners and you never count. On a page shared with named people, the recipient is the confirmed email. Free shows total opens, sends a first-open email, and gives 1 recipient link per page with who opened it, when and how often; more links, time on page, slides and every-visit alerts are Pro. `--json` prints the API's answer.
 
 
 ## aired thumbnail, aired transfer
@@ -252,4 +253,4 @@ aired dashboard.html          # publishes, saves the token
 aired update abc123 v2.html   # same link, new content
 ```
 
-The `--json` output includes the token. Tokens keep working after you sign in; `aired claim --all` moves those pages into your account, after which your sign-in is enough.
+The `--json` output includes the token. Without an account a page lasts 30 days at most; for 30 days after it expires, `aired restore <id>` brings it back for another 30. Tokens keep working after you sign in; `aired claim --all` moves those pages into your account, after which your sign-in is enough.

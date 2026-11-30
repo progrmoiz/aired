@@ -123,7 +123,7 @@ test('aired links, opens and alerts end to end: what they send, with the API key
 
     const free = await cli(['links', 'free', 'add', 'Bob'], env)
     assert.notEqual(free.code, 0)
-    assert.match(free.stderr + free.stdout, /Recipient links are part of Pro\. Each person gets their own link to the page, and you see when they opened it, for how long and which slides\. Pro is \$9 a month billed yearly, or \$12 monthly: https:\/\/aired\.sh\/pricing\?ref=recipient-links/)
+    assert.match(free.stderr + free.stdout, /Free includes 1 recipient link per page, and this page has it\. With Pro each person gets their own link, and you see when they opened it, for how long and which slides\. Pro is \$9 a month billed yearly, or \$12 monthly: https:\/\/aired\.sh\/pricing\?ref=recipient-links/)
     const missing = await cli(['opens', 'nope'], env)
     assert.notEqual(missing.code, 0)
     assert.match(missing.stderr + missing.stdout, /Page 'nope' not found in your account/)

@@ -129,7 +129,7 @@ export const outputShapes = {
     update_token: nullableString.describe("Pass with id to update this page later; null for pages your account owns"),
     expires_at: nullableString,
     owner: nullableString.describe("Your account login when the page is yours; null for anonymous pages and token updates"),
-    claim_url: nullableString.describe("A person can open this to keep an anonymous page in their account"),
+    claim_url: nullableString.describe("A person can open this to keep an anonymous page in their account. Without an account a page lasts 30 days at most; kept in an account (a free sign-in), it stays"),
     upgrade_url: nullableString.describe("A person can open this to upgrade; agents can't pay"),
     embed_url: nullableString.optional().describe("Put this in an <iframe> to show the page on another site; absent when it has a PIN or a view limit"),
     ...versionField,
@@ -556,6 +556,15 @@ export function contentOut(body: unknown): { kind?: "page" | "doc" | "deck"; sli
 
 /** The version number an API answer carries, if any. */
 const versionOf = (b: Obj): { version?: number } => (num(b.version) !== null ? { version: num(b.version)! } : {});
+
+/**
+ * The line an anonymous publish answers with, in both MCP servers: a page
+ * without an account lasts 30 days at most (lib/free-limits.ts), and a free
+ * sign-in keeps it. Tell the person; agents can't sign in for them.
+ */
+export function anonKeepLine(claimUrl: string): string {
+  return `Lasts 30 days, sign in free to keep it: ${claimUrl}`;
+}
 
 export function publishOut(body: unknown, opts: { updated: boolean; owner: string | null }): PublishOut {
   const b = obj(body);

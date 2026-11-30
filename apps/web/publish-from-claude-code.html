@@ -121,7 +121,7 @@
             "name": "How long does the link last?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Seven days by default. Ask for 1 hour, 1 day, 30 days or permanent with --ttl or --permanent."
+              "text": "Without an account, 30 days. Signed in, pages are permanent unless you ask for 1 hour, 1 day or 30 days with --ttl."
             }
           },
           {
@@ -220,14 +220,14 @@ cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/</code></pre>
       <p>Claude can run aired's command-line tool straight away. Say &ldquo;publish index.html with npx aired&rdquo; and it runs:</p>
 <pre><code>npx aired index.html</code></pre>
       <p>It prints the link. CSS, scripts and images next to the page are packed into it, so nothing goes missing.</p>
-      <figure class="g2-shot"><div class="seen-cap"><span>What you see in Claude Code</span><span class="mono">~/launch-site</span></div><div class="crop" aria-label="Example of Claude Code publishing a page with aired"><div class="report term"><div class="term-bar"><i></i><i></i><i></i><span>launch-site</span></div><p class="term-you">&gt; Publish index.html to aired</p><p class="term-run">Running <code>npx aired index.html</code></p><p class="term-out">Published · expires in 7 days</p><p class="term-url">https://aired.sh/p/k3J9xQ2mTa</p><p class="term-say">Done. That link opens for anyone. Tell me what to change and I&rsquo;ll update the same page.</p></div></div></figure>
+      <figure class="g2-shot"><div class="seen-cap"><span>What you see in Claude Code</span><span class="mono">~/launch-site</span></div><div class="crop" aria-label="Example of Claude Code publishing a page with aired"><div class="report term"><div class="term-bar"><i></i><i></i><i></i><span>launch-site</span></div><p class="term-you">&gt; Publish index.html to aired</p><p class="term-run">Running <code>npx aired index.html</code></p><p class="term-out">Published · expires in 30 days</p><p class="term-url">https://aired.sh/p/k3J9xQ2mTa</p><p class="term-say">Done. That link opens for anyone. Tell me what to change and I&rsquo;ll update the same page.</p></div></div></figure>
 
       <h2 id="what">Publish a page, a folder or a deck</h2>
       <ul>
         <li><strong>A page:</strong> ask Claude to &ldquo;build this as one HTML file and publish it to aired&rdquo;. One file opens anywhere with nothing missing.</li>
         <li><strong>A folder:</strong> <code>npx aired ./site/</code> packs a folder into one page.</li>
         <li><strong>A slide deck:</strong> ask for &ldquo;a Markdown slide deck with --- between slides&rdquo;. <code>npx aired new deck</code> gives Claude a template to start from, and the deck gets speaker notes only you can see. See <a href="/share-slides">share your slides</a>.</li>
-        <li><strong>A private page:</strong> ask for a PIN (<code>--pin 4821</code>), or, signed in, let only the people you name open it. See <a href="/share-html-privately">share HTML privately</a>.</li>
+        <li><strong>A private page:</strong> signed in, ask for a PIN (<code>--pin 4821</code>) or let only the people you name open it. See <a href="/share-html-privately">share HTML privately</a>.</li>
       </ul>
 
       <h2 id="later">Pick it up again later</h2>
@@ -246,7 +246,7 @@ cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/</code></pre>
         <details><summary>Skills or the MCP server: which should I use?<i></i></summary><p>Either works. The skills teach Claude when and how to use aired and publish with the command-line tool; the MCP server gives Claude aired's tools directly. If you're not sure, install the skills.</p></details>
         <details><summary>Can Claude change the page after I've sent the link?<i></i></summary><p>Yes. It updates the page at the same link with aired update. In a new session, aired pull gets the last published version back first.</p></details>
         <details><summary>Can I publish a slide deck?<i></i></summary><p>Yes. Ask for a Markdown deck with --- between slides and type: deck at the top, or an HTML deck. aired shows it as slides, with speaker notes only you can see.</p></details>
-        <details><summary>How long does the link last?<i></i></summary><p>Seven days by default. Ask for 1 hour, 1 day, 30 days or permanent with --ttl or --permanent.</p></details>
+        <details><summary>How long does the link last?<i></i></summary><p>Without an account, 30 days. Signed in, pages are permanent unless you ask for 1 hour, 1 day or 30 days with --ttl.</p></details>
         <details><summary>Is it free?<i></i></summary><p>Yes. Publishing and viewing are free. Pro removes the badge and takes bigger pages.</p></details>
       </div>
   </article>

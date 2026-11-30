@@ -22,8 +22,15 @@
  * No imports, so tests load it directly.
  */
 
-/** Where a prompt can show. `web_publish` is the home page's publish result for a signed-in Free account. */
-export const PROMPT_PLACES = ['publish', 'web_publish', 'opens', 'recipient_link', 'cli'] as const;
+/**
+ * Where a prompt can show. `web_publish` is the home page's publish result for a signed-in Free account.
+ * `live_pages` and `protected_pages` are the Free plan's page limits (lib/free-limits.ts): the 402 a
+ * signed-in Free account gets past them carries the Pro link, and is counted as that place's `shown`.
+ */
+export const PROMPT_PLACES = ['publish', 'web_publish', 'opens', 'recipient_link', 'cli', 'live_pages', 'protected_pages'] as const;
+/** Places a limit shows (the 402 itself), not a nudge: the 402 always carries the Pro link, whatever promptState says. */
+export const LIMIT_PLACES = ['live_pages', 'protected_pages'] as const;
+export type LimitPlace = (typeof LIMIT_PLACES)[number];
 export type PromptPlace = (typeof PROMPT_PLACES)[number];
 
 /** Checkouts and payments with no prompt clicked in the 14 days before them. */
@@ -44,7 +51,7 @@ export type PromptEvent = ClientEvent | 'checkout' | 'paid' | 'clicked_anon';
  * When an account clicked more than one prompt on its last day with a click, the one
  * credited for a checkout: the closest to the paid feature first. Marks keep the day only.
  */
-const ATTRIBUTION_ORDER: readonly PromptPlace[] = ['recipient_link', 'opens', 'publish', 'web_publish', 'cli'];
+const ATTRIBUTION_ORDER: readonly PromptPlace[] = ['live_pages', 'protected_pages', 'recipient_link', 'opens', 'publish', 'web_publish', 'cli'];
 
 /** A dismissed prompt stays away this long at that place. */
 export const DISMISS_DAYS = 7;
@@ -155,6 +162,20 @@ export async function recordMark(db: D1Database, uid: number, place: FunnelPlace
   if ((res.meta?.changes ?? 0) === 0) return false;
   await bump(db, day, place, event);
   return true;
+}
+
+/**
+ * A signed-in Free account hit a page limit (lib/free-limits.ts): the 402 it gets is that
+ * place's prompt. Counts it as shown (once a day per account, like every place) and answers
+ * the counted Pro link to put in the error. Never throws: the refusal goes out either way.
+ */
+export async function limitPrompt(db: D1Database, uid: number, place: LimitPlace, origin: string, nowMs: number): Promise<string> {
+  try {
+    await recordMark(db, uid, place, 'shown', nowMs);
+  } catch (err) {
+    console.error({ event: 'upgrade_funnel_write_failed', step: place, error: String(err) });
+  }
+  return promptClickUrl(origin, place);
 }
 
 /** A real click on /go/pro from a browser that isn't signed in: counted as clicked_anon, with nothing about who. */

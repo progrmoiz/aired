@@ -5,7 +5,8 @@
 import { useEffect, useState } from 'react'
 import { getJson, mutate } from '@/lib/api'
 
-export type PromptPlace = 'publish' | 'web_publish' | 'opens' | 'recipient_link' | 'cli'
+// live_pages and protected_pages: the Free plan's page limits, whose 402 is the prompt (counted as shown by the Worker).
+export type PromptPlace = 'publish' | 'web_publish' | 'opens' | 'recipient_link' | 'cli' | 'live_pages' | 'protected_pages'
 type PromptEvent = 'shown' | 'dismissed' | 'clicked' | 'alert_on'
 
 export type PromptsState = {
