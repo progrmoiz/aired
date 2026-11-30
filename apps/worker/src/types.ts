@@ -43,6 +43,32 @@ export type Env = {
   /** "1" turns billing on (checkout, portal, Pro limits). Unset or anything else: off. */
   BILLING_ENABLED?: string;
   /**
+   * "1" turns on Team workspaces (routes/workspaces.ts, lib/workspace-access.ts):
+   * creating teams, invites, roles, groups and team publishing. Unset or anything
+   * else: off, and nothing about teams is reachable. Off until 10+ teams join the
+   * waitlist. Team billing isn't wired yet; when it is, it reads the four price
+   * ids below (not created in Stripe yet).
+   */
+  TEAM_PLAN_ENABLED?: string;
+  /**
+   * "1" turns on company sign-in (SSO) and directory sync (SCIM) through WorkOS
+   * for team workspaces (routes/business.ts, routes/auth-sso.ts). Also needs
+   * TEAM_PLAN_ENABLED and the WorkOS keys, and per workspace the Business plan
+   * with the "sso" (or "scim") add-on. Off by default: each company's
+   * connection costs $125/month at WorkOS.
+   */
+  SSO_ENABLED?: string;
+  /** WorkOS Directory Sync webhook signing secret (WorkOS dashboard → Webhooks). */
+  WORKOS_WEBHOOK_SECRET?: string;
+  /** Stripe price id: Team, $49/month flat for 5 editors (price_…). Not created yet. */
+  STRIPE_PRICE_TEAM_MONTHLY?: string;
+  /** Stripe price id: Team, $39/month billed yearly ($468) for 5 editors (price_…). Not created yet. */
+  STRIPE_PRICE_TEAM_YEARLY?: string;
+  /** Stripe price id: each editor past 5, $10/month (price_…). Not created yet. */
+  STRIPE_PRICE_TEAM_SEAT_MONTHLY?: string;
+  /** Stripe price id: each editor past 5, $8/month billed yearly (price_…). Not created yet. */
+  STRIPE_PRICE_TEAM_SEAT_YEARLY?: string;
+  /**
    * A founding-offer line shown inside the upgrade prompts (lib/upgrade-prompts.ts),
    * e.g. a first-year price. Off unless set: pricing is the owner's call, and the
    * text must match a real Stripe offer before it's turned on.
@@ -207,6 +233,14 @@ export type AppBindings = {
     authTime: number | null;
     /** The API key's id when via is 'key'. */
     apiKeyId: string | null;
+    /**
+     * When via is 'key': the team workspace the key is scoped to, or 0 for a
+     * personal key. Keys never act outside their workspace
+     * (lib/workspace-access.ts). Unset for every other caller.
+     */
+    keyWorkspace?: number | null;
+    /** The WorkOS organization a session signed in through (SSO), or null/unset. */
+    ssoOrg?: string | null;
     /** This request's id for log lines (middleware/request-id.ts). */
     requestId: string;
   };

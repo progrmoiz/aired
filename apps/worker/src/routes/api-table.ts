@@ -33,6 +33,8 @@ import { documentsApi } from "./documents.ts";
 import { roomsApi } from "./rooms.ts";
 import { galleryApi } from "./gallery.ts";
 import { domains } from "./domains.ts";
+import { workspaces } from "./workspaces.ts";
+import { business } from "./business.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -59,6 +61,11 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // Pins, projects and "Shared with you" (/api/me/...) and duplicate: before
   // /api/me, so its own sign-in check answers in the API's error shape.
   ["/api", library],
+  // Team workspaces (/api/workspaces...) and page shares (/api/pages/:id/shares).
+  // Business: domains, join requests, audit log, SSO (/api/workspaces/:ws/...) and the
+  // WorkOS Directory Sync webhook. Before workspaces, so /api/workspaces/joinable isn't read as a slug.
+  ["/api", business],
+  ["/api", workspaces],
   ["/api/me", me],
   ["/api", pageTools],
   // Custom thumbnails (/api/pages/:id/thumbnail) and ownership transfers (/api/transfers...).

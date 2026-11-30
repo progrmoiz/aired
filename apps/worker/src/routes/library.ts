@@ -15,7 +15,7 @@ import { generateId as newPageId } from "@aired/core";
 import { readSidecar, type DocSidecar } from "../lib/page-content.ts";
 import { TITLE_MAX, parseProject } from "../lib/page-options.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
-import { getAccessEntries, replaceAccessList } from "../lib/access-store.ts";
+import { getAccessEntries, listAccessEntries, replaceAccessList } from "../lib/access-store.ts";
 import { hashPin, isPinHash } from "../lib/pin-hash.js";
 import { kindsFor, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
 
@@ -96,7 +96,7 @@ library.post("/pages/:id/duplicate", requireCsrfHeader, signedIn, publishRateLim
   const people = page.row.access === "people";
   let entries: string[] = [];
   try {
-    if (people) entries = await getAccessEntries(c.env.DB, id);
+    if (people) entries = await listAccessEntries(c.env.DB, id);
   } catch (err) {
     console.error("access list read failed before duplicate", { id, err });
     return apiError(c, 503, "unavailable", "Could not read who can open this page. Please try again.");

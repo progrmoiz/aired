@@ -154,6 +154,7 @@ async function accountFor(c: Context<AppBindings>, result: WorkosAuthResult) {
   }
   return resolveWorkosUser(c.env, {
     workosUserId: result.userId,
+    authenticationMethod: result.authenticationMethod,
     email: result.email,
     emailVerified: result.emailVerified,
     firstName: result.firstName,

@@ -4,6 +4,7 @@ import type { AppBindings } from "../types.js";
 import { pageGate, usableSecret, verifySlideToken, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 
 import { bodyLimit } from "hono/body-limit";
 import { parseMetadata } from "@aired/core";
@@ -33,7 +34,7 @@ import { underBurstLimit } from "../lib/burst-limit.js";
  * from before a mode or list change stops working. Throws on a D1 error.
  */
 async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined): Promise<string> {
-  const entries = access === "people" ? await getAccessEntries(c.env.DB, id) : [];
+  const entries = access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
   return pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(pin, access, entries)));
 }
 

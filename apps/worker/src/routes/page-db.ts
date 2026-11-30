@@ -7,6 +7,7 @@ import { kvKeys, parseMetadata, type PageMetadata } from "@aired/core";
 import { pageGate, usableSecret, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { verifyDbToken, consentCookieName, consentCookieValue, consentGrant, consentNonce, verifyConsentCookie, verifyConsentGrant, verifyConsentNonce, cleanName, type Viewer } from "../lib/viewer-identity.ts";
 import { pagesOriginConfig } from "../lib/pages-origin.ts";
 import { canWrite, readScope, ruleFor, pushAudience, DOC_ID, validCollection, type Resolved, type Actor } from "../lib/db-rules.ts";
@@ -133,7 +134,7 @@ async function readBody(c: Context<AppBindings>): Promise<Record<string, unknown
 
 /** The page's gate as tokens are tied to it (same as routes/collect.ts). Throws on a D1 error. */
 async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined): Promise<string> {
-  const entries = access === "people" ? await getAccessEntries(c.env.DB, id) : [];
+  const entries = access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
   return pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(pin, access, entries)));
 }
 
@@ -213,7 +214,7 @@ async function dbCaller(c: Context<AppBindings>, op: string): Promise<DbCaller |
   const rowRead = earlyRow(env.DB, op, id, check.viewer, body);
   const row = rowRead === null ? null : early(rowRead);
   const countsRead = early(kvRead().then((kv) => (kv !== null && kv.reads !== null ? pageViewCounts(env.DB, [id]) : null)));
-  const entriesRead = early(kvRead().then((kv) => (kv?.access === "people" ? getAccessEntries(env.DB, id) : null)));
+  const entriesRead = early(kvRead().then((kv) => (kv?.access === "people" ? getAccessEntries(env.DB, id, teamPlanEnabled(env)) : null)));
   // A page locked to data rooms folds its rooms into the gate (lib/room-lock.ts): read alongside the rest.
   const lockRead = early(roomLockMaterial(env.DB, id, now));
   const entRead = early(kvRead().then(async (kv) => (kv !== null && kv.ownerId !== null ? { ownerId: kv.ownerId, ent: await getEntitlements(env, kv.ownerId) } : null)));
@@ -238,7 +239,7 @@ async function dbCaller(c: Context<AppBindings>, op: string): Promise<DbCaller |
       const counts = await countsRead();
       if (counts !== null ? viewCountOf(counts, id, kvCount) >= reads : await viewsUsedUp(env.DB, id, reads, kvCount)) return problem(c, 410, "gone", "This page is gone.");
     }
-    const entries = access === "people" ? ((await entriesRead()) ?? (await getAccessEntries(env.DB, id))) : [];
+    const entries = access === "people" ? ((await entriesRead()) ?? (await getAccessEntries(env.DB, id, teamPlanEnabled(env)))) : [];
     const lock = await lockRead();
     const material = withRoomLock(gateMaterial(pin, access, entries), lock);
     if ((await pageGate(env.SESSION_SECRET, id, material)) !== check.gate) return GATE_CHANGED(c);

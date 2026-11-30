@@ -7,13 +7,20 @@ import { SITE_LIMITS, type SiteLimits } from './site-limits.ts';
 import { DOC_LIMITS, ROOM_LIMITS, type DocLimits, type RoomLimits } from './doc-limits.ts';
 import { CUSTOM_DOMAIN_LIMITS } from './domain-limits.ts';
 
-export type Plan = 'free' | 'pro';
+/**
+ * 'team': a team workspace's pages (lib/workspace-access.ts), with Pro's
+ * limits per editor. Code that asks "is this a paid plan" reads `paid`,
+ * never `plan === 'pro'`, so Team gets every Pro feature.
+ */
+export type Plan = 'free' | 'pro' | 'team';
 
 /** What we keep per user: the Stripe subscription status and when the paid period ends (ISO). */
 export type SubscriptionState = { status: string; currentPeriodEnd: string | null };
 
 export type Entitlements = {
   plan: Plan;
+  /** Pro or Team: every paid feature. */
+  paid: boolean;
   /** Show the "Made with aired" badge on the owner's pages. */
   badge: boolean;
   maxBytes: number;
@@ -66,8 +73,21 @@ export function upgradeUrl(origin: string, ref: string): string {
 
 const PAID_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
-const FREE: Entitlements = { plan: 'free', badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: FREE_LIVE_PAGES, protectedPages: FREE_PROTECTED_PAGES, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free, customDomains: CUSTOM_DOMAIN_LIMITS.free };
-const PRO: Entitlements = { plan: 'pro', badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro, customDomains: CUSTOM_DOMAIN_LIMITS.pro };
+const FREE: Entitlements = { plan: 'free', paid: false, badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: FREE_LIVE_PAGES, protectedPages: FREE_PROTECTED_PAGES, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free, customDomains: CUSTOM_DOMAIN_LIMITS.free };
+const PRO: Entitlements = { plan: 'pro', paid: true, badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro, customDomains: CUSTOM_DOMAIN_LIMITS.pro };
+
+/** Team: Pro's limits for every editor, no badge. */
+const TEAM: Entitlements = { ...PRO, plan: 'team' };
+
+/** Team entitlements, for a team workspace whose plan is active. */
+export function teamEntitlements(): Entitlements {
+  return { ...TEAM };
+}
+
+/** "1" turns on Team workspaces (lib/workspace-access.ts). Off by default: Team sells once 10+ teams join the waitlist. */
+export function teamPlanEnabled(env: { TEAM_PLAN_ENABLED?: string }): boolean {
+  return env.TEAM_PLAN_ENABLED === '1';
+}
 
 export function isEntitled(state: SubscriptionState | null, now: Date): boolean {
   if (!state || !PAID_STATUSES.has(state.status) || !state.currentPeriodEnd) return false;
@@ -101,6 +121,9 @@ export function billingEnabled(env: { BILLING_ENABLED?: string }): boolean {
 /** The slice of Env that getEntitlements reads; structural, so this module imports only the limits config. */
 export type EntitlementsEnv = {
   BILLING_ENABLED?: string;
+  TEAM_PLAN_ENABLED?: string;
+  /** Read only for team workspaces (negative owner ids). */
+  DB?: D1Database;
   PAGES_KV: { get(key: string, options: { type: 'json'; cacheTtl?: number }): Promise<unknown> };
 };
 
@@ -109,6 +132,9 @@ export type EntitlementsEnv = {
  * Free when signed out, when billing is off, or when the record is missing or unreadable.
  */
 export async function getEntitlements(env: EntitlementsEnv, uid: number | null): Promise<Entitlements> {
+  // A team page's owner is its workspace (-id). Team limits while the
+  // workspace is live, its plan active and Team switched on; else Free.
+  if (uid !== null && uid < 0) return workspaceEntitlements(env, -uid);
   if (uid === null || !billingEnabled(env)) return entitlementsFor(null, new Date());
   let state: SubscriptionState | null = null;
   try {
@@ -123,4 +149,14 @@ export async function getEntitlements(env: EntitlementsEnv, uid: number | null):
     state = null;
   }
   return entitlementsFor(state, new Date());
+}
+
+async function workspaceEntitlements(env: EntitlementsEnv, workspaceId: number): Promise<Entitlements> {
+  if (!teamPlanEnabled(env) || env.DB === undefined) return entitlementsFor(null, new Date());
+  try {
+    const row = await env.DB.prepare('SELECT plan FROM workspaces WHERE id = ? AND deleted_at IS NULL').bind(workspaceId).first<{ plan: string }>();
+    return row !== null && (row.plan === 'team' || row.plan === 'business') ? teamEntitlements() : entitlementsFor(null, new Date());
+  } catch {
+    return entitlementsFor(null, new Date());
+  }
 }

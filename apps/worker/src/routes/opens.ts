@@ -14,6 +14,7 @@ import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { isEmail, normalizeEmail } from "../lib/access-list.ts";
 import { bearerToken } from "../lib/page-token.ts";
 import {
@@ -107,7 +108,7 @@ openBeacon.post("/c/:id/open", async (c) => {
   if (live === null || live.ownerId === null || (live.expiresAt !== null && Date.parse(live.expiresAt) <= now)) return beaconProblem(c, 410, "gone", "This page is gone.");
   const ownerId = live.ownerId;
   try {
-    const entries = live.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
+    const entries = live.access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
     const gate = await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(live.pin, live.access, entries)));
     // The PIN or list changed since the page was served: this load no longer counts.
     if (gate !== check.gate) return beaconProblem(c, 403, "pin_changed", "This page's access changed. Reload it.");
@@ -271,7 +272,7 @@ opensApi.get("/pages/:id/opens", async (c) => {
     ]);
     const report = buildReport({ id: page.id, origin: siteOrigin(c.env), days, rows, links, limits: ent.opens });
     c.header("Cache-Control", "private, no-store");
-    return c.json({ ...report, alerts: alerts.map(alertOut), alert_email: email, upgrade_url: ent.plan === "pro" ? null : planLimitError("open_details", siteOrigin(c.env), "opens").upgrade_url });
+    return c.json({ ...report, alerts: alerts.map(alertOut), alert_email: email, upgrade_url: ent.paid ? null : planLimitError("open_details", siteOrigin(c.env), "opens").upgrade_url });
   } catch (err) {
     return unavailable(c, "opens_report_failed", page.id, err);
   }

@@ -4,8 +4,34 @@
  * real SQL over node:sqlite.
  */
 
-/** A page's list as stored: emails, and domains as `@domain`. */
-export async function getAccessEntries(db: D1Database, pageId: string): Promise<string[]> {
+/**
+ * Who may open a page with an email code: its list (emails, and domains as
+ * `@domain`) and, when `guests` (Team switched on), the guests it's shared
+ * with by email in the Share dialog whose share is still in date (page_shares,
+ * migrations/0042_team_workspaces.sql). Every gate reads this, so a guest gets
+ * in wherever a listed person does, and an expired or removed share stops
+ * working everywhere at once; with Team off, shares count for nothing.
+ *
+ * It also carries the page's access version as an entry `#v<n>` (never an
+ * address, so it matches nobody): it goes into the gate material
+ * (lib/access-list.ts gateMaterial), so bumping it when a share or a member
+ * goes ends every viewer token issued before.
+ */
+export async function getAccessEntries(db: D1Database, pageId: string, guests = false): Promise<string[]> {
+  const res = await db
+    .prepare(
+      `SELECT entry FROM page_access WHERE page_id = ?
+       ${guests ? "UNION SELECT grantee FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND (expires_at IS NULL OR expires_at > ?)" : ""}
+       UNION SELECT '#v' || access_version FROM pages WHERE id = ? AND access_version > 0
+       ORDER BY 1`,
+    )
+    .bind(...(guests ? [pageId, pageId, Date.now(), pageId] : [pageId, pageId]))
+    .all<{ entry: string }>();
+  return (res.results ?? []).map((r) => r.entry);
+}
+
+/** The page's list as its owner set it (no Share dialog guests): for showing and copying the list. */
+export async function listAccessEntries(db: D1Database, pageId: string): Promise<string[]> {
   const res = await db.prepare("SELECT entry FROM page_access WHERE page_id = ? ORDER BY entry").bind(pageId).all<{ entry: string }>();
   return (res.results ?? []).map((r) => r.entry);
 }

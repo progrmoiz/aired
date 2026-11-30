@@ -1,0 +1,57 @@
+/* /teams only (teams.html), on top of site.css. */
+.tm-hero { padding: 72px 0 0; text-align: center; }
+.tm-hero h1 { max-width: 15em; margin: 8px auto 0; }
+.tm-hero .lede { margin: 16px auto 0; max-width: 34em; }
+.tm-btns { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
+.tm-btns a { font-size: 14px; font-weight: 500; padding: 10px 18px; border-radius: 8px; border: 1px solid var(--border-2); }
+.tm-btns a.solid { background: var(--btn); color: var(--bg); border-color: var(--btn); }
+.tm-btns a.solid:hover { background: var(--btn-hover); }
+.tm-note { margin-top: 12px; font-size: 13px; color: var(--text-3); }
+
+/* The workspace mock: a switcher and the team's pages */
+.tm-shot { margin: 56px auto 0; max-width: 880px; text-align: left; }
+.tm-ws { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.tm-mark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: linear-gradient(135deg, #fcd34d, #f97316); color: #431407; }
+.tm-ws b { font-weight: 500; } .tm-ws span { color: var(--text-3); } .tm-ws .sp { margin-left: auto; }
+.tm-who { display: inline-flex; } .tm-who i { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--surface); margin-left: -6px; display: grid; place-items: center; font: normal 600 9px Inter, sans-serif; color: #18181b; }
+
+/* Roles */
+.tm-roles { margin-top: 36px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.tm-role { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); padding: 18px; }
+.tm-role h3 { font-size: 15px; font-weight: 500; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.tm-role h3 span { font-size: 11px; color: var(--text-3); font-weight: 400; }
+.tm-role h3 span.free { color: var(--ok); }
+.tm-role p { margin-top: 8px; font-size: 13px; color: var(--text-2); line-height: 1.5; }
+@media (max-width: 980px) { .tm-roles { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 520px) { .tm-roles { grid-template-columns: 1fr; } }
+
+/* The share dialog mock */
+.tm-share { border-radius: 16px; border: 1px solid var(--aired-hairline-strong); background: var(--surface); box-shadow: 0 30px 60px -30px rgba(0,0,0,.8); padding: 20px; font-size: 13px; }
+.tm-share h4 { font-size: 15px; font-weight: 500; }
+.tm-share .in { margin-top: 14px; display: flex; gap: 8px; }
+.tm-share .in span { flex: 1; border: 1px solid var(--border-2); border-radius: 10px; padding: 8px 12px; color: var(--text-3); }
+.tm-share .in b { border-radius: 10px; padding: 8px 14px; background: var(--btn); color: var(--bg); font-weight: 500; }
+.tm-share ul { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 2px; }
+.tm-share li { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; }
+.tm-share li .av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 600; }
+.tm-share li small { display: block; color: var(--text-3); font-size: 12px; }
+.tm-share li em { font-style: normal; color: var(--text-2); }
+.tm-share .tag { font-size: 10.5px; color: #fbbf24; border: 1px solid color-mix(in srgb, #fbbf24 40%, transparent); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
+.tm-share .gen { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; display: flex; gap: 10px; align-items: center; color: var(--text-2); }
+.tm-share .gen i { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--aired-ok) 15%, transparent); color: var(--ok); font-style: normal; }
+
+/* Safe by default */
+.tm-safe { margin-top: 36px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+.tm-safe div { border: 1px solid var(--border); border-radius: 14px; padding: 20px; background: var(--surface); }
+.tm-safe b { font-weight: 500; font-size: 15px; } .tm-safe p { margin-top: 6px; color: var(--text-2); font-size: 14px; }
+@media (max-width: 720px) { .tm-safe { grid-template-columns: 1fr; } }
+
+/* Price */
+.tm-price { margin: 36px auto 0; max-width: 520px; }
+.tm-price .plan { padding: 26px; }
+.tm-price .plan > p { min-height: 0; }
+
+/* The closing call to action, one column */
+.tm-cta { margin-top: 112px; grid-template-columns: 1fr; text-align: center; min-height: 0; }
+.tm-cta > div:first-child { padding: 56px 24px; }
+.tm-cta .btns { justify-content: center; }

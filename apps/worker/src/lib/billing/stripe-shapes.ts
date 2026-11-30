@@ -22,6 +22,10 @@ export type NormalizedSubscription = {
   uid: number | null;
   /** Price of the first item (`items.data[0].price.id`), or null. */
   priceId: string | null;
+  /** A Team subscription's workspace, from `metadata.workspace_id` (lib/workspace-store.ts). Absent otherwise. */
+  workspaceId?: number;
+  /** Every item after the first (a Team subscription's extra editor seats). Absent when there's one item. */
+  moreItems?: Array<{ priceId: string | null; quantity: number }>;
 };
 
 /** Lifecycle events: each re-fetches the subscription and stores it. */
@@ -108,6 +112,17 @@ export function normalizeSubscription(obj: unknown): NormalizedSubscription | nu
     cancelAtPeriodEnd: sub.cancel_at_period_end === true,
     uid: parseUid(record(sub.metadata)?.uid),
     priceId: str(price?.id),
+    ...teamFields(sub, items),
+  };
+}
+
+/** The Team-only fields, present only on a subscription that has them. */
+function teamFields(sub: Record<string, unknown>, items: Record<string, unknown> | null): { workspaceId?: number; moreItems?: Array<{ priceId: string | null; quantity: number }> } {
+  const ws = parseUid(record(sub.metadata)?.workspace_id);
+  const rest = Array.isArray(items?.data) ? items.data.slice(1).map((it) => record(it)).filter((it) => it !== null) : [];
+  return {
+    ...(ws !== null ? { workspaceId: ws } : {}),
+    ...(rest.length > 0 ? { moreItems: rest.map((it) => ({ priceId: str(record(it.price)?.id), quantity: typeof it.quantity === 'number' ? it.quantity : 0 })) } : {}),
   };
 }
 

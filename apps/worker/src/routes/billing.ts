@@ -6,7 +6,7 @@ import { requireWebSession } from '../middleware/auth.js';
 import { requireCsrfHeader } from '../middleware/csrf.js';
 import { rateLimit } from '../middleware/rate-limit.js';
 import { TIERS } from '../lib/rate-limit-tiers.js';
-import { billingEnabled, isEntitled } from '../lib/entitlements.js';
+import { billingEnabled, isEntitled, teamPlanEnabled } from '../lib/entitlements.js';
 import { verifyStripeSignature } from '../lib/billing/signature.js';
 import {
   isFinalRefusal,
@@ -84,7 +84,10 @@ import {
   upgradeInterval,
   type Interval,
   type WebhookEvent,
+  isTeamPrice,
+  teamExtraSeats,
 } from '../lib/billing/webhook-plan.js';
+import { setWorkspacePlan } from '../lib/workspace-store.ts';
 
 type User = NonNullable<AppBindings['Variables']['user']>;
 
@@ -448,6 +451,28 @@ async function storeSubscription(
   evt: WebhookEvent,
   sub: NormalizedSubscription,
 ): Promise<number | null> {
+  // A Team subscription (lib/workspace-store.ts): it sets its workspace's plan
+  // and seats, and nothing about the person's own plan. Only with Team on and
+  // its prices configured; Stripe signed the event, so its metadata is ours.
+  if (teamPlanEnabled(c.env) && isTeamPrice(sub.priceId, c.env)) {
+    if (sub.workspaceId === undefined) {
+      console.warn({ event: 'billing_webhook_team_no_workspace', eventId: evt.id, subscriptionId: sub.id });
+      return null;
+    }
+    // The payer must be the workspace's primary owner (its billing contact):
+    // someone else's subscription can't turn a workspace on, or off.
+    const payer = await webhookUid(c, evt, sub);
+    const ws = await c.env.DB.prepare('SELECT primary_owner_id FROM workspaces WHERE id = ? AND deleted_at IS NULL').bind(sub.workspaceId).first<{ primary_owner_id: number }>();
+    if (ws === null || payer === null || payer !== ws.primary_owner_id) {
+      console.warn({ event: 'billing_webhook_team_payer_mismatch', eventId: evt.id, workspaceId: sub.workspaceId, subscriptionId: sub.id });
+      return null;
+    }
+    const paid = isEntitled({ status: sub.status, currentPeriodEnd: sub.currentPeriodEnd }, new Date());
+    const ok = await setWorkspacePlan(c.env.DB, sub.workspaceId, { plan: paid ? 'team' : 'lapsed', interval: sub.interval, extraSeats: teamExtraSeats(sub.moreItems, c.env) }, `stripe:${evt.id}`, Date.now(), { id: sub.id, paid });
+    // Not applied: another subscription owns the workspace (a late event from an old one).
+    if (!ok) console.warn({ event: 'billing_webhook_team_not_applied', eventId: evt.id, workspaceId: sub.workspaceId, subscriptionId: sub.id });
+    return null;
+  }
   // Only our Pro prices grant Pro; other products on the Stripe account don't.
   if (!isProPrice(sub.priceId, c.env)) {
     console.warn({ event: 'billing_webhook_not_pro_price', eventId: evt.id, subscriptionId: sub.id, priceId: sub.priceId });

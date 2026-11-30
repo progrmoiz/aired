@@ -40,6 +40,9 @@ import { brandForPublish } from "./brand-store.ts";
 import { logoUrl } from "./brand-kit.ts";
 import { brandAsk, type BrandAsk, type ContentBrand } from "./page-content.ts";
 import { tokenVarsFor } from "./design-system.ts";
+import { pageActor, publishOwner } from "./workspace-access.ts";
+import { auditStatement } from "./workspace-store.ts";
+import type { Level } from "./workspace-roles.ts";
 
 /**
  * The pages service: the rules every page write and owner read follows,
@@ -185,15 +188,19 @@ export async function replaceRefusal(c: C, page: LoadedPage): Promise<Response |
     console.error("responses lookup failed before replace", { id: page.row.id, err });
     return apiError(c, 503, "unavailable", "Could not check this page. Please try again.");
   }
-  const userId = c.get("user")?.id ?? null;
+  const userId = await pageActor(c, page.row, "edit");
   return replaceAllowed({ ownerId: page.row.ownerId, userId, hasResponses }) ? null : apiError(c, 403, "owner_required", OWNER_REQUIRED_MESSAGE);
 }
 
-/** The token or signed-in owner check for owner reads and settings (lib/page-options.ts pageAccess). */
-export async function ownerAccess(c: C, page: LoadedPage, token: string | null) {
+/**
+ * The token or signed-in owner check for owner reads and settings (lib/page-options.ts pageAccess).
+ * Signed in, "owner" means the page's owner or, on a team page, anyone with
+ * `need` on it (lib/workspace-access.ts): Full access unless the route says less.
+ */
+export async function ownerAccess(c: C, page: LoadedPage, token: string | null, need: Level = "full") {
   return pageAccess({
     ownerId: page.row.ownerId,
-    userId: c.get("user")?.id ?? null,
+    userId: await pageActor(c, page.row, need),
     tokenSent: token !== null,
     tokenMatches: token !== null && (await verifyToken(token, page.row.tokenHash)),
   });
@@ -277,13 +284,25 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
  * everyone else gets the size error as a 400. The title is the one sent,
  * else the Markdown's, else the HTML's <title>, cut to 200 characters.
  */
-export async function prepareContent(c: C, data: PublishBody | UpdateBody): Promise<PreparedContent | Response> {
+export async function prepareContent(c: C, data: PublishBody | UpdateBody, update: { id: string } | null = null): Promise<PreparedContent | Response> {
   const ask = brandAsk(data);
   const branding = ask !== null ? await brandFor(c, ask, typeof data.markdown === "string") : null;
   const content = buildContent(data, branding?.brand ?? null);
   const html = content.html;
   const user = c.get("user");
-  const ent = user !== null ? await getEntitlements(c.env, user.id) : null;
+  // The plan that counts: for a new page, the publishing workspace's (the
+  // person's, or the acting team's); for an update, a team page's own team's
+  // whatever the request's workspace header says, else the caller's as before.
+  let planOwner: number | null = null;
+  if (user !== null && update === null) {
+    const owner = await publishOwner(c);
+    if (owner instanceof Response) return owner;
+    planOwner = owner.ownerId ?? user.id;
+  } else if (user !== null) {
+    const row = await c.env.DB.prepare("SELECT owner_id FROM pages WHERE id = ?").bind(update!.id).first<{ owner_id: number | null }>().catch(() => null);
+    planOwner = row !== null && row.owner_id !== null && row.owner_id < 0 ? row.owner_id : user.id;
+  }
+  const ent = user !== null ? await getEntitlements(c.env, planOwner) : null;
   const maxBytes = ent !== null ? ent.maxBytes : MAX_SIZE;
   const validation = validateHtml(html, maxBytes);
   if (!validation.ok) {
@@ -384,6 +403,9 @@ export async function createFromPublish(
 ): Promise<Response> {
   const spam = spamRefusal(c, prepared.html, prepared.title, route);
   if (spam !== null) return spam;
+  // Personal, or the acting team workspace (lib/workspace-access.ts): Viewers can't publish there.
+  const owner = await publishOwner(c);
+  if (owner instanceof Response) return owner;
   const { ttl, pin, reads, permanent, project, message } = data;
   const { content, html, ent } = prepared;
   const user = c.get("user");
@@ -395,7 +417,7 @@ export async function createFromPublish(
   let dbRules: Rules | null = null;
   if (dbRulesRaw !== undefined && dbRulesRaw !== null) {
     if (user === null) return apiError(c, 400, "invalid_input", "db_rules need a signed-in owner: only pages published from an aired account have a database.", { field: "db_rules" });
-    const parsed = parseRules(dbRulesRaw, (ent ?? (await getEntitlements(c.env, user.id))).db.rules);
+    const parsed = parseRules(dbRulesRaw, (ent ?? (await getEntitlements(c.env, owner.ownerId ?? user.id))).db.rules);
     if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: "db_rules" });
     dbRules = parsed.rules;
   }
@@ -434,7 +456,8 @@ export async function createFromPublish(
     permanent: isPermanent,
     createdAt: now.toISOString(),
     expiresAt,
-    ownerId: user !== null ? user.id : null,
+    ownerId: owner.ownerId,
+    ...(owner.createdBy !== null ? { createdBy: owner.createdBy } : {}),
     project: normalizeProject(project),
     ...(carry.access === "people" ? { access: "people" as const } : {}),
     // Installable as an app while it's public (lib/app-install.ts): on for
@@ -458,13 +481,20 @@ export async function createFromPublish(
 
   if (dbRules !== null && user !== null && Object.keys(dbRules).length > 0) {
     try {
-      await setRules(c.env.DB, id, user.id, dbRules, now.getTime());
+      await setRules(c.env.DB, id, owner.ownerId ?? user.id, dbRules, now.getTime());
     } catch (err) {
       console.error("db rules write failed on publish", { id, err: String(err) });
       return apiError(c, 503, "storage_unavailable", "The page was published, but its database rules couldn't be saved. Set them with PUT /api/pages/" + id + "/db/rules.");
     }
   }
 
+  // A team page's publish goes in its workspace's audit log (lib/workspace-store.ts).
+  if (owner.ownerId !== null && owner.ownerId < 0) {
+    c.executionCtx.waitUntil(
+      auditStatement(c.env.DB, { workspaceId: -owner.ownerId, at: now.getTime(), actorId: user?.id ?? null, action: "page.published", targetType: "page", targetId: id, detail: prepared.title !== null ? { title: prepared.title } : undefined })
+        .run().then(() => undefined).catch((err: unknown) => console.error("audit write failed", { id, err: String(err) })),
+    );
+  }
   // The publish counter and the link-preview screenshot, after the response (lib/og-render.ts).
   c.executionCtx.waitUntil(
     (async () => {

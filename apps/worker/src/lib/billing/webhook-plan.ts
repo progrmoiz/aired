@@ -164,3 +164,24 @@ export function resolveWebhookUid(
   if (uid !== null && !userExists) return { uid: null, conflict, deletedUser: true };
   return { uid, conflict, deletedUser: false };
 }
+
+export type TeamPriceEnv = {
+  STRIPE_PRICE_TEAM_MONTHLY?: string;
+  STRIPE_PRICE_TEAM_YEARLY?: string;
+  STRIPE_PRICE_TEAM_SEAT_MONTHLY?: string;
+  STRIPE_PRICE_TEAM_SEAT_YEARLY?: string;
+};
+
+/** Whether a price is one of the two flat Team prices (not created in Stripe yet; unset: never). */
+export function isTeamPrice(priceId: string | null, env: TeamPriceEnv): boolean {
+  return priceId !== null && priceId !== '' && (priceId === env.STRIPE_PRICE_TEAM_MONTHLY || priceId === env.STRIPE_PRICE_TEAM_YEARLY);
+}
+
+/** Extra editor seats on a Team subscription: the quantity of its seat-price items. */
+export function teamExtraSeats(items: ReadonlyArray<{ priceId: string | null; quantity: number }> | undefined, env: TeamPriceEnv): number {
+  let n = 0;
+  for (const it of items ?? []) {
+    if (it.priceId !== null && it.priceId !== '' && (it.priceId === env.STRIPE_PRICE_TEAM_SEAT_MONTHLY || it.priceId === env.STRIPE_PRICE_TEAM_SEAT_YEARLY)) n += Math.max(0, it.quantity);
+  }
+  return n;
+}

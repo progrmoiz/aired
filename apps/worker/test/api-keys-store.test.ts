@@ -37,7 +37,7 @@ const key = (n: number, userId = 1) => ({ id: `key_${n}`, userId, name: `k${n}`,
 test("a stored key is found by hash until it's revoked", async () => {
   const db = d1();
   assert.equal(await insertKey(db, key(1)), true);
-  assert.deepEqual(await findActiveKey(db, "h1_1"), { id: "key_1", userId: 1, createdAt: 1001, lastUsedAt: null });
+  assert.deepEqual(await findActiveKey(db, "h1_1"), { id: "key_1", userId: 1, createdAt: 1001, lastUsedAt: null, workspaceId: null });
   assert.equal(await findActiveKey(db, "nope"), null);
   assert.equal(await revokeKey(db, 2, "key_1", 5000), false, "another user can't revoke it");
   assert.equal(await revokeKey(db, 1, "key_1", 5000), true);

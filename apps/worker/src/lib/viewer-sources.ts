@@ -48,6 +48,7 @@ import { getEntitlements, type EntitlementsEnv } from "./entitlements.ts";
 import { log } from "./log.ts";
 import { onList } from "./access-list.ts";
 import { getAccessEntries } from "./access-store.ts";
+import { teamPlanEnabled } from "./entitlements.ts";
 import { emailViewerId } from "./viewer-identity.ts";
 import { encryptSecrets, openSecrets, redact, type Secrets, type SecretsEnv } from "./source-secrets.ts";
 import { dohResolver, SourceFetchError } from "./source-net.ts";
@@ -386,7 +387,7 @@ export async function dropPageViewers(env: { DB: D1Database }, pageId: string): 
 export async function pruneViewersOffList(env: ViewerSourcesEnv, pageId: string): Promise<number> {
   const page = await env.DB.prepare("SELECT access, owner_id FROM pages WHERE id = ? AND deleted_at IS NULL").bind(pageId).first<{ access: string | null; owner_id: number | null }>();
   if (page === null || page.access !== "people") return dropWhere(env, "page_id = ?", [pageId], { revoke: true });
-  const entries = await getAccessEntries(env.DB, pageId);
+  const entries = await getAccessEntries(env.DB, pageId, teamPlanEnabled(env));
   const { results } = await env.DB.prepare("SELECT viewer_id, email FROM viewer_sources WHERE page_id = ?").bind(pageId).all<{ viewer_id: string; email: string }>();
   let n = 0;
   for (const r of results) {

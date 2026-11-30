@@ -49,6 +49,8 @@ export async function upsertUserRecord(
 
 export type WorkosProfile = {
   workosUserId: string;
+  /** How they signed in on AuthKit ("MagicAuth" is an email code: it proves the mailbox now). */
+  authenticationMethod?: string | null;
   email: string | null;
   emailVerified: boolean;
   firstName: string | null;
@@ -154,7 +156,8 @@ export async function resolveWorkosUser(env: Env, profile: WorkosProfile): Promi
   }
   const linkedTo = await linkIdentity(
     env.DB,
-    { provider: 'workos', subject: profile.workosUserId, userId: user.id, email: verifiedEmail, emailVerified: verifiedEmail !== null },
+    // Only an email code proves the mailbox now (joining a team by domain needs that within 30 days).
+    { provider: 'workos', subject: profile.workosUserId, userId: user.id, email: verifiedEmail, emailVerified: verifiedEmail !== null, freshEmail: profile.authenticationMethod === 'MagicAuth' },
     now,
   );
   // Two first sign-ins racing: the other one linked first. Fail; the retry finds it.

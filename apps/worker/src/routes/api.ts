@@ -23,7 +23,7 @@ import { publicPageMeta } from "../lib/public-meta.ts";
 import { kindOf, readSidecar } from "../lib/page-content.ts";
 import { versionCounts } from "../lib/page-versions.ts";
 import { fromEntries, overLimit, toEntries } from "../lib/access-list.ts";
-import { clearAccessList, getAccessEntries, replaceAccessList } from "../lib/access-store.ts";
+import { clearAccessList, listAccessEntries, replaceAccessList } from "../lib/access-store.ts";
 import { pruneViewersOffList } from "../lib/viewer-sources.ts";
 import { emailSenderFor } from "../lib/email-sender.ts";
 import { commentCounts } from "../lib/comments-store.ts";
@@ -46,6 +46,8 @@ import {
   spamScreened,
 } from "../lib/pages-service.ts";
 import { idempotentPublish } from "../middleware/idempotency.ts";
+import { pageActor } from "../lib/workspace-access.ts";
+import { auditStatement } from "../lib/workspace-store.ts";
 import { verifyToken, parseMetadata, hashToHex, parseBody, publishBody, updateBody } from "@aired/core";
 
 const api = new Hono<AppBindings>();
@@ -61,7 +63,8 @@ api.post("/publish", idempotentPublish, publishRateLimit, async (c) => {
   if (!parsed.ok) return invalidInput(c, parsed.error, parsed.field);
   const { update_token, id: existingId, message } = parsed.data;
   // Markdown rendered, an HTML deck's notes cut out, the plan's size limit (lib/pages-service.ts).
-  const prepared = await prepareContent(c, parsed.data);
+  const isUpdate = typeof update_token === "string" && typeof existingId === "string";
+  const prepared = await prepareContent(c, parsed.data, isUpdate ? { id: existingId } : null);
   if (prepared instanceof Response) return prepared;
 
   // Update path: update_token + id provided
@@ -82,7 +85,7 @@ api.put("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_update), async (c)
   const parsed = parseBody(updateBody, json.body);
   if (!parsed.ok) return invalidInput(c, parsed.error, parsed.field);
   const update_token = readUpdateToken(parsed.data.update_token, c.req.header("Authorization"));
-  const prepared = await prepareContent(c, parsed.data);
+  const prepared = await prepareContent(c, parsed.data, { id });
   if (prepared instanceof Response) return prepared;
 
   const page = await pageFor(c, id, "put");
@@ -92,7 +95,8 @@ api.put("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_update), async (c)
     ownerId: page.row.ownerId,
     tokenHash: page.row.tokenHash,
     token: update_token,
-    userId: c.get("user")?.id ?? null,
+    // The signed-in owner, or a team member who may edit it (lib/workspace-access.ts).
+    userId: await pageActor(c, page.row, "edit"),
     allowSession: true,
     matches: (hash) => verifyToken(update_token as string, hash),
   });
@@ -130,7 +134,8 @@ api.delete("/pages/:id", requireCsrfHeader, async (c) => {
   }
 
   // Owner-convenience path: JWT owner match (rate-limited)
-  if (!authorized && deleteUser !== null && creds.ownerId === deleteUser.id) {
+  // Deleting needs Full access: the owner, or a team page's Owners, Admins and publisher.
+  if (!authorized && deleteUser !== null && creds.ownerId !== null && creds.ownerId === (await pageActor(c, page.row, "full"))) {
     // Apply delete rate limit for owner-convenience path
     const deleteRateLimit = rateLimit(TIERS.delete);
     const rlResult = await deleteRateLimit(c, async () => {});
@@ -153,6 +158,13 @@ api.delete("/pages/:id", requireCsrfHeader, async (c) => {
     return apiError(c, 503, "unavailable", "Could not delete this page. Please try again.");
   }
 
+  // A team page's deletion goes in its workspace's audit log.
+  if (page.row.ownerId !== null && page.row.ownerId < 0) {
+    c.executionCtx.waitUntil(
+      auditStatement(c.env.DB, { workspaceId: -page.row.ownerId, at: Date.now(), actorId: deleteUser?.id ?? null, action: "page.deleted", targetType: "page", targetId: id, detail: { via: authorized && deleteUser !== null && token === null ? "member" : "update_token" } })
+        .run().then(() => undefined).catch((err: unknown) => console.error("audit write failed", { id, err: String(err) })),
+    );
+  }
   return c.json({ ok: true });
 });
 
@@ -187,7 +199,7 @@ api.get("/pages/:id/details", rateLimit(TIERS.page_options), async (c) => {
   const id = c.req.param("id") ?? "";
   const page = await pageFor(c, id, "details");
   if (page instanceof Response) return page;
-  const access = await ownerAccess(c, page, sentUpdateToken(c));
+  const access = await ownerAccess(c, page, sentUpdateToken(c), "edit");
   if (!access.ok) return apiError(c, access.status, access.code, access.error);
   const allowed = await allowedFor(c, page.row);
   if (allowed instanceof Response) return allowed;
@@ -199,9 +211,9 @@ api.get("/pages/:id/details", rateLimit(TIERS.page_options), async (c) => {
  * owner (lib/comments-store.ts). Left out for a token caller, and if the
  * lookup fails.
  */
-async function commentsFor(c: Context<AppBindings>, row: { id: string; ownerId: number | null }): Promise<{ comments?: { open: number; resolved: number } }> {
+async function commentsFor(c: Context<AppBindings>, row: { id: string; ownerId: number | null; createdBy?: number | null }): Promise<{ comments?: { open: number; resolved: number } }> {
   const user = c.get("user");
-  if (user === null || row.ownerId === null || row.ownerId !== user.id) return {};
+  if (user === null || row.ownerId === null || row.ownerId !== (await pageActor(c, row, "edit"))) return {};
   try {
     return { comments: await commentCounts(c.env.DB, row.id, row.ownerId) };
   } catch (err) {
@@ -217,12 +229,13 @@ async function commentsFor(c: Context<AppBindings>, row: { id: string; ownerId: 
  */
 async function allowedFor(
   c: Context<AppBindings>,
-  row: { id: string; ownerId: number | null; access: "people" | null },
+  row: { id: string; ownerId: number | null; access: "people" | null; createdBy?: number | null },
 ): Promise<{ allowed?: { emails: string[]; domains: string[] } } | Response> {
   const user = c.get("user");
-  if (row.access !== "people" || user === null || row.ownerId !== user.id) return {};
+  // Other people's addresses: Full access only (lib/workspace-access.ts).
+  if (row.access !== "people" || user === null || row.ownerId === null || row.ownerId !== (await pageActor(c, row, "full"))) return {};
   try {
-    return { allowed: fromEntries(await getAccessEntries(c.env.DB, row.id)) };
+    return { allowed: fromEntries(await listAccessEntries(c.env.DB, row.id)) };
   } catch (err) {
     console.error("access list lookup failed", { id: row.id, err });
     return apiError(c, 503, "unavailable", "Could not load this page's settings. Please try again.");
@@ -244,7 +257,9 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
 
   const page = await pageFor(c, id, "patch");
   if (page instanceof Response) return page;
-  const access = await ownerAccess(c, page, sentUpdateToken(c, (body as Record<string, unknown>).update_token));
+  // A rename (or project tag) alone needs Can edit; anything else (PIN, expiry, who can open it) is a link setting: Full access.
+  const titleOnly = Object.entries(change).every(([k, v]) => k === "title" || k === "project" || v === undefined);
+  const access = await ownerAccess(c, page, sentUpdateToken(c, (body as Record<string, unknown>).update_token), titleOnly ? "edit" : "full");
   if (!access.ok) return apiError(c, access.status, access.code, access.error);
 
   // A new title is screened with the page's HTML, as an update would be
@@ -269,8 +284,9 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
     if (page.row.ownerId === null) {
       return apiError(c, 403, "owner_required", "Only pages in an account can be shared with named people. Sign in and keep the page in your account first.");
     }
-    // A token sent alongside doesn't matter: what counts is the signed-in owner.
-    if (user === null || user.id !== page.row.ownerId) {
+    // A token sent alongside doesn't matter: what counts is the signed-in owner
+    // (or, on a team page, someone with Full access).
+    if (user === null || (await pageActor(c, page.row, "full")) !== page.row.ownerId) {
       return apiError(c, 403, "owner_required", "Only the page's owner, signed in (aired login, an API key or the dashboard), can change who can open it.");
     }
   }
@@ -304,7 +320,7 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
     const ent = await getEntitlements(c.env, page.row.ownerId);
     const over = overLimit(change.access, ent.access);
     if (over !== null) {
-      const pro = ent.plan === "pro";
+      const pro = ent.paid;
       if (pro) return apiError(c, 400, "invalid_input", over.error.replace(" Remove some, or upgrade.", " Remove some."), { field: "access" });
       return c.json({ ...planLimitError(over.limit, siteOrigin(c.env), "share"), error: over.error }, 402);
     }

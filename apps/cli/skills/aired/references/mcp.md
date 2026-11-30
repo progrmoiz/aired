@@ -64,6 +64,8 @@
 | `set_domain_page` | signed in | Which page opens at `path` on the domain (leave `path` out for the root); `page_id: null` removes it. Any page also opens at `https://<hostname>/<page-id>` |
 | `remove_domain` | signed in | Pages stop opening at the domain at once. Ask the user first |
 | `transfer_page` | owner, signed in, remote server only | Offer `pages` (ids) to another aired account by `email`: they get an Accept / Decline email and nothing moves until they accept, signed in with that address (7 days). Gives the pages away with their history, views, links, comments and data; ask the user and confirm the address first. Accepting is never a tool: the recipient does it themselves |
+| `list_workspaces` | signed in | Your personal workspace and the teams you're in, with your role (Owner, Admin, Member, Viewer). Pass a team's slug as `workspace` to `publish_html` (and `list_pages` on the remote server) to act there; the local server also follows `aired workspace use`. An API key always acts in its own workspace. Team workspaces are off until Team launches |
+| `share_page` | Full access, signed in | Share a team page with a member (`user:<id>`), a group (`group:<id>`) or everyone in its workspace (`workspace`), at `view`, `comment`, `edit` or `full`. Viewers get at most `comment`. Never email addresses: sharing outside the team is for a person in the dashboard's Share dialog. Ask the user who and at what level first |
 
 Every tool returns `structuredContent` that matches its `outputSchema`, next to the text. Read `url`, `id`, `update_token` and `expires_at` from there.
 

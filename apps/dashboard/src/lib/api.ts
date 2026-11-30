@@ -65,8 +65,18 @@ export const PAGE_CAP = 1000
 export const SIGN_IN = '/auth/login?return=/dashboard'
 
 /** POSTs and DELETEs carry the CSRF header the Worker requires. */
+/** The team you're working in (lib/workspaces.ts), as the header every call carries. Personal sends nothing. */
+function workspaceHeader(): Record<string, string> {
+  try {
+    const ws = localStorage.getItem('aired.workspace')
+    return ws && ws !== 'personal' ? { 'X-Aired-Workspace': ws } : {}
+  } catch {
+    return {}
+  }
+}
+
 export function mutate(method: string, path: string, body?: unknown): Promise<Response> {
-  const headers: Record<string, string> = { 'X-Aired-Request': '1' }
+  const headers: Record<string, string> = { 'X-Aired-Request': '1', ...workspaceHeader() }
   const init: RequestInit = { method, headers, credentials: 'same-origin' }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
@@ -76,7 +86,7 @@ export function mutate(method: string, path: string, body?: unknown): Promise<Re
 }
 
 export async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(path, { credentials: 'same-origin' })
+  const res = await fetch(path, { credentials: 'same-origin', headers: workspaceHeader() })
   if (!res.ok) throw Object.assign(new Error('Request failed: ' + res.status), { status: res.status })
   return res.json() as Promise<T>
 }

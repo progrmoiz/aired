@@ -13,11 +13,55 @@
 
 type Schema = Record<string, unknown>;
 
+const TEAM = "Team workspaces: off behind TEAM_PLAN_ENABLED until Team launches; documented when it opens.";
+
 /**
  * Routes under /api that aren't part of the public API, and why. Every
  * other /api route needs an operation below.
  */
 export const INTERNAL_ROUTES: Record<string, string> = {
+  "GET /api/workspaces": TEAM,
+  "POST /api/workspaces": TEAM,
+  "POST /api/workspaces/invites/lookup": TEAM,
+  "POST /api/workspaces/invites/accept": TEAM,
+  "GET /api/workspaces/:ws": TEAM,
+  "PATCH /api/workspaces/:ws": TEAM,
+  "DELETE /api/workspaces/:ws": TEAM,
+  "GET /api/workspaces/:ws/members": TEAM,
+  "PATCH /api/workspaces/:ws/members/:userId": TEAM,
+  "DELETE /api/workspaces/:ws/members/:userId": TEAM,
+  "POST /api/workspaces/:ws/leave": TEAM,
+  "GET /api/workspaces/:ws/invites": TEAM,
+  "POST /api/workspaces/:ws/invites": TEAM,
+  "DELETE /api/workspaces/:ws/invites/:id": TEAM,
+  "GET /api/workspaces/:ws/keys": TEAM,
+  "DELETE /api/workspaces/:ws/keys/:id": TEAM,
+  "GET /api/workspaces/:ws/groups": TEAM,
+  "POST /api/workspaces/:ws/groups": TEAM,
+  "DELETE /api/workspaces/:ws/groups/:groupId": TEAM,
+  "POST /api/workspaces/:ws/groups/:groupId/members": TEAM,
+  "DELETE /api/workspaces/:ws/groups/:groupId/members/:userId": TEAM,
+  "GET /api/pages/:id/shares": TEAM,
+  "POST /api/pages/:id/shares": TEAM,
+  "DELETE /api/pages/:id/shares": TEAM,
+  "PUT /api/pages/:id/general-access": TEAM,
+  "DELETE /api/workspaces/:ws/domains/:domain": TEAM,
+  "GET /api/workspaces/:ws/audit": TEAM,
+  "GET /api/workspaces/:ws/audit/export": TEAM,
+  "GET /api/workspaces/:ws/domains": TEAM,
+  "GET /api/workspaces/:ws/requests": TEAM,
+  "GET /api/workspaces/:ws/sso": TEAM,
+  "GET /api/workspaces/joinable": TEAM,
+  "PATCH /api/workspaces/:ws/domains/:domain": TEAM,
+  "PATCH /api/workspaces/:ws/sso": TEAM,
+  "POST /api/workspaces/:ws/domains": TEAM,
+  "POST /api/workspaces/:ws/domains/:domain/verify": TEAM,
+  "POST /api/workspaces/:ws/join": TEAM,
+  "POST /api/workspaces/:ws/requests/:userId": TEAM,
+  "POST /api/workspaces/:ws/sso/portal": TEAM,
+  "POST /api/workos/webhook": "WorkOS Directory Sync events, verified by their signature; not for clients.",
+
+
   "POST /api/brand/preview": "The dashboard's brand kit preview: a sample deck or doc drawn in draft settings, for the Brand kit page only.",
   "POST /api/design-systems/:slug/preview": "The dashboard's design system preview: a sample deck or doc drawn with unsaved changes, for the editor only.",
   "POST /api/admin/pages-backfill": "Operator only (ADMIN_TOKEN); off unless set.",
@@ -25,6 +69,7 @@ export const INTERNAL_ROUTES: Record<string, string> = {
   "GET /api/admin/site-events": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/publish-sources": "Operator only (ADMIN_TOKEN); off unless set.",
   "POST /api/admin/pages/:id/takedown": "Operator only (ADMIN_TOKEN); off unless set.",
+  "POST /api/admin/workspaces/:id/plan": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/upgrade-funnel": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/team-waitlist": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/founding": "Operator only (ADMIN_TOKEN); off unless set.",

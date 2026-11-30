@@ -8,6 +8,7 @@ import { readSessionCookie, readWorkosSessionCookie, setSessionCookie, setWorkos
 import { loadUserRecord, signedInUser } from '../lib/user-record.js';
 import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
 import { MAX_RENEW_AGE_SECONDS, WEB_SESSION_SECONDS } from '../lib/session-lifetime.ts';
+import { teamKeyAllowed } from '../lib/workspace-access.ts';
 
 /**
  * Auth middleware.
@@ -137,7 +138,7 @@ export async function authMiddleware(
         { sub: claims.sub, login: claims.login, email: claims.email, name: claims.name },
         c.env.SESSION_SECRET,
         renewedLifetime(claims.authTime, nowSeconds),
-        { kind: 'web', authTime: claims.authTime, remember: true },
+        { kind: 'web', authTime: claims.authTime, remember: true, ...(claims.sso ? { sso: claims.sso } : {}) },
       );
       const newResult = await verifySession(newJwt, c.env.SESSION_SECRET);
       if (!newResult.ok) throw new Error(`reissued token failed to verify: ${newResult.reason}`);
@@ -180,6 +181,8 @@ export async function authMiddleware(
   });
   c.set('jti', claims.jti);
   c.set('authTime', claims.authTime);
+  // The company sign-in (SSO) this session came through, for "require SSO".
+  c.set('ssoOrg', claims.sso ?? null);
   // The website and the CLI are different callers: only the website can
   // manage keys, billing or the account (requireWebSession).
   c.set('via', isWebSession ? 'cookie' : 'cli');
@@ -245,6 +248,13 @@ async function keyAuth(c: Context<AppBindings>, next: Next, presented: string): 
     return c.json({ error: 'Invalid or revoked API key' }, 401);
   }
 
+  // A key scoped to a team workspace only reaches routes that know about
+  // workspaces (lib/workspace-access.ts teamKeyAllowed): elsewhere it could
+  // act on its person's personal pages.
+  if (found.workspaceId !== null && !teamKeyAllowed(c.req.method, new URL(c.req.url).pathname)) {
+    return c.json({ error: { code: 'key_scope', message: "This API key belongs to a team workspace and can't use this endpoint yet. Use a personal key, or sign in." } }, 403);
+  }
+
   // The account behind the key. Account deletion removes it (and the key).
   const record = await loadUserRecord(c.env.PAGES_KV, found.userId);
   if (record === null) return c.json({ error: 'Invalid or revoked API key' }, 401);
@@ -253,6 +263,8 @@ async function keyAuth(c: Context<AppBindings>, next: Next, presented: string): 
   c.set('jti', null);
   c.set('via', 'key');
   c.set('apiKeyId', found.id);
+  // The workspace the key acts in (0: personal). lib/workspace-access.ts keeps it there.
+  c.set('keyWorkspace', found.workspaceId ?? 0);
 
   const now = Date.now();
   if (lastUsedDue(found.lastUsedAt, now)) {

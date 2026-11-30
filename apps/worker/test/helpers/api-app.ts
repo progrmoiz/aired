@@ -9,7 +9,9 @@ import { fakeD1 } from "./d1.ts";
  *
  * X-Test-User signs a request in as that id (as an API key caller, or as
  * X-Test-Via says: "cookie" for the website's session), and
- * X-Test-Bad-Key answers 401 the way a revoked API key does.
+ * X-Test-Bad-Key answers 401 the way a revoked API key does. X-Test-Email
+ * gives the signed-in person a verified email; X-Test-Key-Workspace scopes
+ * an API key caller to a team workspace (0: a personal key).
  */
 const { Hono } = await import("hono");
 type Context = import("hono").Context;
@@ -53,8 +55,14 @@ export function setupApi(extra: { routes?: (app: InstanceType<typeof Hono>) => v
   applyApiContract(app as never, (async (c: Context, next: () => Promise<void>) => {
     if (c.req.header("X-Test-Bad-Key") !== undefined) return c.json({ error: "Invalid or revoked API key" }, 401);
     const id = c.req.header("X-Test-User");
-    c.set("user", id === undefined ? null : { id: Number(id), login: `u${id}`, email: null, name: null });
+    c.set("user", id === undefined ? null : { id: Number(id), login: `u${id}`, email: c.req.header("X-Test-Email") ?? null, name: null });
     c.set("via", id === undefined ? null : (c.req.header("X-Test-Via") ?? "key"));
+    // An API key's workspace (0: personal), as authMiddleware sets it from the key row.
+    const keyWs = c.req.header("X-Test-Key-Workspace");
+    if (keyWs !== undefined) c.set("keyWorkspace", Number(keyWs));
+    // A session that signed in through a workspace's SSO (its WorkOS organization).
+    const sso = c.req.header("X-Test-Sso");
+    if (sso !== undefined) c.set("ssoOrg", sso);
     c.set("jti", null);
     c.set("requestId", "test");
     await next();

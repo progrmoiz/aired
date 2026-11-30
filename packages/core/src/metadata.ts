@@ -48,6 +48,12 @@ export type PageMetadata = {
    * slide. Absent or null: the automatic screenshot. Copied from the D1 row.
    */
   thumb?: PageThumb | null;
+  /**
+   * Who published a team page (the worker's lib/workspace-access.ts). A team
+   * page's ownerId is its workspace (a negative number); this is the person.
+   * Absent on personal pages.
+   */
+  createdBy?: number | null;
 };
 
 /** A custom thumbnail. `v` changes with every change, for link-preview cache-busting. */
@@ -120,6 +126,7 @@ export function parseMetadata(raw: string): PageMetadata | null {
       allowComments: obj["allowComments"] === true,
       installable: obj["installable"] === true,
       thumb: parseThumb(obj["thumb"]),
+      ...(typeof obj["createdBy"] === "number" ? { createdBy: obj["createdBy"] } : {}),
     };
   } catch {
     return null;

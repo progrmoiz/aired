@@ -468,6 +468,8 @@ export function acceptStatements(
     // And their places on the old owner's custom domains (lib/custom-domains.ts).
     db.prepare(`DELETE FROM custom_domain_paths WHERE page_id IN (${moved})`).bind(...movedArgs),
     db.prepare(`UPDATE custom_domains SET default_page_id = NULL WHERE default_page_id IN (${moved})`).bind(...movedArgs),
+    // Who the old owner shared them with (page_shares): the new owner starts from their own choices.
+    db.prepare(`DELETE FROM page_shares WHERE page_id IN (${moved})`).bind(...movedArgs),
     // Pages from before D1 pages still have a claims row: it follows.
     db.prepare(`UPDATE page_claims SET owner_id = ?, token_hash = ?, claimed_at = ? WHERE page_id IN (${moved})`).bind(toUser, tokenHash, now, ...movedArgs),
     pagesStatement(moved, movedArgs),
