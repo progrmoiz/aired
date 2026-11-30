@@ -38,7 +38,9 @@ export const BACKUP_KV_PREFIXES = [
 ] as const;
 
 /** Tables that only hold short-lived working state; restoring them is pointless. */
-export const BACKUP_SKIP_TABLES = new Set(['d1_migrations', 'sweep_candidates', '_cf_KV', '_cf_METADATA']);
+// viewer_sources: each viewer's own rows (lib/viewer-sources.ts) are theirs alone and short-lived;
+// they're fetched again when the viewer looks, so backups never hold a copy.
+export const BACKUP_SKIP_TABLES = new Set(['d1_migrations', 'sweep_candidates', '_cf_KV', '_cf_METADATA', 'viewer_sources']);
 
 /** KV keys per list call (KV's maximum) and per bulk get (KV's maximum). */
 export const KV_CHUNK = 1000;

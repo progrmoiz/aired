@@ -524,6 +524,9 @@ pageDb.post("/c/:id/dataset", async (c) => {
   try {
     if (await viewsUsedUp(c.env.DB, id, live.reads, live.readCount)) return problem(c, 410, "gone", "This page is gone.");
     if ((await currentGate(c, id, live.pin, live.access)) !== check.gate) return GATE_CHANGED(c);
+    // A per-viewer source (lib/viewer-sources.ts) has no page dataset: the runtime asks /c/:id/vsource for this viewer's own state.
+    const perViewer = await c.env.DB.prepare("SELECT 1 AS y FROM page_sources WHERE page_id = ? AND name = ? AND kind = 'mcp' AND json_extract(config, '$.per_viewer') = 1").bind(id, name).first<{ y: number }>();
+    if (perViewer !== null) return c.json({ version: 0, value: null, meta: null, updated_at: null, per_viewer: true });
     const since = typeof body.since === "number" ? body.since : -1;
     if (since >= 0 && (await datasetVersion(c.env.DB, id, name)) === since) return c.json({ version: since, changed: false });
     const ds = await readPageDataset(c.env.DB, id, name);

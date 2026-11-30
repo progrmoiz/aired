@@ -9,7 +9,8 @@ import { dohResolver, SourceFetchError } from "../lib/source-net.ts";
 import { ownHosts } from "../lib/source-runner.ts";
 import { exchangeCode, randomToken, sha256Hex } from "../lib/source-oauth.ts";
 import { MCP_META_MAX_BYTES } from "../lib/source-limits.ts";
-import { completeConnection, failFlow, openFlow, parkFlow, sealConnection, sealFlow, takeFinish, takeFlow, type ConnectionRow, type Flow } from "../lib/source-connections.ts";
+import { completeConnection, failFlow, openFlow, parkFlow, sealConnection, sealFlow, takeFinish, takeFlow, VIEWER_PRINCIPAL, type ConnectionRow, type Flow } from "../lib/source-connections.ts";
+import { finishViewerFlow } from "./viewer-sources.ts";
 
 /**
  * Where a remote MCP server's sign-in comes back to (lib/source-oauth.ts):
@@ -117,6 +118,14 @@ async function callback(c: Context<AppBindings>, ref: string | null): Promise<Re
   }
   const code = c.req.query("code") ?? "";
   if (code === "" || code.length > 4000) return page(c, 400, "Not connected", "<p>The server sent no code back. Start again.</p>");
+  // A viewer's own sign-in (routes/viewer-sources.ts): bound to the browser and person that started it, never to an aired account.
+  if (row.principalKind === VIEWER_PRINCIPAL || flow.viewer !== undefined) {
+    if (row.principalKind !== VIEWER_PRINCIPAL || flow.viewer === undefined) {
+      await failFlow(c.env.DB, row.id, "The sign-in's principal doesn't match its flow.", now);
+      return page(c, 400, "Not connected", "<p>This sign-in can't be finished. Nothing was saved.</p>");
+    }
+    return finishViewerFlow(c, row, flow, code);
+  }
   // Someone else signed in to aired: their browser never finishes this owner's sign-in.
   const user = c.get("user");
   const viaBrowser = c.get("via") === "cookie";

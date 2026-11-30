@@ -23,7 +23,8 @@ async function readDatasets(db: D1Database, pageId: string, max = 30): Promise<M
   for (const d of await Promise.all(list.map((s) => readPageDataset(db, pageId, s.name)))) if (d !== null) out.set(d.name, { value: d.value, updatedAt: d.updatedAt });
   return out;
 }
-import { sourceSummary } from "../lib/source-kinds.ts";
+import { sourceHost, sourceSummary } from "../lib/source-kinds.ts";
+import { isPerViewer } from "../lib/viewer-sources.ts";
 import { columnsOf, type Row } from "../lib/source-transform.ts";
 import { describeSchedule } from "../lib/source-schedule.ts";
 import { fileSlug, rowsToTable, tableToCsv, tableToXlsx, XLSX_TYPE } from "../lib/table-file.ts";
@@ -195,6 +196,15 @@ dataPanel.post("/c/:id/sources", async (c) => {
     ? await mintPanelToken(c.env.SESSION_SECRET, id, Math.floor(Date.now() / 1000) + DOWNLOAD_TOKEN_SECONDS, v.gate, v.owner, "d")
     : null;
   const datasets = names.map((n) => {
+    const src = byName.get(n);
+    // Per viewer (lib/viewer-sources.ts): no rows here at all, only where each viewer opens their own.
+    if (src !== undefined && isPerViewer(src)) {
+      return {
+        name: n, description: src.description, kind: src.kind, summary: sourceSummary(src.kind, src.config), per_viewer: true, app: sourceHost(src.kind, src.config),
+        connect_url: `${origin}/p/${encodeURIComponent(id)}/source/${encodeURIComponent(n)}`,
+        updated_at: null, next_refresh_at: null, schedule_text: null, status: null, error: null, rows: null, columns: [], preview: [], csv_url: null, xlsx_url: null,
+      };
+    }
     const d = data.get(n);
     const rows = d && Array.isArray(d.value) ? d.value : null;
     const view = datasetView(n, rows, byName.get(n) ?? null, d?.updatedAt ?? null, v.owner);

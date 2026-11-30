@@ -619,7 +619,7 @@ test("the page's runtime reads one dataset by name", async () => {
   await t.owner("POST", "/api/pages/board/sources", 7, salesSource());
   const { html } = await t.open("board");
   assert.ok(html.includes("subscribe:function(name,fn)"), "the live runtime's aired.data.subscribe(name, fn)");
-  assert.ok(html.includes("a.sources={list:"), "aired.sources.list()");
+  assert.ok(html.includes("S.list=function(){return list()"), "aired.sources.list()");
   // The panel follows each dataset through the page's own subscribe, so a refresh over the socket reaches it.
   assert.ok(html.includes("A.data.subscribe(d.name"), "the panel subscribes per dataset");
   assert.ok(html.indexOf("subscribe:function(name,fn)") < html.indexOf("A.data.subscribe(d.name"), "the runtime loads before the panel");

@@ -124,6 +124,9 @@ function addFlags(cmd: Command): Command {
     .option('--oauth', 'mcp: sign in with your OAuth connection to this server (aired source connect <server> first)')
     .option('--connection <id>', 'mcp: a connection id (con_…) instead of picking it by the server')
     .option('--confirm-read-only', "mcp: the server doesn't mark the tool read-only, and you confirm it only reads")
+    .option('--per-viewer', 'mcp: each viewer connects their own account and sees only their own rows (pages shared with named people)')
+    .option('--viewer-rows <mode>', "mcp --per-viewer: private (default: only aired's own page shows a viewer's rows) or page (the page's code gets them too)")
+    .option('--viewer-scope <scopes>', 'mcp --per-viewer: the OAuth scopes viewers are asked for (default: only the read scopes the server offers)')
 }
 
 export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {

@@ -96,13 +96,21 @@ function fromDb(r: DbRow): ConnectionRow {
 }
 
 /** A connection's tokens and how to refresh them; `client` comes from the shared registration when there is one. */
-export type ConnectionSecrets = { tokens: Tokens; client: OAuthClient; token_endpoint: string; resource: string; issuer: string };
+export type ConnectionSecrets = { tokens: Tokens; client: OAuthClient; token_endpoint: string; resource: string; issuer: string; revocation_endpoint?: string | null };
 
 /** A started sign-in: what the callback needs, and (parked) the tokens waiting for the owner. */
-export type Flow = { verifier: string; client: OAuthClient; client_ref: string | null; as: OAuthServer; redirect_uri: string; tokens?: Tokens };
+export type Flow = { verifier: string; client: OAuthClient; client_ref: string | null; as: OAuthServer; redirect_uri: string; tokens?: Tokens; viewer?: ViewerFlow };
 
-/** The principal whose account at the server a connection is. Only 'owner' exists today. */
+/**
+ * A viewer's sign-in (lib/viewer-sources.ts): whose it is, for which page and
+ * source, what they agreed to, and the hash of the one-use cookie the browser
+ * that started it holds. The callback finishes it only in that browser.
+ */
+export type ViewerFlow = { page: string; source: string; viewer: string; email: string; consent: string; binding: string };
+
+/** The principal whose account at the server a connection is: the page owner's, or one viewer's (lib/viewer-sources.ts). */
 export const OWNER_PRINCIPAL = "owner";
+export const VIEWER_PRINCIPAL = "viewer";
 export type ConnectionEnv = SecretsEnv & { DB: D1Database };
 
 export const connectionBinding = (origin: string) => `mcp:${origin}`;
@@ -216,8 +224,9 @@ export async function connectionFor(db: D1Database, ownerId: number, origin: str
   return r === null ? null : fromDb(r);
 }
 
+/** The owner's own sign-ins; viewers' sign-ins on the owner's pages never count against (or show in) the owner's. */
 export async function countConnections(db: D1Database, ownerId: number): Promise<number> {
-  const r = await db.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE owner_id = ?").bind(ownerId).first<{ n: number }>();
+  const r = await db.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE owner_id = ? AND principal_kind = 'owner'").bind(ownerId).first<{ n: number }>();
   return r?.n ?? 0;
 }
 
@@ -242,6 +251,28 @@ export async function putFlow(
   await db
     .prepare("UPDATE source_connections SET flow_state = ?, flow = ?, flow_expires_at = ?, finish_hash = NULL, updated_at = ? WHERE id = ? AND owner_id = ?")
     .bind(flow.stateHash, flow.sealed, flow.expiresAt, now, c.id, c.ownerId)
+    .run();
+}
+
+/** A viewer's sign-in, only by its own principal: never the owner's, never another viewer's. */
+export async function getViewerConnection(db: D1Database, id: string, principalId: string): Promise<ConnectionRow | null> {
+  const r = await db.prepare("SELECT * FROM source_connections WHERE id = ? AND principal_kind = 'viewer' AND principal_id = ?").bind(id, principalId).first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
+/** A viewer's sign-in started: a new pending connection for that viewer's principal, the page's owner managing it. */
+export async function putViewerFlow(
+  db: D1Database,
+  c: { id: string; ownerId: number; principalId: string; server: string; origin: string },
+  flow: { stateHash: string; sealed: string; expiresAt: number },
+  now: number,
+): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO source_connections (id, owner_id, principal_kind, principal_id, server, origin, status, flow_state, flow, flow_expires_at, created_at, updated_at)
+       VALUES (?, ?, 'viewer', ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+    )
+    .bind(c.id, c.ownerId, c.principalId, c.server, c.origin, flow.stateHash, flow.sealed, flow.expiresAt, now, now)
     .run();
 }
 
@@ -296,7 +327,7 @@ export async function markReconnect(db: D1Database, id: string, error: string, n
 }
 
 export async function deleteConnection(db: D1Database, id: string, ownerId: number): Promise<boolean> {
-  const r = await db.prepare("DELETE FROM source_connections WHERE id = ? AND owner_id = ?").bind(id, ownerId).run();
+  const r = await db.prepare("DELETE FROM source_connections WHERE id = ? AND owner_id = ? AND principal_kind = 'owner'").bind(id, ownerId).run();
   return r.meta.changes > 0;
 }
 
@@ -347,8 +378,10 @@ export async function connectionAuth(
   ownerId: number,
   config: { server?: unknown; connection?: unknown },
   fetchOpts: SafeFetchOptions,
-  deps: { now?: () => number; waitMs?: number } = {},
+  deps: { now?: () => number; waitMs?: number; load?: (id: string) => Promise<ConnectionRow | null> } = {},
 ): Promise<McpAuth & { values: () => string[] }> {
+  // Whose sign-in: the owner's by default; a viewer run passes a loader that only finds that viewer's.
+  const load = deps.load ?? ((cid: string) => getConnection(env.DB, cid, ownerId));
   const now = deps.now ?? Date.now;
   let origin: string;
   let host: string;
@@ -360,7 +393,7 @@ export async function connectionAuth(
     throw new SourceFetchError("blocked_url", "The MCP server's address isn't a URL.");
   }
   const id = typeof config.connection === "string" ? config.connection : "";
-  let row = id === "" ? null : await getConnection(env.DB, id, ownerId);
+  let row = id === "" ? null : await load(id);
   if (row === null) throw new SourceFetchError("reconnect", `Connect ${host} first: this source's sign-in is gone.`);
   if (row.origin !== origin) throw new SourceFetchError("reconnect", `This source's sign-in is for another server. Connect ${host}.`);
   if (row.status !== "ok") throw reconnect(host);
@@ -397,7 +430,7 @@ export async function connectionAuth(
       for (let i = 0; i < 8; i++) {
         if (Date.now() + (deps.waitMs ?? 400) > fetchOpts.deadline) break;
         await sleep(deps.waitMs ?? 400);
-        const fresh = await getConnection(env.DB, cur.id, ownerId);
+        const fresh = await load(cur.id);
         if (fresh === null || fresh.status !== "ok") throw reconnect(host);
         const t = await openConnection(env, fresh).catch(() => null);
         if (t !== null && t.tokens.access_token !== secrets.tokens.access_token) {

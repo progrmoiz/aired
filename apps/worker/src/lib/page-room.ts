@@ -79,6 +79,8 @@ export type PushMessage =
   | { t: "db"; c: string; op: "put" | "del"; id: string; row?: unknown; v: number; audience: "all" | "author"; author: string }
   | { t: "data"; v: number }
   | { t: "dataset"; name: string; v: number }
+  /** A per-viewer source's rows changed for one viewer (lib/viewer-sources.ts): a signal to that viewer's tabs only, never rows. */
+  | { t: "vsource"; name: string; v: number; viewer: string }
   | { t: "reload"; etag: string }
   | { t: "resync" }
   | { t: "recheck" }
@@ -257,6 +259,18 @@ export class PageRoom {
         const att = attachment(ws);
         if (att === null || att.sub === null || !att.subs.includes(msg.c)) continue;
         if (audience === "author" && att.sub !== author) continue;
+        if (send(ws, text)) sent++;
+      }
+      return sent;
+    }
+    if (msg.t === "vsource") {
+      // Only the sockets of the viewer whose rows changed; the message doesn't say who that is.
+      const { viewer, ...out } = msg;
+      if (!SUB.test(viewer)) return 0;
+      const text = JSON.stringify(out);
+      for (const ws of this.ctx.getWebSockets(`s:${viewer}`)) {
+        const att = attachment(ws);
+        if (att === null || att.sub !== viewer) continue;
         if (send(ws, text)) sent++;
       }
       return sent;

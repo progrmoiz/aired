@@ -19,6 +19,8 @@ export type SourceView = {
   secrets: string[]
   columns: string[]
   mcp?: { warnings?: string[] }
+  /** Each viewer connects their own account: the owner sees only counts. */
+  per_viewer?: { rows_mode: string; viewers: { connected: number; ok: number; error: number; reconnect: number; last_run_at: string | null } }
 }
 
 export const KINDS = ['url', 'google_sheet', 'airtable', 'notion', 'github', 'postgres_http', 'mcp'] as const
@@ -63,6 +65,9 @@ export interface SourceFlags {
   oauth?: boolean
   connection?: string
   confirmReadOnly?: boolean
+  perViewer?: boolean
+  viewerRows?: string
+  viewerScope?: string
   listTools?: boolean
 }
 
@@ -184,6 +189,17 @@ export function sourceBody(f: SourceFlags, env: NodeJS.ProcessEnv = process.env)
         if (f.connection) config.connection = f.connection
       } else config.auth = tokenAuth ? 'token' : 'none'
       if (f.confirmReadOnly) config.confirm_read_only = true
+      // Each viewer connects their own account (a page shared with named people only).
+      if (f.perViewer) {
+        if (tokenAuth || f.connection || f.confirmReadOnly) throw new Error('--per-viewer uses each viewer\'s own sign-in: no token, --connection or --confirm-read-only')
+        config.auth = 'oauth'
+        config.per_viewer = true
+        if (f.viewerRows) {
+          if (f.viewerRows !== 'private' && f.viewerRows !== 'page') throw new Error("--viewer-rows is private (only aired's own page shows a viewer's rows) or page (the page's code gets them too)")
+          config.viewer_rows = f.viewerRows
+        }
+        if (f.viewerScope) config.scope = f.viewerScope
+      } else if (f.viewerRows || f.viewerScope) throw new Error('--viewer-rows and --viewer-scope go with --per-viewer')
       break
     }
     case 'postgres_http':
@@ -231,8 +247,8 @@ export function sourceRows(list: SourceView[]): Record<string, string>[] {
     id: s.id,
     from: clean(s.summary),
     status: s.status === 'error' ? `error: ${clean(s.last_error ?? '').slice(0, 60)}` : s.status,
-    rows: s.rows === null ? '' : String(s.rows),
-    updated: ago(s.last_ok_at),
+    rows: s.per_viewer ? `${s.per_viewer.viewers.connected} viewer${s.per_viewer.viewers.connected === 1 ? '' : 's'}` : s.rows === null ? '' : String(s.rows),
+    updated: s.per_viewer ? ago(s.per_viewer.viewers.last_run_at) : ago(s.last_ok_at),
     schedule: s.schedule_text,
   }))
 }

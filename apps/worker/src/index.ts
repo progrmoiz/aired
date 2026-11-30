@@ -12,6 +12,8 @@ import { pageDb } from "./routes/page-db.ts";
 import { openBeacon } from "./routes/opens.ts";
 import { pruneOpens } from "./lib/opens-store.ts";
 import { runOpenAlerts } from "./lib/open-alerts.ts";
+import { viewerSources } from "./routes/viewer-sources.ts";
+import { pruneViewerSources } from "./lib/viewer-sources.ts";
 import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
@@ -217,6 +219,9 @@ app.route("/", dataPanel);
 // The open beacon (POST /c/:id/open, routes/opens.ts), with its own body cap
 // and CORS headers, before the data layer's /c/* routes.
 app.route("/", openBeacon);
+// Per-viewer data sources: the page's calls (POST /c/:id/vsource*) and aired's
+// own page where each viewer connects their account (routes/viewer-sources.ts).
+app.route("/", viewerSources);
 // aired.db, datasets, the live channel's socket and "save as you"
 // (routes/page-db.ts), before collect's catch-all for /c/:id/:op.
 app.route("/", pageDb);
@@ -353,7 +358,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const connections = await pruneConnections(env.DB, now);
   // Opens past 90 days, and recipient links, opens and alerts of pages that are gone or changed owner.
   const opens = await pruneOpens(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens });
+  // Viewers' own sign-ins and rows: pages, sources or people gone, or unused for a month.
+  const viewerSourceRows = await pruneViewerSources(env, now).catch((err) => {
+    log("error", "viewer_sources_prune_failed", { err: String(err) });
+    return 0;
+  });
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, viewerSourceRows });
 }
 
 /**

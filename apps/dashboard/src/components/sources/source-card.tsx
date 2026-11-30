@@ -122,12 +122,21 @@ export function SourceCard({ pageId, source, limits, onChange, onRemoved }: {
   }
 
   const status: SourceStatus = refreshing ? 'running' : source.status
-  const facts = [
-    source.last_ok_at ? `Updated ${relativeAge(source.last_ok_at)}` : 'Never updated',
-    typeof source.rows === 'number' ? plural(source.rows, 'row') : null,
-    source.schedule_text,
-    source.next_run_at && !source.paused ? `Next refresh ${untilWords(source.next_run_at)}` : null,
-  ].filter(Boolean) as string[]
+  // Per viewer: how many connected and how their last runs went; never their rows.
+  const pv = source.per_viewer
+  const facts = (pv
+    ? [
+        `${plural(pv.viewers.connected, 'viewer')} connected`,
+        pv.viewers.error + pv.viewers.reconnect > 0 ? `${pv.viewers.error + pv.viewers.reconnect} need attention` : null,
+        pv.viewers.last_run_at ? `Last run ${relativeAge(pv.viewers.last_run_at)}` : null,
+        pv.rows_mode === 'page' ? 'Rows: viewer and page code' : 'Rows: viewer only',
+      ]
+    : [
+        source.last_ok_at ? `Updated ${relativeAge(source.last_ok_at)}` : 'Never updated',
+        typeof source.rows === 'number' ? plural(source.rows, 'row') : null,
+        source.schedule_text,
+        source.next_run_at && !source.paused ? `Next refresh ${untilWords(source.next_run_at)}` : null,
+      ]).filter(Boolean) as string[]
 
   return (
     <Card className="gap-0 py-0">
@@ -156,6 +165,7 @@ export function SourceCard({ pageId, source, limits, onChange, onRemoved }: {
             {source.last_error}{source.fail_count > 1 && <span className="text-destructive/80"> · failed {source.fail_count} times in a row</span>}
           </p>
         )}
+        {pv && <p className="text-[13px] text-muted-foreground">Each person the page is shared with connects their own account and sees only their own rows. Their copy runs when they open the page. You see counts, never their data.</p>}
         {source.status === 'paused' && <p className="text-[13px] text-warn">Paused, so it doesn’t refresh on its schedule. {source.kind === 'mcp' && source.last_error ? `${source.last_error} ` : ''}{source.kind === 'mcp' ? 'Fix it with Edit, or refresh it to try again.' : 'Refresh it now to start it again.'}</p>}
         {source.status === 'reconnect' && (
           <p className="text-[13px] text-warn" role="status">
@@ -174,9 +184,11 @@ export function SourceCard({ pageId, source, limits, onChange, onRemoved }: {
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 border-t border-border px-4 py-2.5">
-        <Button variant="outline" size="sm" onClick={refresh} disabled={refreshing || source.status === 'running'} aria-busy={refreshing || undefined}>
-          <RefreshCwIcon className={cn(refreshing && 'animate-spin')} />{refreshing ? 'Refreshing…' : 'Refresh now'}
-        </Button>
+        {!pv && (
+          <Button variant="outline" size="sm" onClick={refresh} disabled={refreshing || source.status === 'running'} aria-busy={refreshing || undefined}>
+            <RefreshCwIcon className={cn(refreshing && 'animate-spin')} />{refreshing ? 'Refreshing…' : 'Refresh now'}
+          </Button>
+        )}
         {source.status === 'reconnect' && source.mcp && (
           <Button size="sm" onClick={reconnect} disabled={connecting} aria-busy={connecting || undefined}><PlugIcon />{connecting ? 'Waiting for you to approve…' : 'Reconnect'}</Button>
         )}

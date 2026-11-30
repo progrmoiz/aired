@@ -67,6 +67,9 @@ type Draft = {
   result: 'auto' | 'structured' | 'json' | 'csv'
   mcpAuth: 'none' | 'token' | 'oauth'
   confirm: boolean
+  /** Each viewer connects their own account (pages shared with named people). */
+  perViewer: boolean
+  viewerRows: 'private' | 'page'
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
@@ -111,6 +114,8 @@ function draftOf(source: Source | undefined, limits: SourceLimits): Draft {
     result: (['auto', 'structured', 'json', 'csv'].includes(str(c.result)) ? c.result : 'auto') as Draft['result'],
     mcpAuth: c.auth === 'token' || c.auth === 'oauth' ? c.auth : 'none',
     confirm: c.confirm_read_only === true,
+    perViewer: c.per_viewer === true,
+    viewerRows: c.viewer_rows === 'page' ? 'page' : 'private',
   }
 }
 
@@ -162,6 +167,10 @@ function buildConfig(d: Draft, saved?: Record<string, unknown>): Built {
       if (args && !args.ok) return args
       const server = d.server.trim()
       const same = saved?.server === server && saved?.tool === d.tool.trim()
+      // Each viewer's own sign-in: no connection or confirmation of the owner's.
+      if (d.perViewer) {
+        return { ok: true, value: { server, tool: d.tool.trim(), arguments: args ? args.value : {}, result: d.result, auth: 'oauth', per_viewer: true, viewer_rows: d.viewerRows, ...(typeof saved?.scope === 'string' ? { scope: saved.scope } : {}) } }
+      }
       return {
         ok: true,
         value: {
@@ -270,7 +279,8 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
     }
     const got = collect()
     if (!got) return
-    const timing = { schedule: d.schedule, ...(d.schedule === 'daily' || d.schedule === 'weekly' ? { at: d.at } : {}), ...(d.schedule === 'weekly' ? { day: d.day } : {}) }
+    const perViewer = d.kind === 'mcp' && d.perViewer
+    const timing = perViewer ? { schedule: 'manual' } : { schedule: d.schedule, ...(d.schedule === 'daily' || d.schedule === 'weekly' ? { at: d.at } : {}), ...(d.schedule === 'weekly' ? { day: d.day } : {}) }
     let body: Record<string, unknown>
     if (!editing) {
       body = {
@@ -288,10 +298,10 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
       if (configChanged || secretsChanged) body.config = got.config
       if (secretsChanged) body.secrets = got.secrets
       if (transformChanged) body.transform = got.transform
-      if (joinSchedule(d.schedule, d.at, d.day) !== source.schedule) Object.assign(body, timing)
+      if (!perViewer && joinSchedule(d.schedule, d.at, d.day) !== source.schedule) Object.assign(body, timing)
       if (d.stale !== source.stale_after) body.stale_after = d.stale
       if (Object.keys(body).length === 0) { onCancel?.(); return }
-      if (configChanged || secretsChanged || transformChanged) body.run = true
+      if ((configChanged || secretsChanged || transformChanged) && !perViewer) body.run = true
     }
     setSaving(true)
     setError(null)
@@ -637,6 +647,20 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
                 </label>
               )
             })()}
+            <div className="grid gap-2 rounded-lg border border-input px-3 py-2.5 text-sm">
+              <label className="flex items-start gap-2.5">
+                <input type="checkbox" className="mt-0.5 size-4 accent-current" checked={d.perViewer} onChange={(e) => set('perViewer', e.target.checked)} aria-invalid={bad('config.per_viewer')} />
+                <span><b className="font-medium">Each viewer connects their own account.</b> <span className="text-muted-foreground">On a page shared with named people, each person signs in to this server themselves and sees only their own rows. You see how many connected, never their data. Only tools the server marks read-only run; no schedule.{editing && source?.config.per_viewer === true ? ' Changing the server, tool, arguments, transform or who sees the rows disconnects everyone.' : ''}</span></span>
+              </label>
+              {d.perViewer && (
+                <Field id={id('viewer-rows')} label="Who sees a viewer’s rows">
+                  <NativeSelect id={id('viewer-rows')} value={d.viewerRows} onChange={(e) => set('viewerRows', e.target.value as Draft['viewerRows'])} aria-invalid={bad('config.viewer_rows')}>
+                    <option value="private">Only them, on aired’s own page (the page’s code never gets them)</option>
+                    <option value="page">Them, and the page’s code, to chart them (viewers are told)</option>
+                  </NativeSelect>
+                </Field>
+              )}
+            </div>
           </>
         )}
       </div>
