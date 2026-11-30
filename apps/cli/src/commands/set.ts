@@ -108,7 +108,7 @@ export function makeSetCommand(globalOpts: () => GlobalOpts): Command {
     .option('--no-allow-embed', 'Stop other sites showing it in an iframe (aired.sh/embed/<id> and pasted-link embeds)')
     .option('--allow-comments', 'Put a Comment button on the page: anyone who can open it can comment (read them with aired comments)')
     .option('--no-allow-comments', 'Turn comments off (the default); the ones left stay in aired comments')
-    .option('--installable', 'Let people install it as an app from its link: home screen, full screen, opens offline (the default while it is public)')
+    .option('--installable', 'Let people install it as an app from its link: home screen, full screen, opens offline (the default for new public pages; older pages start off)')
     .option('--no-installable', 'Stop it being installable as an app; installed copies delete their offline copy')
     .action(async (id: string, cmdOpts: SetOpts) => {
       const opts = globalOpts()

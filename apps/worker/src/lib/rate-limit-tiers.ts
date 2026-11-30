@@ -81,6 +81,10 @@ export const TIERS = {
   oauth_register: { bucketPrefix: 'rl:oauthreg', limit: 20, windowSeconds: 3600, burst: 'OAUTH_BURST' },
   // MCP OAuth token endpoint: hosted clients refresh for many people from few IPs.
   oauth_token:   { bucketPrefix: 'rl:oauthtok', limit: 5000, windowSeconds: 3600 },
+  // Installable pages' app routes (routes/app.ts: the install screen,
+  // manifest, worker and icons), per caller. Each reads KV and R2 and
+  // parses the page; a phone opening its installed app makes a few.
+  app_shell:     { bucketPrefix: 'rl:app',    limit: 300, windowSeconds: 3600 },
   // CLI device sign-in polls: one every 5 seconds for up to 10 minutes.
   device_poll:   { bucketPrefix: 'rl:devpoll', limit: 400, windowSeconds: 3600 },
 } as const satisfies Record<string, RateLimitTier>;

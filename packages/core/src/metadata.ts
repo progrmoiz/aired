@@ -37,8 +37,9 @@ export type PageMetadata = {
   allowComments?: boolean;
   /**
    * The page may be installed as an app (the worker's lib/app-install.ts),
-   * when it's public and in an account. Absent (records from before the
-   * setting) or true: on. Copied from the D1 row.
+   * when it's public and in an account. Only true is on: absent (records
+   * from before the setting) is off, as the owner never chose it. New pages
+   * are published with true. Copied from the D1 row.
    */
   installable?: boolean;
 };
@@ -81,7 +82,7 @@ export function parseMetadata(raw: string): PageMetadata | null {
       allowPdf: obj["allowPdf"] === true,
       allowEmbed: obj["allowEmbed"] !== false,
       allowComments: obj["allowComments"] === true,
-      installable: obj["installable"] !== false,
+      installable: obj["installable"] === true,
     };
   } catch {
     return null;

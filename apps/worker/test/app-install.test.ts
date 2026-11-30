@@ -26,7 +26,7 @@ const SECRET = "test-session-secret-0123456789abcdef";
 
 // --- Rules ------------------------------------------------------------------
 
-const PUBLIC = { ownerId: 7, pin: null, access: null, reads: null, permanent: true, expiresAt: null } as const;
+const PUBLIC = { ownerId: 7, pin: null, access: null, reads: null, permanent: true, expiresAt: null, installable: true } as const;
 
 test("only a public page in an account, without a view limit, can be installed", () => {
   assert.equal(install.installRefusal(PUBLIC, NOW), null);
@@ -37,6 +37,7 @@ test("only a public page in an account, without a view limit, can be installed",
   assert.equal(install.installRefusal({ ...PUBLIC, access: "people" }, NOW), "people");
   assert.equal(install.installRefusal({ ...PUBLIC, reads: 5 }, NOW), "view_limit");
   assert.equal(install.installRefusal({ ...PUBLIC, installable: false }, NOW), "off");
+  assert.equal(install.installRefusal({ ...PUBLIC, installable: undefined }, NOW), "off", "a page from before the feature stays off");
   assert.equal(install.installRefusal({ ...PUBLIC, permanent: false, expiresAt: new Date(NOW - 1).toISOString() }, NOW), "expired");
   assert.equal(install.installRefusal({ ...PUBLIC, permanent: false, expiresAt: "junk" }, NOW), "expired", "an unreadable expiry fails closed");
 });
@@ -134,7 +135,7 @@ async function setup() {
   const add = async (id: string, ownerId: number | null, extra: Record<string, unknown> = {}, html = PAGE_HTML) => {
     const meta = {
       id, title: "Climbing log", size: html.length, tokenHash, pin: null, reads: null, readCount: 0, permanent: true,
-      createdAt: new Date(NOW - 1000).toISOString(), expiresAt: null, ownerId, project: null, ...extra,
+      createdAt: new Date(NOW - 1000).toISOString(), expiresAt: null, ownerId, project: null, installable: true, ...extra,
     };
     await insertPageRow(db, rowFromMetadata(meta as never, null, NOW));
     kv.set(`page:${id}`, serializeMetadata(meta as never));
@@ -150,6 +151,16 @@ async function setup() {
   await add("offpage001", 7, { installable: false });
   await add("soonpage01", 7, { permanent: false, expiresAt: new Date(NOW + DAY).toISOString() });
   await add("expired001", 7, { permanent: false, expiresAt: new Date(NOW - 1000).toISOString() });
+  // Published before installable pages existed: no field in KV, 0 in D1.
+  await add("oldpage001", 7, { installable: undefined });
+  // A title that poses as a bank.
+  await add("phishpg001", 7, { title: "Chase Mobile" }, `<head><title>Chase Mobile Banking</title><link rel="apple-touch-icon" href="https://evil.test/chase.png"></head><body>Log in</body>`);
+  // Owners' account records (lib/user-record.ts): a display name for 7; 8 is a GitHub account.
+  kv.set("user:7", JSON.stringify({ login: "kim.lee", email: "kim.lee@corp.test", name: "Kim Lee" }));
+  kv.set("user:8", JSON.stringify({ login: "octo-dev", email: null, name: null }));
+  // An email sign-in account with no display name: its login is the email's local part, never shown.
+  await add("janepage01", 1000000000009, { title: "Jane's list" }, `<title>Jane's list</title>`);
+  kv.set("user:1000000000009", JSON.stringify({ login: "jane.doe", email: "jane.doe@corp.test", name: null }));
   kv.set("ent:8", JSON.stringify({ status: "active", currentPeriodEnd: new Date(NOW + 30 * DAY).toISOString() }));
 
   const env = {
@@ -169,9 +180,9 @@ async function setup() {
   const pending: Promise<unknown>[] = [];
   const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); }, passThroughOnException() {} };
   let ipN = 0;
-  const fetch = async (path: string, init: RequestInit & { user?: number } = {}) => {
+  const fetch = async (path: string, init: RequestInit & { user?: number; ip?: string } = {}) => {
     const headers = new Headers(init.headers);
-    headers.set("CF-Connecting-IP", `198.51.100.${++ipN % 250}`);
+    headers.set("CF-Connecting-IP", init.ip ?? `198.51.100.${++ipN % 250}`);
     headers.set("X-Aired-Request", "1");
     if (init.user !== undefined) headers.set("X-Test-User", String(init.user));
     const res = await app.fetch(new Request(path.startsWith("http") ? path : `${SITE}${path}`, { ...init, headers }), env as never, ctx as never);
@@ -186,7 +197,7 @@ async function setup() {
   return { db, raw, kv, env, fetch, views, remove };
 }
 
-const GATED = ["anonpage01", "pinpage001", "peoplepg01", "limitpg001", "offpage001", "expired001", "nosuchpg01"];
+const GATED = ["anonpage01", "pinpage001", "peoplepg01", "limitpg001", "offpage001", "expired001", "nosuchpg01", "oldpage001"];
 
 test("the manifest: the page's name, colours and icons; start_url and scope only that page", async () => {
   const t = await setup();
@@ -317,11 +328,19 @@ test("a page's own inline PNG icon (192px or more) becomes its app icon", async 
   const t = await setup();
   const own = await encodePng(renderIcon({ size: 192, color: "#ff0000", letter: "Z", shape: "apple" }), 192, 192);
   const b64 = btoa(String.fromCharCode(...own));
-  t.env.PAGES_BUCKET.objects.set("pages/pubpage002/index.html", `<head><title>Own</title><link rel="icon" href="data:image/png;base64,${b64}"></head>`);
-  const m = await (await t.fetch("/p/pubpage002/manifest.webmanifest")).json() as { icons: Array<{ src: string; purpose: string }> };
+  const ownPage = `<head><title>Own</title><link rel="icon" href="data:image/png;base64,${b64}"></head>`;
+  t.env.PAGES_BUCKET.objects.set("pages/propage001/index.html", ownPage);
+  const m = await (await t.fetch("/p/propage001/manifest.webmanifest")).json() as { icons: Array<{ src: string; purpose: string }> };
   const anyIcon = m.icons.find((i) => i.purpose === "any" && i.src.includes("192"))!;
   const bytes = new Uint8Array(await (await t.fetch(anyIcon.src)).arrayBuffer());
-  assert.deepEqual(bytes, own, "served as given");
+  assert.deepEqual(bytes, own, "a Pro page's own icon, served as given");
+  // The same page on a free account gets the letter icon, never its own.
+  t.env.PAGES_BUCKET.objects.set("pages/pubpage002/index.html", ownPage);
+  const free = await (await t.fetch("/p/pubpage002/manifest.webmanifest")).json() as { icons: Array<{ src: string; purpose: string }> };
+  const freeIcon = free.icons.find((i) => i.purpose === "any" && i.src.includes("192"))!;
+  const freeBytes = new Uint8Array(await (await t.fetch(freeIcon.src)).arrayBuffer());
+  assert.notDeepEqual(freeBytes, own, "free: custom icons from page content are Pro only");
+  assert.deepEqual(pngSize(freeBytes), { width: 192, height: 192 });
   // A small one, or anything that isn't a PNG, is ignored.
   const tiny = await encodePng(renderIcon({ size: 32, color: "#ff0000", letter: "Z", shape: "apple" }), 32, 32);
   assert.equal(install.ownIconOf(`<link rel="icon" href="data:image/png;base64,${btoa(String.fromCharCode(...tiny))}">`), null);
@@ -348,7 +367,7 @@ test("/p/<id>: an installable page gets the manifest, iOS tags and a storable re
   assert.equal(soon.headers.get("X-Aired-Offline"), "1");
   assert.ok(Number(soon.headers.get("X-Aired-Expires")) > NOW, "a page with an expiry says when the copy stops");
 
-  for (const id of ["anonpage01", "pinpage001", "peoplepg01", "limitpg001", "offpage001"]) {
+  for (const id of ["anonpage01", "pinpage001", "peoplepg01", "limitpg001", "offpage001", "oldpage001"]) {
     const r = await t.fetch(`/p/${id}`);
     assert.equal(r.headers.get("X-Aired-Offline"), null, id);
     const body = await r.text();
@@ -449,15 +468,20 @@ async function bootWorker(code: string, net: (req: SwRequest | string, init?: Re
     await Promise.all(waits);
   };
   /** A request through the worker: the response it gives, or null when it lets the network have it. */
-  const request = async (path: string, init: { method?: string; mode?: string } = {}) => {
+  const request = async (path: string, init: { method?: string; mode?: string; drain?: boolean } = {}) => {
     const req: SwRequest = { url: `${SITE}${path}`, method: init.method ?? "GET", mode: init.mode ?? "navigate", headers: new Headers() };
     let answer: Promise<Response> | null = null;
     const waits: Promise<unknown>[] = [];
     listeners.get("fetch")!({ request: req, preloadResponse: Promise.resolve(undefined), respondWith: (p: Promise<Response>) => { answer = p; }, waitUntil: (p: Promise<unknown>) => waits.push(p) });
     if (answer === null) return null;
-    const res = await answer;
+    const res = (await answer) as Response;
+    // As a browser would: read the page's response while the worker saves its copy.
+    if (init.drain) {
+      const [, ] = await Promise.all([res.clone().arrayBuffer(), Promise.all(waits)]);
+      return res;
+    }
     await Promise.all(waits);
-    return res as Response;
+    return res;
   };
   return { life, request, caches, state };
 }
@@ -645,8 +669,8 @@ test("an own icon's version changes with its bytes, so a changed icon isn't serv
   const a = await encodePng(renderIcon({ size: 192, color: "#ff0000", letter: "A", shape: "apple" }), 192, 192);
   const b = await encodePng(renderIcon({ size: 192, color: "#0000ff", letter: "A", shape: "apple" }), 192, 192);
   const page = (png: Uint8Array) => `<head><title>Same</title><meta name="theme-color" content="#111111"><link rel="icon" href="data:image/png;base64,${btoa(String.fromCharCode(...png))}"></head>`;
-  const va = install.iconVersion(install.appLook(page(a), null, iconLetter));
-  const vb = install.iconVersion(install.appLook(page(b), null, iconLetter));
+  const va = install.iconVersion(install.appLook(page(a), null, iconLetter, { pro: true }));
+  const vb = install.iconVersion(install.appLook(page(b), null, iconLetter, { pro: true }));
   assert.notEqual(va, vb);
   assert.equal(install.ownIconOf(page(a))!.length, a.length);
 });
@@ -687,4 +711,130 @@ test("the shell registers the worker only as the installed app or right after an
   const app = run(true);
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(app.calls.filter((c) => !c.startsWith("update")), ["register /p/pubpage001/sw.js /p/pubpage001", "open /p/pubpage001"]);
+});
+
+// --- Impersonation, defaults, error answers, caps, rate limit --------------------
+
+test("brand check: well-known brands and bank/login/wallet words can't name an app; ordinary titles can", async () => {
+  const { impersonationRisk } = await import("../src/lib/app-brand.ts");
+  for (const bad of ["Chase Mobile", "CHASE", "PayPa1 Login", "Wells-Fargo", "w e l l s f a r g o", "c h a s e", "Coinbase Wallet", "Verify your account",
+    "Bank of America", "Microsoft 365 sign in", "Apple ID", "MetaMask", "Seed phrase backup", "Online Banking", "Casino bonus", "Trust Wallet", "IRS tax refund", "Netflix"]) {
+    assert.notEqual(impersonationRisk(bad), null, bad);
+  }
+  for (const ok of ["Climbing Tracker", "Purchase orders", "Pineapple recipes", "Weekly team rota", "Q4 plan", "Sprint board", "Kim Lee", "Beta Board", "Poll: lunch Friday"]) {
+    assert.equal(impersonationRisk(ok), null, ok);
+  }
+});
+
+test("a flagged title: the app is named after its owner (or 'aired page'), with the letter icon and no full-screen tags on the page", async () => {
+  const t = await setup();
+  const m = await (await t.fetch("/p/phishpg001/manifest.webmanifest")).json() as Record<string, unknown>;
+  assert.equal(m.name, "Kim Lee", "the owner's display name");
+  assert.equal(m.short_name, "Kim Lee");
+  assert.doesNotMatch(JSON.stringify(m), /Chase/i);
+  const html = await (await t.fetch("/p/phishpg001")).text();
+  assert.match(html, /rel="manifest"/);
+  assert.doesNotMatch(html, /apple-mobile-web-app-capable|apple-mobile-web-app-title/, "no full screen from the page itself");
+  assert.match(html, /Chase Mobile Banking/, "the page itself is untouched");
+  const shell = await (await t.fetch("/p/phishpg001/app")).text();
+  assert.match(shell, /<title>Kim Lee<\/title>/);
+  assert.match(shell, /<h1>Kim Lee<\/h1>/);
+  assert.doesNotMatch(shell, /<title>Chase|<h1>Chase/);
+
+  const look = install.appLook(`<title>PayPal Login</title><meta name="theme-color" content="#003087">`, null, iconLetter);
+  assert.equal(look.name, install.NEUTRAL_NAME);
+  assert.equal(look.theme, install.AIRED_THEME, "nor the brand's colour");
+  assert.equal(look.letter, "A");
+  assert.equal(look.ownIcon, null);
+  assert.equal(install.ownerNamed(look, "Kim Lee", iconLetter).name, "Kim Lee");
+  assert.equal(install.ownerNamed(look, "PayPal Support", iconLetter).name, install.NEUTRAL_NAME, "an owner name that poses as a brand isn't used either");
+  assert.equal(install.ownerNamed(install.appLook("<title>Ok</title>", null, iconLetter), "Kim", iconLetter).name, "Ok", "unflagged titles keep their name");
+  // A flagged page never uses its own icon, even on Pro.
+  const own = await encodePng(renderIcon({ size: 192, color: "#0000ff", letter: "C", shape: "apple" }), 192, 192);
+  assert.equal(install.appLook(`<title>Chase</title><link rel="icon" href="data:image/png;base64,${btoa(String.fromCharCode(...own))}">`, null, iconLetter, { pro: true }).ownIcon, null);
+});
+
+test("a free page with its own apple-touch-icon gets no full-screen tags (iOS would show its icon); Pro does", () => {
+  const html = `<head><title>Board</title><link rel="apple-touch-icon" href="https://cdn.test/logo.png"></head>`;
+  const look = install.appLook(html, null, iconLetter);
+  assert.doesNotMatch(install.appHeadTags(SITE, "pubpage001", look, html), /apple-mobile-web-app-capable/);
+  assert.match(install.appHeadTags(SITE, "pubpage001", look, html, { pro: true }), /apple-mobile-web-app-capable/);
+  assert.match(install.appHeadTags(SITE, "pubpage001", look, "<title>Board</title>"), /apple-mobile-web-app-capable/);
+});
+
+test("the install screen says who published it, that aired hosts it and isn't any company's app, and the page's address", async () => {
+  const t = await setup();
+  const kim = await (await t.fetch("/p/pubpage001/app")).text();
+  assert.match(kim, /Published by <b>Kim Lee<\/b>/);
+  assert.match(kim, /Hosted on aired\. This is not an official app of any company\./);
+  assert.match(kim, /<a href="https:\/\/aired\.test\/p\/pubpage001">aired\.test\/p\/pubpage001<\/a>/);
+  assert.doesNotMatch(kim, /kim\.lee/, "never the login made from an email");
+  const gh = await (await t.fetch("/p/propage001/app")).text();
+  assert.match(gh, /Published by <b>@octo-dev<\/b>/, "a GitHub account's public handle");
+  const jane = await (await t.fetch("/p/janepage01/app")).text();
+  assert.match(jane, /Published by <b>an aired account<\/b>/);
+  assert.doesNotMatch(jane, /jane\.doe/);
+  assert.equal(install.publisherName({ login: "x", name: "Chase Support", github: false }), null, "a display name that poses as a brand isn't shown");
+});
+
+test("installing is off for pages published before the feature and on for new ones", async () => {
+  const t = await setup();
+  const old = await (await t.fetch("/api/pages/oldpage001/details", { user: 7 })).json() as Record<string, unknown>;
+  assert.equal(old.installable, false);
+  assert.equal(old.appBlocked, "installing is turned off for it");
+  assert.equal((t.raw.prepare("SELECT installable FROM pages WHERE id = 'oldpage001'").get() as { installable: number }).installable, 0);
+  // A row written before the column existed gets the migration's default: off.
+  t.raw.prepare("INSERT INTO pages (id, owner_id, title, size, token_hash, permanent, created_at, updated_at) VALUES ('legacy0001', 7, 't', 1, 'h', 1, 1, 1)").run();
+  assert.equal((t.raw.prepare("SELECT installable FROM pages WHERE id = 'legacy0001'").get() as { installable: number }).installable, 0);
+  assert.equal(parseMetadata(JSON.stringify({ id: "x", size: 1, tokenHash: "h", readCount: 0, permanent: true, createdAt: "2026-01-01T00:00:00Z" }))!.installable, false);
+
+  const { setupApi } = await import("./helpers/api-app.ts");
+  const s = setupApi();
+  const pub = await (await s.post("/api/publish", { html: "<title>New</title><h1>Hi</h1>" }, { "X-Test-User": "7" })).json() as Record<string, string>;
+  assert.equal((s.raw.prepare("SELECT installable FROM pages WHERE id = ?").get(pub.id) as { installable: number }).installable, 1, "new pages are on");
+  assert.equal(parseMetadata((await s.env.PAGES_KV.get(`page:${pub.id}`))!)!.installable, true);
+});
+
+test("worker: an error answer while online is shown as it is, never the saved copy", async () => {
+  const t = await setup();
+  const w = await workerFor(t, "pubpage001");
+  await w.request("/p/pubpage001");
+  assert.ok(w.caches.stores.get("aired-app-pubpage001")!.has(`${SITE}/p/pubpage001`));
+  const code = await (await t.fetch("/p/pubpage001/sw.js")).text();
+  const down = await bootWorker(code, async () => new BasicResponse("gate unavailable", { status: 503 }));
+  down.caches.stores.set("aired-app-pubpage001", w.caches.stores.get("aired-app-pubpage001")!);
+  const res = await down.request("/p/pubpage001");
+  assert.equal(res!.status, 503);
+  assert.equal(await res!.text(), "gate unavailable");
+});
+
+test("worker: a body with no declared size is read in chunks and dropped past the cap", async () => {
+  let pulled = 0;
+  const chunk = new Uint8Array(1024 * 1024);
+  const code = install.swScript("pubpage001", "1");
+  const w = await bootWorker(code, async (req) => {
+    const url = typeof req === "string" ? req : req.url;
+    if (url.endsWith("/app")) return new BasicResponse("shell", { headers: { "X-Aired-Offline": "1" } });
+    const body = new ReadableStream<Uint8Array>({
+      pull(ctrl) { pulled++; if (pulled > 12) ctrl.close(); else ctrl.enqueue(chunk); },
+    });
+    return new BasicResponse(body, { headers: { "X-Aired-Offline": "1", "Content-Security-Policy": "sandbox allow-scripts" } });
+  });
+  await w.life("install");
+  // The worker hands the page its response at once; the copy is only ever kept within the cap.
+  const res = await w.request("/p/pubpage001", { drain: true });
+  assert.equal(res!.status, 200);
+  assert.equal(w.caches.stores.get("aired-app-pubpage001")!.has(`${SITE}/p/pubpage001`), false, "a 12 MB body with no size isn't kept");
+  const src = install.swScript("pubpage001", "1");
+  assert.match(src, /reader\.read\(\)/, "read in chunks");
+  assert.match(src, /if \(total > max\) \{ reader\.cancel\(\)/, "and cancelled once past the cap");
+});
+
+test("the app routes have a per-caller rate limit", async () => {
+  const t = await setup();
+  let last = 0;
+  for (let i = 0; i < 301; i++) last = (await t.fetch("/p/pubpage002/sw.js", { ip: "203.0.113.77" })).status;
+  assert.equal(last, 429);
+  assert.equal((await t.fetch("/p/pubpage002/manifest.webmanifest", { ip: "203.0.113.77" })).status, 429);
+  assert.equal((await t.fetch("/p/pubpage002/manifest.webmanifest", { ip: "203.0.113.78" })).status, 200, "another caller is fine");
 });

@@ -285,6 +285,9 @@ export async function createFromPublish(
     ownerId: user !== null ? user.id : null,
     project: normalizeProject(project),
     ...(carry.access === "people" ? { access: "people" as const } : {}),
+    // Installable as an app while it's public (lib/app-install.ts): on for
+    // every page published from now on; pages from before stay off.
+    installable: true,
   };
 
   // D1 row, R2 HTML and KV cache record, or nothing (lib/page-write.ts).

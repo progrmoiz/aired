@@ -1,5 +1,6 @@
-// The "Install as an app" part of #page/<page id>: the owner's switch, on
-// by default, and the install link to share. A public page in an account
+// The "Install as an app" part of #page/<page id>: the owner's switch (on
+// for new pages, off for pages from before the feature), and the install
+// link to share. A public page in an account
 // can be added to a home screen (iPhone, Android) or installed from Chrome
 // and Edge: it opens full screen with its own name, icon and colour, and
 // still opens without signal. The card says why when it can't be.
@@ -49,7 +50,7 @@ export function AppCard({ pageId }: { pageId: string }) {
       <div className="px-5 py-4">
         <p className="text-sm font-medium">Install as an app</p>
         <p className="text-xs text-subtle">
-          People can install this page from its install link: Add to Home Screen on iPhone, Install app in Chrome or Edge. It opens full screen with its own name and icon, and still opens offline, showing the last version they saw.
+          People can install this page from its install link: Add to Home Screen on iPhone, Install app in Chrome or Edge. It opens full screen with its own name and icon, and still opens offline, showing the last version they saw. aired may change the app’s name or icon if the title looks like a brand or a sign-in page.
         </p>
         {appUrl !== null && (
           <div className="mt-3 grid gap-1">

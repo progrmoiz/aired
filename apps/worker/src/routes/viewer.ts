@@ -36,7 +36,9 @@ import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import { pageDataFlags } from "../lib/source-store.ts";
 import { dataPanelFor } from "../lib/data-panel.ts";
 import { refreshStaleOnOpen } from "../lib/source-runner.ts";
-import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark } from "../lib/app-install.ts";
+import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark, ownerNamed } from "../lib/app-install.ts";
+import { loadUserRecord } from "../lib/user-record.ts";
+import { isGithubId } from "../lib/user-link.ts";
 import { iconLetter } from "../lib/app-icon.ts";
 import type { Context } from "hono";
 
@@ -328,7 +330,14 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   const install = embed ? "embed" : installRefusal(metadata, now);
   const personal = known !== null || visitor !== null || (viewerUser != null && viewerUser.id === metadata.ownerId);
   applyOfflineHeaders(headers, offlineMark({ refusal: install === "embed" ? "off" : install, embed, personal }), metadata.permanent ? null : metadata.expiresAt);
-  const appTags = install === null ? appHeadTags(siteOrigin(c.env), id, appLook(html, metadata.title, iconLetter), html) : "";
+  // Only Pro pages use their own icon; a title that poses as a brand gets
+  // the neutral name (the owner's name is only looked up then, rarely).
+  let look = install === null ? appLook(html, metadata.title, iconLetter, { pro: plan === "pro" }) : null;
+  if (look !== null && look.flagged !== null && metadata.ownerId !== null) {
+    const rec = await loadUserRecord(c.env.PAGES_KV, metadata.ownerId).catch(() => null);
+    look = ownerNamed(look, rec?.name ?? (rec !== null && isGithubId(metadata.ownerId) ? rec.login : null), iconLetter);
+  }
+  const appTags = look !== null ? appHeadTags(siteOrigin(c.env), id, look, html, { pro: plan === "pro" }) : "";
 
   // The shim must run before page scripts, so it goes in after the bar's
   // own <head> injection.

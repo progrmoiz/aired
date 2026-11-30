@@ -3,9 +3,16 @@ import type { Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseMetadata } from "@aired/core";
 import { siteOrigin } from "../lib/origin.ts";
+import { getEntitlements } from "../lib/entitlements.ts";
+import { loadUserRecord } from "../lib/user-record.ts";
+import { isGithubId } from "../lib/user-link.ts";
+import { rateLimit } from "../middleware/rate-limit.js";
+import { TIERS } from "../lib/rate-limit-tiers.js";
 import {
   appLook,
   appPath,
+  ownerNamed,
+  publisherName,
   iconVersion,
   installRefusal,
   manifestFor,
@@ -27,14 +34,21 @@ import { iconLetter, iconPng, pngSize, type IconShape } from "../lib/app-icon.ts
  * named people, view limit, switch off), except the worker, which then
  * unregisters itself.
  *
+ * A light per-caller rate limit (TIERS.app_shell) covers all of them.
+ *
  * Only .ts imports (and types), so tests run it with app.request().
  */
 const app = new Hono<AppBindings>();
+const limited = rateLimit(TIERS.app_shell);
+app.use("/p/:id/app", limited);
+app.use("/p/:id/manifest.webmanifest", limited);
+app.use("/p/:id/sw.js", limited);
+app.use("/p/:id/:file{icon-(?:180|192|512)(?:-maskable)?\\.png}", limited);
 
 /** Bumped when swScript changes, so installed copies pick the new one up. */
 const SW_VERSION = "1";
 
-type Loaded = { id: string; look: AppLook; html: string; etag: string };
+type Loaded = { id: string; look: AppLook; html: string; etag: string; ownerId: number };
 
 const notFound = () =>
   new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
@@ -51,7 +65,22 @@ async function load(c: Context<AppBindings>): Promise<Loaded | null> {
   const obj = await c.env.PAGES_BUCKET.get(`pages/${id}/index.html`);
   if (obj === null) return null;
   const html = await obj.text();
-  return { id, look: appLook(html, meta.title, iconLetter), html, etag: obj.etag };
+  // Only Pro pages may use their own icon (impersonation: lib/app-install.ts).
+  // If the plan can't be read, they get the letter icon.
+  const pro = await getEntitlements(c.env, meta.ownerId).then((e) => e.plan === "pro").catch(() => false);
+  let look = appLook(html, meta.title, iconLetter, { pro });
+  // A title that poses as a brand: the app is named after its owner instead.
+  if (look.flagged !== null && meta.ownerId !== null) {
+    const owner = await ownerOf(c, meta.ownerId);
+    look = ownerNamed(look, owner?.name ?? (owner?.github ? owner.login : null), iconLetter);
+  }
+  return { id, look, html, etag: obj.etag, ownerId: meta.ownerId! };
+}
+
+/** The page's owner, for the install screen and a flagged app's name. Null if unreadable. */
+async function ownerOf(c: Context<AppBindings>, ownerId: number): Promise<{ login: string; name: string | null; github: boolean } | null> {
+  const rec = await loadUserRecord(c.env.PAGES_KV, ownerId).catch(() => null);
+  return rec === null ? null : { login: rec.login, name: rec.name, github: isGithubId(ownerId) };
 }
 
 // GET /p/:id/manifest.webmanifest — fetched by the page's opaque origin
@@ -81,7 +110,8 @@ app.get("/p/:id/app", async (c) => {
     return new Response(null, { status: 302, headers: { Location: appPath(id), "Cache-Control": "no-store" } });
   }
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-  return new Response(shellHtml({ id, look: page.look, nonce, origin: siteOrigin(c.env) }), {
+  const publisher = publisherName(await ownerOf(c, page.ownerId));
+  return new Response(shellHtml({ id, look: page.look, nonce, origin: siteOrigin(c.env), publisher }), {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": shellCsp(nonce),

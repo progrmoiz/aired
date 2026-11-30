@@ -294,7 +294,7 @@ export type PageDetails = {
   embedBlocked: string | null;
   /** Viewers may leave comments from the page's comment panel (off by default). */
   allowComments: boolean;
-  /** The owner's switch: it may be installed as an app while it's public (on by default). */
+  /** The owner's switch: it may be installed as an app while it's public (on for new pages; off for pages from before the feature). */
   installable: boolean;
   /** The install link (/p/<id>/app), or null when it can't be installed now. */
   appUrl: string | null;
@@ -320,7 +320,7 @@ export function pageDetails(
   );
   // Rows always carry ownerId; a caller that leaves it out is treated as anonymous.
   const install = installRefusal(
-    { ownerId: row.ownerId ?? null, pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), installable: row.installable !== false },
+    { ownerId: row.ownerId ?? null, pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), installable: row.installable === true },
     nowMs,
   );
   return {
@@ -342,7 +342,7 @@ export function pageDetails(
     embedUrl: refusal === null ? embedUrl(origin, row.id) : null,
     embedBlocked: refusal === null ? null : REFUSAL_TEXT[refusal],
     allowComments: row.allowComments === true,
-    installable: row.installable !== false,
+    installable: row.installable === true,
     appUrl: install === null ? appUrl(origin, row.id) : null,
     appBlocked: install === null ? null : INSTALL_REFUSAL_TEXT[install],
   };

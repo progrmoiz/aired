@@ -47,8 +47,20 @@
  * and anonymous pages, which expire within days and carry no owner, can't
  * be installed at all (an installed app has no address bar).
  *
- * No imports, so tests load it directly.
+ * Impersonation (an installed app has no address bar): a title that names
+ * a well-known brand or reads like a bank, login or wallet never becomes
+ * an app's name (lib/app-brand.ts); the app is named after its owner, or
+ * "aired page", with the letter icon. Only Pro pages may use their own
+ * icon. The install screen says who published it, that aired hosts it and
+ * that it isn't any company's official app, and shows the page's address.
+ * Installing is on for pages published from now on and off for pages
+ * published before it existed, whose owners never chose it.
+ *
+ * Its only import is lib/app-brand.ts (which imports spam.ts, import-free),
+ * so tests load it directly.
  */
+
+import { impersonationRisk } from "./app-brand.ts";
 
 export type InstallPage = {
   ownerId: number | null;
@@ -57,7 +69,7 @@ export type InstallPage = {
   reads: number | null;
   permanent: boolean;
   expiresAt: string | null;
-  /** The owner's switch. Absent (records from before it) or true: on. */
+  /** The owner's switch. Only true is on: pages from before the feature have none, and stay off. */
   installable?: boolean;
 };
 
@@ -73,7 +85,7 @@ export function installRefusal(page: InstallPage, nowMs: number): InstallRefusal
   if (page.access === "people") return "people";
   if (page.pin !== null) return "pin";
   if (page.reads !== null) return "view_limit";
-  if (page.installable === false) return "off";
+  if (page.installable !== true) return "off";
   return null;
 }
 
@@ -343,22 +355,59 @@ export type AppLook = {
   background: string;
   /** The letter on the icon, or null for aired's mark. */
   letter: string | null;
-  /** A hash of the page's own PNG icon (ownIconRef), or null when it has none. */
+  /** A hash of the page's own PNG icon (ownIconRef), or null when it has none or may not use it (not Pro). */
   ownIcon: string | null;
+  /** Why the page's title can't be the app's name (lib/app-brand.ts), or null. */
+  flagged: string | null;
 };
 
-export function appLook(html: string, storedTitle: string | null, letterOf: (t: string) => string | null): AppLook {
+/** The app name a flagged page gets when its owner has no usable display name. */
+export const NEUTRAL_NAME = "aired page";
+
+
+/**
+ * `pro`: the page may use its own icon. A flagged title (impersonationRisk)
+ * gives a neutral name and the letter icon whatever the plan; callers swap
+ * in the owner's name with ownerNamed.
+ */
+export function appLook(html: string, storedTitle: string | null, letterOf: (t: string) => string | null, opts: { pro?: boolean } = {}): AppLook {
   const title = appTitle(html, storedTitle);
   const background = backgroundOf(html);
   const theme = themeColorOf(html) ?? background ?? AIRED_THEME;
+  // aired's own fallback name (a page with no title) isn't posing as anyone.
+  const flagged = title === NEUTRAL_NAME ? null : impersonationRisk(title);
+  const name = flagged === null ? title : NEUTRAL_NAME;
+  // A flagged page doesn't keep its colours either: a brand's blue tile is half the disguise.
   return {
-    name: clipName(title, NAME_MAX),
-    shortName: clipName(title, SHORT_NAME_MAX),
-    theme,
-    background: background ?? theme,
-    letter: letterOf(title),
-    ownIcon: ownIconRef(html)?.hash ?? null,
+    name: clipName(name, NAME_MAX),
+    shortName: clipName(name, SHORT_NAME_MAX),
+    theme: flagged === null ? theme : AIRED_THEME,
+    background: flagged === null ? background ?? theme : AIRED_BG,
+    letter: letterOf(name),
+    ownIcon: flagged === null && opts.pro === true ? ownIconRef(html)?.hash ?? null : null,
+    flagged,
   };
+}
+
+/** A flagged page's app named after its owner, when the owner's name is itself safe to show. */
+export function ownerNamed(look: AppLook, ownerName: string | null, letterOf: (t: string) => string | null): AppLook {
+  if (look.flagged === null || ownerName === null) return look;
+  const name = ownerName.replace(/\s+/g, " ").trim();
+  if (name === "" || impersonationRisk(name) !== null) return look;
+  return { ...look, name: clipName(name, NAME_MAX), shortName: clipName(name, SHORT_NAME_MAX), letter: letterOf(name) };
+}
+
+/**
+ * Who published a page, as the install screen says it: a GitHub account's
+ * public handle, else the account's display name, else nothing. Never a
+ * login made from an email address, and never a name that itself poses as
+ * a brand.
+ */
+export function publisherName(owner: { login: string; name: string | null; github: boolean } | null): string | null {
+  if (owner === null) return null;
+  if (owner.github && /^[A-Za-z0-9-]{1,39}$/.test(owner.login) && impersonationRisk(owner.login) === null) return `@${owner.login}`;
+  const name = (owner.name ?? "").replace(/\s+/g, " ").trim();
+  return name !== "" && name.length <= 80 && impersonationRisk(name) === null ? name : null;
 }
 
 /** Changes whenever the icon would: letter, colour, own icon. */
@@ -407,20 +456,25 @@ function escapeHtml(s: string): string {
  * iPhone "Add to Home Screen" from the page its name, icon and full screen
  * (but no offline copy: the worker is only registered from the shell).
  */
-export function appHeadTags(origin: string, id: string, look: AppLook, html: string): string {
+export function appHeadTags(origin: string, id: string, look: AppLook, html: string, opts: { pro?: boolean } = {}): string {
   const v = encodeURIComponent(iconVersion(look));
   const head = headOf(html);
   const tags = [`<link rel="manifest" href="${origin}${manifestPath(id)}" crossorigin="anonymous" />`];
   const metas = tagsIn(head, "meta");
   if (!metas.some((t) => (attr(t, "name") ?? "").trim().toLowerCase() === "theme-color")) tags.push(`<meta name="theme-color" content="${look.theme}" />`);
+  // Full screen from the page itself only when its name and icon are ours
+  // to vouch for: not a flagged title, and no icon of its own unless Pro
+  // (iOS would use the page's apple-touch-icon over ours).
+  const links = tagsIn(head, "link");
+  const ownTouchIcon = links.some((t) => (attr(t, "rel") ?? "").toLowerCase().split(/\s+/).includes("apple-touch-icon"));
+  if (look.flagged !== null || (ownTouchIcon && opts.pro !== true)) return `\n  <!-- aired app -->${tags.map((t) => `\n  ${t}`).join("")}\n`;
   tags.push(
     `<meta name="mobile-web-app-capable" content="yes" />`,
     `<meta name="apple-mobile-web-app-capable" content="yes" />`,
     `<meta name="apple-mobile-web-app-status-bar-style" content="${look.theme === "#000000" || isDark(look.theme) ? "black-translucent" : "default"}" />`,
     `<meta name="apple-mobile-web-app-title" content="${escapeAttr(look.shortName)}" />`,
   );
-  const links = tagsIn(head, "link");
-  if (!links.some((t) => (attr(t, "rel") ?? "").toLowerCase().split(/\s+/).includes("apple-touch-icon"))) tags.push(`<link rel="apple-touch-icon" href="${origin}/p/${id}/icon-180.png?v=${v}" />`);
+  if (!ownTouchIcon) tags.push(`<link rel="apple-touch-icon" href="${origin}/p/${id}/icon-180.png?v=${v}" />`);
   return `\n  <!-- aired app -->${tags.map((t) => `\n  ${t}`).join("")}\n`;
 }
 
@@ -473,8 +527,10 @@ export function installHint(origin: string, id: string): string {
  * install: the browser's own prompt where there is one, the Share-sheet
  * steps on iOS, and a link to the page.
  */
-export function shellHtml(opts: { id: string; look: AppLook; nonce: string; origin: string }): string {
+export function shellHtml(opts: { id: string; look: AppLook; nonce: string; origin: string; publisher: string | null }): string {
   const { id, look, nonce, origin } = opts;
+  const pageHref = `${origin}${appPath(id)}`;
+  const pageText = pageHref.replace(/^https?:\/\//, "");
   const v = encodeURIComponent(iconVersion(look));
   const dark = isDark(look.background);
   const fg = dark ? "#ededef" : "#0a0a0b";
@@ -501,7 +557,7 @@ export function shellHtml(opts: { id: string; look: AppLook; nonce: string; orig
   html,body{height:100%}
   body{display:flex;align-items:center;justify-content:center;padding:24px;background:${look.background};color:${fg};font:15px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
   main{max-width:340px;width:100%;text-align:center}
-  img{width:88px;height:88px;border-radius:20px;display:block;margin:0 auto 18px}
+  img{width:88px;height:88px;border-radius:20px;display:block;margin:0 auto 18px;box-shadow:0 0 0 1px ${dark ? "rgba(255,255,255,.22)" : "rgba(10,10,11,.14)"}}
   h1{font-size:20px;font-weight:600;line-height:1.3;margin-bottom:6px;overflow-wrap:anywhere}
   p{color:${muted};font-size:14px;margin-bottom:18px}
   button,a.open{display:block;width:100%;padding:12px;border-radius:10px;font:600 15px/1.2 inherit;cursor:pointer;text-decoration:none;border:0}
@@ -511,6 +567,10 @@ export function shellHtml(opts: { id: string; look: AppLook; nonce: string; orig
   [hidden]{display:none!important}
   .steps{text-align:left;font-size:14px;color:${fg};margin:0 0 18px;padding-left:20px}
   .steps li{margin:4px 0}
+  .who{margin-top:22px;padding-top:14px;border-top:1px solid ${dark ? "rgba(255,255,255,.14)" : "rgba(10,10,11,.12)"}}
+  .who p{font-size:12.5px;margin:0 0 4px;color:${muted}}
+  .who b{color:${fg};font-weight:600}
+  .who a{color:${fg};overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -522,6 +582,11 @@ export function shellHtml(opts: { id: string; look: AppLook; nonce: string; orig
     <button id="go" type="button" hidden>Install app</button>
     <ol class="steps" id="ios" hidden><li>Tap <b>Share</b> in Safari's toolbar.</li><li>Choose <b>Add to Home Screen</b>.</li></ol>
     <a class="open" href="${appPath(id)}">Open the page</a>
+  </div>
+  <div class="who">
+    <p>Published by <b>${escapeHtml(opts.publisher ?? "an aired account")}</b></p>
+    <p>Hosted on aired. This is not an official app of any company.</p>
+    <p><a href="${escapeAttr(pageHref)}">${escapeHtml(pageText)}</a></p>
   </div>
 </main>
 <script nonce="${nonce}">
@@ -653,10 +718,8 @@ async function serve(event, key, isPage) {
     event.waitUntil(forget());
     return res;
   }
-  if (res.status >= 500) {
-    const copy = await offline(key, isPage, true);
-    return copy || res;
-  }
+  // An error answer (a 5xx, a gate that's down) is shown as it is: only a
+  // request that never reached the network falls back to the saved copy.
   if (res.type === "basic" && res.ok) {
     const mark = res.headers.get("X-Aired-Offline");
     if (mark === "1") event.waitUntil(store(key, res.clone(), isPage).catch(() => {}));
@@ -707,11 +770,28 @@ function attr(tag, name) {
   return m ? (m[1] || m[2] || m[3]) : undefined;
 }
 
+// Reads a body in chunks and gives up (cancelling the rest) as soon as it
+// passes the cap, so a body with no declared size can't be buffered whole.
+// The cancel isn't awaited: on a clone it only settles once the page's own
+// copy of the body is done too.
 async function readCapped(res, max) {
   const len = Number(res.headers.get("Content-Length") || "0");
-  if (len > max) return null;
-  const buf = await res.arrayBuffer();
-  return buf.byteLength > max ? null : buf;
+  if (len > max) { if (res.body) res.body.cancel().catch(() => {}); return null; }
+  if (!res.body) return new ArrayBuffer(0);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) { reader.cancel().catch(() => {}); return null; }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+  return out.buffer;
 }
 
 async function store(key, res, isPage) {
@@ -747,15 +827,15 @@ async function store(key, res, isPage) {
   }
 }
 
-async function offline(key, isPage, quiet) {
+async function offline(key, isPage) {
   const cache = await caches.open(C.cache);
   const saved = await cache.match(key);
   const expires = saved ? Number(saved.headers.get("X-Aired-Expires") || "0") : 0;
   if (saved && expires > 0 && Date.now() >= expires) {
     await forget();
-    return quiet ? null : note("This page has expired.");
+    return note("This page has expired.");
   }
-  if (!saved) return quiet ? null : note(isPage ? "You're offline, and this page hasn't been saved on this device yet." : "You're offline.");
+  if (!saved) return note(isPage ? "You're offline, and this page hasn't been saved on this device yet." : "You're offline.");
   if (!isPage) return saved;
   let html = await saved.text();
   // Inline the saved scripts and stylesheets in place of their tags.

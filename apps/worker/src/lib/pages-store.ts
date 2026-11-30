@@ -46,7 +46,7 @@ export type PageRow = {
   allowEmbed: boolean;
   /** Viewers may leave comments (migrations/0022_page_comments.sql). */
   allowComments: boolean;
-  /** May be installed as an app while it's public (migrations/0030_page_installable.sql). */
+  /** May be installed as an app while it's public (migrations/0030_page_installable.sql); off for pages from before it. */
   installable: boolean;
 };
 
@@ -99,7 +99,7 @@ function fromDb(r: DbRow): PageRow {
     allowPdf: r.allow_pdf === 1,
     allowEmbed: r.allow_embed !== 0,
     allowComments: r.allow_comments === 1,
-    installable: r.installable !== 0,
+    installable: r.installable === 1,
   };
 }
 
@@ -164,7 +164,7 @@ export function rowFromMetadata(meta: PageMetadata, claim: ClaimRecord | null, n
     allowPdf: meta.allowPdf === true,
     allowEmbed: meta.allowEmbed !== false,
     allowComments: meta.allowComments === true,
-    installable: meta.installable !== false,
+    installable: meta.installable === true,
   };
 }
 

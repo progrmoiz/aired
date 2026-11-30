@@ -171,7 +171,7 @@ test("details never include the PIN or token, only whether a PIN is on", () => {
     embedUrl: null,
     embedBlocked: "it needs a PIN",
     allowComments: false,
-    installable: true,
+    installable: false,
     appUrl: null,
     appBlocked: "it needs a PIN",
   });
