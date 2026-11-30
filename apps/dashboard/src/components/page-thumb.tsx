@@ -79,7 +79,8 @@ function TileImage({ src, lqip, onError }: { src: string; lqip: string; onError:
   }, [src, done])
   return (
     <div className="relative aspect-[3/2] w-full overflow-hidden bg-muted">
-      <img src={lqip} alt="" aria-hidden="true" draggable={false} className="absolute inset-0 size-full scale-110 object-cover object-top blur-xl" />
+      {/* An uploaded thumbnail has no placeholder (lqip ''). */}
+      {lqip && <img src={lqip} alt="" aria-hidden="true" draggable={false} className="absolute inset-0 size-full scale-110 object-cover object-top blur-xl" />}
       <img
         ref={ref}
         src={src}

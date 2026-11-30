@@ -79,6 +79,7 @@ async function visit(c: C, token: unknown, purpose: PanelPurpose): Promise<Visit
   if (!check.ok) return problem(c, 403, check.reason === "expired" ? "expired" : "forbidden", check.reason === "expired" ? "This link has expired. Reload the page and try again." : "Reload the page and try again.");
   let page: LoadedPage | null;
   let settings: Visit["settings"];
+  let owner = false;
   try {
     page = await loadPage(c.env, id);
     if (page === null) return problem(c, 410, "gone", "This page is gone.");
@@ -89,18 +90,20 @@ async function visit(c: C, token: unknown, purpose: PanelPurpose): Promise<Visit
       page.row.access === "people" ? getAccessEntries(c.env.DB, id) : Promise.resolve([] as string[]),
     ]);
     settings = flags;
+    // The owner's token counts only while that account owns the page (a transfer ends it).
+    owner = check.ownerId !== null && check.ownerId === page.row.ownerId;
     // The view limit, from the D1 count (the KV copy lags behind).
     if (page.row.reads !== null) {
       const count = views?.get(id) ?? page.kv?.readCount ?? 0;
-      if (count >= page.row.reads && !check.owner) return problem(c, 410, "gone", "This page has reached its view limit.");
+      if (count >= page.row.reads && !owner) return problem(c, 410, "gone", "This page has reached its view limit.");
     }
     const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries));
     if (gate !== check.gate) return problem(c, 403, "expired", "This page's access changed. Reload it.");
   } catch {
     return problem(c, 503, "unavailable", "Couldn't reach storage. Try again.");
   }
-  if (!check.owner && settings.dataPanel !== "everyone" && purpose !== "d") return problem(c, 403, "hidden", "The owner hasn't shared this page's data.");
-  return { page, owner: check.owner, gate: check.gate, viewLimited: page.row.reads !== null, settings };
+  if (!owner && settings.dataPanel !== "everyone" && purpose !== "d") return problem(c, 403, "hidden", "The owner hasn't shared this page's data.");
+  return { page, owner, gate: check.gate, viewLimited: page.row.reads !== null, settings };
 }
 
 async function downloadSlot(c: C, id: string): Promise<Response | null> {
@@ -192,7 +195,7 @@ dataPanel.post("/c/:id/sources", async (c) => {
   const downloads = v.owner || !v.viewLimited;
   const origin = siteOrigin(c.env);
   const dlToken = downloads
-    ? await mintPanelToken(c.env.SESSION_SECRET, id, Math.floor(Date.now() / 1000) + DOWNLOAD_TOKEN_SECONDS, v.gate, v.owner, "d")
+    ? await mintPanelToken(c.env.SESSION_SECRET, id, Math.floor(Date.now() / 1000) + DOWNLOAD_TOKEN_SECONDS, v.gate, v.owner ? v.page.row.ownerId : null, "d")
     : null;
   const datasets = names.map((n) => {
     const src = byName.get(n);

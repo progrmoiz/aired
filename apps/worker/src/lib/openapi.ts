@@ -82,8 +82,8 @@ const ERROR_TEXT: Record<number, string> = {
   404: "not_found: no such page, or it expired or was deleted.",
   405: "method_not_allowed: the path exists with other methods (see Allow).",
   409: "A conflict, with a code: idempotency_in_progress, already_current, key_limit, already_pro, comments_full.",
-  410: "The page or version is gone (view limit reached, version_gone).",
-  413: "payload_too_large: the body is over 21 MB (publish, PUT) or 1 MB (everything else). too_large or too_many_slides: a page or deck too big to export.",
+  410: "The page or version is gone (view limit reached, version_gone), or a transfer offer is closed (offer_closed).",
+  413: "payload_too_large: the body is over 21 MB (publish, PUT), about 4 MB (a thumbnail) or 1 MB (everything else). too_large or too_many_slides: a page or deck too big to export.",
   422: "spam_rejected, idempotency_key_reused (the same Idempotency-Key with a different body), not_a_deck (per-slide numbers or PowerPoint for a page that isn't a deck), or not_markdown (Markdown export of a page published as HTML).",
   429: "rate_limited, check_budget, pdf_budget or export_budget. See Retry-After when present.",
   502: "bad_gateway, check_failed, pdf_failed or export_failed: something upstream failed. Retry.",
@@ -621,10 +621,130 @@ const DS_OPERATIONS: Record<string, Op> = {
   },
 };
 
+// Custom thumbnails (routes/thumbnail.ts) and ownership transfer (routes/transfers.ts).
+const THUMB = obj(
+  {
+    thumbnail: looseObject("kind: auto, upload (type, version) or moment (scroll or slide, version)."),
+    preview: obj({ public: bool("Whether link previews show it. false for a page with a PIN, a list of people or a view limit: they show a title card."), og_image: str(), note: str() }, ["public", "og_image"]),
+  },
+  ["thumbnail", "preview"],
+);
+const THUMB_AUTH: Auth[] = ["updateToken", "apiKey", "cliSession", "session"];
+const TRANSFER = obj(
+  {
+    id: str("tf_ and 16 letters or digits."),
+    email: str("The address it was sent to."),
+    status: { type: "string", enum: ["pending", "accepted", "declined", "cancelled", "expired", "failed"] },
+    pages: arr(obj({ id: str(), title: nullable(str()), moved: bool("After an accept: whether this page moved.") }, ["id", "title"])),
+    available_at: str("For an offer made with an API key, the CLI or an MCP app: when it can be accepted (24 hours after)."),
+    created_at: str(),
+    expires_at: str(),
+    decided_at: nullable(str()),
+  },
+  ["id", "email", "status", "pages", "created_at", "expires_at", "decided_at"],
+);
+const CODE_BODY = obj({ code: str("The offer code from the email (tr_ and 43 characters).") }, ["code"]);
+
+const THUMB_TRANSFER_OPERATIONS: Record<string, Op> = {
+  "GET /api/pages/:id/thumbnail": {
+    summary: "A page's thumbnail",
+    description: "What the dashboard tile and link preview show: the automatic screenshot, an uploaded image, or the screenshot at a chosen moment. Owner (signed in) or update token.",
+    tags: ["Pages"],
+    auth: THUMB_AUTH,
+    ok: { description: "The thumbnail.", schema: THUMB },
+    errors: [401, 403, 404, 429, 503],
+  },
+  "PUT /api/pages/:id/thumbnail": {
+    summary: "Upload a custom thumbnail",
+    description:
+      "A PNG, JPEG or WebP (never SVG), as the raw body or JSON {data: base64 or a data: URI}. Up to 3 MB, at least 200×100 and at most 6000 pixels a side (1200×630 is ideal). " +
+      "Checked by its bytes and structure, not its Content-Type; EXIF, XMP and text metadata are removed. Link previews show it only for pages without a PIN, a list of people or a view limit.",
+    tags: ["Pages"],
+    auth: THUMB_AUTH,
+    body: { type: "string", format: "binary", description: "The image (or JSON {data})." },
+    ok: { description: "Saved.", schema: obj({ ...((THUMB as { properties: Record<string, Schema> }).properties), width: int(), height: int(), bytes: int() }) },
+    errors: [400, 401, 403, 404, 413, 415, 422, 429, 503],
+  },
+  "POST /api/pages/:id/thumbnail": {
+    summary: "Use the page at a moment as its thumbnail",
+    description: "Shoots the page at {scroll} pixels from the top, or at slide {slide} of a deck, now (inside the shared daily browser budget) and after every update. drawn says whether the picture was taken now.",
+    tags: ["Pages"],
+    auth: THUMB_AUTH,
+    body: obj({ scroll: int("0 to 50000 CSS pixels."), slide: int("1 to 500.") }),
+    ok: { description: "Saved.", schema: obj({ ...((THUMB as { properties: Record<string, Schema> }).properties), drawn: { type: ["string", "boolean"], description: "The tile's new version, or false when it'll be taken later." }, note: str() }) },
+    errors: [400, 401, 403, 404, 422, 429, 503],
+  },
+  "DELETE /api/pages/:id/thumbnail": {
+    summary: "Back to the automatic thumbnail",
+    tags: ["Pages"],
+    auth: THUMB_AUTH,
+    ok: { description: "Reset.", schema: THUMB },
+    errors: [401, 403, 404, 429, 503],
+  },
+  "POST /api/transfers": {
+    summary: "Offer pages to another account",
+    description:
+      "Emails the address an Accept / Decline link; nothing moves until someone signed in to aired with that verified address accepts, within 7 days. " +
+      "The answer is the same whether or not the address has an account. Signed-in owner only: an update token can't transfer a page. Up to 50 pages; a page can be in one open offer at a time. " +
+      "20 offers an hour per account, 25 open at once, 10 a day to one address, and 20 a day per account (5 on Free or in an account's first week). " +
+      "An offer made with an API key, the CLI or an MCP app can't be accepted for 24 hours (available_at), and the owner is emailed so they can cancel it. The email names the sender only by their verified address and the pages only by count; an account without a verified address gets 403 verified_email_required.",
+    tags: ["Account"],
+    auth: ["apiKey", "cliSession", "session"],
+    body: obj({ pages: arr(str()), page: str("One page id, instead of pages."), email: str() }, ["email"]),
+    ok: { status: 201, description: "Offered.", schema: obj({ transfer: TRANSFER, message: str() }, ["transfer"]) },
+    errors: [400, 401, 404, 409, 429, 503],
+  },
+  "GET /api/transfers": {
+    summary: "Your transfer offers",
+    tags: ["Account"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Newest first.", schema: obj({ transfers: arr(TRANSFER) }, ["transfers"]) },
+    errors: [401, 429, 503],
+  },
+  "DELETE /api/transfers/:id": {
+    summary: "Cancel an open offer",
+    tags: ["Account"],
+    auth: ["apiKey", "cliSession", "session"],
+    ok: { description: "Cancelled.", schema: obj({ ok: bool(), transfer: TRANSFER }) },
+    errors: [401, 404, 409, 429, 503],
+  },
+  "POST /api/transfers/view": {
+    summary: "See an offer made to you",
+    description: "For the recipient, signed in with the address the offer was sent to (403 wrong_account names it masked). Says which pages can move and whether your plan holds them.",
+    tags: ["Account"],
+    auth: ["cliSession", "session", "apiKey"],
+    body: CODE_BODY,
+    ok: { description: "The offer.", schema: looseObject("transfer (id, status, email, expires_at, from), pages (id, title, size, available, fits), plan, and blocked when a page is bigger than your plan holds.") },
+    errors: [400, 401, 403, 404, 429, 503],
+  },
+  "POST /api/transfers/accept": {
+    summary: "Accept an offer",
+    description:
+      "Signed in on the website or the CLI with the offer's address as a verified sign-in email; API keys and connected apps can't accept (403 accept_in_person). " +
+      "Moves the pages with their history, views, recipient links and opens, comments, responses, data and alerts; data sources that used the previous owner's token or sign-in come paused, listed in reconnect. " +
+      "The pages' old update tokens stop working. A design-system logo of the previous owner is copied into the page (logos_copied). 402 plan_limit when a page, as it is now, is bigger than your plan holds (the offer stays open); 409 on_hold with available_at while an offer made outside the website waits its 24 hours.",
+    tags: ["Account"],
+    auth: ["session", "cliSession"],
+    body: CODE_BODY,
+    ok: { description: "Accepted.", schema: looseObject("ok, transfer, pages (id, title, moved, url), reconnect (page, source, name, kind), notes.") },
+    errors: [400, 401, 402, 403, 404, 409, 410, 429, 503],
+  },
+  "POST /api/transfers/decline": {
+    summary: "Decline an offer",
+    description: "The code is enough: declining only closes the offer.",
+    tags: ["Account"],
+    auth: ["none", "session", "cliSession"],
+    body: CODE_BODY,
+    ok: { description: "Declined.", schema: obj({ ok: bool(), transfer: looseObject("id, status."), message: str() }) },
+    errors: [400, 404, 410, 429, 503],
+  },
+};
+
 const OPERATIONS: Record<string, Op> = {
   ...DS_OPERATIONS,
   ...COMMENT_OPERATIONS,
   ...OPENS_OPERATIONS,
+  ...THUMB_TRANSFER_OPERATIONS,
   ...BRAND_OPERATIONS,
   "POST /api/publish": {
     summary: "Publish a page",

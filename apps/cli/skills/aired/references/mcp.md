@@ -52,6 +52,7 @@
 | `connect_source_server` | signed in | Start an OAuth sign-in to an MCP server: a link the user opens and approves (you can't) |
 | `get_source_runs` | owner, signed in | A source's recent runs and errors |
 | `list_pages`, `update_page`, `delete_page`, `get_account` | signed in, remote server only | Your pages and account |
+| `transfer_page` | owner, signed in, remote server only | Offer `pages` (ids) to another aired account by `email`: they get an Accept / Decline email and nothing moves until they accept, signed in with that address (7 days). Gives the pages away with their history, views, links, comments and data; ask the user and confirm the address first. Accepting is never a tool: the recipient does it themselves |
 
 Every tool returns `structuredContent` that matches its `outputSchema`, next to the text. Read `url`, `id`, `update_token` and `expires_at` from there.
 

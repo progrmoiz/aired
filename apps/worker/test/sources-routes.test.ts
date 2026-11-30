@@ -427,7 +427,7 @@ test("data_panel: owner shows it only to the signed-in owner; hidden shows it to
   assert.equal((await t.open("board", 7)).panel!.panel, true);
   // A token minted before the change can't list for a viewer either.
   const gate = await pageGate(SECRET, "board", gateMaterial(null, null, []));
-  const viewerToken = await mintPanelToken(SECRET, "board", Math.floor(Date.now() / 1000) + 600, gate, false);
+  const viewerToken = await mintPanelToken(SECRET, "board", Math.floor(Date.now() / 1000) + 600, gate, null);
   assert.equal((await t.panel("board", "sources", { token: viewerToken })).status, 403);
   await t.owner("PATCH", "/api/pages/board/data-settings", 7, { data_panel: "hidden", allow_table_download: true });
   const viewer = await t.open("board");
@@ -524,7 +524,7 @@ test("a PIN page: the panel token is tied to the PIN, so changing the PIN ends i
   // Without the PIN cookie the page is the PIN form: no panel.
   assert.equal((await t.open("locked")).panel, null);
   const gate = await pageGate(SECRET, "locked", gateMaterial("pinhash-1", null, []));
-  const token = await mintPanelToken(SECRET, "locked", Math.floor(Date.now() / 1000) + 600, gate, false);
+  const token = await mintPanelToken(SECRET, "locked", Math.floor(Date.now() / 1000) + 600, gate, null);
   assert.equal((await t.panel("locked", "sources", { token })).status, 200);
   t.raw.prepare("UPDATE pages SET pin = 'pinhash-2' WHERE id = 'locked'").run();
   const res = await t.panel("locked", "sources", { token });
@@ -539,10 +539,10 @@ test("an 'only these people' page: the token is tied to the list", async () => {
   apiAnswer = () => Response.json(SALES);
   await t.owner("POST", "/api/pages/named/sources", 7, salesSource());
   const gate = await pageGate(SECRET, "named", gateMaterial(null, "people", ["client@example.com"]));
-  const token = await mintPanelToken(SECRET, "named", Math.floor(Date.now() / 1000) + 600, gate, false);
+  const token = await mintPanelToken(SECRET, "named", Math.floor(Date.now() / 1000) + 600, gate, null);
   assert.equal((await t.panel("named", "sources", { token })).status, 200);
   const before = await pageGate(SECRET, "named", gateMaterial(null, null, []));
-  assert.equal((await t.panel("named", "sources", { token: await mintPanelToken(SECRET, "named", Math.floor(Date.now() / 1000) + 600, before, false) })).status, 403);
+  assert.equal((await t.panel("named", "sources", { token: await mintPanelToken(SECRET, "named", Math.floor(Date.now() / 1000) + 600, before, null) })).status, 403);
   t.raw.prepare("INSERT INTO page_access (page_id, entry, owner_id, created_at) VALUES ('named', 'new@example.com', 7, 2)").run();
   assert.equal((await t.panel("named", "sources", { token })).status, 403, "a list change ends it");
 });
@@ -557,22 +557,25 @@ test("a view-limited page: no downloads for viewers, and nothing once the D1 cou
   assert.equal(list.datasets[0].csv_url, null);
   assert.match(list.downloads_off, /view limit/);
   const gate = await pageGate(SECRET, "limited", gateMaterial(null, null, []));
-  const dl = await mintPanelToken(SECRET, "limited", Math.floor(Date.now() / 1000) + 600, gate, false, "d");
+  const dl = await mintPanelToken(SECRET, "limited", Math.floor(Date.now() / 1000) + 600, gate, null, "d");
   assert.equal((await t.fetch(`/c/limited/dl/sales.csv?t=${encodeURIComponent(dl)}`)).status, 403);
   // The second (last) view: the D1 count says the limit is reached, KV still says 0.
   await t.open("limited");
   assert.equal((t.raw.prepare("SELECT count FROM page_views WHERE page_id = 'limited'").get() as { count: number }).count, 2);
   assert.equal((await t.panel("limited", "sources", { token: first.panel!.token })).status, 410);
   // The owner still can.
-  const ownerTok = await mintPanelToken(SECRET, "limited", Math.floor(Date.now() / 1000) + 600, gate, true);
+  const ownerTok = await mintPanelToken(SECRET, "limited", Math.floor(Date.now() / 1000) + 600, gate, 7);
   assert.equal((await t.panel("limited", "sources", { token: ownerTok })).status, 200);
+  // A token minted for an account that no longer owns the page (a transfer) is a viewer's.
+  const formerOwner = await mintPanelToken(SECRET, "limited", Math.floor(Date.now() / 1000) + 600, gate, 99);
+  assert.equal((await t.panel("limited", "sources", { token: formerOwner })).status, 410);
 });
 
 test("table downloads: off unless the owner allows them; a one-use link to CSV or XLSX", async () => {
   const t = await setup();
   await t.add("tables", { owner: 7, html: "<html><head></head><body><table><tr><th>A</th></tr><tr><td>1</td></tr></table></body></html>" });
   const gate = await pageGate(SECRET, "tables", gateMaterial(null, null, []));
-  const token = await mintPanelToken(SECRET, "tables", Math.floor(Date.now() / 1000) + 600, gate, false);
+  const token = await mintPanelToken(SECRET, "tables", Math.floor(Date.now() / 1000) + 600, gate, null);
   const table = { token, format: "csv", name: "Q4 numbers", columns: ["Region", "Total"], rows: [["EU", "120"], ["=2+2", "-5"]] };
   assert.equal((await t.open("tables")).panel, null, "no panel and no tables yet");
   assert.equal((await t.panel("tables", "table", table)).status, 403);

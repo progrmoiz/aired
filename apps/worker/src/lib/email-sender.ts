@@ -118,3 +118,104 @@ export function accessCodeEmail(opts: { to: string; code: string; pageUrl: strin
 </div></body></html>`;
   return { to: opts.to, subject: `${spaced} is your aired code`, text, html };
 }
+
+/** One line, no control or line-break characters, at most `max` long: anything a person typed that goes in a subject. */
+function line(s: string, max: number): string {
+  // eslint-disable-next-line no-control-regex
+  const clean = s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").replace(/\s+/g, " ").trim();
+  return clean.length > max ? clean.slice(0, max - 1).trimEnd() + "…" : clean;
+}
+
+/** A time for an email: "1 Dec 2026, 18:05 UTC". */
+const utc = (ms: number) => {
+  const d = new Date(ms);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+};
+
+/**
+ * The ownership transfer offer (lib/transfer.ts). It names the sender only by
+ * their verified sign-in address and the pages only by count: no name, title
+ * or other words the sender chose, so the email can't be used to put a
+ * stranger's message (or link) in front of someone. The recipient sees the
+ * titles after signing in with the address it went to. The link carries the
+ * one-use code after "#", so it never reaches a server log or a Referer; the
+ * code is also printed for `aired transfer accept`. The buttons open a page
+ * that asks before doing anything, so a mail scanner that follows links
+ * can't accept or decline.
+ */
+export function transferOfferEmail(opts: { to: string; fromEmail: string; count: number; link: string; code: string; days: number; availableAt: number | null }): EmailMessage {
+  const from = line(opts.fromEmail, 254);
+  const what = opts.count === 1 ? "a page" : `${opts.count} pages`;
+  const hold = opts.availableAt !== null ? `You can accept it from ${utc(opts.availableAt)}.` : "";
+  const text = [
+    `${from} wants to give you ${what} on aired.`,
+    ``,
+    `If you accept, ${opts.count === 1 ? "it moves" : "they move"} to your aired account with ${opts.count === 1 ? "its" : "their"} links, views, comments and data. Sign in to see ${opts.count === 1 ? "it" : "them"} before you decide.`,
+    ...(hold ? [``, hold] : []),
+    ``,
+    `Accept or decline: ${opts.link}`,
+    ``,
+    `You'll need to sign in to aired with this address (${opts.to}). No account yet? Signing in with it makes one.`,
+    `Or, in a terminal: aired transfer accept ${opts.code}`,
+    ``,
+    `The offer is open for ${opts.days} days. If you don't know ${from}, ignore this email: nothing moves unless you accept.`,
+    ``,
+    `aired · aired.sh`,
+  ].join("\n");
+  const btn = (label: string, href: string, primary: boolean) =>
+    `<a href="${esc(href)}" style="display:inline-block;margin:0 8px 8px 0;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:500;text-decoration:none;${primary ? "background:#18181b;color:#ffffff" : "background:#ffffff;color:#18181b;border:1px solid #d4d4d8"}">${esc(label)}</a>`;
+  const base = opts.link.split("#")[0];
+  const html = `<!DOCTYPE html><html><body style="margin:0;padding:32px 16px;background:#f6f6f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b">
+<div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px">
+<p style="margin:0 0 16px;font-size:14px;font-weight:500">aired</p>
+<p style="margin:0 0 12px;font-size:15px;line-height:1.5"><b>${esc(from)}</b> wants to give you ${esc(what)} on aired.</p>
+<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">If you accept, ${opts.count === 1 ? "it moves" : "they move"} to your aired account with ${opts.count === 1 ? "its" : "their"} links, views, comments and data. Sign in to see ${opts.count === 1 ? "it" : "them"} before you decide.</p>
+${hold ? `<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">${esc(hold)}</p>` : ""}
+<p style="margin:0 0 8px">${btn("Accept", `${base}#${opts.code}.accept`, true)}${btn("Decline", `${base}#${opts.code}.decline`, false)}</p>
+<p style="margin:8px 0 12px;font-size:13px;line-height:1.5;color:#71717a">You'll need to sign in to aired with ${esc(opts.to)}. No account yet? Signing in with it makes one. Or run <code style="font:12px 'SF Mono',Menlo,Consolas,monospace;word-break:break-all">aired transfer accept ${esc(opts.code)}</code></p>
+<p style="margin:0;font-size:12px;line-height:1.5;color:#71717a">The offer is open for ${opts.days} days. If you don't know ${esc(from)}, ignore this email: nothing moves unless you accept.</p>
+</div></body></html>`;
+  return { to: opts.to, subject: line(`${from} wants to give you ${what} on aired`, 120), text, html };
+}
+
+/** To the sender, once the recipient decided. Names only what the sender typed (the address) and counts. */
+export function transferDecidedEmail(opts: { to: string; recipient: string; accepted: boolean; moved: number; count: number; dashboard: string }): EmailMessage {
+  const what = opts.count === 1 ? "page" : `${opts.count} pages`;
+  const head = opts.accepted
+    ? `${opts.recipient} accepted your ${what}.${opts.moved < opts.count ? ` ${opts.moved} of ${opts.count} moved; the rest had been deleted or had expired.` : ""} ${opts.moved === 1 ? "It's" : "They're"} in their account now and no longer in yours.`
+    : `${opts.recipient} declined your ${what}. ${opts.count === 1 ? "It stays" : "They stay"} in your account.`;
+  const text = [head, ``, `Your pages: ${opts.dashboard}`, ``, `aired · aired.sh`].join("\n");
+  const html = `<!DOCTYPE html><html><body style="margin:0;padding:32px 16px;background:#f6f6f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b">
+<div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px">
+<p style="margin:0 0 16px;font-size:14px;font-weight:500">aired</p>
+<p style="margin:0 0 16px;font-size:15px;line-height:1.5">${esc(head)}</p>
+<p style="margin:0;font-size:13px;color:#71717a"><a href="${esc(opts.dashboard)}" style="color:#18181b">Your pages</a></p>
+</div></body></html>`;
+  return { to: opts.to, subject: line(opts.accepted ? `Transfer accepted by ${opts.recipient}` : `Transfer declined by ${opts.recipient}`, 120), text, html };
+}
+
+/**
+ * To the owner, when an offer of their pages was made from an API key, the
+ * CLI or a connected app rather than the website: a leaked key or an agent
+ * acting on something it read could give pages away, and the owner has 7
+ * days to cancel. Names only what the owner needs: the address, the count
+ * and where to cancel.
+ */
+export function transferMadeEmail(opts: { to: string; recipient: string; count: number; via: string; dashboard: string; availableAt: number }): EmailMessage {
+  const what = opts.count === 1 ? "a page" : `${opts.count} pages`;
+  const text = [
+    `An offer to give ${what} from your aired account to ${opts.recipient} was just made with ${opts.via}.`,
+    ``,
+    `It can't be accepted before ${utc(opts.availableAt)}. If this wasn't you, cancel it before then: ${opts.dashboard} (Pages → Transfer → Open offers), or run: aired transfer list, then aired transfer cancel <offer>. Then revoke the API key or app that made it.`,
+    ``,
+    `aired · aired.sh`,
+  ].join("\n");
+  const html = `<!DOCTYPE html><html><body style="margin:0;padding:32px 16px;background:#f6f6f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b">
+<div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px">
+<p style="margin:0 0 16px;font-size:14px;font-weight:500">aired</p>
+<p style="margin:0 0 12px;font-size:15px;line-height:1.5">An offer to give ${esc(what)} from your aired account to <b>${esc(line(opts.recipient, 254))}</b> was just made with ${esc(opts.via)}.</p>
+<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">It can't be accepted before ${esc(utc(opts.availableAt))}. If this wasn't you, <a href="${esc(opts.dashboard)}" style="color:#18181b">cancel it before then</a> (Pages → Transfer → Open offers), then revoke the API key or app that made it.</p>
+</div></body></html>`;
+  return { to: opts.to, subject: line(`You offered ${what} to ${opts.recipient}`, 120), text, html };
+}

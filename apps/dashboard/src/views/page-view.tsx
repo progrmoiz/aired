@@ -3,7 +3,7 @@
 // limit, who can open it, the PDF button, embedding, comments, new content
 // from a file, and a QR code. #share/<id> opens the same panel at "Who can open it";
 // #page/<id>/opens at "Who opened it" (the open alert email links there);
-// #page/<id>/qr and #page/<id>/replace open it at those parts.
+// #page/<id>/qr, #page/<id>/replace and #page/<id>/thumbnail open it at those parts.
 import { useEffect, useState } from 'react'
 import {
   ArrowLeftIcon, ChartColumnIcon, ClockIcon, ExternalLinkIcon, EyeIcon, FileTextIcon, FolderIcon, HistoryIcon, InboxIcon, LockIcon, GlobeIcon, UsersIcon,
@@ -23,11 +23,13 @@ import { ReplaceCard } from '@/components/replace-card'
 import { SettingsCard } from '@/components/settings-card'
 import { PageThumb } from '@/components/page-thumb'
 import { PageCover } from '@/components/page-cover'
+import { ThumbnailCard } from '@/components/thumbnail-card'
+import { TransferDialog } from '@/components/transfer-dialog'
 import type { PagesState } from '@/App'
 import type { Page } from '@/lib/api'
 import { expiryWords, isExpired, kindOf, limitReached, plural, relativeAge, sizeWords, viewsOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { DatabaseIcon } from 'lucide-react'
+import { ArrowRightLeftIcon, DatabaseIcon } from 'lucide-react'
 
 export function PageView({ sub, pages, isPro, reload, section: forced }: {
   sub: string; pages: PagesState; isPro: boolean; reload: () => void; section?: string
@@ -36,6 +38,7 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
   const page = pages.status === 'ready' ? pages.pages.find((p) => p.id === pageId) : undefined
   // Settings saved elsewhere on the panel change what the PDF card may offer.
   const [rev, setRev] = useState(0)
+  const [transferring, setTransferring] = useState(false)
   const saved = () => { reload(); setRev((n) => n + 1) }
 
   useEffect(() => {
@@ -110,6 +113,7 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
             </Card>
             <CopyRow text={url} label="Copy link" />
           </div>
+          <ThumbnailCard key={page.id} pageId={page.id} deck={page.kind === 'deck'} onChanged={reload} />
           <ReplaceCard pageId={page.id} title={title} onReplaced={saved} />
           <QrCard pageId={page.id} url={url} />
           <nav aria-label="More for this page" className="grid gap-1">
@@ -117,7 +121,11 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
             <MoreLink href={`#views/${page.id}`} icon={ChartColumnIcon}>Views</MoreLink>
             <MoreLink href={`#responses/${page.id}`} icon={InboxIcon}>Responses{page.responses ? <span className="ml-auto tabular-nums text-subtle">{page.responses.toLocaleString()}</span> : null}</MoreLink>
             <MoreLink href={`#sources/${page.id}`} icon={DatabaseIcon}>Data sources</MoreLink>
+            <button type="button" onClick={() => setTransferring(true)} className="flex h-10 items-center gap-2.5 rounded-lg px-3 text-left text-sm text-muted-foreground transition-colors hover:bg-tint hover:text-foreground">
+              <ArrowRightLeftIcon className="size-4" />Transfer to another account…
+            </button>
           </nav>
+          <TransferDialog open={transferring} onOpenChange={setTransferring} pages={pages.status === 'ready' ? pages.pages : [page]} initial={[page.id]} />
         </aside>
       </div>
     </div>

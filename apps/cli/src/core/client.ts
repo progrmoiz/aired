@@ -970,3 +970,43 @@ export async function downloadCall(baseUrl: string, path: string, jwt: string | 
   }
   return new Uint8Array(await resp.arrayBuffer())
 }
+
+/**
+ * A JSON call with the CLI session only, never AIRED_API_KEY: accepting a
+ * page transfer (POST /api/transfers/accept) is refused for API keys, so a
+ * key in the environment mustn't take the session's place.
+ */
+export async function sessionOnlyCall<T>(baseUrl: string, method: 'GET' | 'POST', path: string, body: unknown, jwt: string, action: string): Promise<T> {
+  const headers: Record<string, string> = { 'User-Agent': USER_AGENT, [AUTH_HEADER]: jwt, [CSRF_HEADER]: '1', 'Content-Type': 'application/json' }
+  const resp = await fetch(`${baseUrl}${path}`, { method, headers, body: JSON.stringify(body) })
+  if (resp.status === 402) {
+    let message = `${action} needs Pro`
+    let upgradeUrl: string | null = null
+    try {
+      const j = (await resp.json()) as { error?: { message?: string; upgrade_url?: string } | string; upgrade_url?: string }
+      if (typeof j.error === 'object') { message = j.error.message ?? message; upgradeUrl = j.error.upgrade_url ?? null } else { message = j.error ?? message; upgradeUrl = j.upgrade_url ?? null }
+    } catch {
+      // keep the default
+    }
+    throw Object.assign(new Error(upgradeUrl ? `${message} Upgrade: ${upgradeUrl}` : message), { status: 402, apiCode: 'plan_limit', upgradeUrl })
+  }
+  return handleResponse<T>(resp, action)
+}
+
+/** A binary upload (a page's custom thumbnail), with the caller's credentials and the page's update token when there is one. */
+export async function uploadCall<T>(baseUrl: string, path: string, bytes: Uint8Array, contentType: string, jwt: string | undefined, token: string | null, action: string): Promise<T> {
+  const headers = callerHeaders(jwt)
+  headers['Content-Type'] = contentType
+  if (token) headers['X-Update-Token'] = token
+  const resp = await fetch(`${baseUrl}${path}`, { method: 'PUT', headers, body: bytes as unknown as BodyInit })
+  return handleResponse<T>(resp, action)
+}
+
+/** A JSON call that may carry the page's update token (thumbnail moment and reset). */
+export async function tokenCall<T>(baseUrl: string, method: 'GET' | 'POST' | 'DELETE', path: string, body: unknown, jwt: string | undefined, token: string | null, action: string): Promise<T> {
+  const headers = callerHeaders(jwt)
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (token) headers['X-Update-Token'] = token
+  const resp = await fetch(`${baseUrl}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+  return handleResponse<T>(resp, action)
+}

@@ -26,6 +26,8 @@ import { opensApi } from "./opens.ts";
 import { brand } from "./brand.ts";
 import { designSystems } from "./design-systems.ts";
 import { upgradePrompts } from "./upgrade-prompts.ts";
+import { thumbnail } from "./thumbnail.ts";
+import { transfers } from "./transfers.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -54,6 +56,9 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api", library],
   ["/api/me", me],
   ["/api", pageTools],
+  // Custom thumbnails (/api/pages/:id/thumbnail) and ownership transfers (/api/transfers...).
+  ["/api", thumbnail],
+  ["/api", transfers],
   ["/api", slides],
   // "See who opened it": opens, recipient links and alerts (routes/opens.ts).
   ["/api", opensApi],

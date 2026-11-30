@@ -4,6 +4,7 @@ import { parseMetadata } from "@aired/core";
 import { pageViewCounts, viewCountOf } from "../lib/view-counts.ts";
 import { cardTitle, isGated } from "../lib/public-meta.ts";
 import { SHOT_CONTENT_TYPE, ogCacheControl, shotAllowed, shotKey, versionFromEtag } from "../lib/og-shot.js";
+import { imageVersion, thumbHeaders, thumbKey } from "../lib/thumbnail.ts";
 
 const og = new Hono<AppBindings>();
 
@@ -25,13 +26,27 @@ og.get("/og/:id", async (c) => {
   const raw = await c.env.PAGES_KV.get(`page:${id}`);
   const metadata = raw === null ? null : parseMetadata(raw);
 
-  // Only a live page that may have one gets its screenshot: a deleted or
-  // expired page's file can outlive it in R2 until the sweep.
+  // Only a live page that may have one gets its screenshot or custom
+  // thumbnail: a deleted or expired page's file can outlive it in R2 until
+  // the sweep, and a page with a PIN, a list of people or a view limit keeps
+  // the card whatever its owner set (lib/thumbnail.ts).
   if (metadata !== null && shotAllowed(metadata, Date.now())) {
-    const shot = await c.env.PAGES_BUCKET.get(shotKey(id));
-    if (shot !== null) {
-      const shotVersion = shot.customMetadata?.html ? versionFromEtag(shot.customMetadata.html) : null;
-      const asked = c.req.query("v");
+    const thumb = metadata.thumb ?? null;
+    const asked = c.req.query("v");
+    if (thumb !== null && thumb.kind === "upload") {
+      const up = await c.env.PAGES_BUCKET.get(thumbKey(id));
+      // Only the file this version names: a stale one (a reset racing a read) shows the card.
+      if (up !== null && up.customMetadata?.v === thumb.v) {
+        return new Response(up.body, {
+          headers: thumbHeaders(thumb.type, ogCacheControl("shot", asked !== undefined && asked === imageVersion("", thumb))),
+        });
+      }
+    }
+    const shot = thumb !== null && thumb.kind === "upload" ? null : await c.env.PAGES_BUCKET.get(shotKey(id));
+    // A shot of an earlier moment (or the automatic one, after a moment was chosen) isn't this one.
+    const wanted = thumb !== null && thumb.kind === "moment" ? thumb.v : "";
+    if (shot !== null && (shot.customMetadata?.thumb ?? "") === wanted) {
+      const shotVersion = shot.customMetadata?.html ? imageVersion(versionFromEtag(shot.customMetadata.html), thumb) : null;
       return new Response(shot.body, {
         headers: {
           "Content-Type": SHOT_CONTENT_TYPE,

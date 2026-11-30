@@ -63,6 +63,8 @@ import {
   type PdfVariant,
 } from "./pdf-export.ts";
 import { exportPrefix } from "./export-formats.ts";
+import { momentScript } from "./thumbnail.ts";
+import { parseThumb, type PageThumb } from "@aired/core";
 
 /**
  * Draws pages with Cloudflare Browser Rendering (rules in og-shot.ts): the
@@ -168,6 +170,11 @@ export async function forgetShots(env: Pick<ShotEnv, "PAGES_BUCKET" | "DB">, id:
   ]);
 }
 
+/** Remove only a page's screenshot, tile and page_shots row: its thumbnail changed (lib/thumbnail.ts), its content didn't. */
+export async function forgetPictures(env: Pick<ShotEnv, "PAGES_BUCKET" | "DB">, id: string): Promise<void> {
+  await Promise.all([env.PAGES_BUCKET.delete([shotKey(id), tileKey(id)]), env.DB.prepare("DELETE FROM page_shots WHERE id = ?").bind(id).run()]);
+}
+
 /** Delete every object under a prefix (a page's cached PDFs). */
 async function deletePrefix(bucket: R2Bucket, prefix: string): Promise<void> {
   let cursor: string | undefined;
@@ -196,7 +203,8 @@ export async function renderShots(env: ShotEnv, jobs: ShotJob[]): Promise<string
   const done: string[] = [];
   try {
     const now = Date.now();
-    const todo = jobs.filter((j) => j.htmlEtag !== null && renderAllowed(j.page, now));
+    // An uploaded thumbnail is the picture: nothing to draw until it's reset.
+    const todo = jobs.filter((j) => j.htmlEtag !== null && renderAllowed(j.page, now) && j.page.thumb?.kind !== "upload");
     if (env.BROWSER === undefined || todo.length === 0) return done;
 
     const cap = dailyBudgetMs(env.OG_SHOT_DAILY_SECONDS);
@@ -225,7 +233,8 @@ export async function renderShots(env: ShotEnv, jobs: ShotJob[]): Promise<string
         const t0 = Date.now();
         let images: Images;
         try {
-          images = await withTimeout(capture(browser, renderOrigin(siteOrigin(env)), job.id, job.html, shotAllowed(job.page, Date.now())), RENDER_TIMEOUT_MS);
+          const moment = job.page.thumb?.kind === "moment" ? job.page.thumb : null;
+          images = await withTimeout(capture(browser, renderOrigin(siteOrigin(env)), job.id, job.html, shotAllowed(job.page, Date.now()), moment), RENDER_TIMEOUT_MS);
         } catch (err) {
           console.log({ event: "og_shot_failed", id: job.id, err: String(err) });
           continue;
@@ -253,7 +262,10 @@ async function store(env: ShotEnv, job: ShotJob, images: Images): Promise<boolea
   // The page may have been updated or deleted while the browser ran.
   const current = await env.PAGES_BUCKET.head(`pages/${job.id}/index.html`);
   if (current === null || current.etag !== job.htmlEtag) return false;
-  const meta = { httpMetadata: { contentType: SHOT_CONTENT_TYPE }, customMetadata: { html: job.htmlEtag } };
+  // Or its thumbnail changed (a new moment, an upload, a reset): this picture is of the old one.
+  const now = await env.DB.prepare("SELECT thumb FROM pages WHERE id = ?").bind(job.id).first<{ thumb: string | null }>();
+  if (thumbV(parseThumb(now?.thumb ?? null)) !== thumbV(job.page.thumb)) return false;
+  const meta = { httpMetadata: { contentType: SHOT_CONTENT_TYPE }, customMetadata: { html: job.htmlEtag, thumb: thumbV(job.page.thumb) } };
   await Promise.all([
     images.og !== null ? env.PAGES_BUCKET.put(shotKey(job.id), images.og, meta) : Promise.resolve(null),
     env.PAGES_BUCKET.put(tileKey(job.id), images.tile, meta),
@@ -268,7 +280,12 @@ async function store(env: ShotEnv, job: ShotJob, images: Images): Promise<boolea
   return true;
 }
 
-async function capture(browser: Browser, origin: string, id: string, html: string, withOg: boolean): Promise<Images> {
+/** The moment's version a picture was taken at ('' for the automatic shot; an upload is never drawn). */
+export function thumbV(thumb: PageThumb | null | undefined): string {
+  return thumb?.kind === "moment" ? thumb.v : "";
+}
+
+async function capture(browser: Browser, origin: string, id: string, html: string, withOg: boolean, moment: Extract<PageThumb, { kind: "moment" }> | null = null): Promise<Images> {
   const page = await browser.newPage();
   try {
     await page.setViewport({ width: SHOT_WIDTH, height: SHOT_HEIGHT, deviceScaleFactor: 1 });
@@ -280,6 +297,8 @@ async function capture(browser: Browser, origin: string, id: string, html: strin
       // A string, so it runs in the page (this file has no DOM types).
       .evaluate("Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]).then(() => true)")
       .catch(() => {});
+    // The owner's chosen moment: a slide of a deck, or a scroll position.
+    if (moment !== null) await withTimeout(page.evaluate(momentScript(moment)), 2_500).catch(() => {});
     await sleep(300);
 
     // The public preview at 1200×630 (only for pages anyone may see), then

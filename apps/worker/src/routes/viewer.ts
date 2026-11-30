@@ -10,6 +10,7 @@ import { SANDBOX_SHIM, injectEarlyScript } from "../lib/sandbox-shim.js";
 import { injectAiredBar } from "../lib/aired-bar.js";
 import { siteOrigin } from "../lib/origin.ts";
 import { versionFromEtag } from "../lib/og-shot.js";
+import { imageVersion } from "../lib/thumbnail.ts";
 import { getEntitlements } from "../lib/entitlements.js";
 import { notFoundPage } from "../lib/not-found.js";
 import { viewWrite } from "../lib/view-write.js";
@@ -328,7 +329,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     const hasData = flags.sources > 0 || flags.hasData;
     const panel = hasData && (flags.dataPanel === "everyone" || (flags.dataPanel === "owner" && isOwner));
     dataPanel = await dataPanelFor({
-      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), panel, tables: flags.allowTables, owner: isOwner, nowMs: now,
+      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), panel, tables: flags.allowTables, owner: isOwner, ownerId: metadata.ownerId, nowMs: now,
     }).catch((err) => {
       console.error("data panel token failed", { id, err: String(err) });
       return "";
@@ -365,8 +366,8 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
       title: pageTitle,
       readCount: newReadCount,
       badge,
-      // Changes with every update, so previews fetch the new screenshot.
-      imageVersion: versionFromEtag(obj.etag),
+      // Changes with every update and every thumbnail change, so previews fetch the new picture.
+      imageVersion: imageVersion(versionFromEtag(obj.etag), metadata.thumb),
       pdfHref,
       downloads,
       embed,
