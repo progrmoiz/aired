@@ -4,7 +4,7 @@
 // lands in this account.
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { toast } from 'sonner'
-import { FileCodeIcon } from 'lucide-react'
+import { BellIcon, CheckIcon, ExternalLinkIcon, FileCodeIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -12,6 +12,9 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { DropZone } from '@/components/drop-zone'
+import { CopyButton } from '@/components/common'
+import { UpgradePrompt, usePromptVisible } from '@/components/upgrade-prompt'
+import { promptEvent } from '@/hooks/use-upgrade-prompts'
 import { PASTE_EVENT } from '@/components/onboarding'
 import { copyText, mutate, readJson } from '@/lib/api'
 import { sizeWords } from '@/lib/format'
@@ -39,9 +42,11 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [needsPro, setNeedsPro] = useState(false)
+  /** The page just published: the dialog shows its link, the open alert and (Free) the Pro prompt. */
+  const [done, setDone] = useState<{ id: string; url: string } | null>(null)
 
   const start = (code: string, from: { name: string; size: number } | null) => {
-    setHtml(code); setFile(from); setPin(''); setError(''); setNeedsPro(false); setLasts('Never'); setOpen(true)
+    setHtml(code); setFile(from); setPin(''); setError(''); setNeedsPro(false); setLasts('Never'); setDone(null); setOpen(true)
   }
 
   // The first-run step's "I'll paste the HTML myself" opens the paste dialog.
@@ -50,6 +55,15 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
     window.addEventListener(PASTE_EVENT, paste)
     return () => window.removeEventListener(PASTE_EVENT, paste)
   }, [])
+
+  const close = (o: boolean) => {
+    setOpen(o)
+    if (!o && done) { setDone(null); onPublished() }
+  }
+  // Leaving from the panel (Get Pro, Page settings) unmounts it without closing: refresh then.
+  const pending = useRef<(() => void) | null>(null)
+  pending.current = done ? onPublished : null
+  useEffect(() => () => { pending.current?.() }, [])
 
   const takeFile = async (f: File | undefined) => {
     if (!f) return
@@ -82,12 +96,19 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
         return
       }
       const url = typeof data.url === 'string' ? data.url : ''
-      setOpen(false)
-      onPublished()
-      toast.success('Published', {
-        description: url,
-        action: url ? { label: 'Copy link', onClick: () => { void copyText(url); toast.success('Link copied') } } : undefined,
-      })
+      const id = typeof data.id === 'string' ? data.id : ''
+      if (id && url) {
+        // The list refreshes when this panel closes: on a first publish the
+        // empty state (and this component) gives way to the list.
+        setDone({ id, url })
+      } else {
+        setOpen(false)
+        onPublished()
+        toast.success('Published', {
+          description: url,
+          action: url ? { label: 'Copy link', onClick: () => { void copyText(url); toast.success('Link copied') } } : undefined,
+        })
+      }
     } catch {
       setError('Could not reach aired. Check your connection and try again.')
     } finally {
@@ -102,8 +123,9 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
       <input ref={input} type="file" accept=".html,.htm,text/html" className="sr-only" tabIndex={-1} aria-hidden="true"
         onChange={(e) => { void takeFile(e.target.files?.[0]); e.target.value = '' }} />
 
-      <Dialog open={open} onOpenChange={(o) => { if (!busy) setOpen(o) }}>
+      <Dialog open={open} onOpenChange={(o) => { if (!busy) close(o) }}>
         <DialogContent className="gap-5 rounded-2xl p-6 shadow-pop sm:max-w-[560px]">
+          {done ? <Published page={done} onClose={() => close(false)} /> : <>
           <DialogHeader>
             <DialogTitle className="text-lg font-medium tracking-tight">Publish a page</DialogTitle>
             <DialogDescription>You get a link anyone can open, on any phone or laptop.</DialogDescription>
@@ -146,8 +168,70 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
             <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
             <Button onClick={publish} disabled={busy} aria-busy={busy || undefined}>{busy ? 'Publishing…' : 'Publish'}</Button>
           </DialogFooter>
+          </>}
         </DialogContent>
       </Dialog>
+    </>
+  )
+}
+
+/**
+ * After publishing: the link, a one-click "email me when it's opened" (free on
+ * every plan; off until you turn it on), and for a Free account, once a day,
+ * what Pro adds to that.
+ */
+function Published({ page, onClose }: { page: { id: string; url: string }; onClose: () => void }) {
+  const [alertOn, setAlertOn] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const { visible, hide, prompts } = usePromptVisible('publish')
+
+  const toggleAlert = async () => {
+    const next = !alertOn
+    setSaving(true)
+    try {
+      const res = await mutate('PUT', `/api/pages/${encodeURIComponent(page.id)}/alerts`, { mode: next ? 'first' : 'off' })
+      if (!res.ok) throw new Error(String(res.status))
+      setAlertOn(next)
+      if (next) promptEvent('publish', 'alert_on')
+      toast.success(next ? 'We’ll email you the first time someone opens it' : 'Open alert is off')
+    } catch {
+      toast.error('Could not change the open alert. Try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2 text-lg font-medium tracking-tight"><CheckIcon className="size-5 text-ok" />Published</DialogTitle>
+        <DialogDescription>Anyone with the link can open it, on any phone or laptop.</DialogDescription>
+      </DialogHeader>
+
+      <div className="flex items-center gap-2 rounded-xl border border-hairline bg-tint py-1.5 pr-1.5 pl-3">
+        <code className="min-w-0 flex-1 truncate font-mono text-[13px]">{page.url}</code>
+        <CopyButton text={page.url} label="Copy link" />
+        <Button variant="ghost" size="sm" render={<a href={page.url} target="_blank" rel="noopener" />}><ExternalLinkIcon />Open</Button>
+      </div>
+
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-hairline px-3 py-2.5">
+        <input type="checkbox" className="mt-0.5 size-4 accent-foreground" checked={alertOn} disabled={saving} onChange={() => { void toggleAlert() }} />
+        <span className="min-w-0">
+          <span className="flex items-center gap-1.5 text-sm font-medium"><BellIcon className="size-3.5 text-muted-foreground" />Email me when it’s opened</span>
+          <span className="block text-xs text-subtle">Free. One email the first time someone opens it, to your account’s address.</span>
+        </span>
+      </label>
+
+      {visible && prompts && (
+        <UpgradePrompt place="publish" prompts={prompts} title="Want to know when they open it?" onDismiss={hide}>
+          Turn on email alerts (free). See who opened it, for how long and which slides: Pro.
+        </UpgradePrompt>
+      )}
+
+      <DialogFooter className="-mx-6 -mb-6 rounded-b-2xl border-t border-hairline bg-tint px-6 py-4">
+        <Button variant="outline" render={<a href={`#page/${encodeURIComponent(page.id)}`} onClick={onClose} />}>Page settings</Button>
+        <Button onClick={onClose}>Done</Button>
+      </DialogFooter>
     </>
   )
 }

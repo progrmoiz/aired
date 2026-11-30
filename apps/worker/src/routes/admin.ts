@@ -8,6 +8,7 @@ import { analyticsConfig, runQuery } from "../lib/analytics.ts";
 import { siteEventQuery } from "../lib/site-event.ts";
 import { publishSourceQuery } from "../lib/publish-source.ts";
 import { deletePage, loadPage, pageLeftovers, removeLeftovers } from "../lib/page-write.ts";
+import { loadFunnel, parseFunnelDays } from "../lib/upgrade-prompts.ts";
 
 /**
  * Operator-only endpoints. Off unless the ADMIN_TOKEN secret is set
@@ -255,6 +256,16 @@ admin.post("/pages/:id/takedown", async (c) => {
     },
     contentRemoved ? 200 : 202,
   );
+});
+
+// GET /api/admin/upgrade-funnel — upgrade prompts per place over ?days= (1 to
+// 90, default 14): shown → clicked → checkout → paid, plus dismissed and
+// alert opt-ins, totals and one row per day (lib/upgrade-prompts.ts).
+// docs/growth/upgrade-funnel.md says how to read it.
+admin.get("/upgrade-funnel", async (c) => {
+  const days = parseFunnelDays(c.req.query("days"));
+  if (days === null) return c.json({ error: "days must be a whole number from 1 to 90" }, 400);
+  return c.json(await loadFunnel(c.env.DB, days, Date.now()));
 });
 
 export { admin };

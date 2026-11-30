@@ -42,6 +42,12 @@ export type Env = {
   DB: D1Database;
   /** "1" turns billing on (checkout, portal, Pro limits). Unset or anything else: off. */
   BILLING_ENABLED?: string;
+  /**
+   * A founding-offer line shown inside the upgrade prompts (lib/upgrade-prompts.ts),
+   * e.g. a first-year price. Off unless set: pricing is the owner's call, and the
+   * text must match a real Stripe offer before it's turned on.
+   */
+  FOUNDING_OFFER?: string;
   /** Stripe restricted API key (rk_…). Secret keys (sk_…) are refused. */
   STRIPE_SECRET_KEY?: string;
   /** Stripe webhook signing secret (whsec_…). */

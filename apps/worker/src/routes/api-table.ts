@@ -25,6 +25,7 @@ import { library } from "./library.ts";
 import { opensApi } from "./opens.ts";
 import { brand } from "./brand.ts";
 import { designSystems } from "./design-systems.ts";
+import { upgradePrompts } from "./upgrade-prompts.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -66,6 +67,7 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api", api],
   ["/api", report],
   ["/api", siteEvent],
+  ["/api", upgradePrompts],
 ];
 
 /**

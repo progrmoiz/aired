@@ -118,6 +118,8 @@ echo "<h1>Hi</h1>" | aired --json
 
 `AIRED_API_KEY`: an API key (`aired_sk_…`, from **API keys** in the dashboard). When set, every publish, update and delete runs as that account, which suits CI. A set but malformed value is an error, never an anonymous publish.
 
+`AIRED_NO_TIPS=1`: on the Free plan, `aired publish` in a terminal may print one line about what Pro adds (at most once a day, never with `--json` or when the output isn't a terminal). This turns it off.
+
 Token store: `~/.config/aired/tokens.json` (mode `0600`).
 
 ---

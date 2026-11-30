@@ -5,6 +5,7 @@ import { brandOption } from '../lib/brand-format.js'
 import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
+import { wantTip, tipLine } from '../lib/upgrade-tip.js'
 import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
 import { withSpinner } from '../lib/spinner.js'
 import { publishHTML, validateSession } from '../core/client.js'
@@ -132,6 +133,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
         resolvedProject = detectProject(process.cwd())
       }
       if (resolvedProject !== null) publishOpts.project = resolvedProject
+      // The once-a-day Pro line: asked for only when it would be printed (lib/upgrade-tip.ts).
+      if (wantTip(!shouldOutputJson(opts))) publishOpts.askForTip = true
 
       // Read session for optional JWT auth
       const session = getSession()
@@ -188,9 +191,6 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
           process.stdout.write('\n')
           const asLogin = usingKey ? ' (via AIRED_API_KEY)' : jwt !== undefined && session !== null ? ` as @${session.user.login}` : ''
           process.stdout.write(pc.green('Published!') + ' ' + pc.bold(result.url) + asLogin + '\n')
-          if (result.upgrade?.url !== undefined) {
-            process.stdout.write(pc.dim(`Remove the badge with Pro: ${result.upgrade.url}`) + '\n')
-          }
           // The server only adds claim_url to anonymous publishes (including an expired session).
           if (result.claim_url !== undefined) {
             process.stdout.write(pc.dim(`Keep it in your account: ${result.claim_url}`) + '\n')
@@ -212,6 +212,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
             process.stdout.write(pc.dim('Update:  ') + `npx aired update ${result.id} ${markdown ? 'new-file.md' : 'new-file.html'}\n`)
           }
           process.stdout.write(pc.dim('Delete:  ') + `npx aired delete ${result.id}\n`)
+          const tip = tipLine(result.prompt)
+          if (tip !== null) process.stdout.write('\n' + pc.dim(tip) + '\n')
         }
       } catch (err) {
         const error = err as NodeJS.ErrnoException & Error

@@ -56,6 +56,7 @@ import { userRowExists,
   syncSubscription,
 } from '../lib/billing/store.js';
 import { logError } from '../lib/log.js';
+import { noteCheckout, notePaid } from '../lib/upgrade-prompts.ts';
 import {
   billingStatus,
   checkoutGate,
@@ -149,6 +150,8 @@ async function checkoutOn(
     email: user.email,
     origin: siteOrigin(c.env),
   });
+  // The upgrade funnel: a checkout started, credited to the last prompt clicked.
+  await noteCheckout(c.env.DB, user.id, Date.now());
   return { kind: 'url', url };
 }
 
@@ -157,7 +160,19 @@ async function storeIfProPrice(c: Context<AppBindings>, uid: number, sub: Normal
     console.warn({ event: 'billing_live_sub_not_pro_price', uid, subscriptionId: sub.id, priceId: sub.priceId });
     return;
   }
+  await syncAndNotePaid(c, uid, sub);
+}
+
+/**
+ * Store the subscription, and when it turns Pro on for an account that
+ * didn't have it (a new or restarted subscription, not a renewal), count a
+ * payment in the upgrade funnel (lib/upgrade-prompts.ts).
+ */
+async function syncAndNotePaid(c: Context<AppBindings>, uid: number, sub: NormalizedSubscription): Promise<void> {
+  const now = new Date();
+  const before = isEntitled(await getSubscription(c.env.DB, uid), now);
   await syncSubscription(c.env, uid, sub);
+  if (!before && isEntitled(await getSubscription(c.env.DB, uid), now)) await notePaid(c.env.DB, uid, now.getTime());
 }
 
 /**
@@ -330,7 +345,7 @@ async function storeSubscription(
 
   // INSERT OR IGNORE: leaves a real users row alone; adds a stub only when none exists.
   await ensureUser(c.env.DB, { id: uid, login: `user-${uid}`, email: null, name: null });
-  await syncSubscription(c.env, uid, sub);
+  await syncAndNotePaid(c, uid, sub);
   return uid;
 }
 

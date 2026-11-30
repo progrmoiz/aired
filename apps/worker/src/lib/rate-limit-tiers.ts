@@ -79,6 +79,9 @@ export const TIERS = {
   // Agent menu clicks on the guides (POST /api/site-event), per IP. Each is
   // one Analytics Engine write; the cap keeps one visitor from padding counts.
   site_event:    { bucketPrefix: 'rl:site',   limit: 60, windowSeconds: 3600 },
+  // Upgrade prompts (routes/upgrade-prompts.ts): which may show, their events,
+  // and /go/pro clicks. Per caller; the cap keeps one browser from padding counts.
+  prompts:       { bucketPrefix: 'rl:prompt', limit: 120, windowSeconds: 3600 },
   // Remote MCP tool calls without a key that don't publish (get_page,
   // set_options, send_feedback), per IP. publish_html keeps the publish limit.
   mcp_anon:      { bucketPrefix: 'rl:mcpanon', limit: 60, windowSeconds: 3600 },

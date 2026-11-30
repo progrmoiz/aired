@@ -11,6 +11,8 @@ import { pruneConnections } from "./lib/source-connections.ts";
 import { pageDb } from "./routes/page-db.ts";
 import { openBeacon } from "./routes/opens.ts";
 import { pruneOpens } from "./lib/opens-store.ts";
+import { prunePromptData } from "./lib/upgrade-prompts.ts";
+import { goPro } from "./routes/upgrade-prompts.ts";
 import { runOpenAlerts } from "./lib/open-alerts.ts";
 import { viewerSources } from "./routes/viewer-sources.ts";
 import { pruneViewerSources } from "./lib/viewer-sources.ts";
@@ -198,6 +200,8 @@ mountApi(app);
 
 // GET /upgrade — sign in if needed, then redirect to checkout
 app.route("/", upgrade);
+// GET /go/pro — an upgrade prompt's counted "Get Pro" link (routes/upgrade-prompts.ts)
+app.route("/", goPro);
 
 // Mount dashboard route (authenticated HTML shell)
 app.route("/", dashboard);
@@ -359,6 +363,8 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const connections = await pruneConnections(env.DB, now);
   // Opens past 90 days, and recipient links, opens and alerts of pages that are gone or changed owner.
   const opens = await pruneOpens(env.DB, now);
+  // Upgrade prompt marks past 30 days, and their anonymous totals past 400.
+  const prompts = await prunePromptData(env.DB, now);
   // Viewers' own sign-ins and rows: pages, sources or people gone, or unused for a month.
   const viewerSourceRows = await pruneViewerSources(env, now).catch((err) => {
     log("error", "viewer_sources_prune_failed", { err: String(err) });
@@ -369,7 +375,7 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "feedback_keys_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, viewerSourceRows });
+  log("info", "housekeeping", { feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
 }
 
 /**

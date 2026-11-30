@@ -26,6 +26,7 @@ import { OWNER_REQUIRED_MESSAGE, pageAccess, replaceAllowed } from "./page-optio
 import { pageHasResponses } from "./collect-store.ts";
 import { billingEnabled, getEntitlements, planLimitError, upgradeUrl, type Entitlements } from "./entitlements.js";
 import { siteOrigin } from "./origin.ts";
+import { cliPromptText, promptClickUrl, promptState, recordMark } from "./upgrade-prompts.ts";
 import { refreshShot } from "./og-render.js";
 import { apiError } from "./errors.ts";
 import { buildContent, contentFields, type PageContent } from "./page-content.ts";
@@ -401,7 +402,30 @@ export async function createFromPublish(
     ...(user === null ? { claim_url: claimUrl(siteOrigin(c.env), id, token) } : {}),
     ...(prepared.brand !== undefined ? { brand: prepared.brand } : {}),
     ...upgradeHint(c, ent),
+    ...(await cliPrompt(c, ent)),
   });
+}
+
+/**
+ * The CLI's once-a-day line after a publish (lib/upgrade-prompts.ts). Only
+ * when the CLI asked (X-Aired-Prompt: cli, which it sends only when it will
+ * print the line: a terminal, not --json, not turned off), for a signed-in
+ * Free account with billing on that hasn't had it today. Showing it is
+ * recorded here, so the day's cap holds across machines. A failure leaves
+ * the publish answer as it was.
+ */
+async function cliPrompt(c: C, ent: Entitlements | null): Promise<{ prompt: { place: "cli"; text: string; url: string } } | Record<string, never>> {
+  const user = c.get("user");
+  if (c.req.header("X-Aired-Prompt") !== "cli" || user === null || ent === null || ent.plan !== "free" || !billingEnabled(c.env)) return {};
+  try {
+    const now = Date.now();
+    if (!(await promptState(c.env.DB, user.id, now)).cli.show) return {};
+    if (!(await recordMark(c.env.DB, user.id, "cli", "shown", now))) return {};
+    return { prompt: { place: "cli", text: cliPromptText(), url: promptClickUrl(siteOrigin(c.env), "cli") } };
+  } catch (err) {
+    console.error({ event: "upgrade_funnel_write_failed", step: "cli_prompt", error: String(err) });
+    return {};
+  }
 }
 
 /**

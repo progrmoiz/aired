@@ -26,6 +26,7 @@ function d1() {
   db.exec(migration("0031_viewer_sources.sql"));
   db.exec(migration("0032_brand_kits.sql"));
   db.exec(migration("0034_design_systems.sql"));
+  db.exec(migration("0035_upgrade_prompts.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {

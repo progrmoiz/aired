@@ -3,6 +3,7 @@ import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
 import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
+import { recipientLinksNeedPro } from '../lib/upgrade-tip.js'
 import { withSpinner } from '../lib/spinner.js'
 import { sourcesCall } from '../core/client.js'
 import { getSession } from '../core/session.js'
@@ -71,6 +72,14 @@ export function makeLinksCommand(globalOpts: () => GlobalOpts): Command {
           const name = args.join(' ').trim()
           if (name === '') bad('Give the link a name: aired links <id> add "Acme – Sarah"', opts)
           const link = await withSpinner('Making the link...', () => sourcesCall<RecipientLink>(url, 'POST', `${base(id)}/links`, { name }, jwt, 'Recipient link'), opts)
+            .catch((err: Error & { status?: number; upgradeUrl?: string | null }) => {
+              // Free: say what recipient links are and that they're Pro, not just "This needs Pro".
+              if (err.status === 402) {
+                outputError({ code: 'PLAN_LIMIT', message: recipientLinksNeedPro(err.upgradeUrl ?? null) }, opts)
+                process.exit(ExitCode.API_ERROR)
+              }
+              throw err
+            })
           if (shouldOutputJson(opts)) return json(link)
           process.stdout.write(`${pc.green('✓')} ${clean(link.name)}: ${pc.bold(link.url)}\n${pc.dim(`Send this link to them. See who opened it: aired opens ${id}`)}\n`)
           return

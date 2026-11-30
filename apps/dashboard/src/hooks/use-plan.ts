@@ -28,7 +28,7 @@ const ACTIONS = {
 
 const POLL_MS = 2000
 const POLL_LIMIT_MS = 30000
-const FREE_HELPER = 'Pro takes the aired badge off your pages and lets them be up to 10 MB. $108 a year.'
+const FREE_HELPER = 'Pro shows who opened your pages, takes the aired badge off and lets them be up to 10 MB. $108 a year, or $12 a month.'
 
 function describe(status: BillingStatus | null, detail?: string): Omit<PlanView, 'loaded' | 'state' | 'error'> {
   if (!status || !status.enabled) {

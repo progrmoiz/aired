@@ -108,6 +108,8 @@
           <div class="row2"><div class="lbl"><span>Update token</span><span id="result-expiry"></span></div>
             <div class="line"><code id="result-token"></code><button type="button" id="copy-token-btn" class="copy-btn">Copy</button></div>
             <p class="note">Save this token. You need it to update or delete the page.</p></div>
+          <div class="row2 hidden" id="result-alert"><label class="alert-row"><input type="checkbox" id="result-alert-box" /> <span><b>Email me when it's opened</b><span class="note" style="display:block;margin-top:2px">Free. One email the first time someone opens it, to your account's address.</span></span></label></div>
+          <div class="row2 hidden" id="result-pro" data-upgrade-prompt="web_publish"><p class="pro-t">Want to know when they open it?</p><p class="note" style="margin-top:2px">Turn on email alerts (free). See who opened it, for how long and which slides: Pro. <span id="result-pro-price"></span></p><div class="pro-a"><a class="copy-btn pro-go" id="result-pro-go" href="/go/pro?from=web_publish">Get Pro</a><button type="button" class="copy-btn" id="result-pro-x">Not now</button></div></div>
           <div class="row2 hidden" id="result-saved"><p class="note" style="margin:0">Saved in this browser. <a href="/auth/login?return=/dashboard" style="color:var(--text-2);text-decoration:underline">Sign in</a> to keep this link and see how often it's opened.</p></div>
         </div>
         <button type="button" id="new-btn" class="again">Publish another</button>

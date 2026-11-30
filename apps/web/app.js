@@ -181,6 +181,7 @@
       currentToken = data.update_token || "";
       showResult(data);
       rememberPublish(data, html);
+      upgradePrompt(data);
     } catch (err) {
       showError(err.message || "Network error. Please try again.");
     } finally {
@@ -266,6 +267,66 @@
       } catch (e) { /* private mode or quota: publishing already succeeded */ }
     });
   }
+
+  // ── Signed-in Free: "email me when it's opened" and, once a day, the Pro prompt ──
+  // The Worker decides who's eligible (signed in, Free, billing on) and caps the
+  // prompt at once a day, a week after "Not now" (lib/upgrade-prompts.ts).
+  var alertRow = document.getElementById("result-alert");
+  var alertBox = document.getElementById("result-alert-box");
+  var proRow = document.getElementById("result-pro");
+  var alertPage = "";
+
+  function promptEvent(event) {
+    fetch("/api/upgrade-prompts/events", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+      body: JSON.stringify({ place: "web_publish", event: event }),
+    }).catch(function () {});
+  }
+
+  function upgradePrompt(data) {
+    if (!alertRow || !proRow) return;
+    alertRow.classList.add("hidden");
+    proRow.classList.add("hidden");
+    alertPage = pageIdFrom(data);
+    if (!alertPage || data.claim_url) return; // anonymous publish: no account to alert
+    fetch("/api/upgrade-prompts", { credentials: "same-origin" })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (p) {
+        if (!p) return;
+        alertBox.checked = false;
+        alertRow.classList.remove("hidden");
+        if (!p.eligible || !p.places || !p.places.web_publish || !p.places.web_publish.show) return;
+        var price = document.getElementById("result-pro-price");
+        if (price) price.textContent = "Pro is " + p.price + "." + (p.offer ? " " + p.offer : "");
+        proRow.classList.remove("hidden");
+        promptEvent("shown");
+      })
+      .catch(function () {});
+  }
+
+  if (alertBox) {
+    alertBox.addEventListener("change", function () {
+      var on = alertBox.checked;
+      alertBox.disabled = true;
+      fetch("/api/pages/" + encodeURIComponent(alertPage) + "/alerts", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+        body: JSON.stringify({ mode: on ? "first" : "off" }),
+      })
+        .then(function (res) {
+          if (!res.ok) throw new Error(String(res.status));
+          if (on) promptEvent("alert_on");
+        })
+        .catch(function () { alertBox.checked = !on; })
+        .then(function () { alertBox.disabled = false; });
+    });
+  }
+  var proX = document.getElementById("result-pro-x");
+  if (proX) proX.addEventListener("click", function () { proRow.classList.add("hidden"); promptEvent("dismissed"); });
+  // The Get Pro link is /go/pro?from=web_publish: the Worker counts the click there.
 
   function hideResult() {
     resultCard.style.opacity = "0";

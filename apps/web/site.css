@@ -320,6 +320,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .copy-btn { flex: none; font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-2); background: var(--bg); color: var(--text-2); cursor: pointer; transition: color .12s, border-color .12s; }
 .copy-btn:hover { color: var(--text-1); border-color: var(--text-3); }
 .copy-btn.copied { color: var(--ok); border-color: color-mix(in srgb, var(--aired-ok) 35%, transparent); }
+/* Signed-in Free: the open alert and the Pro prompt after publishing (app.js upgradePrompt) */
+.result .alert-row { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; font-size: 13.5px; color: var(--text-1); }
+.result .alert-row b { font-weight: 500; }
+.result .alert-row input { margin-top: 3px; accent-color: var(--text-1); }
+.result .pro-t { margin: 0; font-size: 13.5px; font-weight: 500; color: var(--text-1); }
+.result .pro-a { display: flex; gap: 8px; margin-top: 10px; }
+.result .pro-go { text-decoration: none; color: var(--bg); background: var(--text-1); border-color: var(--text-1); }
+.result .pro-go:hover { color: var(--bg); opacity: .9; }
 .again { margin-top: 10px; width: 100%; height: 38px; border-radius: 8px; border: 1px solid var(--border-2); background: none; color: var(--text-2); font-size: 14px; cursor: pointer; }
 .again:hover { color: var(--text-1); border-color: var(--text-3); }
 #publish { scroll-margin-top: 24px; }
