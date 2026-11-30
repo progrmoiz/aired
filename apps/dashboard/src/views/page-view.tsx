@@ -3,6 +3,7 @@
 // limit, who can open it, the PDF button, embedding, comments, new content
 // from a file, and a QR code. #share/<id> opens the same panel at "Who can open it";
 // #page/<id>/opens at "Who opened it" (the open alert email links there);
+// #page/<id>/closing at the closing tools (the acceptance email links there);
 // #page/<id>/qr, #page/<id>/replace and #page/<id>/thumbnail open it at those parts.
 import { useEffect, useState } from 'react'
 import {
@@ -17,6 +18,7 @@ import { PdfCard } from '@/components/pdf-card'
 import { EmbedCard } from '@/components/embed-card'
 import { AppCard } from '@/components/app-card'
 import { CommentsCard } from '@/components/comments-card'
+import { ClosingCard } from '@/components/closing-card'
 import { OpensCard } from '@/components/opens-card'
 import { QrCard } from '@/components/qr-card'
 import { ReplaceCard } from '@/components/replace-card'
@@ -85,6 +87,9 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
         <div className="grid min-w-0 gap-6">
           <section id="section-opens" aria-label="Who opened it" className="min-w-0 scroll-mt-24">
             <OpensCard pageId={page.id} />
+          </section>
+          <section id="section-closing" aria-label="Closing tools" className="min-w-0 scroll-mt-24">
+            <ClosingCard pageId={page.id} />
           </section>
           <SettingsCard key={`${page.id}:${page.title}:${page.reads}:${page.expiresAt}:${page.permanent}`} page={page} onSaved={saved} />
           <section id="section-access" aria-label="Who can open it" className="min-w-0 scroll-mt-24">
