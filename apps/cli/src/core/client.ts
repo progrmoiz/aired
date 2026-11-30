@@ -39,6 +39,8 @@ export interface PublishOptions {
   project?: string
   update_token?: string
   id?: string
+  /** Ask for the once-a-day Pro line (lib/upgrade-tip.ts). Only when it will be printed. */
+  askForTip?: boolean
 }
 
 /** Offer the server attaches to a publish/update response for free-plan accounts. */
@@ -48,7 +50,11 @@ export interface UpgradeHint {
 }
 
 /** `claim_url` comes back on anonymous creates only: open it signed in to keep the page. */
-export type PublishResponse = PublishResult & { upgrade?: UpgradeHint; claim_url?: string }
+/**
+ * `prompt` comes back only when the request asked for it (X-Aired-Prompt: cli),
+ * for a signed-in Free account, at most once a day (lib/upgrade-tip.ts).
+ */
+export type PublishResponse = PublishResult & { upgrade?: UpgradeHint; claim_url?: string; prompt?: { place: string; text: string; url: string } }
 
 export interface MeResult {
   id: number
@@ -209,6 +215,7 @@ export async function publishHTML(
     'Content-Type': 'application/json',
     'User-Agent': USER_AGENT,
   }
+  if (options.askForTip === true) headers['X-Aired-Prompt'] = 'cli'
 
   if (jwt !== undefined) {
     headers[AUTH_HEADER] = jwt
