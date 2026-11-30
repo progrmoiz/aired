@@ -13,6 +13,10 @@
  *   postgres_http  read-only SQL over HTTP: Neon's /sql endpoint (in a
  *                  read-only transaction) with a connection string, or
  *                  Supabase's REST endpoint (GET only) with a read-only key.
+ *   mcp            one read-only tool on a remote MCP server (Streamable
+ *                  HTTP), called as the owner: no auth, a token or custom
+ *                  header (bound to the server's origin), or an OAuth
+ *                  connection (lib/source-connections.ts). lib/source-mcp.ts.
  *
  * Every request goes through safeFetch (lib/source-net.ts).
  */
@@ -22,8 +26,10 @@ import { csvToRows } from "./table-file.ts";
 import { getPath, type Row } from "./source-transform.ts";
 import { MAX_API_PAGES, SQL_MAX } from "./source-limits.ts";
 import type { Secrets } from "./source-secrets.ts";
+import { MCP_ARGS_MAX_BYTES } from "./source-limits.ts";
+import { noAuth, RESULT_MODES, runMcpTool, staticAuth, type McpAuth, type ResultMode } from "./source-mcp.ts";
 
-export const SOURCE_KINDS = ["url", "google_sheet", "airtable", "notion", "github", "postgres_http"] as const;
+export const SOURCE_KINDS = ["url", "google_sheet", "airtable", "notion", "github", "postgres_http", "mcp"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 export type KindConfig = Record<string, unknown>;
@@ -38,6 +44,10 @@ export type FetchContext = SafeFetchOptions & {
   maxRows: number;
   /** Bytes left for the run; each request takes from it. */
   bytesLeft: { n: number };
+  /** An mcp source's OAuth sign-in (lib/source-connections.ts); the other auth modes need none. */
+  mcpAuth?: McpAuth;
+  /** Whether the transform picks the rows itself (transform.root), so an mcp answer isn't unwrapped. */
+  rootSet?: boolean;
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -209,10 +219,18 @@ export function supabaseServiceKey(key: string): boolean {
 }
 
 const SUPABASE_URL = /^https:\/\/([a-z0-9]{20})\.supabase\.co\/?$/;
+/** An MCP tool's name (the spec's characters, plus /). */
+export const MCP_TOOL_NAME = /^[A-Za-z0-9_.\/-]{1,128}$/;
+export const CONNECTION_ID = /^con_[A-Za-z0-9_-]{12}$/;
+export const MCP_AUTH = ["none", "token", "oauth"] as const;
+/** Headers an mcp source's own secrets can't set: the protocol's. */
+const MCP_RESERVED_HEADERS = new Set(["mcp-session-id", "mcp-protocol-version", "accept", "content-type", "last-event-id"]);
+/** aired's own hosts, always refused for an MCP server (its own MCP included). */
+const AIRED_HOSTS = ["aired.sh"];
 const PG_IDENT = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
 /** Check a kind's settings and secrets as sent; the secrets come back separately. */
-export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown, opts: { requireSecrets: boolean }): ParsedKind {
+export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown, opts: { requireSecrets: boolean; ownHosts?: readonly string[] }): ParsedKind {
   const c = isObj(configRaw) ? configRaw : configRaw === undefined || configRaw === null ? {} : null;
   if (c === null) return { ok: false, error: "config must be an object", field: "config" };
   const sec = (allowed: readonly string[]) => secretsFrom(secretsRaw, allowed);
@@ -300,6 +318,51 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
       }
       return { ok: false, error: "postgres_http needs config.provider: neon or supabase", field: "config.provider" };
     }
+    case "mcp": {
+      const server = str(c.server, 2000);
+      if (server === null) return { ok: false, error: "mcp needs config.server: the MCP server's https address (Streamable HTTP, often ending in /mcp)", field: "config.server" };
+      const checked = checkSourceUrl(server, [...AIRED_HOSTS, ...(opts.ownHosts ?? [])]);
+      if (!checked.ok) return { ok: false, error: checked.error, field: "config.server" };
+      if (checked.url.hash !== "") return { ok: false, error: "config.server can't have a #fragment", field: "config.server" };
+      for (const name of checked.url.searchParams.keys()) {
+        if (secretParam(name)) return { ok: false, error: `Put the ${name} parameter in a secret header, not in the server address, so it's stored encrypted.`, field: "config.server" };
+      }
+      const tool = str(c.tool, 128);
+      if (tool === null || !MCP_TOOL_NAME.test(tool)) return { ok: false, error: "mcp needs config.tool: the tool's name (list them first: aired source tools <server>)", field: "config.tool" };
+      const args = c.arguments === undefined || c.arguments === null ? {} : c.arguments;
+      if (!isObj(args)) return { ok: false, error: "config.arguments must be an object: the tool's arguments", field: "config.arguments" };
+      if (JSON.stringify(args).length > MCP_ARGS_MAX_BYTES) return { ok: false, error: `config.arguments is up to ${MCP_ARGS_MAX_BYTES / 1024} KB of JSON`, field: "config.arguments" };
+      const result = c.result ?? "auto";
+      if (!(RESULT_MODES as readonly unknown[]).includes(result)) return { ok: false, error: "config.result is auto, structured, json or csv", field: "config.result" };
+      if (c.confirm_read_only !== undefined && typeof c.confirm_read_only !== "boolean") return { ok: false, error: "config.confirm_read_only is true or false", field: "config.confirm_read_only" };
+      const s = sec(["token", "header:*"]);
+      if (typeof s === "string") return { ok: false, error: s, field: "secrets" };
+      for (const k of Object.keys(s)) {
+        if (k.startsWith("header:") && MCP_RESERVED_HEADERS.has(k.slice(7).toLowerCase())) return { ok: false, error: `"${k.slice(7)}" is set by aired itself`, field: "secrets" };
+      }
+      if (Object.keys(s).length > 5) return { ok: false, error: "up to 5 secret headers", field: "secrets" };
+      const connection = c.connection === undefined || c.connection === null || c.connection === "" ? null : c.connection;
+      if (connection !== null && (typeof connection !== "string" || !CONNECTION_ID.test(connection))) return { ok: false, error: "config.connection is a connection id (con_…), from aired source connect", field: "config.connection" };
+      const auth = c.auth ?? (connection !== null ? "oauth" : Object.keys(s).length > 0 ? "token" : "none");
+      if (!(MCP_AUTH as readonly unknown[]).includes(auth)) return { ok: false, error: "config.auth is none, token or oauth", field: "config.auth" };
+      if (auth !== "token" && Object.keys(s).length > 0) return { ok: false, error: "secrets are for config.auth token (a token or custom header); an OAuth connection keeps its own", field: "secrets" };
+      if (auth !== "oauth" && connection !== null) return { ok: false, error: "config.connection is for config.auth oauth", field: "config.connection" };
+      if (auth === "token" && opts.requireSecrets && Object.keys(s).length === 0) return { ok: false, error: "mcp with auth token needs secrets.token (sent as Authorization: Bearer) or a secret header (\"header:<Name>\")", field: "secrets.token" };
+      const confirmedAt = typeof c.confirmed_at === "string" && c.confirmed_at.length <= 40 && !Number.isNaN(Date.parse(c.confirmed_at)) ? c.confirmed_at : null;
+      return {
+        ok: true,
+        config: {
+          server,
+          tool,
+          arguments: args,
+          result,
+          auth,
+          ...(connection !== null ? { connection } : {}),
+          ...(c.confirm_read_only === true ? { confirm_read_only: true, ...(confirmedAt ? { confirmed_at: confirmedAt } : {}) } : {}),
+        },
+        secrets: s,
+      };
+    }
     default:
       return { ok: false, error: `kind must be one of ${SOURCE_KINDS.join(", ")}`, field: "kind" };
   }
@@ -330,6 +393,8 @@ export function secretBinding(kind: string, config: KindConfig): string {
       return `github:${String(config.repo).toLowerCase()}`;
     case "postgres_http":
       return config.provider === "supabase" ? `supabase:${origin(config.url)}` : "neon";
+    case "mcp":
+      return `mcp:${origin(config.server)}`;
     default:
       return kind;
   }
@@ -357,6 +422,8 @@ export function sourceHost(kind: string, config: KindConfig): string {
       return "api.github.com";
     case "postgres_http":
       return config.provider === "supabase" ? host(config.url) : String(config.host ?? "neon");
+    case "mcp":
+      return host(config.server);
     default:
       return kind;
   }
@@ -374,6 +441,7 @@ export function missingSecret(kind: string, config: KindConfig, secrets: Secrets
   if ((kind === "airtable" || kind === "notion") && !secrets.token) return "token";
   if (kind === "postgres_http" && config.provider === "neon" && !secrets.connection_string) return "connection_string";
   if (kind === "postgres_http" && config.provider === "supabase" && !secrets.key) return "key";
+  if (kind === "mcp" && config.auth === "token" && !secrets.token && !Object.keys(secrets).some((k) => k.startsWith("header:"))) return "token";
   return null;
 }
 
@@ -399,6 +467,8 @@ export function sourceSummary(kind: string, config: KindConfig): string {
       return `GitHub · ${config.repo} · ${config.resource === "issues" ? `${config.state ?? "open"} issues` : config.resource}`;
     case "postgres_http":
       return config.provider === "supabase" ? `Supabase · ${config.table}` : "Neon · SQL query";
+    case "mcp":
+      return [`MCP`, host(config.server), String(config.tool ?? ""), config.confirm_read_only === true ? "owner confirmed read-only" : null].filter(Boolean).join(" · ");
     default:
       return kind;
   }
@@ -656,6 +726,18 @@ export async function fetchSource(kind: string, config: KindConfig, secrets: Sec
       const u = `${config.url}/rest/v1/${encodeURIComponent(String(config.table))}?select=${encodeURIComponent(String(config.select ?? "*"))}${config.query ? `&${config.query}` : ""}`;
       const res = await get(ctx, u, { apikey: secrets.key ?? "", Authorization: `Bearer ${secrets.key ?? ""}`, Accept: "application/json", Range: `0-${ctx.maxRows - 1}`, "Range-Unit": "items" });
       return { data: parseJson(res.text, "Supabase"), bytes: used() };
+    }
+    case "mcp": {
+      const auth = config.auth === "oauth" ? ctx.mcpAuth : config.auth === "token" ? staticAuth(secrets) : noAuth;
+      if (auth === undefined) throw new SourceFetchError("reconnect", "Connect the MCP server first: it signs in with OAuth.");
+      const got = await runMcpTool(
+        { server: String(config.server), tool: String(config.tool), arguments: isObj(config.arguments) ? config.arguments : {}, result: (config.result as ResultMode) ?? "auto", confirmReadOnly: config.confirm_read_only === true },
+        auth,
+        { ...ctx, rootSet: ctx.rootSet ?? false },
+      );
+      const said = got.basis === "confirmed" ? `Read-only on the owner's word: the server doesn't mark ${String(config.tool)}.` : undefined;
+      const note = [got.note, said].filter(Boolean).join(" ");
+      return { data: got.data, bytes: used(), ...(note ? { note } : {}) };
     }
   }
   throw new SourceFetchError("http_error", `Unknown source kind ${kind}.`);

@@ -4,8 +4,10 @@ import type { AppBindings } from "./types.js";
 import { pruneVersions } from "./lib/page-versions.ts";
 import { collect } from "./routes/collect.ts";
 import { dataPanel } from "./routes/data-panel.ts";
+import { sourceConnect } from "./routes/source-connect.ts";
 import { runDueSources } from "./lib/source-runner.ts";
 import { pruneSources } from "./lib/source-store.ts";
+import { pruneConnections } from "./lib/source-connections.ts";
 import { pageDb } from "./routes/page-db.ts";
 import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
@@ -193,6 +195,9 @@ app.route("/", dashboard);
 // The CLI device sign-in page (served with no-framing headers)
 app.get("/device", devicePage);
 
+// Where a remote MCP server's sign-in comes back to, for mcp data sources (routes/source-connect.ts)
+app.route("/", sourceConnect);
+
 // A deck's speaker view, for its owner (routes/presenter.ts)
 app.route("/", presenter);
 // PDF export: GET /p/:id/pdf and POST /api/pages/:id/pdf (routes/pdf.ts);
@@ -330,7 +335,9 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const comments = await pruneComments(env.DB, now);
   // Data sources of pages that are gone or changed owner, and their history.
   const sources = await pruneSources(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources });
+  // MCP sign-ins that were started and never finished.
+  const connections = await pruneConnections(env.DB, now);
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections });
 }
 
 /**

@@ -43,7 +43,25 @@ import {
   type RunRow,
   type SourceRow,
 } from "../lib/source-store.ts";
-import { fetchRows, runError, runSource, type RunResult } from "../lib/source-runner.ts";
+import { fetchRows, mcpAuthFor, ownHosts, runError, runSource, type RunResult } from "../lib/source-runner.ts";
+import { MCP_CONNECTIONS_PER_ACCOUNT, MCP_META_MAX_BYTES, MCP_OAUTH_FLOW_SECONDS } from "../lib/source-limits.ts";
+import { CONNECTION_ID } from "../lib/source-kinds.ts";
+import { dohResolver, safeFetch, SourceFetchError, checkSourceUrl } from "../lib/source-net.ts";
+import { listMcpTools, noAuth, staticAuth, MCP_PROTOCOL_VERSION, type McpAuth } from "../lib/source-mcp.ts";
+import { authorizeUrl, bearerParams, discoverOAuth, pkceChallenge, randomToken, registerClient, sha256Hex, type OAuthClient } from "../lib/source-oauth.ts";
+import {
+  connectionFor,
+  countConnections,
+  deleteConnection,
+  getConnection,
+  listConnections,
+  newConnectionId,
+  openConnection,
+  putFlow,
+  sealFlow,
+  type ConnectionRow,
+} from "../lib/source-connections.ts";
+import { CALLBACK_PATH } from "./source-connect.ts";
 import { deletePageDataset, writePageData } from "../lib/page-data-write.ts";
 
 /**
@@ -61,6 +79,13 @@ import { deletePageDataset, writePageData } from "../lib/page-data-write.ts";
  *                                                 scheduled agent makes), leaving the others
  * - GET    /api/pages/:id/data-settings           the Data panel and table downloads
  * - PATCH  /api/pages/:id/data-settings           { data_panel, allow_table_download }
+ * - POST   /api/sources/mcp/tools                 a remote MCP server's tools, each with its
+ *                                                 read-only status, to choose one for an mcp source
+ * - POST   /api/sources/connections               start signing in to an MCP server (OAuth):
+ *                                                 answers the link the owner opens
+ * - GET    /api/sources/connections               the account's MCP sign-ins
+ * - GET    /api/sources/connections/:cid          one (poll it until status is ok)
+ * - DELETE /api/sources/connections/:cid          forget one and its tokens
  *
  * Signed-in owner only (session, CLI sign-in, API key or OAuth); an update
  * token isn't enough, since sources hold the owner's tokens. Secrets go
@@ -109,8 +134,10 @@ function planRefusal(c: C, plan: string, message: string): Response {
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
-function statusOf(s: SourceRow, now: number): "ok" | "error" | "never" | "running" | "paused" {
+function statusOf(s: SourceRow, now: number, connection: ConnectionRow | null | undefined): "ok" | "error" | "never" | "running" | "paused" | "reconnect" {
   if (s.leaseUntil !== null && s.leaseUntil >= now) return "running";
+  // An mcp source whose OAuth sign-in is gone or refused: the owner signs in again.
+  if (connection === null || (connection !== undefined && connection.status !== "ok")) return "reconnect";
   if (s.paused) return "paused";
   if (s.lastStatus === null) return "never";
   return s.lastStatus;
@@ -124,6 +151,8 @@ export async function sourceView(c: C, s: SourceRow, now = Date.now()) {
   } catch {
     names = [];
   }
+  const oauth = s.kind === "mcp" && s.config.auth === "oauth";
+  const connection = oauth ? (typeof s.config.connection === "string" ? await getConnection(c.env.DB, s.config.connection, s.ownerId) : null) : undefined;
   return {
     id: s.id,
     name: s.name,
@@ -136,8 +165,9 @@ export async function sourceView(c: C, s: SourceRow, now = Date.now()) {
     schedule: s.schedule,
     schedule_text: describeSchedule(s.schedule),
     stale_after: s.staleAfter,
-    status: statusOf(s, now),
+    status: statusOf(s, now, connection),
     paused: s.paused,
+    ...(s.kind === "mcp" ? { mcp: mcpInfo(s.config, connection) } : {}),
     last_run_at: iso(s.lastRunAt),
     last_ok_at: iso(s.lastOkAt),
     last_error: s.lastStatus === "error" ? s.lastError : null,
@@ -151,6 +181,17 @@ export async function sourceView(c: C, s: SourceRow, now = Date.now()) {
     runs_today: s.day === utcDay(now) ? s.dayRuns : 0,
     created_at: iso(s.createdAt),
     updated_at: iso(s.updatedAt),
+  };
+}
+
+/** An mcp source's sign-in and read-only basis, as the API shows them. */
+function mcpInfo(config: Record<string, unknown>, connection: ConnectionRow | null | undefined) {
+  return {
+    server: config.server,
+    tool: config.tool,
+    auth: config.auth,
+    read_only: config.confirm_read_only === true ? { basis: "owner_confirmed", confirmed_at: config.confirmed_at ?? null } : { basis: "server_annotation" },
+    ...(connection !== undefined ? { connection: connection === null ? { id: config.connection ?? null, status: "missing" } : { id: connection.id, status: connection.status, last_error: connection.lastError } } : {}),
   };
 }
 
@@ -226,7 +267,7 @@ function parseFields(
     // Saved secrets go only where they were saved for: pointing the source
     // somewhere else (another host, base, database or repo) needs them sent again.
     if (current !== null && Object.keys(current.secrets).length > 0 && body.config !== undefined) {
-      const configOnly = parseKind(kind, body.config, {}, { requireSecrets: false });
+      const configOnly = parseKind(kind, body.config, {}, { requireSecrets: false, ownHosts: ownHosts(c.env) });
       const wasFor = current.bound ?? secretBinding(kind, current.config);
       if (configOnly.ok && secretBinding(kind, configOnly.config) !== wasFor) {
         const resent = body.secrets !== undefined && body.secrets !== null && typeof body.secrets === "object" ? Object.fromEntries(Object.entries(body.secrets as Record<string, unknown>).filter(([, v]) => v !== null && v !== "")) : {};
@@ -236,7 +277,7 @@ function parseFields(
         mergedSecrets = resent;
       }
     }
-    const parsed = parseKind(kind, body.config ?? current?.config, mergedSecrets, { requireSecrets: true });
+    const parsed = parseKind(kind, body.config ?? current?.config, mergedSecrets, { requireSecrets: true, ownHosts: ownHosts(c.env) });
     if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: parsed.field ?? "config" });
     out.config = parsed.config;
     out.secrets = parsed.secrets;
@@ -261,6 +302,30 @@ function parseFields(
     } else if (body.stale_after < limits.minStaleAfter) {
       return planRefusal(c, plan, `Refreshing on open when data is older than ${Math.round(limits.minStaleAfter / 60)} minutes is the shortest your plan allows.`);
     } else out.staleAfter = body.stale_after;
+  }
+  return out;
+}
+
+/**
+ * An mcp source's config as saved: its OAuth connection checked (the
+ * owner's, for this server's origin) or picked (the owner's working one for
+ * it), and the owner's read-only confirmation dated.
+ */
+async function mcpConfig(c: C, ownerId: number, kind: string, config: Record<string, unknown> | undefined, current: Record<string, unknown> | null): Promise<Record<string, unknown> | undefined | Response> {
+  if (kind !== "mcp" || config === undefined) return config;
+  const out = { ...config };
+  const origin = new URL(String(out.server)).origin;
+  if (out.auth === "oauth") {
+    const con = typeof out.connection === "string" ? await getConnection(c.env.DB, out.connection, ownerId) : await connectionFor(c.env.DB, ownerId, origin);
+    if (con === null || con.origin !== origin) {
+      const host = new URL(String(out.server)).hostname;
+      return apiError(c, 400, "connect_required", `Connect ${host} first (aired source connect ${String(out.server)}, or the dashboard), then add the source.`, { field: "config.connection" });
+    }
+    out.connection = con.id;
+  }
+  if (out.confirm_read_only === true) {
+    const same = current !== null && current.confirm_read_only === true && current.server === out.server && current.tool === out.tool && typeof current.confirmed_at === "string";
+    out.confirmed_at = same ? current!.confirmed_at : new Date().toISOString();
   }
   return out;
 }
@@ -337,6 +402,9 @@ sources.post("/pages/:id/sources", requireCsrfHeader, rateLimit(TIERS.responses)
   }
   const fields = parseFields(c, body, body.kind, limits, ent.plan, null);
   if (fields instanceof Response) return fields;
+  const mcp = await mcpConfig(c, user.id, body.kind, fields.config, null);
+  if (mcp instanceof Response) return mcp;
+  fields.config = mcp;
   const counts = await sourceCounts(c.env.DB, page.row.id, user.id);
   if (counts.page >= limits.sourcesPerPage) return planRefusal(c, ent.plan, `A page can have ${limits.sourcesPerPage} sources on your plan.`);
   if (counts.account >= limits.sourcesPerAccount) return planRefusal(c, ent.plan, `Your plan has room for ${limits.sourcesPerAccount} sources across all pages.`);
@@ -406,6 +474,9 @@ sources.post("/pages/:id/sources/test", requireCsrfHeader, rateLimit(TIERS.respo
   const currentSecrets = saved.secrets;
   const fields = parseFields(c, { ...body, schedule: undefined, at: undefined, day: undefined, stale_after: undefined }, kind, limits, ent.plan, current ? { config: current.config, secrets: currentSecrets, bound: saved.bound } : null);
   if (fields instanceof Response) return fields;
+  const mcp = await mcpConfig(c, user.id, kind, fields.config, current?.config ?? null);
+  if (mcp instanceof Response) return mcp;
+  fields.config = mcp;
   const limited = await manualSlot(c, user.id);
   if (limited !== null) return limited;
   const config = fields.config ?? current?.config ?? {};
@@ -414,8 +485,11 @@ sources.post("/pages/:id/sources/test", requireCsrfHeader, rateLimit(TIERS.respo
   if (missing !== null) return apiError(c, 400, "invalid_input", `This source needs secrets.${missing}`, { field: `secrets.${missing}` });
   const transform = fields.transform !== undefined ? fields.transform : (current?.transform ?? null);
   const started = Date.now();
+  let mcpAuth: Awaited<ReturnType<typeof mcpAuthFor>>;
+  const hidden = (): Secrets => ({ ...secrets, ...Object.fromEntries((mcpAuth?.values() ?? []).map((v, i) => [`oauth:${i}`, v])) });
   try {
-    const got = await fetchRows(c.env, { kind, config, secrets, transform }, limits);
+    mcpAuth = await mcpAuthFor(c.env, user.id, kind, config, limits);
+    const got = await fetchRows(c.env, { kind, config, secrets, transform, ...(mcpAuth ? { mcpAuth } : {}) }, limits);
     return c.json({
       ok: true,
       summary: sourceSummary(kind, config),
@@ -427,9 +501,10 @@ sources.post("/pages/:id/sources/test", requireCsrfHeader, rateLimit(TIERS.respo
       ...(got.note ? { note: got.note } : {}),
     });
   } catch (err) {
-    const error = runError(err, secrets);
+    const error = runError(err, hidden());
     log("info", "source_test_failed", { page: page.row.id, kind, error });
-    return apiError(c, 422, "source_failed", error, { duration_ms: Date.now() - started });
+    const code = err instanceof SourceFetchError && (err.code === "not_read_only" || err.code === "reconnect" || err.code === "auth_required") ? err.code : "source_failed";
+    return apiError(c, 422, code, error, { duration_ms: Date.now() - started });
   }
 });
 
@@ -498,6 +573,9 @@ sources.patch("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.resp
   if (saved === null && !sourcesKeySet(c.env)) return keyMissing(c);
   const fields = parseFields(c, body, s.kind, limits, ent.plan, { config: s.config, secrets: saved?.secrets ?? {}, bound: saved?.bound ?? null });
   if (fields instanceof Response) return fields;
+  const mcp = await mcpConfig(c, s.ownerId, s.kind, fields.config, s.config);
+  if (mcp instanceof Response) return mcp;
+  fields.config = mcp;
   if (fields.secrets !== undefined && Object.keys(fields.secrets).length > 0 && !sourcesKeySet(c.env)) return keyMissing(c);
   if (fields.schedule === "5m" && s.schedule !== "5m" && (await fastSourceCount(c.env.DB, s.ownerId, s.id)) >= limits.fastSourcesPerAccount) {
     return planRefusal(c, ent.plan, `Your plan has room for ${limits.fastSourcesPerAccount} sources refreshing every 5 minutes. Use 15m or hourly for the rest.`);
@@ -617,6 +695,216 @@ sources.patch("/pages/:id/data-settings", requireCsrfHeader, rateLimit(TIERS.res
   if (Object.keys(change).length === 0) return apiError(c, 400, "invalid_input", "Send data_panel or allow_table_download");
   const settings = await setDataSettings(c.env.DB, page.row.id, page.row.ownerId!, change, Date.now());
   return c.json({ id: page.row.id, settings: settingsView(settings) });
+});
+
+// --- MCP servers: their tools, and signing in to them -------------------------
+
+/** The outbound requests' limits for a listing or a sign-in step. */
+function metaFetch(c: C, limits: SourcePlanLimits) {
+  return { deadline: Date.now() + limits.timeoutMs, maxBytes: MCP_META_MAX_BYTES, ownHosts: ownHosts(c.env), resolve: dohResolver() };
+}
+
+function hostOf(server: string): string {
+  try {
+    return new URL(server).hostname;
+  } catch {
+    return server;
+  }
+}
+
+/** A connection as the API shows it: never its tokens. */
+function connectionView(r: ConnectionRow, now = Date.now()) {
+  return {
+    id: r.id,
+    server: r.server,
+    host: hostOf(r.server),
+    status: r.status,
+    // A sign-in was started and hasn't come back yet.
+    waiting: (r.flowState !== null || r.finishHash !== null) && r.flowExpiresAt !== null && r.flowExpiresAt > now,
+    last_error: r.lastError,
+    created_at: iso(r.createdAt),
+    updated_at: iso(r.updatedAt),
+  };
+}
+
+/** The server address, checked like an mcp source's (https, public, never aired). */
+function mcpServer(c: C, raw: unknown): string | Response {
+  const parsed = parseKind("mcp", { server: raw, tool: "list" }, {}, { requireSecrets: false, ownHosts: ownHosts(c.env) });
+  if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: parsed.field === "config.server" ? "server" : (parsed.field ?? "server") });
+  return String(parsed.config.server);
+}
+
+sources.post("/sources/mcp/tools", requireCsrfHeader, rateLimit(TIERS.responses), async (c) => {
+  const user = c.get("user");
+  if (user === null) return apiError(c, 401, "unauthorized", "Sign in (aired login, an API key or the dashboard) to list an MCP server's tools.");
+  const body = await readObject(c);
+  if (body instanceof Response) return body;
+  const ent = await getEntitlements(c.env, user.id);
+  const limits = sourceLimits(ent.plan);
+  // A saved mcp source: its server and saved token fill in what isn't sent.
+  let saved: SourceRow | null = null;
+  if (body.source_id !== undefined) {
+    if (typeof body.page_id !== "string" || !PAGE_ID.test(body.page_id) || typeof body.source_id !== "string" || !SOURCE_ID.test(body.source_id)) return apiError(c, 400, "invalid_input", "source_id needs page_id", { field: "source_id" });
+    saved = await getSource(c.env.DB, body.page_id, body.source_id);
+    if (saved === null || saved.ownerId !== user.id || saved.kind !== "mcp") return apiError(c, 404, "not_found", "Source not found");
+  }
+  const server = mcpServer(c, body.server ?? saved?.config.server);
+  if (server instanceof Response) return server;
+  let secrets: Secrets = {};
+  if (saved !== null && body.secrets === undefined && saved.config.server !== undefined && new URL(String(saved.config.server)).origin === new URL(server).origin) {
+    const opened = await savedSecrets(c, saved);
+    if (opened !== null && opened.bound === secretBinding("mcp", { server })) secrets = opened.secrets;
+  }
+  const auth = body.auth ?? (saved !== null && new URL(String(saved.config.server)).origin === new URL(server).origin ? saved.config.auth : undefined);
+  const connection = body.connection ?? (auth === "oauth" && saved !== null ? saved.config.connection : undefined);
+  const parsed = parseKind("mcp", { server, tool: "list", ...(auth !== undefined ? { auth } : {}), ...(connection !== undefined ? { connection } : {}) }, body.secrets ?? secrets, { requireSecrets: true, ownHosts: ownHosts(c.env) });
+  if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: parsed.field ?? "server" });
+  const cfg = (await mcpConfig(c, user.id, "mcp", parsed.config, null)) as Record<string, unknown> | Response;
+  if (cfg instanceof Response) return cfg;
+  const limited = await manualSlot(c, user.id);
+  if (limited !== null) return limited;
+  const started = Date.now();
+  let oauth: Awaited<ReturnType<typeof mcpAuthFor>>;
+  const hidden = (): Secrets => ({ ...parsed.secrets, ...Object.fromEntries((oauth?.values() ?? []).map((v, i) => [`oauth:${i}`, v])) });
+  try {
+    oauth = await mcpAuthFor(c.env, user.id, "mcp", cfg, limits);
+    const how: McpAuth = oauth ?? (cfg.auth === "token" ? staticAuth(parsed.secrets) : noAuth);
+    const list = await listMcpTools(server, how, { ...metaFetch(c, limits), bytesLeft: { n: MCP_META_MAX_BYTES } });
+    return c.json({
+      server: { url: server, host: hostOf(server), name: list.server },
+      auth: cfg.auth,
+      ...(cfg.connection ? { connection: cfg.connection } : {}),
+      tools: list.tools.map((t) => ({
+        name: t.name,
+        title: typeof t.title === "string" ? t.title.slice(0, 200) : typeof t.annotations?.title === "string" ? t.annotations.title.slice(0, 200) : null,
+        description: typeof t.description === "string" ? t.description.slice(0, 1000) : "",
+        input_schema: t.inputSchema ?? null,
+        read_only: t.read_only,
+        annotations: t.annotations ?? null,
+      })),
+      more: list.more,
+      duration_ms: Date.now() - started,
+    });
+  } catch (err) {
+    const error = runError(err, hidden());
+    if (err instanceof SourceFetchError && err.code === "auth_required") {
+      const p = bearerParams(err.challenge);
+      return apiError(c, 422, "auth_required", `${hostOf(server)} needs sign-in. Connect it with OAuth (aired source connect ${server}, or the dashboard), or send a token.`, { oauth: err.challenge !== undefined && /bearer/i.test(err.challenge), ...(p.resource_metadata ? { resource_metadata: true } : {}) });
+    }
+    const code = err instanceof SourceFetchError && err.code === "reconnect" ? "reconnect" : "source_failed";
+    log("info", "source_tools_failed", { host: hostOf(server), error });
+    return apiError(c, 422, code, error, { duration_ms: Date.now() - started });
+  }
+});
+
+sources.get("/sources/connections", rateLimit(TIERS.responses), async (c) => {
+  const user = c.get("user");
+  if (user === null) return apiError(c, 401, "unauthorized", "Sign in to see your MCP sign-ins.");
+  const list = await listConnections(c.env.DB, user.id);
+  const now = Date.now();
+  return c.json({ connections: list.map((r) => connectionView(r, now)), limit: MCP_CONNECTIONS_PER_ACCOUNT });
+});
+
+sources.get("/sources/connections/:cid", rateLimit(TIERS.responses), async (c) => {
+  const user = c.get("user");
+  if (user === null) return apiError(c, 401, "unauthorized", "Sign in to see your MCP sign-ins.");
+  const cid = c.req.param("cid") ?? "";
+  const r = CONNECTION_ID.test(cid) ? await getConnection(c.env.DB, cid, user.id) : null;
+  if (r === null) return apiError(c, 404, "not_found", "Connection not found");
+  return c.json({ connection: connectionView(r) });
+});
+
+sources.delete("/sources/connections/:cid", requireCsrfHeader, rateLimit(TIERS.responses), async (c) => {
+  const user = c.get("user");
+  if (user === null) return apiError(c, 401, "unauthorized", "Sign in to manage your MCP sign-ins.");
+  const cid = c.req.param("cid") ?? "";
+  if (!CONNECTION_ID.test(cid) || !(await deleteConnection(c.env.DB, cid, user.id))) return apiError(c, 404, "not_found", "Connection not found");
+  return c.json({ id: cid, removed: true });
+});
+
+/**
+ * Start signing in to an MCP server: discover its authorization server,
+ * register aired (or use the client id sent), and answer the link the
+ * owner opens. Their browser comes back to /connect/mcp/callback.
+ */
+sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_init), async (c) => {
+  const user = c.get("user");
+  if (user === null) return apiError(c, 401, "unauthorized", "Sign in (aired login, an API key or the dashboard) to connect an MCP server.");
+  if (!sourcesKeySet(c.env)) return keyMissing(c);
+  const body = await readObject(c);
+  if (body instanceof Response) return body;
+  const server = mcpServer(c, body.server);
+  if (server instanceof Response) return server;
+  const origin = new URL(server).origin;
+  if (body.client_id !== undefined && (typeof body.client_id !== "string" || body.client_id === "" || body.client_id.length > 500)) return apiError(c, 400, "invalid_input", "client_id is the client id you registered with the server's authorization server", { field: "client_id" });
+  if (body.client_secret !== undefined && body.client_secret !== null && (typeof body.client_secret !== "string" || body.client_secret.length > 1000 || /[\r\n]/.test(body.client_secret))) return apiError(c, 400, "invalid_input", "client_secret is a single-line string", { field: "client_secret" });
+  // Signing in again reuses the connection (and its registered client).
+  let existing: ConnectionRow | null = null;
+  if (body.connection !== undefined) {
+    existing = typeof body.connection === "string" && CONNECTION_ID.test(body.connection) ? await getConnection(c.env.DB, body.connection, user.id) : null;
+    if (existing === null) return apiError(c, 404, "not_found", "Connection not found", { field: "connection" });
+    if (existing.origin !== origin) return apiError(c, 400, "invalid_input", "That connection is for another server", { field: "connection" });
+  } else {
+    existing = (await listConnections(c.env.DB, user.id)).filter((r) => r.origin === origin).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
+  }
+  if (existing === null && (await countConnections(c.env.DB, user.id)) >= MCP_CONNECTIONS_PER_ACCOUNT) {
+    return apiError(c, 409, "limit", `Up to ${MCP_CONNECTIONS_PER_ACCOUNT} MCP sign-ins per account. Remove one first.`);
+  }
+  const ent = await getEntitlements(c.env, user.id);
+  const limited = await manualSlot(c, user.id);
+  if (limited !== null) return limited;
+  const opts = metaFetch(c, sourceLimits(ent.plan));
+  const redirectUri = `${siteOrigin(c.env)}${CALLBACK_PATH}`;
+  const clientSecret = typeof body.client_secret === "string" && body.client_secret !== "" ? body.client_secret : null;
+  try {
+    // Ask without sign-in: a 401 carries where its sign-in is described.
+    let challenge: string | undefined;
+    try {
+      await safeFetch(server, {
+        method: "POST",
+        headers: { Accept: "application/json, text/event-stream", "Content-Type": "application/json", "User-Agent": "aired-data-sources" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "aired", version: "1.0.0" } } }),
+      }, { ...opts, maxBytes: 64 * 1024, stopWhen: (t) => t.length > 0 });
+      return apiError(c, 409, "no_auth_needed", `${hostOf(server)} answers without sign-in: add the source with auth none.`);
+    } catch (err) {
+      if (!(err instanceof SourceFetchError) || err.status !== 401) throw err;
+      challenge = err.challenge;
+    }
+    const as = await discoverOAuth(server, challenge, opts);
+    const authCheck = checkSourceUrl(as.authorization_endpoint, ownHosts(c.env));
+    if (!authCheck.ok) return apiError(c, 422, "source_failed", `The server's sign-in page can't be used: ${authCheck.error}`);
+    let client: OAuthClient | null = null;
+    if (typeof body.client_id === "string") {
+      const post = as.token_auth_methods.includes("client_secret_post") && !as.token_auth_methods.includes("client_secret_basic");
+      client = { client_id: body.client_id, client_secret: clientSecret, token_auth: clientSecret === null ? "none" : post ? "client_secret_post" : "client_secret_basic" };
+    } else if (existing !== null && existing.secrets !== null) {
+      const old = await openConnection(c.env, existing).catch(() => null);
+      if (old !== null && old.issuer === as.issuer && old.token_endpoint === as.token_endpoint) client = old.client;
+    }
+    client ??= await registerClient(as, redirectUri, opts);
+    const id = existing?.id ?? newConnectionId();
+    const verifier = randomToken();
+    const state = randomToken();
+    const now = Date.now();
+    const expiresAt = now + MCP_OAUTH_FLOW_SECONDS * 1000;
+    const sealed = await sealFlow(c.env, id, origin, { verifier, client, as, redirect_uri: redirectUri });
+    await putFlow(c.env.DB, { id, ownerId: user.id, server, origin, isNew: existing === null }, { stateHash: await sha256Hex(state), sealed, expiresAt }, now);
+    const row = await getConnection(c.env.DB, id, user.id);
+    log("info", "source_connection_started", { connection: id, owner: user.id, host: hostOf(server) });
+    return c.json(
+      {
+        connection: row ? connectionView(row) : null,
+        authorize_url: authorizeUrl(as, client, { redirectUri, state, challenge: await pkceChallenge(verifier) }),
+        expires_at: new Date(expiresAt).toISOString(),
+        next: "Open authorize_url in a browser signed in to aired as you, and approve. Then poll GET /api/sources/connections/:id until waiting is false.",
+      },
+      201,
+    );
+  } catch (err) {
+    const error = runError(err, clientSecret ? { client_secret: clientSecret } : {});
+    log("info", "source_connection_start_failed", { host: hostOf(server), error });
+    return apiError(c, 422, "source_failed", error);
+  }
 });
 
 export { sources };

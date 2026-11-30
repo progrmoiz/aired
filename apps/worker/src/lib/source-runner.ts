@@ -13,6 +13,12 @@
  *
  * The cron (index.ts) runs due sources a few at a time (CRON_CONCURRENCY),
  * each with its own deadline, so one slow source can't hold up the rest.
+ *
+ * An mcp source whose tool is no longer read-only (lib/source-mcp.ts
+ * readOnlyVerdict, checked on every run) is paused at once: it doesn't
+ * run again until the owner changes it or refreshes it by hand. One that
+ * signs in with OAuth uses its owner's connection (lib/source-connections.ts),
+ * whose tokens are taken out of errors like the source's own secrets.
  */
 
 import { getEntitlements } from "./entitlements.ts";
@@ -27,6 +33,8 @@ import { claimSource, dueSources, finishRun, releaseSource, staleSources, type S
 import { takeDurableSlot } from "./durable-limit.ts";
 import { CRON_BATCH, CRON_BUDGET_MS, CRON_CONCURRENCY, CRON_PER_OWNER, HOST_CONCURRENCY, INPUT_MAX_ROWS, MAX_COLUMNS, OPEN_REFRESH_MAX, PAUSE_AFTER_FAILURES, sourceLimits, type SourcePlanLimits } from "./source-limits.ts";
 import { writePageData, type PageDataEnv } from "./page-data-write.ts";
+import { connectionAuth } from "./source-connections.ts";
+import type { McpAuth } from "./source-mcp.ts";
 
 /** writePageData refused the rows (too large, too many datasets, rate limited): the run fails with its reason. */
 export class DatasetWriteError extends Error {
@@ -54,7 +62,7 @@ export type RunResult =
   | { status: "error"; error: string; code: string; durationMs: number }
   | { status: "skipped"; reason: "busy" | "daily_limit" | "gone" | "page_gone" };
 
-function ownHosts(env: { SITE_ORIGIN?: string }): string[] {
+export function ownHosts(env: { SITE_ORIGIN?: string }): string[] {
   const hosts = new Set<string>();
   for (const o of [siteOrigin(env), PRODUCTION_ORIGIN]) {
     try {
@@ -85,10 +93,29 @@ function shape(rows: Row[], limits: SourcePlanLimits): { rows: Row[]; columns: s
 
 export type FetchedRows = { rows: Row[]; columns: string[]; bytes: number; note?: string };
 
+/**
+ * An mcp source's OAuth sign-in for a run or a test, or undefined for every
+ * other source (and mcp ones with no auth or a saved token). Throws
+ * SourceFetchError "reconnect" when the connection can't be used.
+ */
+export async function mcpAuthFor(
+  env: { SITE_ORIGIN?: string; DB: D1Database } & SecretsEnv,
+  ownerId: number,
+  kind: string,
+  config: KindConfig,
+  limits: SourcePlanLimits,
+  deps: RunDeps = {},
+): Promise<(McpAuth & { values: () => string[] }) | undefined> {
+  if (kind !== "mcp" || config.auth !== "oauth") return undefined;
+  const now = deps.now ?? Date.now;
+  const fetcher = deps.fetcher ?? fetch;
+  return connectionAuth(env, ownerId, config, { deadline: now() + limits.timeoutMs, maxBytes: 1024 * 1024, ownHosts: ownHosts(env), resolve: deps.resolve ?? dohResolver(fetcher), fetcher }, { now });
+}
+
 /** Fetch and transform, without storing anything: a run's work, and a test before saving. */
 export async function fetchRows(
   env: { SITE_ORIGIN?: string },
-  input: { kind: string; config: KindConfig; secrets: Secrets; transform: Transform | null },
+  input: { kind: string; config: KindConfig; secrets: Secrets; transform: Transform | null; mcpAuth?: McpAuth },
   limits: SourcePlanLimits,
   deps: RunDeps = {},
 ): Promise<FetchedRows> {
@@ -105,6 +132,8 @@ export async function fetchRows(
     resolve: deps.resolve ?? dohResolver(fetcher),
     fetcher,
     maxRows: readRows,
+    ...(input.mcpAuth ? { mcpAuth: input.mcpAuth } : {}),
+    rootSet: Boolean(input.transform?.root),
   });
   // A JSON answer's list is cut right after its root, before any row is
   // built, so a huge array can't fill the isolate's memory.
@@ -132,7 +161,7 @@ export function runError(err: unknown, secrets: Secrets): string {
   if (err instanceof SourceFetchError || err instanceof DatasetWriteError) msg = err.message;
   else if (err instanceof SyntaxError) msg = "The source's answer couldn't be read.";
   else msg = "The run failed.";
-  if (err instanceof SourceFetchError && err.status === 401) msg += " Check the token: it may have expired or lack access.";
+  if (err instanceof SourceFetchError && err.status === 401 && err.code === "http_error") msg += " Check the token: it may have expired or lack access.";
   if (err instanceof SourceFetchError && err.status === 403) msg += " The token doesn't have access to this, or the API's rate limit was reached.";
   if (err instanceof SourceFetchError && err.status === 404) msg += " Check the id, name or URL, and that the token can see it.";
   return redact(msg, secrets);
@@ -183,27 +212,38 @@ export async function runSource(env: RunnerEnv, sourceId: string, trigger: "cron
   }
   const missing = missingSecret(source.kind, source.config, secrets);
   if (missing !== null) return finish(env, source, trigger, started, now, { error: `The source needs its ${missing}.`, code: "secrets" }, secrets);
+  let mcpAuth: (McpAuth & { values: () => string[] }) | undefined;
+  // An OAuth connection's tokens are redacted like the source's own secrets.
+  const hidden = (): Secrets => {
+    if (mcpAuth === undefined) return secrets;
+    const out: Secrets = { ...secrets };
+    mcpAuth.values().forEach((v, i) => (out[`oauth:${i}`] = v));
+    return out;
+  };
   try {
-    const got = await fetchRows(env, { kind: source.kind, config: source.config, secrets, transform: source.transform }, limits, deps);
+    mcpAuth = await mcpAuthFor(env, source.ownerId, source.kind, source.config, limits, deps);
+    const got = await fetchRows(env, { kind: source.kind, config: source.config, secrets, transform: source.transform, ...(mcpAuth ? { mcpAuth } : {}) }, limits, deps);
     // Stored and pushed to the page's open tabs over their socket (lib/page-data-write.ts).
     const written = await writePageData(env, source.pageId, { dataset: source.name, rows: got.rows, meta: datasetMeta(source, got.columns, got.rows.length, now()) });
     if (!written.ok) {
       const why = written.code === "too_large" ? `${written.error} Keep fewer rows or columns (a transform's fields and limit).` : written.error;
       throw new DatasetWriteError(written.code, why);
     }
-    return finish(env, source, trigger, started, now, { rows: got.rows.length, bytes: got.bytes, columns: got.columns, version: written.version, ...(got.note ? { note: got.note } : {}) }, secrets);
+    return finish(env, source, trigger, started, now, { rows: got.rows.length, bytes: got.bytes, columns: got.columns, version: written.version, ...(got.note ? { note: got.note } : {}) }, hidden());
   } catch (err) {
-    return finish(env, source, trigger, started, now, { error: runError(err, secrets), code: errorCode(err) }, secrets);
+    const code = errorCode(err);
+    // A tool that writes (or isn't there) is never tried again on its own.
+    return finish(env, source, trigger, started, now, { error: runError(err, hidden()), code, ...(code === "not_read_only" ? { pause: true } : {}) }, hidden());
   }
 }
 
-type Done = { rows: number; bytes: number; columns: string[]; version: number; note?: string } | { error: string; code: string };
+type Done = { rows: number; bytes: number; columns: string[]; version: number; note?: string } | { error: string; code: string; pause?: boolean };
 
 async function finish(env: RunnerEnv, source: SourceRow, trigger: string, started: number, now: () => number, done: Done, secrets: Secrets): Promise<RunResult> {
   const durationMs = Math.max(0, now() - started);
   const ok = !("error" in done);
   const failCount = ok ? 0 : source.failCount + 1;
-  const paused = !ok && failCount >= PAUSE_AFTER_FAILURES ? true : ok ? false : source.paused;
+  const paused = !ok && ((done as { pause?: boolean }).pause === true || failCount >= PAUSE_AFTER_FAILURES) ? true : ok ? false : source.paused;
   const scheduled = nextRunAt(source.schedule, now());
   const next = paused || scheduled === null ? null : ok ? scheduled : Math.max(scheduled, now() + backoffMs(failCount));
   try {

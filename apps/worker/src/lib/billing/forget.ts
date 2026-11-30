@@ -44,6 +44,8 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM page_sources WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM source_runs WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM page_data_settings WHERE owner_id = ?').bind(uid),
+    // Sign-ins to remote MCP servers (their encrypted OAuth tokens).
+    db.prepare('DELETE FROM source_connections WHERE owner_id = ?').bind(uid),
     // The account's dashboard pins (migrations/0023_dashboard_basics.sql).
     db.prepare('DELETE FROM page_pins WHERE owner_id = ?').bind(uid),
     // Comments on the account's pages: viewers' names and emails go with it.

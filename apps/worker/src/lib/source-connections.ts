@@ -1,0 +1,338 @@
+/**
+ * OAuth connections to remote MCP servers (migrations/0026): the owner
+ * signs in once (lib/source-oauth.ts, routes/source-connect.ts) and their
+ * mcp sources on that server use it (config.auth "oauth",
+ * config.connection).
+ *
+ * - A connection belongs to one account and one server origin. Its tokens
+ *   are encrypted (lib/source-secrets.ts, the connection id as additional
+ *   data, bound to "mcp:<origin>") and only sent to that origin and to the
+ *   token endpoint found when signing in.
+ * - A started sign-in is a hashed, one-use state with a 15-minute life.
+ *   When the browser comes back without the owner's aired session, the
+ *   tokens wait (encrypted) behind a one-use finish token until the owner
+ *   signs in as themselves: a sign-in link someone else opens never feeds
+ *   their account into this owner's sources.
+ * - Before each run the access token is refreshed if it expires within
+ *   MCP_REFRESH_EARLY_MS, and once more after a 401. Two runs refreshing
+ *   at once don't both spend the refresh token: one takes the connection's
+ *   version, the other waits for its result. A refresh the server refuses
+ *   marks the connection "reconnect".
+ *
+ * No runtime imports beyond source-secrets, source-net, source-oauth,
+ * source-mcp and the limits, so tests run the real SQL over node:sqlite.
+ */
+
+import { encryptSecrets, openSecrets, type SecretsEnv } from "./source-secrets.ts";
+import { SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
+import { refreshTokens, type OAuthClient, type OAuthServer, type Tokens } from "./source-oauth.ts";
+import type { McpAuth } from "./source-mcp.ts";
+import { MCP_REFRESH_EARLY_MS } from "./source-limits.ts";
+
+export type ConnectionRow = {
+  id: string;
+  ownerId: number;
+  server: string;
+  origin: string;
+  status: "pending" | "ok" | "reconnect";
+  secrets: string | null;
+  lastError: string | null;
+  flowState: string | null;
+  flow: string | null;
+  flowExpiresAt: number | null;
+  finishHash: string | null;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+};
+
+type DbRow = {
+  id: string;
+  owner_id: number;
+  server: string;
+  origin: string;
+  status: string;
+  secrets: string | null;
+  last_error: string | null;
+  flow_state: string | null;
+  flow: string | null;
+  flow_expires_at: number | null;
+  finish_hash: string | null;
+  version: number;
+  created_at: number;
+  updated_at: number;
+};
+
+function fromDb(r: DbRow): ConnectionRow {
+  return {
+    id: r.id,
+    ownerId: r.owner_id,
+    server: r.server,
+    origin: r.origin,
+    status: r.status === "ok" || r.status === "reconnect" ? r.status : "pending",
+    secrets: r.secrets,
+    lastError: r.last_error,
+    flowState: r.flow_state,
+    flow: r.flow,
+    flowExpiresAt: r.flow_expires_at,
+    finishHash: r.finish_hash,
+    version: r.version,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+/** What a connection's ciphertext holds. */
+export type ConnectionSecrets = { tokens: Tokens; client: OAuthClient; token_endpoint: string; resource: string; issuer: string };
+
+/** A started sign-in: what the callback needs, and (parked) the tokens waiting for the owner. */
+export type Flow = { verifier: string; client: OAuthClient; as: OAuthServer; redirect_uri: string; tokens?: Tokens };
+
+export const connectionBinding = (origin: string) => `mcp:${origin}`;
+
+export function newConnectionId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(9));
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return `con_${btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+}
+
+export async function sealConnection(env: SecretsEnv, id: string, origin: string, s: ConnectionSecrets): Promise<string> {
+  return encryptSecrets(env, id, { oauth: JSON.stringify(s) }, connectionBinding(origin));
+}
+
+/** A connection's tokens, or null when they can't be read or were saved for another origin. */
+export async function openConnection(env: SecretsEnv, row: ConnectionRow): Promise<ConnectionSecrets | null> {
+  if (row.secrets === null) return null;
+  const opened = await openSecrets(env, row.id, row.secrets);
+  if (opened.bound !== connectionBinding(row.origin) || !opened.secrets.oauth) return null;
+  return JSON.parse(opened.secrets.oauth) as ConnectionSecrets;
+}
+
+// The flow is sealed under its own additional data, so it can't stand in for the tokens.
+export async function sealFlow(env: SecretsEnv, id: string, origin: string, f: Flow): Promise<string> {
+  return encryptSecrets(env, `${id}#flow`, { flow: JSON.stringify(f) }, connectionBinding(origin));
+}
+
+export async function openFlow(env: SecretsEnv, row: ConnectionRow): Promise<Flow | null> {
+  if (row.flow === null) return null;
+  const opened = await openSecrets(env, `${row.id}#flow`, row.flow);
+  if (opened.bound !== connectionBinding(row.origin) || !opened.secrets.flow) return null;
+  return JSON.parse(opened.secrets.flow) as Flow;
+}
+
+// --- Store ---------------------------------------------------------------------
+
+export async function getConnection(db: D1Database, id: string, ownerId: number): Promise<ConnectionRow | null> {
+  const r = await db.prepare("SELECT * FROM source_connections WHERE id = ? AND owner_id = ?").bind(id, ownerId).first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
+export async function listConnections(db: D1Database, ownerId: number): Promise<ConnectionRow[]> {
+  const { results } = await db.prepare("SELECT * FROM source_connections WHERE owner_id = ? ORDER BY created_at, id").bind(ownerId).all<DbRow>();
+  return results.map(fromDb);
+}
+
+/** The owner's working connection to a server origin, newest first. */
+export async function connectionFor(db: D1Database, ownerId: number, origin: string): Promise<ConnectionRow | null> {
+  const r = await db.prepare("SELECT * FROM source_connections WHERE owner_id = ? AND origin = ? AND status = 'ok' ORDER BY updated_at DESC LIMIT 1").bind(ownerId, origin).first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
+export async function countConnections(db: D1Database, ownerId: number): Promise<number> {
+  const r = await db.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE owner_id = ?").bind(ownerId).first<{ n: number }>();
+  return r?.n ?? 0;
+}
+
+/** A new connection (pending) with its sign-in started, or a sign-in started again on an existing one. */
+export async function putFlow(
+  db: D1Database,
+  c: { id: string; ownerId: number; server: string; origin: string; isNew: boolean },
+  flow: { stateHash: string; sealed: string; expiresAt: number },
+  now: number,
+): Promise<void> {
+  if (c.isNew) {
+    await db
+      .prepare(
+        `INSERT INTO source_connections (id, owner_id, server, origin, status, flow_state, flow, flow_expires_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+      )
+      .bind(c.id, c.ownerId, c.server, c.origin, flow.stateHash, flow.sealed, flow.expiresAt, now, now)
+      .run();
+    return;
+  }
+  // Reconnecting keeps the old tokens (and status) until the new sign-in finishes.
+  await db
+    .prepare("UPDATE source_connections SET flow_state = ?, flow = ?, flow_expires_at = ?, finish_hash = NULL, updated_at = ? WHERE id = ? AND owner_id = ?")
+    .bind(flow.stateHash, flow.sealed, flow.expiresAt, now, c.id, c.ownerId)
+    .run();
+}
+
+/** The callback: take a started sign-in by its state, once, before it expires. */
+export async function takeFlow(db: D1Database, stateHash: string, now: number): Promise<ConnectionRow | null> {
+  const r = await db
+    .prepare("UPDATE source_connections SET flow_state = NULL, updated_at = ? WHERE flow_state = ? AND flow_expires_at > ? RETURNING *")
+    .bind(now, stateHash, now)
+    .first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
+/** The browser came back without the owner signed in: the tokens wait for them behind a one-use finish token. */
+export async function parkFlow(db: D1Database, id: string, sealed: string, finishHash: string, expiresAt: number, now: number): Promise<void> {
+  await db.prepare("UPDATE source_connections SET flow = ?, finish_hash = ?, flow_expires_at = ?, updated_at = ? WHERE id = ?").bind(sealed, finishHash, expiresAt, now, id).run();
+}
+
+/** The owner signed in: take the parked tokens, once, only for the account that started the sign-in. */
+export async function takeFinish(db: D1Database, finishHash: string, ownerId: number, now: number): Promise<ConnectionRow | null> {
+  const r = await db
+    .prepare("UPDATE source_connections SET finish_hash = NULL, updated_at = ? WHERE finish_hash = ? AND owner_id = ? AND flow_expires_at > ? RETURNING *")
+    .bind(now, finishHash, ownerId, now)
+    .first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
+/** The sign-in finished: the tokens become the connection's, and it works. */
+export async function completeConnection(db: D1Database, id: string, sealed: string, now: number): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE source_connections SET status = 'ok', secrets = ?, last_error = NULL, flow = NULL, flow_state = NULL, finish_hash = NULL,
+         flow_expires_at = NULL, version = version + 1, updated_at = ? WHERE id = ?`,
+    )
+    .bind(sealed, now, id)
+    .run();
+  // The owner's mcp sources on it run at their next cron instead of waiting out a backoff.
+  await db
+    .prepare(
+      `UPDATE page_sources SET next_run_at = ? WHERE kind = 'mcp' AND json_extract(config, '$.connection') = ? AND paused = 0 AND next_run_at IS NOT NULL AND next_run_at > ?`,
+    )
+    .bind(now, id, now)
+    .run();
+}
+
+export async function failFlow(db: D1Database, id: string, error: string, now: number): Promise<void> {
+  await db.prepare("UPDATE source_connections SET flow = NULL, flow_state = NULL, finish_hash = NULL, flow_expires_at = NULL, last_error = ?, updated_at = ? WHERE id = ?").bind(error.slice(0, 300), now, id).run();
+}
+
+export async function markReconnect(db: D1Database, id: string, error: string, now: number): Promise<void> {
+  await db.prepare("UPDATE source_connections SET status = 'reconnect', last_error = ?, updated_at = ? WHERE id = ? AND status = 'ok'").bind(error.slice(0, 300), now, id).run();
+}
+
+export async function deleteConnection(db: D1Database, id: string, ownerId: number): Promise<boolean> {
+  const r = await db.prepare("DELETE FROM source_connections WHERE id = ? AND owner_id = ?").bind(id, ownerId).run();
+  return r.meta.changes > 0;
+}
+
+/** Hourly: sign-ins that were started and never finished. */
+export async function pruneConnections(db: D1Database, now: number): Promise<number> {
+  const r = await db.prepare("DELETE FROM source_connections WHERE status = 'pending' AND (flow_expires_at IS NULL OR flow_expires_at < ?)").bind(now).run();
+  await db.prepare("UPDATE source_connections SET flow = NULL, flow_state = NULL, finish_hash = NULL, flow_expires_at = NULL WHERE status != 'pending' AND flow_expires_at IS NOT NULL AND flow_expires_at < ?").bind(now).run();
+  return r.meta.changes;
+}
+
+// --- A run's sign-in ---------------------------------------------------------------
+
+export type ConnectionEnv = SecretsEnv & { DB: D1Database };
+
+const reconnect = (host: string) => new SourceFetchError("reconnect", `Reconnect ${host}: its sign-in expired or was revoked.`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The McpAuth for an mcp source that signs in with OAuth: its owner's
+ * connection, for the server's origin only, refreshed when about to expire
+ * and once after a 401. `values` lists the tokens in use, for redaction.
+ */
+export async function connectionAuth(
+  env: ConnectionEnv,
+  ownerId: number,
+  config: { server?: unknown; connection?: unknown },
+  fetchOpts: SafeFetchOptions,
+  deps: { now?: () => number; waitMs?: number } = {},
+): Promise<McpAuth & { values: () => string[] }> {
+  const now = deps.now ?? Date.now;
+  let origin: string;
+  let host: string;
+  try {
+    const u = new URL(String(config.server));
+    origin = u.origin;
+    host = u.hostname;
+  } catch {
+    throw new SourceFetchError("blocked_url", "The MCP server's address isn't a URL.");
+  }
+  const id = typeof config.connection === "string" ? config.connection : "";
+  let row = id === "" ? null : await getConnection(env.DB, id, ownerId);
+  if (row === null) throw new SourceFetchError("reconnect", `Connect ${host} first: this source's sign-in is gone.`);
+  if (row.origin !== origin) throw new SourceFetchError("reconnect", `This source's sign-in is for another server. Connect ${host}.`);
+  if (row.status !== "ok") throw reconnect(host);
+  let s: ConnectionSecrets | null;
+  try {
+    s = await openConnection(env, row);
+  } catch {
+    s = null;
+  }
+  if (s === null) throw reconnect(host);
+  let secrets: ConnectionSecrets = s;
+  const seen = new Set<string>([secrets.tokens.access_token, ...(secrets.tokens.refresh_token ? [secrets.tokens.refresh_token] : []), ...(secrets.client.client_secret ? [secrets.client.client_secret] : [])]);
+  let refreshed = false;
+
+  const refresh = async (): Promise<void> => {
+    refreshed = true;
+    const cur = row!;
+    if (secrets.tokens.refresh_token === null) {
+      await markReconnect(env.DB, cur.id, "The access token expired and there's no refresh token.", now());
+      throw reconnect(host);
+    }
+    // Take the connection for this refresh: another run that's refreshing too waits for us instead.
+    const claim = await env.DB.prepare("UPDATE source_connections SET version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND status = 'ok' RETURNING version")
+      .bind(now(), cur.id, cur.version)
+      .first<{ version: number }>();
+    if (claim === null) {
+      for (let i = 0; i < 8; i++) {
+        await sleep(deps.waitMs ?? 400);
+        const fresh = await getConnection(env.DB, cur.id, ownerId);
+        if (fresh === null || fresh.status !== "ok") throw reconnect(host);
+        const t = await openConnection(env, fresh).catch(() => null);
+        if (t !== null && t.tokens.access_token !== secrets.tokens.access_token) {
+          row = fresh;
+          secrets = t;
+          seen.add(t.tokens.access_token);
+          return;
+        }
+      }
+      throw new SourceFetchError("timeout", "Another refresh of this sign-in took too long.");
+    }
+    let tokens: Tokens;
+    try {
+      tokens = await refreshTokens(secrets.token_endpoint, secrets.resource, secrets.client, secrets.tokens.refresh_token, fetchOpts, now());
+    } catch (err) {
+      // Refused (400 invalid_grant, 401): only signing in again helps. Anything else may pass.
+      if (err instanceof SourceFetchError && err.code === "http_error" && (err.status === undefined || err.status === 400 || err.status === 401 || err.status === 403)) {
+        await markReconnect(env.DB, cur.id, "The server refused to refresh the sign-in.", now());
+        throw reconnect(host);
+      }
+      // Let the next run try again.
+      await env.DB.prepare("UPDATE source_connections SET updated_at = ? WHERE id = ?").bind(now(), cur.id).run();
+      throw err;
+    }
+    seen.add(tokens.access_token);
+    if (tokens.refresh_token) seen.add(tokens.refresh_token);
+    secrets = { ...secrets, tokens };
+    const sealed = await sealConnection(env, cur.id, cur.origin, secrets);
+    const saved = await env.DB.prepare("UPDATE source_connections SET secrets = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? RETURNING *")
+      .bind(sealed, now(), cur.id, claim.version)
+      .first<DbRow>();
+    if (saved !== null) row = fromDb(saved);
+  };
+
+  if (secrets.tokens.expires_at !== null && secrets.tokens.expires_at - now() < MCP_REFRESH_EARLY_MS) await refresh();
+
+  return {
+    oauth: true,
+    headers: async () => ({ Authorization: `Bearer ${secrets.tokens.access_token}` }),
+    refresh: async () => {
+      if (refreshed) return false;
+      await refresh();
+      return true;
+    },
+    values: () => [...seen],
+  };
+}
