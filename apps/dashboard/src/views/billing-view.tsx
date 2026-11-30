@@ -7,6 +7,8 @@ import type { usePlan } from '@/hooks/use-plan'
 import { cn } from '@/lib/utils'
 
 const ROWS: [string, string, string][] = [
+  ['Who opened it', 'Total opens, email on the first open', 'Each person: when, how long, which slides, every visit'],
+  ['Recipient links (a link per person)', '—', 'Yes'],
   ['aired badge on your pages', 'Shown', 'Off'],
   ['Biggest page', '2 MB', '10 MB'],
   ['How long pages last', '1 hour to never', 'Never expire'],

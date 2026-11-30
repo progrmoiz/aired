@@ -12,6 +12,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CopyButton } from '@/components/common'
 import { getJson, mutate, readJson } from '@/lib/api'
+import { UpgradePrompt, usePromptVisible } from '@/components/upgrade-prompt'
+import { goPro, useUpgradePrompts } from '@/hooks/use-upgrade-prompts'
 import { plural, relativeAge } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -195,15 +197,85 @@ function AlertRow({ pageId, alert, digest, email, everyAllowed, upgrade, onChang
   )
 }
 
+/**
+ * Free: page totals above, and here what Pro adds. Once a day (and not for a
+ * week after "Not now") the full prompt with example rows; otherwise one line.
+ * The recipient-link form is there to try: adding one explains it's Pro
+ * instead of failing. Get Pro only for an account that can buy it.
+ */
 function Locked({ report }: { report: Report }) {
   const n = report.totals.recipients
+  const { visible, hide, prompts } = usePromptVisible('opens')
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-tint/40 px-5 py-3">
-      <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1 font-medium text-foreground"><LockIcon className="size-3" />See who opened it</span>{' '}
-        {n > 0 ? `${plural(n, 'person')} opened it. ` : ''}Send each person their own link and see who opened it, when, for how long and which slides.
-      </p>
-      <a href="#billing" className="text-xs font-medium text-foreground underline-offset-4 hover:underline">Get Pro</a>
+    <div className="border-t border-border px-5 py-4">
+      {visible && prompts ? (
+        <UpgradePrompt place="opens" prompts={prompts} title="See who opened it" onDismiss={hide}>
+          <p>Send each person their own link to this page. See who opened it, when, for how long, which slides, and their country and device. Get an email on every visit.</p>
+          <SampleRows />
+        </UpgradePrompt>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1 font-medium text-foreground"><LockIcon className="size-3" />See who opened it</span>{' '}
+            {n > 0 ? `${plural(n, 'person')} opened it. ` : ''}Send each person their own link and see who opened it, when, for how long and which slides.
+          </p>
+          {prompts?.eligible && <button type="button" onClick={() => goPro('opens')} className="text-xs font-medium text-foreground underline-offset-4 hover:underline">Get Pro</button>}
+        </div>
+      )}
+      <LockedLinkForm quiet={visible} />
+    </div>
+  )
+}
+
+/** What the Pro view looks like, with made-up people, blurred and labelled as an example. */
+function SampleRows() {
+  const rows = [
+    { name: 'Acme – Sarah', line: '3 opens · 2 visits · 4m 12s · last 2 hours ago', slides: ['Slide 1 · 40s', 'Slide 2 · 1m 05s', 'Slide 6 · 2m 10s'] },
+    { name: 'Northwind – Dev', line: '1 open · 1 visit · 48s · last yesterday', slides: [] },
+    { name: 'Globex – Priya', line: 'Not opened yet', slides: [] },
+  ]
+  return (
+    <div className="relative mt-2.5">
+      <ul aria-hidden="true" className="grid select-none gap-1.5 blur-[1.5px]">
+        {rows.map((r) => (
+          <li key={r.name} className="rounded-lg border border-border bg-background px-3 py-2">
+            <span className="block text-sm font-medium text-foreground">{r.name}</span>
+            <span className="block text-xs text-subtle">{r.line}</span>
+            {r.slides.length > 0 && <span className="mt-1 flex flex-wrap gap-1">{r.slides.map((t) => <span key={t} className="rounded bg-tint px-1.5 py-0.5 text-[11px] tabular-nums">{t}</span>)}</span>}
+          </li>
+        ))}
+      </ul>
+      <span className="absolute top-2 right-2 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">Example</span>
+    </div>
+  )
+}
+
+/**
+ * The recipient-link form, on Free: trying it explains what it is and that it's Pro. Nothing is made.
+ * `quiet`: the opens prompt is already on screen, so the explanation is one line, not a second box.
+ */
+function LockedLinkForm({ quiet }: { quiet: boolean }) {
+  const [name, setName] = useState('')
+  const [explain, setExplain] = useState(false)
+  const prompts = useUpgradePrompts()
+  const { visible, hide } = usePromptVisible('recipient_link', explain)
+  return (
+    <div className="mt-3">
+      <p className="text-sm font-medium">Recipient links</p>
+      <form className="mt-1.5 flex gap-2" onSubmit={(e) => { e.preventDefault(); setExplain(true) }}>
+        <Input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="Acme – Sarah" aria-label="Who the link is for" />
+        <Button type="submit" variant="outline" disabled={!name.trim()}><LockIcon />Add link</Button>
+      </form>
+      {explain && (visible && !quiet && prompts ? (
+        <UpgradePrompt place="recipient_link" prompts={prompts} title="Recipient links are part of Pro" className="mt-2" onDismiss={() => { hide(); setExplain(false) }}>
+          {name.trim() ? <>“{name.trim()}” would get their own link to this page. </> : null}You’d see when they opened it, for how long and which slides, and could get an email each time they do.
+        </UpgradePrompt>
+      ) : (
+        <p className="mt-2 text-xs text-muted-foreground" role="status">
+          Recipient links are part of Pro: each person gets their own link, and you see when they opened it, for how long and which slides.
+          {prompts?.eligible && <> <button type="button" onClick={() => goPro('recipient_link')} className="font-medium text-foreground underline-offset-4 hover:underline">Get Pro</button></>}
+        </p>
+      ))}
     </div>
   )
 }
