@@ -13,6 +13,10 @@ import { getSession } from '../core/session.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { inlineLocalImages, isMarkdownPath, type PageContent } from '../core/markdown.js'
 import { contentLines } from '../lib/content-lines.js'
+import { updateSite, type SiteInfo } from '../core/client.js'
+import { isDirectory } from '../core/bundler.js'
+import { isZipPath, zipFolder, type ZippedSite } from '../core/site-zip.js'
+import { siteLines, siteSummary } from '../lib/site-format.js'
 
 function formatExpiry(expiresAt: string | null): string {
   if (expiresAt === null) return 'Never (permanent)'
@@ -24,7 +28,7 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('update')
     .description('Update an existing page using the stored token')
     .argument('<id>', 'Page ID')
-    .argument('<file>', 'Path to the new HTML or Markdown (.md) file')
+    .argument('<file>', 'Path to the new HTML or Markdown (.md) file, or a folder or .zip (a multi-file site)')
     .option('-t, --title <title>', 'New title')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
     .option('--brand [slug]', 'Apply a design system (aired brand list): --brand for your default, --brand <slug> for another. Markdown comes out in its theme colours, type, logo and footer; HTML gets its CSS variables')
@@ -47,18 +51,30 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
       const effectiveToken = token ?? ''
       const jwt = session?.jwt
 
-      let html: string
+      let html = ''
+      let site: ZippedSite | null = null
       const markdown = cmdOpts.markdown === true || isMarkdownPath(file)
       try {
-        html = await readFile(resolve(file), 'utf-8')
-        if (markdown) html = inlineLocalImages(html, resolve(file))
+        // A folder or .zip replaces the page's files with a multi-file site (core/site-zip.ts).
+        if (await isDirectory(resolve(file))) site = await zipFolder(resolve(file))
+        else if (isZipPath(file)) {
+          const zip = new Uint8Array(await readFile(resolve(file)))
+          site = { zip, files: 0, bytes: zip.length, symlinks: [] }
+        } else {
+          html = await readFile(resolve(file), 'utf-8')
+          if (markdown) html = inlineLocalImages(html, resolve(file))
+        }
       } catch (err) {
         outputError({ code: 'VALIDATION', message: `Cannot read file '${file}': ${(err as Error).message}` }, opts)
         process.exit(ExitCode.VALIDATION_ERROR)
       }
 
       try {
-        const result = await withSpinner(
+        const result = site !== null ? await withSpinner(
+          `Updating with ${siteSummary(site)}...`,
+          () => updateSite(baseUrl, id, site!.zip, effectiveToken, { title: cmdOpts.title, message: cmdOpts.message }, jwt),
+          opts,
+        ) : await withSpinner(
           'Updating...',
           () => {
             const deck = cmdOpts.deck === true
@@ -91,6 +107,7 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
             process.stdout.write(pc.dim('Version: ') + `${result.version} ` + pc.dim(`(the previous one is kept: aired versions ${id})`) + '\n')
           }
           for (const line of contentLines(result)) process.stdout.write(line + '\n')
+          for (const line of siteLines(result as { site?: SiteInfo }, site?.symlinks ?? [])) process.stdout.write(line + '\n')
         }
       } catch (err) {
         const error = err as NodeJS.ErrnoException & Error

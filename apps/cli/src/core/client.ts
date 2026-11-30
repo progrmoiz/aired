@@ -1010,3 +1010,84 @@ export async function tokenCall<T>(baseUrl: string, method: 'GET' | 'POST' | 'DE
   const resp = await fetch(`${baseUrl}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
   return handleResponse<T>(resp, action)
 }
+
+/** What a site publish or update adds to the answer: files stored, their size, what was left out. */
+export interface SiteInfo {
+  files: number
+  bytes: number
+  skipped?: Array<{ path: string; reason: string }>
+}
+
+export type SitePublishResponse = PublishResponse & { site?: SiteInfo }
+
+/** Publish options as the X-Aired-Options header: base64url JSON. */
+function siteOptionsHeader(options: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(options)).toString('base64url')
+}
+
+/**
+ * POST /api/sites: a zip of a site (a folder zipped by core/site-zip.ts, or
+ * a .zip as it is), published as one link. Retried like a publish on a
+ * dropped connection or a passing server failure.
+ */
+export async function publishSite(baseUrl: string, zip: Uint8Array, options: PublishOptions = {}, jwt?: string): Promise<SitePublishResponse> {
+  const opts: Record<string, unknown> = {}
+  if (options.title !== undefined) opts['title'] = options.title
+  if (options.pin !== undefined) opts['pin'] = options.pin
+  if (options.ttl !== undefined) opts['ttl'] = options.ttl
+  if (options.reads !== undefined) opts['reads'] = options.reads
+  if (options.permanent === true) opts['permanent'] = true
+  if (options.project !== undefined) opts['project'] = options.project
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/zip',
+    'User-Agent': USER_AGENT,
+    'X-Aired-Options': siteOptionsHeader(opts),
+  }
+  if (options.askForTip === true) headers['X-Aired-Prompt'] = 'cli'
+  if (jwt !== undefined) {
+    headers[AUTH_HEADER] = jwt
+    headers[CSRF_HEADER] = '1'
+  }
+  addApiKey(headers)
+  let resp: Response
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt >= PUBLISH_RETRY_DELAYS_MS.length
+    try {
+      resp = await fetch(`${baseUrl}/api/sites`, { method: 'POST', headers, body: zip as unknown as BodyInit })
+    } catch (err) {
+      if (last) throw err
+      await sleep(PUBLISH_RETRY_DELAYS_MS[attempt]!)
+      continue
+    }
+    if (last || !(resp.status === 502 || resp.status === 503 || resp.status === 504)) break
+    await sleep(PUBLISH_RETRY_DELAYS_MS[attempt]!)
+  }
+  return handleResponse<SitePublishResponse>(resp, 'Publish')
+}
+
+/** PUT /api/pages/:id/site: replace a page's files with this zip, all at once. */
+export async function updateSite(
+  baseUrl: string,
+  id: string,
+  zip: Uint8Array,
+  token: string,
+  options: { title?: string; message?: string } = {},
+  jwt?: string,
+): Promise<PublishResult & { site?: SiteInfo }> {
+  const opts: Record<string, unknown> = {}
+  if (options.title !== undefined) opts['title'] = options.title
+  if (options.message !== undefined) opts['message'] = options.message
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/zip',
+    'User-Agent': USER_AGENT,
+    'X-Aired-Options': siteOptionsHeader(opts),
+  }
+  if (token !== '') headers['X-Update-Token'] = token
+  if (jwt !== undefined) {
+    headers[AUTH_HEADER] = jwt
+    headers[CSRF_HEADER] = '1'
+  }
+  addApiKey(headers)
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/site`, { method: 'PUT', headers, body: zip as unknown as BodyInit })
+  return handleResponse<PublishResult & { site?: SiteInfo }>(resp, 'Update')
+}
