@@ -932,3 +932,21 @@ test("opened as a home-screen app, every page shows aired's 'not an official app
   new Function("window", "matchMedia", "navigator", "document", "setTimeout", script)({ matchMedia: 1 }, () => ({ matches: false }), {}, document, () => 0);
   assert.equal(added.length, 0, "in a browser tab: nothing");
 });
+
+test("app names: a brand split across neighbouring words is caught; whole words only", async () => {
+  const { impersonationRisk } = await import("../src/lib/app-brand.ts");
+  for (const [name, brand] of [
+    ["Pay Pal", "paypal"], ["Pay-Pal", "paypal"], ["Pay_Pal", "paypal"], ["Pay·Pal", "paypal"], ["Pay–Pal", "paypal"], ["Pay Pal", "paypal"],
+    ["Coin Base", "coinbase"], ["Meta Mask", "metamask"], ["Net flix", "netflix"], ["Goo gle", "google"], ["Ch ase", "chase"], ["C hase", "chase"],
+    ["Payp al", "paypal"], ["pay-pal.com", "paypal"], ["Pay Pal help", "paypal"], ["My Pay Pa l", "paypal"],
+  ] as const) {
+    assert.equal(impersonationRisk(name), `brand:${brand}`, JSON.stringify(name));
+  }
+  // Whole tokens only: a brand inside a longer word doesn't count.
+  assert.equal(impersonationRisk("purchase"), null);
+  assert.equal(impersonationRisk("Purchase orders"), null);
+  // Chosen outcome: "Chasey's bakery" is allowed ("chasey" is its own word, not "chase").
+  assert.equal(impersonationRisk("Chasey's bakery"), null);
+  // Chosen outcome: "Meta analysis" is allowed ("meta" alone isn't on the brand list; "Meta Mask" is).
+  assert.equal(impersonationRisk("Meta analysis"), null);
+});

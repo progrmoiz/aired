@@ -121,6 +121,13 @@ const WORD_RES = RISKY_WORDS.map((w) => [w, wordRe(brandText(w))] as const);
  * so "purchase" isn't "chase" and "pineapple" isn't "apple".
  */
 const COMPACT_BRANDS = BRANDS.filter((b) => /[^a-z0-9]/.test(brandText(b))).map((b) => brandText(b).replace(/[^a-z0-9]/g, "")).filter((b) => b.length >= 6);
+/**
+ * Every brand squeezed to its skeleton letters, for names that split one
+ * brand across neighbouring words ("Pay Pal", "Pay-Pal", "pay-pal.com",
+ * "C hase", "Net flix"): two or three whole tokens joined must equal a
+ * brand exactly, so "purchase" never reads "chase".
+ */
+const JOINED_BRANDS = new Map(BRANDS.map((b) => [brandText(b).replace(/[^a-z0-9]/g, ""), b] as const).filter(([k]) => k.length >= 4));
 
 /**
  * Why a name can't be an app's name, or null when it can: a character
@@ -135,6 +142,16 @@ export function impersonationRisk(name: string): string | null {
   for (const [word, re] of WORD_RES) if (re.test(text)) return `word:${word}`;
   const squeezed = text.replace(/[^a-z0-9]/g, "");
   for (const brand of COMPACT_BRANDS) if (squeezed.includes(brand)) return `brand:${brand}`;
+  // A brand split across two or three neighbouring tokens (brandText has
+  // already turned spaces, hyphens, dots, middle dots, dashes and
+  // non-breaking spaces into single spaces).
+  const tokens = text.split(" ").map((t) => t.replace(/[^a-z0-9]/g, "")).filter((t) => t !== "");
+  for (let i = 0; i < tokens.length; i++) {
+    for (let n = 2; n <= 3 && i + n <= tokens.length; n++) {
+      const brand = JOINED_BRANDS.get(tokens.slice(i, i + n).join(""));
+      if (brand !== undefined) return `brand:${brand}`;
+    }
+  }
   // A single-word brand spelled out letter by letter ("c h a s e").
   const spaced = /(?:^|\s)((?:[a-z0-9] ){3,}[a-z0-9])(?:\s|$)/.exec(text);
   if (spaced) {
