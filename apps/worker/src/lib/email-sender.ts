@@ -126,59 +126,57 @@ function line(s: string, max: number): string {
   return clean.length > max ? clean.slice(0, max - 1).trimEnd() + "…" : clean;
 }
 
+/** A time for an email: "1 Dec 2026, 18:05 UTC". */
+const utc = (ms: number) => {
+  const d = new Date(ms);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+};
+
 /**
- * The ownership transfer offer (lib/transfer.ts). Says who it's from (their
- * name and sign-in address), which pages, and what accepting means. The
- * link carries the one-use code after "#", so it never reaches a server log
- * or a Referer; the code is also printed for `aired transfer accept`. The
- * buttons open a page that asks before doing anything, so a mail scanner
- * that follows links can't accept or decline.
+ * The ownership transfer offer (lib/transfer.ts). It names the sender only by
+ * their verified sign-in address and the pages only by count: no name, title
+ * or other words the sender chose, so the email can't be used to put a
+ * stranger's message (or link) in front of someone. The recipient sees the
+ * titles after signing in with the address it went to. The link carries the
+ * one-use code after "#", so it never reaches a server log or a Referer; the
+ * code is also printed for `aired transfer accept`. The buttons open a page
+ * that asks before doing anything, so a mail scanner that follows links
+ * can't accept or decline.
  */
-export function transferOfferEmail(opts: {
-  to: string;
-  fromName: string;
-  fromEmail: string | null;
-  titles: string[];
-  count: number;
-  link: string;
-  code: string;
-  days: number;
-}): EmailMessage {
-  const who = line(opts.fromName, 60) || "An aired user";
-  const whoFull = opts.fromEmail ? `${who} (${line(opts.fromEmail, 254)})` : who;
+export function transferOfferEmail(opts: { to: string; fromEmail: string; count: number; link: string; code: string; days: number; availableAt: number | null }): EmailMessage {
+  const from = line(opts.fromEmail, 254);
   const what = opts.count === 1 ? "a page" : `${opts.count} pages`;
-  const shown = opts.titles.slice(0, 10).map((t) => line(t, 80) || "Untitled page");
-  const more = opts.count > shown.length ? opts.count - shown.length : 0;
+  const hold = opts.availableAt !== null ? `You can accept it from ${utc(opts.availableAt)}.` : "";
   const text = [
-    `${whoFull} wants to give you ${what} on aired:`,
+    `${from} wants to give you ${what} on aired.`,
     ``,
-    ...shown.map((t) => `  • ${t}`),
-    ...(more > 0 ? [`  • and ${more} more`] : []),
-    ``,
-    `If you accept, the ${opts.count === 1 ? "page moves" : "pages move"} to your aired account with ${opts.count === 1 ? "its" : "their"} links, views, comments and data. Data sources that used their accounts will ask you to reconnect.`,
+    `If you accept, ${opts.count === 1 ? "it moves" : "they move"} to your aired account with ${opts.count === 1 ? "its" : "their"} links, views, comments and data. Sign in to see ${opts.count === 1 ? "it" : "them"} before you decide.`,
+    ...(hold ? [``, hold] : []),
     ``,
     `Accept or decline: ${opts.link}`,
     ``,
     `You'll need to sign in to aired with this address (${opts.to}). No account yet? Signing in with it makes one.`,
     `Or, in a terminal: aired transfer accept ${opts.code}`,
     ``,
-    `The offer is open for ${opts.days} days. If you don't know ${who}, ignore this email: nothing moves unless you accept.`,
+    `The offer is open for ${opts.days} days. If you don't know ${from}, ignore this email: nothing moves unless you accept.`,
     ``,
     `aired · aired.sh`,
   ].join("\n");
   const btn = (label: string, href: string, primary: boolean) =>
     `<a href="${esc(href)}" style="display:inline-block;margin:0 8px 8px 0;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:500;text-decoration:none;${primary ? "background:#18181b;color:#ffffff" : "background:#ffffff;color:#18181b;border:1px solid #d4d4d8"}">${esc(label)}</a>`;
+  const base = opts.link.split("#")[0];
   const html = `<!DOCTYPE html><html><body style="margin:0;padding:32px 16px;background:#f6f6f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b">
 <div style="max-width:480px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px">
 <p style="margin:0 0 16px;font-size:14px;font-weight:500">aired</p>
-<p style="margin:0 0 12px;font-size:15px;line-height:1.5"><b>${esc(who)}</b>${opts.fromEmail ? ` (${esc(line(opts.fromEmail, 254))})` : ""} wants to give you ${esc(what)} on aired:</p>
-<ul style="margin:0 0 16px;padding-left:20px;font-size:14px;line-height:1.6;color:#3f3f46">${shown.map((t) => `<li>${esc(t)}</li>`).join("")}${more > 0 ? `<li>and ${more} more</li>` : ""}</ul>
-<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">If you accept, the ${opts.count === 1 ? "page moves" : "pages move"} to your aired account with ${opts.count === 1 ? "its" : "their"} links, views, comments and data. Data sources that used their accounts will ask you to reconnect.</p>
-<p style="margin:0 0 8px">${btn("Accept", `${opts.link.split("#")[0]}#${opts.code}.accept`, true)}${btn("Decline", `${opts.link.split("#")[0]}#${opts.code}.decline`, false)}</p>
+<p style="margin:0 0 12px;font-size:15px;line-height:1.5"><b>${esc(from)}</b> wants to give you ${esc(what)} on aired.</p>
+<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">If you accept, ${opts.count === 1 ? "it moves" : "they move"} to your aired account with ${opts.count === 1 ? "its" : "their"} links, views, comments and data. Sign in to see ${opts.count === 1 ? "it" : "them"} before you decide.</p>
+${hold ? `<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">${esc(hold)}</p>` : ""}
+<p style="margin:0 0 8px">${btn("Accept", `${base}#${opts.code}.accept`, true)}${btn("Decline", `${base}#${opts.code}.decline`, false)}</p>
 <p style="margin:8px 0 12px;font-size:13px;line-height:1.5;color:#71717a">You'll need to sign in to aired with ${esc(opts.to)}. No account yet? Signing in with it makes one. Or run <code style="font:12px 'SF Mono',Menlo,Consolas,monospace;word-break:break-all">aired transfer accept ${esc(opts.code)}</code></p>
-<p style="margin:0;font-size:12px;line-height:1.5;color:#71717a">The offer is open for ${opts.days} days. If you don't know ${esc(who)}, ignore this email: nothing moves unless you accept.</p>
+<p style="margin:0;font-size:12px;line-height:1.5;color:#71717a">The offer is open for ${opts.days} days. If you don't know ${esc(from)}, ignore this email: nothing moves unless you accept.</p>
 </div></body></html>`;
-  return { to: opts.to, subject: line(`${who} wants to give you ${what} on aired`, 120), text, html };
+  return { to: opts.to, subject: line(`${from} wants to give you ${what} on aired`, 120), text, html };
 }
 
 /** To the sender, once the recipient decided. Names only what the sender typed (the address) and counts. */
@@ -204,12 +202,12 @@ export function transferDecidedEmail(opts: { to: string; recipient: string; acce
  * days to cancel. Names only what the owner needs: the address, the count
  * and where to cancel.
  */
-export function transferMadeEmail(opts: { to: string; recipient: string; count: number; via: string; dashboard: string }): EmailMessage {
+export function transferMadeEmail(opts: { to: string; recipient: string; count: number; via: string; dashboard: string; availableAt: number }): EmailMessage {
   const what = opts.count === 1 ? "a page" : `${opts.count} pages`;
   const text = [
     `An offer to give ${what} from your aired account to ${opts.recipient} was just made with ${opts.via}.`,
     ``,
-    `Nothing moves until they accept. If this wasn't you, cancel it now: ${opts.dashboard} (Pages → Transfer → Open offers), or run: aired transfer list, then aired transfer cancel <offer>. Then revoke the API key or app that made it.`,
+    `It can't be accepted before ${utc(opts.availableAt)}. If this wasn't you, cancel it before then: ${opts.dashboard} (Pages → Transfer → Open offers), or run: aired transfer list, then aired transfer cancel <offer>. Then revoke the API key or app that made it.`,
     ``,
     `aired · aired.sh`,
   ].join("\n");
@@ -217,7 +215,7 @@ export function transferMadeEmail(opts: { to: string; recipient: string; count: 
 <div style="max-width:440px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px">
 <p style="margin:0 0 16px;font-size:14px;font-weight:500">aired</p>
 <p style="margin:0 0 12px;font-size:15px;line-height:1.5">An offer to give ${esc(what)} from your aired account to <b>${esc(line(opts.recipient, 254))}</b> was just made with ${esc(opts.via)}.</p>
-<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">Nothing moves until they accept. If this wasn't you, <a href="${esc(opts.dashboard)}" style="color:#18181b">cancel it now</a> (Pages → Transfer → Open offers), then revoke the API key or app that made it.</p>
+<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#3f3f46">It can't be accepted before ${esc(utc(opts.availableAt))}. If this wasn't you, <a href="${esc(opts.dashboard)}" style="color:#18181b">cancel it before then</a> (Pages → Transfer → Open offers), then revoke the API key or app that made it.</p>
 </div></body></html>`;
   return { to: opts.to, subject: line(`You offered ${what} to ${opts.recipient}`, 120), text, html };
 }

@@ -45,8 +45,19 @@
  *     the same rule as a lapsed Pro plan: nothing is deleted, features the
  *     plan lacks stay dormant until it has them.
  *
- * Only type imports, so tests run the real SQL over node:sqlite.
+ * Abuse limits: an offer made outside the website (API key, CLI, MCP app)
+ * can't be accepted for 24 hours, and the owner is emailed about it, so a
+ * leaked key or an agent acting on something it read can't give pages away
+ * before the owner can cancel. Each account sends at most 20 offers a day (5
+ * on Free or in its first week), and the email names the sender only by
+ * their verified address and the pages only by count: it can't carry a
+ * stranger's chosen words to an inbox.
+ *
+ * Imports only source-mask.ts (itself import-free), so tests run the real SQL
+ * over node:sqlite.
  */
+
+import { looksSecretPath, maskSecretPath } from "./source-mask.ts";
 
 export const TRANSFER_LIMITS = {
   /** Pages in one offer. */
@@ -59,6 +70,13 @@ export const TRANSFER_LIMITS = {
   perAddressDay: 10,
   /** Decided and expired offers are removed this long after. */
   keepMs: 30 * 24 * 60 * 60 * 1000,
+  /** An offer made outside the website can be accepted only after this long. */
+  holdMs: 24 * 60 * 60 * 1000,
+  /** Offers one account may send a day… */
+  perOwnerDay: 20,
+  /** …or on Free, or in the account's first week. */
+  perOwnerDayLimited: 5,
+  newAccountMs: 7 * 24 * 60 * 60 * 1000,
 };
 
 export type TransferStatus = "pending" | "accepted" | "declined" | "cancelled" | "expired" | "failed";
@@ -72,6 +90,8 @@ export type TransferRow = {
   createdAt: number;
   expiresAt: number;
   decidedAt: number | null;
+  /** Unix ms before which it can't be accepted (0: no hold). */
+  acceptAfter: number;
 };
 
 export type TransferItem = { pageId: string; title: string | null; size: number; moved: boolean };
@@ -85,6 +105,7 @@ type DbTransfer = {
   created_at: number;
   expires_at: number;
   decided_at: number | null;
+  accept_after: number;
 };
 
 /** A stored offer as callers see it: a pending one past its time is expired. */
@@ -99,10 +120,11 @@ function fromDb(r: DbTransfer, now: number): TransferRow {
     createdAt: r.created_at,
     expiresAt: r.expires_at,
     decidedAt: r.decided_at,
+    acceptAfter: Number(r.accept_after ?? 0),
   };
 }
 
-const T_COLUMNS = "id, from_owner, to_email, status, to_user_id, created_at, expires_at, decided_at";
+const T_COLUMNS = "id, from_owner, to_email, status, to_user_id, created_at, expires_at, decided_at, accept_after";
 
 /**
  * An address as offers keep it: trimmed, lower-cased, one plain address with
@@ -180,6 +202,12 @@ export async function openOffers(db: D1Database, owner: number, now: number): Pr
   return Number(r?.n ?? 0);
 }
 
+/** Offers this account made in the last day, whatever became of them. */
+export async function offersByOwnerToday(db: D1Database, owner: number, now: number): Promise<number> {
+  const r = await db.prepare("SELECT count(*) AS n FROM page_transfers WHERE from_owner = ? AND created_at > ?").bind(owner, now - 86_400_000).first<{ n: number }>();
+  return Number(r?.n ?? 0);
+}
+
 /** Offers to this address in the last day, from anyone. */
 export async function offersToAddress(db: D1Database, email: string, now: number): Promise<number> {
   const r = await db.prepare("SELECT count(*) AS n FROM page_transfers WHERE to_email = ? AND created_at > ?").bind(email, now - 86_400_000).first<{ n: number }>();
@@ -188,18 +216,19 @@ export async function offersToAddress(db: D1Database, email: string, now: number
 
 export async function createOffer(
   db: D1Database,
-  offer: { id: string; fromOwner: number; email: string; codeHash: string; pages: Array<{ id: string; title: string | null; size: number }>; now: number },
+  offer: { id: string; fromOwner: number; email: string; codeHash: string; pages: Array<{ id: string; title: string | null; size: number }>; now: number; hold: boolean },
 ): Promise<TransferRow> {
   const expiresAt = offer.now + TRANSFER_LIMITS.ttlMs;
+  const acceptAfter = offer.hold ? offer.now + TRANSFER_LIMITS.holdMs : 0;
   await db.batch([
     db
-      .prepare("INSERT INTO page_transfers (id, from_owner, to_email, token_hash, status, created_at, expires_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)")
-      .bind(offer.id, offer.fromOwner, offer.email, offer.codeHash, offer.now, expiresAt),
+      .prepare("INSERT INTO page_transfers (id, from_owner, to_email, token_hash, status, created_at, expires_at, accept_after) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)")
+      .bind(offer.id, offer.fromOwner, offer.email, offer.codeHash, offer.now, expiresAt, acceptAfter),
     ...offer.pages.map((p) =>
       db.prepare("INSERT INTO page_transfer_items (transfer_id, page_id, title, size) VALUES (?, ?, ?, ?)").bind(offer.id, p.id, p.title, p.size),
     ),
   ]);
-  return { id: offer.id, fromOwner: offer.fromOwner, toEmail: offer.email, status: "pending", toUserId: null, createdAt: offer.now, expiresAt, decidedAt: null };
+  return { id: offer.id, fromOwner: offer.fromOwner, toEmail: offer.email, status: "pending", toUserId: null, createdAt: offer.now, expiresAt, decidedAt: null, acceptAfter };
 }
 
 /** Undo an offer whose email couldn't be sent. */
@@ -285,19 +314,59 @@ export const OWNED_TABLES = [
   "comment_replies",
 ] as const;
 
-/** The data sources that hold the old owner's secrets: their own token, or an MCP sign-in of theirs. */
-const HOLDS_SECRETS = "(secrets IS NOT NULL OR (json_valid(config) AND json_extract(config, '$.connection') IS NOT NULL))";
+export const RECONNECT_ERROR = "Reconnect: this page changed owner, and the previous owner's token, sign-in or private address didn't move with it.";
 
-export const RECONNECT_ERROR = "Reconnect: this page changed owner, and the previous owner's token or sign-in didn't move with it.";
+/** A sheet link stands for the whole spreadsheet (anyone with it can open it): it never moves. */
+const SHEET_PLACEHOLDER = "https://docs.google.com/spreadsheets/d/•••";
 
-/** The sources that will need reconnecting, read before the accept: what the answer tells the new owner. */
-export async function sourcesToReconnect(db: D1Database, pageIds: string[]): Promise<Array<{ pageId: string; id: string; name: string; kind: string }>> {
+/**
+ * Whether a data source carries something of the old owner's that mustn't
+ * reach the new owner: an encrypted secret, their MCP sign-in, a key in the
+ * address's path (some MCP servers and feeds take one there), or a Google
+ * Sheet link (whoever has it can open the whole spreadsheet).
+ */
+export function needsReconnect(kind: string, config: Record<string, unknown>, secrets: string | null): boolean {
+  if (secrets !== null && secrets !== "") return true;
+  if (kind === "google_sheet") return true;
+  if (config.connection !== undefined && config.connection !== null && config.connection !== "") return true;
+  for (const key of ["url", "server"] as const) {
+    if (typeof config[key] === "string" && looksSecretPath(config[key] as string)) return true;
+  }
+  return false;
+}
+
+/** The source's settings with nothing of the old owner's left: no sign-in, a masked address. */
+export function scrubConfig(kind: string, config: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...config };
+  delete out.connection;
+  for (const key of ["url", "server"] as const) {
+    if (typeof out[key] !== "string") continue;
+    out[key] = kind === "google_sheet" ? SHEET_PLACEHOLDER : maskSecretPath(out[key] as string);
+  }
+  return out;
+}
+
+export type ReconnectSource = { pageId: string; id: string; name: string; kind: string; config: string };
+
+/** The sources that will need reconnecting, read before the accept, with their scrubbed settings: what the answer tells the new owner. */
+export async function sourcesToReconnect(db: D1Database, pageIds: string[]): Promise<ReconnectSource[]> {
   if (pageIds.length === 0) return [];
   const { results } = await db
-    .prepare(`SELECT page_id, id, name, kind FROM page_sources WHERE ${HOLDS_SECRETS} AND page_id IN (${pageIds.map(() => "?").join(", ")})`)
+    .prepare(`SELECT page_id, id, name, kind, config, secrets FROM page_sources WHERE page_id IN (${pageIds.map(() => "?").join(", ")})`)
     .bind(...pageIds)
-    .all<{ page_id: string; id: string; name: string; kind: string }>();
-  return results.map((r) => ({ pageId: r.page_id, id: r.id, name: r.name, kind: r.kind }));
+    .all<{ page_id: string; id: string; name: string; kind: string; config: string; secrets: string | null }>();
+  const out: ReconnectSource[] = [];
+  for (const r of results) {
+    let config: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(r.config);
+      config = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      config = {};
+    }
+    if (needsReconnect(r.kind, config, r.secrets)) out.push({ pageId: r.page_id, id: r.id, name: r.name, kind: r.kind, config: JSON.stringify(scrubConfig(r.kind, config)) });
+  }
+  return out;
 }
 
 /**
@@ -308,26 +377,29 @@ export async function sourcesToReconnect(db: D1Database, pageIds: string[]): Pro
  * statement moves rows of the marked pages only. So a second accept, a
  * cancel or an expiry in between moves nothing.
  *
- * `pagesStatement` is pages-store.ts transferPagesStatement (the pages row
- * itself, with RETURNING), passed in so this file keeps no runtime imports;
- * it goes last.
+ * `pagesStatement` builds pages-store.ts transferPagesStatement (the pages
+ * row itself, with RETURNING) from the moved-pages subquery, passed in so
+ * this file keeps its imports light; it goes last.
  */
 export function acceptStatements(
   db: D1Database,
-  a: { transfer: TransferRow; toUser: number; nonce: string; pageIds: string[]; tokenHash: string; now: number },
-  pagesStatement: D1PreparedStatement,
+  a: { transfer: TransferRow; toUser: number; nonce: string; pageIds: string[]; reconnect: ReconnectSource[]; tokenHash: string; now: number },
+  pagesStatement: (won: string, wonArgs: unknown[]) => D1PreparedStatement,
 ): D1PreparedStatement[] {
-  const { transfer: t, toUser, nonce, pageIds, tokenHash, now } = a;
-  const moved = "SELECT page_id FROM page_transfer_items WHERE transfer_id = ? AND moved = 1";
+  const { transfer: t, toUser, nonce, pageIds, reconnect, tokenHash, now } = a;
+  // Every statement moves only the pages this accept marked, and only if this accept took the offer:
+  // a racing accept that lost (even another account with the same address) moves nothing.
+  const won = "EXISTS (SELECT 1 FROM page_transfers WHERE id = ? AND nonce = ? AND status = 'accepted')";
+  const moved = `SELECT page_id FROM page_transfer_items WHERE transfer_id = ? AND moved = 1 AND ${won}`;
+  const movedArgs = [t.id, t.id, nonce];
   const list = pageIds.map(() => "?").join(", ");
   return [
     db
-      .prepare("UPDATE page_transfers SET status = 'accepted', to_user_id = ?, nonce = ?, decided_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ?")
-      .bind(toUser, nonce, now, t.id, now),
+      .prepare("UPDATE page_transfers SET status = 'accepted', to_user_id = ?, nonce = ?, decided_at = ? WHERE id = ? AND status = 'pending' AND expires_at > ? AND accept_after <= ?")
+      .bind(toUser, nonce, now, t.id, now, now),
     db
       .prepare(
-        `UPDATE page_transfer_items SET moved = 1 WHERE transfer_id = ?
-           AND EXISTS (SELECT 1 FROM page_transfers WHERE id = ? AND nonce = ?)
+        `UPDATE page_transfer_items SET moved = 1 WHERE transfer_id = ? AND ${won}
            AND page_id IN (SELECT id FROM pages WHERE owner_id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?))
            AND page_id IN (${list})`,
       )
@@ -335,24 +407,24 @@ export function acceptStatements(
     // Viewers' own sign-ins and rows on these pages (per-viewer sources): dropped.
     db
       .prepare(`DELETE FROM source_connections WHERE principal_kind = 'viewer' AND instr(principal_id, '/') > 1 AND substr(principal_id, 1, instr(principal_id, '/') - 1) IN (${moved})`)
-      .bind(t.id),
-    db.prepare(`DELETE FROM viewer_sources WHERE page_id IN (${moved})`).bind(t.id),
-    // Sources holding the old owner's secrets move without them, paused, to reconnect.
-    db
-      .prepare(
-        `UPDATE page_sources SET owner_id = ?, secrets = NULL,
-           config = CASE WHEN json_valid(config) THEN json_remove(config, '$.connection') ELSE config END,
-           paused = 1, next_run_at = NULL, lease_until = NULL, last_status = 'error', last_error = ?, updated_at = ?
-         WHERE page_id IN (${moved}) AND ${HOLDS_SECRETS}`,
-      )
-      .bind(toUser, RECONNECT_ERROR, now, t.id),
-    db.prepare(`UPDATE page_sources SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, t.id),
-    ...OWNED_TABLES.map((table) => db.prepare(`UPDATE ${table} SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, t.id)),
+      .bind(...movedArgs),
+    db.prepare(`DELETE FROM viewer_sources WHERE page_id IN (${moved})`).bind(...movedArgs),
+    // Sources holding something of the old owner's move without it, paused, to reconnect.
+    ...reconnect.map((r) =>
+      db
+        .prepare(
+          `UPDATE page_sources SET owner_id = ?, secrets = NULL, config = ?, paused = 1, next_run_at = NULL, lease_until = NULL, last_status = 'error', last_error = ?, updated_at = ?
+           WHERE id = ? AND page_id IN (${moved})`,
+        )
+        .bind(toUser, r.config, RECONNECT_ERROR, now, r.id, ...movedArgs),
+    ),
+    db.prepare(`UPDATE page_sources SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, ...movedArgs),
+    ...OWNED_TABLES.map((table) => db.prepare(`UPDATE ${table} SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, ...movedArgs)),
     // The old owner's dashboard pins of these pages.
-    db.prepare(`DELETE FROM page_pins WHERE page_id IN (${moved})`).bind(t.id),
+    db.prepare(`DELETE FROM page_pins WHERE page_id IN (${moved})`).bind(...movedArgs),
     // Pages from before D1 pages still have a claims row: it follows.
-    db.prepare(`UPDATE page_claims SET owner_id = ?, token_hash = ?, claimed_at = ? WHERE page_id IN (${moved})`).bind(toUser, tokenHash, now, t.id),
-    pagesStatement,
+    db.prepare(`UPDATE page_claims SET owner_id = ?, token_hash = ?, claimed_at = ? WHERE page_id IN (${moved})`).bind(toUser, tokenHash, now, ...movedArgs),
+    pagesStatement(moved, movedArgs),
   ];
 }
 
@@ -396,6 +468,7 @@ export function offerOut(t: TransferRow, items: TransferItem[]): Record<string, 
     email: t.toEmail,
     status: t.status,
     pages: items.map((i) => ({ id: i.pageId, title: i.title, ...(t.status === "accepted" ? { moved: i.moved } : {}) })),
+    ...(t.acceptAfter > t.createdAt ? { available_at: new Date(t.acceptAfter).toISOString() } : {}),
     created_at: new Date(t.createdAt).toISOString(),
     expires_at: new Date(t.expiresAt).toISOString(),
     decided_at: t.decidedAt === null ? null : new Date(t.decidedAt).toISOString(),

@@ -627,6 +627,7 @@ const TRANSFER = obj(
     email: str("The address it was sent to."),
     status: { type: "string", enum: ["pending", "accepted", "declined", "cancelled", "expired", "failed"] },
     pages: arr(obj({ id: str(), title: nullable(str()), moved: bool("After an accept: whether this page moved.") }, ["id", "title"])),
+    available_at: str("For an offer made with an API key, the CLI or an MCP app: when it can be accepted (24 hours after)."),
     created_at: str(),
     expires_at: str(),
     decided_at: nullable(str()),
@@ -676,7 +677,8 @@ const THUMB_TRANSFER_OPERATIONS: Record<string, Op> = {
     description:
       "Emails the address an Accept / Decline link; nothing moves until someone signed in to aired with that verified address accepts, within 7 days. " +
       "The answer is the same whether or not the address has an account. Signed-in owner only: an update token can't transfer a page. Up to 50 pages; a page can be in one open offer at a time. " +
-      "20 offers an hour per account, 25 open at once, 10 a day to one address.",
+      "20 offers an hour per account, 25 open at once, 10 a day to one address, and 20 a day per account (5 on Free or in an account's first week). " +
+      "An offer made with an API key, the CLI or an MCP app can't be accepted for 24 hours (available_at), and the owner is emailed so they can cancel it. The email names the sender only by their verified address and the pages only by count; an account without a verified address gets 403 verified_email_required.",
     tags: ["Account"],
     auth: ["apiKey", "cliSession", "session"],
     body: obj({ pages: arr(str()), page: str("One page id, instead of pages."), email: str() }, ["email"]),
@@ -711,7 +713,7 @@ const THUMB_TRANSFER_OPERATIONS: Record<string, Op> = {
     description:
       "Signed in on the website or the CLI with the offer's address as a verified sign-in email; API keys and connected apps can't accept (403 accept_in_person). " +
       "Moves the pages with their history, views, recipient links and opens, comments, responses, data and alerts; data sources that used the previous owner's token or sign-in come paused, listed in reconnect. " +
-      "The pages' old update tokens stop working. 402 plan_limit when a page is bigger than your plan holds (the offer stays open).",
+      "The pages' old update tokens stop working. A design-system logo of the previous owner is copied into the page (logos_copied). 402 plan_limit when a page, as it is now, is bigger than your plan holds (the offer stays open); 409 on_hold with available_at while an offer made outside the website waits its 24 hours.",
     tags: ["Account"],
     auth: ["session", "cliSession"],
     body: CODE_BODY,

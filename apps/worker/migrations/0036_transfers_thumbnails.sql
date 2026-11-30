@@ -14,6 +14,10 @@
 --   nonce        written by the accept that won, so the rest of its batch
 --                only moves pages when that statement did.
 --   decided_at   unix ms it was accepted, declined or cancelled.
+--   accept_after unix ms before which it can't be accepted: 24 hours after an
+--                offer made outside the website (an API key, the CLI, an MCP
+--                app), so the owner, who is emailed, can cancel one they didn't
+--                make. 0 for offers made on the website.
 -- Offers go with the offering account (lib/billing/forget.ts). Decided and
 -- expired offers are removed after 30 days (housekeeping).
 CREATE TABLE page_transfers (
@@ -26,7 +30,8 @@ CREATE TABLE page_transfers (
   nonce TEXT,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  decided_at INTEGER
+  decided_at INTEGER,
+  accept_after INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX page_transfers_token ON page_transfers (token_hash);
 CREATE INDEX page_transfers_owner ON page_transfers (from_owner, created_at DESC);

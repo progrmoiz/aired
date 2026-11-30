@@ -7,8 +7,10 @@ import { siteOrigin } from "../lib/origin.ts";
 import { getEntitlements, planLimitError } from "../lib/entitlements.ts";
 import { emailSenderFor, transferDecidedEmail, transferMadeEmail, transferOfferEmail } from "../lib/email-sender.ts";
 import { loadPage, refreshCache, type LoadedPage } from "../lib/page-write.ts";
-import { releasedRows, transferPagesStatement } from "../lib/pages-store.ts";
+import { metadataFromRow, releasedRows, transferPagesStatement } from "../lib/pages-store.ts";
 import { pendingPageRevokes, sendRevokes, type PendingRevoke } from "../lib/source-revoke.ts";
+import { detachBrandLogos } from "../lib/transfer-brand.ts";
+import { refreshShot } from "../lib/og-render.js";
 import {
   TRANSFER_LIMITS,
   acceptStatements,
@@ -28,6 +30,7 @@ import {
   offerById,
   offerItems,
   offerOut,
+  offersByOwnerToday,
   offersToAddress,
   oneLine,
   openOffers,
@@ -88,12 +91,16 @@ function offerer(c: C): number | Response {
   );
 }
 
-/** The sender's name and sign-in address for the email: what the recipient needs to decide. */
-async function sender(c: C, uid: number): Promise<{ name: string; email: string | null }> {
-  const user = c.get("user");
-  const from = await fromOut(c, uid);
-  const login = user?.login && !/^\d+$/.test(user.login) ? oneLine(user.login, 40) : "";
-  return { name: from.name || oneLine(user?.name ?? "", 60) || login || "An aired user", email: from.email };
+/** The sender's verified sign-in address: the only thing the offer email says about them. */
+async function sender(c: C, uid: number): Promise<{ email: string | null }> {
+  return { email: normalizeEmail((await fromOut(c, uid)).email) };
+}
+
+/** How old the account is, from its users row (0 when unknown, which counts as new). */
+async function accountAgeMs(c: C, uid: number, now: number): Promise<number> {
+  const r = await c.env.DB.prepare("SELECT created_at FROM users WHERE id = ?").bind(uid).first<{ created_at: string }>().catch(() => null);
+  const at = r ? Date.parse(r.created_at) : NaN;
+  return Number.isFinite(at) ? now - at : 0;
 }
 
 // POST /api/transfers — offer one or more pages to an address.
@@ -133,6 +140,20 @@ transfers.post("/transfers", rateLimit(TIERS.transfer_offer), async (c) => {
     if ((await offersToAddress(c.env.DB, email, now)) >= TRANSFER_LIMITS.perAddressDay) {
       return apiError(c, 429, "too_many_offers", "That address has had as many transfer offers as it can get today. Try again tomorrow.");
     }
+    // A day's offers per account: fewer on Free and in an account's first week.
+    const limited = (await getEntitlements(c.env, uid)).plan !== "pro" || (await accountAgeMs(c, uid, now)) < TRANSFER_LIMITS.newAccountMs;
+    const daily = limited ? TRANSFER_LIMITS.perOwnerDayLimited : TRANSFER_LIMITS.perOwnerDay;
+    if ((await offersByOwnerToday(c.env.DB, uid, now)) >= daily) {
+      return apiError(c, 429, "too_many_offers", `You've sent ${daily} transfer offers today, the most ${limited ? "a Free or new account" : "an account"} can send in a day. Try again tomorrow.`);
+    }
+    // The email names the sender by their verified address and nothing else they chose.
+    const from = await sender(c, uid);
+    if (from.email === null) {
+      return apiError(c, 403, "verified_email_required", "Transfer offers name you by your verified sign-in email, and your account doesn't have one. Sign in to aired with an email address, then try again.");
+    }
+    // Made outside the website (an API key, the CLI, an MCP app): it waits 24 hours, and the owner is told.
+    const via = c.get("via");
+    const hold = via !== "cookie";
 
     const mailer = emailSenderFor(c.env);
     if (mailer === null) return apiError(c, 503, "email_unavailable", "Email isn't set up on this server, so transfer offers can't be sent.");
@@ -146,19 +167,19 @@ transfers.post("/transfers", rateLimit(TIERS.transfer_offer), async (c) => {
       codeHash: await hashCode(code),
       pages: pages.map((p) => ({ id: p.row.id, title: p.row.title, size: p.row.size })),
       now,
+      hold,
     });
-    const from = await sender(c, uid);
+    const fromEmail = from.email;
     try {
       await mailer.send(
         transferOfferEmail({
           to: email,
-          fromName: from.name,
-          fromEmail: from.email,
-          titles: pages.map((p) => p.row.title ?? ""),
+          fromEmail,
           count: pages.length,
           link: `${siteOrigin(c.env)}/transfer#${code}`,
           code,
           days: Math.round(TRANSFER_LIMITS.ttlMs / 86_400_000),
+          availableAt: hold ? offer.acceptAfter : null,
         }),
       );
     } catch (err) {
@@ -167,12 +188,11 @@ transfers.post("/transfers", rateLimit(TIERS.transfer_offer), async (c) => {
       return apiError(c, 503, "email_unavailable", "The offer email couldn't be sent, so nothing was offered. Please try again.");
     }
     console.log({ event: "transfer_offered", transfer: id, from: uid, pages: pages.length, via: c.get("via") });
-    // Made without the website (an API key, the CLI, a connected app): the owner hears at once, to cancel if it wasn't them.
-    const via = c.get("via");
-    if (via !== "cookie" && from.email !== null) {
+    // Made without the website (an API key, the CLI, a connected app): the owner hears at once, to cancel within the hold if it wasn't them.
+    if (hold) {
       const by = via === "key" ? "an API key" : via === "oauth" ? "a connected app (MCP)" : "the aired CLI";
       c.executionCtx.waitUntil(
-        mailer.send(transferMadeEmail({ to: from.email, recipient: email, count: pages.length, via: by, dashboard: `${siteOrigin(c.env)}/dashboard#pages` })).catch((err) => console.error({ event: "transfer_notice_failed", transfer: id, err: String(err) })),
+        mailer.send(transferMadeEmail({ to: fromEmail, recipient: email, count: pages.length, via: by, dashboard: `${siteOrigin(c.env)}/dashboard#pages`, availableAt: offer.acceptAfter })).catch((err) => console.error({ event: "transfer_notice_failed", transfer: id, err: String(err) })),
       );
     }
     const items: TransferItem[] = pages.map((p) => ({ pageId: p.row.id, title: p.row.title, size: p.row.size, moved: false }));
@@ -180,7 +200,8 @@ transfers.post("/transfers", rateLimit(TIERS.transfer_offer), async (c) => {
     return c.json(
       {
         transfer: offerOut(offer, items),
-        message: `Offer sent to ${email}. Nothing moves until someone signed in to aired with that address accepts. It's open for ${Math.round(TRANSFER_LIMITS.ttlMs / 86_400_000)} days; you can cancel it until then.`,
+        message: `Offer sent to ${email}. Nothing moves until someone signed in to aired with that address accepts. It's open for ${Math.round(TRANSFER_LIMITS.ttlMs / 86_400_000)} days; you can cancel it until then.` +
+          (hold ? ` Because it was made outside the aired website, it can't be accepted for 24 hours, and you've been emailed about it.` : ""),
       },
       201,
     );
@@ -274,11 +295,23 @@ transfers.post("/transfers/view", rateLimit(TIERS.transfer_code), async (c) => {
     if (found instanceof Response) return found;
     const { t, items, uid } = found;
     const ent = await getEntitlements(c.env, uid);
-    const big = tooBig(items, ent.maxBytes);
-    const live = t.status === "pending" ? await stillMovable(c, t, items) : items.map((i) => i.pageId);
+    const movable = t.status === "pending" ? await stillMovable(c, t, items) : null;
+    const live = movable !== null ? movable.map((r) => r.id) : items.map((i) => i.pageId);
+    // Sizes as the pages are now: one may have grown since the offer.
+    const size = new Map(movable?.map((r) => [r.id, r.size]) ?? []);
+    const current = items.map((i) => ({ ...i, size: size.get(i.pageId) ?? i.size }));
+    const big = tooBig(current.filter((i) => live.includes(i.pageId)), ent.maxBytes);
     return c.json({
-      transfer: { id: t.id, status: t.status, email: t.toEmail, expires_at: new Date(t.expiresAt).toISOString(), from: await fromOut(c, t.fromOwner) },
-      pages: items.map((i) => ({ id: i.pageId, title: i.title, size: i.size, available: live.includes(i.pageId), fits: i.size <= ent.maxBytes })),
+      transfer: {
+        id: t.id,
+        status: t.status,
+        email: t.toEmail,
+        expires_at: new Date(t.expiresAt).toISOString(),
+        from: await fromOut(c, t.fromOwner),
+        ...(t.acceptAfter > Date.now() ? { available_at: new Date(t.acceptAfter).toISOString() } : {}),
+      },
+      warning: CODE_WARNING,
+      pages: current.map((i) => ({ id: i.pageId, title: i.title, size: i.size, available: live.includes(i.pageId), fits: i.size <= ent.maxBytes })),
       plan: { name: ent.plan, max_bytes: ent.maxBytes },
       ...(big.length > 0 ? { blocked: { reason: "page_size", message: tooBigMessage(big, ent.maxBytes), upgrade_url: planLimitError("page_size", siteOrigin(c.env), "transfer").upgrade_url } } : {}),
     });
@@ -288,16 +321,21 @@ transfers.post("/transfers/view", rateLimit(TIERS.transfer_code), async (c) => {
   }
 });
 
-/** Of the offer's pages, those that can still move: live and still the sender's. */
-async function stillMovable(c: C, t: TransferRow, items: TransferItem[]): Promise<string[]> {
-  const out: string[] = [];
+/** Of the offer's pages, those that can still move (live and still the sender's), as they are now. */
+async function stillMovable(c: C, t: TransferRow, items: TransferItem[]): Promise<Array<{ id: string; title: string | null; size: number }>> {
+  const out: Array<{ id: string; title: string | null; size: number }> = [];
   const now = Date.now();
   for (const i of items) {
     const page = await loadPage(c.env, i.pageId, now);
-    if (page !== null && page.row.ownerId === t.fromOwner) out.push(i.pageId);
+    if (page !== null && page.row.ownerId === t.fromOwner) out.push({ id: page.row.id, title: page.row.title, size: page.row.size });
   }
   return out;
 }
+
+const metadataOf = (page: LoadedPage) => metadataFromRow(page.row, page.kv?.readCount ?? 0);
+
+/** Said on the offer and after accepting: the pages run code someone else wrote. */
+const CODE_WARNING = "These pages were written by the sender. Their code runs for everyone who opens them and can send what they collect anywhere: check them before you share them.";
 
 function tooBigMessage(big: Array<{ title: string | null; size: number }>, max: number): string {
   const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -324,16 +362,22 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
   if (found instanceof Response) return found;
   const { t, items, uid } = found;
   if (t.status !== "pending") return notOpen(c, t);
+  if (t.acceptAfter > Date.now()) {
+    const at = new Date(t.acceptAfter).toISOString();
+    return apiError(c, 409, "on_hold", `This offer can be accepted from ${at.slice(0, 16).replace("T", " ")} UTC. It was made outside the aired website, so its owner has 24 hours to cancel it.`, { available_at: at });
+  }
 
   try {
-    const movable = await stillMovable(c, t, items);
+    const rows = await stillMovable(c, t, items);
+    const movable = rows.map((r) => r.id);
     if (movable.length === 0) {
       await failOffer(c.env.DB, t.id, Date.now());
       return notOpen(c, { ...t, status: "failed" });
     }
     // The plan: a page bigger than it holds blocks the accept (the offer stays open).
     const ent = await getEntitlements(c.env, uid);
-    const big = tooBig(items.filter((i) => movable.includes(i.pageId)), ent.maxBytes);
+    // Sizes from the pages as they are now, not as they were offered.
+    const big = tooBig(rows.map((r) => ({ pageId: r.id, title: r.title, size: r.size })), ent.maxBytes);
     if (big.length > 0) {
       return c.json({ ...planLimitError("page_size", siteOrigin(c.env), "transfer"), error: tooBigMessage(big, ent.maxBytes), pages: big.map((p) => p.pageId) }, 402);
     }
@@ -347,7 +391,7 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
     const nonce = crypto.randomUUID();
     const tokenHash = unusableTokenHash();
     const results = await c.env.DB.batch(
-      acceptStatements(c.env.DB, { transfer: t, toUser: uid, nonce, pageIds: movable, tokenHash, now }, transferPagesStatement(c.env.DB, t.id, uid, tokenHash, now)),
+      acceptStatements(c.env.DB, { transfer: t, toUser: uid, nonce, pageIds: movable, reconnect, tokenHash, now }, (moved, args) => transferPagesStatement(c.env.DB, uid, tokenHash, now, moved, args)),
     );
     if (!(await acceptWon(c.env.DB, t.id, nonce))) {
       const after = await offerById(c.env.DB, t.id, Date.now());
@@ -356,7 +400,21 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
     const moved = releasedRows(results[results.length - 1], now);
     for (const row of moved) await refreshCache(c.env.PAGES_KV, row, now);
     if (revokes.length > 0) c.executionCtx.waitUntil(sendRevokes(c.env, revokes));
-    console.log({ event: "transfer_accepted", transfer: t.id, from: t.fromOwner, to: uid, pages: moved.length, reconnect: reconnect.length, viewer_revokes: revokes.length });
+    // The previous owner's design-system logos become part of the pages, so they can't change them later.
+    let logos = 0;
+    for (const row of moved) {
+      try {
+        if (await detachBrandLogos(c.env, row.id, t.fromOwner)) {
+          logos++;
+          const page = await loadPage(c.env, row.id);
+          const html = await c.env.PAGES_BUCKET.get(`pages/${row.id}/index.html`);
+          if (page !== null && html !== null) c.executionCtx.waitUntil(refreshShot(c.env, row.id, metadataOf(page), await html.text(), html.etag, { replacing: true }));
+        }
+      } catch (err) {
+        console.error({ event: "transfer_logo_copy_failed", transfer: t.id, page: row.id, err: String(err) });
+      }
+    }
+    console.log({ event: "transfer_accepted", transfer: t.id, from: t.fromOwner, to: uid, pages: moved.length, reconnect: reconnect.length, viewer_revokes: revokes.length, logos });
     c.executionCtx.waitUntil(notifySender(c, t, true, moved.length, items.length));
 
     const movedIds = new Set(moved.map((r) => r.id));
@@ -364,11 +422,15 @@ transfers.post("/transfers/accept", rateLimit(TIERS.transfer_code), async (c) =>
       ok: true,
       transfer: { id: t.id, status: "accepted" },
       pages: items.map((i) => ({ id: i.pageId, title: i.title, moved: movedIds.has(i.pageId), url: `${siteOrigin(c.env)}/p/${i.pageId}` })),
+      logos_copied: logos,
       reconnect: reconnect.filter((s) => movedIds.has(s.pageId)).map((s) => ({ page: s.pageId, source: s.id, name: s.name, kind: s.kind })),
       notes: [
         "The pages, their history, views, recipient links, comments, responses and data are in your account now.",
         ...(reconnect.length > 0 ? ["Data sources that used the previous owner's token or sign-in are paused: reconnect them with your own account (dashboard → Data sources, or aired source)."] : []),
-        "A design system's look stays as published; republish with one of yours to change it.",
+        logos > 0
+          ? "The previous owner's design-system logo was copied into the page (a new version), so it no longer depends on their account."
+          : "A design system's look stays as published; republish with one of yours to change it.",
+        CODE_WARNING,
         "The pages' old update tokens no longer work. Update them signed in (aired update, MCP or the dashboard).",
       ],
     });

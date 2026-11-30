@@ -44,6 +44,11 @@ async function setup(opts: { billing?: boolean } = {}) {
     await env.PAGES_BUCKET.put(`pages/${id}/index.html`, "<html><body>hi</body></html>");
   };
   const as = (user: number, via = "cookie") => ({ "X-Test-User": String(user), "X-Test-Via": via });
+  /** A Pro account older than a week: the full daily offer allowance. */
+  const veteran = async (uid: number) => {
+    api.raw.prepare("UPDATE users SET created_at = ? WHERE id = ?").run(new Date(Date.now() - 30 * 86_400_000).toISOString(), uid);
+    await env.PAGES_KV.put(`ent:${uid}`, JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString() }));
+  };
   const offer = (pages: string[], email: string, user = OWNER, via = "cookie") => api.post("/api/transfers", { pages, email }, as(user, via));
   /** The code from the last offer email. */
   const lastCode = () => {
@@ -54,7 +59,7 @@ async function setup(opts: { billing?: boolean } = {}) {
   };
   const one = (sql: string, ...args: unknown[]) => api.raw.prepare(sql).get(...(args as never[])) as Json | undefined;
   const all = (sql: string, ...args: unknown[]) => api.raw.prepare(sql).all(...(args as never[])) as Json[];
-  return { api, env, sent, add, as, offer, lastCode, one, all };
+  return { api, env, sent, add, as, offer, lastCode, one, all, veteran };
 }
 
 /** One row in every table a page owns, for page `id` and owner `uid`. */
@@ -102,9 +107,10 @@ test("an offer: the owner names pages and an address; the email has Accept, Decl
   assert.equal(Date.parse(body.transfer.expires_at) - Date.parse(body.transfer.created_at), 7 * 86_400_000);
   assert.equal(sent.length, 1);
   assert.equal(sent[0]!.to, "client@acme.com");
-  assert.match(sent[0]!.subject, /Person 7 wants to give you 2 pages on aired/);
-  assert.match(sent[0]!.text!, /Person 7 \(owner@agency\.com\)/);
-  assert.match(sent[0]!.text!, /Page pg1/);
+  // The sender by their verified address only; the pages by count only.
+  assert.equal(sent[0]!.subject, "owner@agency.com wants to give you 2 pages on aired");
+  assert.ok(!/Person 7/.test(sent[0]!.text! + sent[0]!.html!), "no free-text name");
+  assert.ok(!/Page pg1|Page pg2/.test(sent[0]!.text! + sent[0]!.html!), "no page titles");
   const code = lastCode();
   assert.match(sent[0]!.text!, new RegExp(`https://aired\\.test/transfer#${code}`));
   assert.match(sent[0]!.html!, new RegExp(`/transfer#${code}\\.accept`));
@@ -378,7 +384,8 @@ test("view: the recipient sees who it's from and the pages; anyone else only the
 });
 
 test("rate limits: 20 offers an hour per account, 10 a day to one address, 25 open at once", async () => {
-  const { add, offer } = await setup();
+  const { add, offer, veteran } = await setup({ billing: true });
+  await veteran(OWNER);
   for (let i = 0; i < 22; i++) await add(`p${i}`, OWNER);
   for (let i = 0; i < 10; i++) assert.equal((await offer([`p${i}`], "client@acme.com")).status, 201, `offer ${i}`);
   const flood = await offer(["p10"], "client@acme.com");
@@ -432,23 +439,11 @@ test("housekeeping removes offers decided or expired a month ago, with their pag
   assert.equal(one("SELECT count(*) AS n FROM page_transfer_items")!.n, 1);
 });
 
-test("emails: no header injection, names and titles one plain line, the code after # only", () => {
-  const m = transferOfferEmail({
-    to: "client@acme.com",
-    fromName: "Kim\r\nBcc: evil@x.com‮",
-    fromEmail: "kim@agency.com",
-    titles: ["Q4 <script>alert(1)</script>", "Line\nbreak"],
-    count: 2,
-    link: "https://aired.sh/transfer#tr_x",
-    code: "tr_x",
-    days: 7,
-  });
+test("emails: no header injection, the sender by verified address only, no titles, the code after # only", () => {
+  const m = transferOfferEmail({ to: "client@acme.com", fromEmail: "kim@agency.com\r\nBcc: evil@x.com", count: 2, link: "https://aired.sh/transfer#tr_x", code: "tr_x", days: 7, availableAt: Date.parse("2026-12-02T09:30:00Z") });
   assert.ok(!/[\r\n]/.test(m.subject), "subject is one line");
-  assert.ok(!m.subject.includes("‮"));
-  assert.match(m.subject, /^Kim Bcc: evil@x\.com wants to give you 2 pages on aired$/);
-  assert.ok(!m.html.includes("<script>"), "titles escaped in HTML");
-  assert.match(m.html, /Q4 &lt;script&gt;/);
-  assert.match(m.text, /• Line break/);
+  assert.match(m.subject, /^kim@agency\.com Bcc: evil@x\.com wants to give you 2 pages on aired$/);
+  assert.match(m.text, /You can accept it from 2 Dec 2026, 09:30 UTC/);
   assert.ok(!m.html.includes("?code=") && !m.text.includes("?code="), "never in a query string");
   const d = transferDecidedEmail({ to: "kim@agency.com", recipient: "client@acme.com", accepted: true, moved: 1, count: 2, dashboard: "https://aired.sh/dashboard" });
   assert.match(d.text, /1 of 2 moved/);
@@ -543,6 +538,172 @@ test("an offer made with an API key, the CLI or an agent is emailed to the owner
   assert.ok(notice, "the owner is told");
   assert.match(notice.subject, /You offered a page to client@acme\.com/);
   assert.match(notice.text!, /with an API key/);
-  assert.match(notice.text!, /cancel it now/);
+  assert.match(notice.text!, /can't be accepted before .* UTC/);
+  assert.match(notice.text!, /cancel it before then/);
   assert.ok(!/tr_[A-Za-z0-9_-]{43}/.test(notice.text!), "never the code: the owner's copy can't accept");
+});
+
+// --- Follow-up review fixes ------------------------------------------------------------
+
+test("P1: sources whose address carries a key, and every Google Sheet, move paused with the address masked", async () => {
+  const { api, add, offer, lastCode, as, one } = await setup();
+  await add("pg1", OWNER);
+  const key = "sk_live_9f8a7b6c5d4e3f2a1b0c";
+  const r = (sql: string, ...a: unknown[]) => api.raw.prepare(sql).run(...(a as never[]));
+  r("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, next_run_at, created_at, updated_at) VALUES ('src_zap', 'pg1', ?, 'zap', 'mcp', ?, 'hourly', 5, 1, 1)", OWNER, JSON.stringify({ server: `https://actions.zapier.com/mcp/${key}/sse`, tool: "list", auth: "none" }));
+  r("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, next_run_at, created_at, updated_at) VALUES ('src_feed', 'pg1', ?, 'feed', 'url', ?, 'hourly', 5, 1, 1)", OWNER, JSON.stringify({ url: `https://feeds.example.com/v1/${key}/data.json`, format: "json" }));
+  r("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, next_run_at, created_at, updated_at) VALUES ('src_sheet', 'pg1', ?, 'sheet', 'google_sheet', ?, 'hourly', 5, 1, 1)", OWNER, JSON.stringify({ url: "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0" }));
+  r("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, next_run_at, created_at, updated_at) VALUES ('src_ok', 'pg1', ?, 'weather', 'url', ?, 'hourly', 5, 1, 1)", OWNER, JSON.stringify({ url: "https://api.example.com/weather/today.json", format: "json" }));
+  await offer(["pg1"], "client@acme.com");
+  const body = await json(await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT)));
+  assert.deepEqual(body.reconnect.map((s: Json) => s.name).sort(), ["feed", "sheet", "zap"]);
+  for (const id of ["src_zap", "src_feed", "src_sheet"]) {
+    const row = one("SELECT * FROM page_sources WHERE id = ?", id)!;
+    assert.equal(row.paused, 1, id);
+    assert.equal(row.next_run_at, null, id);
+    assert.equal(row.owner_id, RECIPIENT, id);
+    assert.ok(!row.config.includes(key), `${id}: the key is gone`);
+    assert.ok(!row.config.includes("1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"), `${id}: the sheet id is gone`);
+  }
+  assert.match(JSON.parse(one("SELECT config FROM page_sources WHERE id = 'src_zap'")!.config).server, /\/mcp\/•••\/sse$/);
+  assert.equal(JSON.parse(one("SELECT config FROM page_sources WHERE id = 'src_sheet'")!.config).url, "https://docs.google.com/spreadsheets/d/•••");
+  assert.equal(one("SELECT paused FROM page_sources WHERE id = 'src_ok'")!.paused, 0, "an address with nothing secret keeps running");
+  // And the new owner's own view of the sources never shows them.
+  const list = await api.call("/api/pages/pg1/sources", { headers: as(RECIPIENT) });
+  assert.equal(list.status, 200);
+  const text = await list.text();
+  assert.ok(!text.includes(key) && !text.includes("1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"));
+});
+
+test("P2a: an offer made with an API key, the CLI or an MCP app can't be accepted for 24 hours; the owner can cancel meanwhile", async () => {
+  const { api, add, offer, lastCode, as, one } = await setup();
+  await add("pg1", OWNER);
+  await add("pg2", OWNER);
+  const made = await json(await offer(["pg1"], "client@acme.com", OWNER, "key"));
+  assert.ok(made.transfer.available_at, "the answer says when");
+  assert.match(made.message, /can't be accepted for 24 hours/);
+  const code = lastCode();
+  const view = await json(await api.post("/api/transfers/view", { code }, as(RECIPIENT)));
+  assert.equal(Date.parse(view.transfer.available_at) - Date.parse(made.transfer.created_at), 86_400_000);
+  const early = await api.post("/api/transfers/accept", { code }, as(RECIPIENT));
+  assert.equal(early.status, 409);
+  const e = (await json(early)).error;
+  assert.equal(e.code, "on_hold");
+  assert.equal(e.available_at, view.transfer.available_at);
+  assert.equal(one("SELECT owner_id FROM pages WHERE id = 'pg1'")!.owner_id, OWNER);
+  // Once the day is up, it goes through.
+  api.raw.prepare("UPDATE page_transfers SET accept_after = ? WHERE id = ?").run(Date.now() - 1, made.transfer.id);
+  assert.equal((await api.post("/api/transfers/accept", { code }, as(RECIPIENT))).status, 200);
+  // The CLI and MCP apps wait too; the owner cancels within the hold.
+  for (const via of ["cli", "oauth"]) {
+    await add(`h_${via}`, OWNER);
+    const held = await json(await offer([`h_${via}`], "client@acme.com", OWNER, via));
+    assert.ok(held.transfer.available_at, via);
+    assert.equal((await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT))).status, 409, via);
+    assert.equal((await api.call(`/api/transfers/${held.transfer.id}`, { method: "DELETE", headers: as(OWNER) })).status, 200, via);
+  }
+  // Made on the website: no hold.
+  const site = await json(await offer(["pg2"], "client@acme.com", OWNER, "cookie"));
+  assert.equal(site.transfer.available_at, undefined);
+});
+
+test("P2b: offers per account a day (5 on Free or in the first week, 20 otherwise); a sender needs a verified address", async () => {
+  const { api, add, offer, veteran } = await setup({ billing: true });
+  for (let i = 0; i < 22; i++) await add(`d${i}`, OWNER);
+  for (let i = 0; i < 5; i++) assert.equal((await offer([`d${i}`], `p${i}@acme.com`)).status, 201, `offer ${i}`);
+  const capped = await offer(["d5"], "p5@acme.com");
+  assert.equal(capped.status, 429);
+  assert.match((await json(capped)).error.message, /5 transfer offers today/);
+  // Pro, but a new account: still 5.
+  await (api.env as any).PAGES_KV.put(`ent:${OWNER}`, JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString() }));
+  assert.equal((await offer(["d5"], "p5@acme.com")).status, 429);
+  // Pro and older than a week: 20 a day (14 more sent earlier today, cancelled since, still count).
+  await veteran(OWNER);
+  const now = Date.now();
+  for (let i = 0; i < 14; i++) {
+    api.raw.prepare("INSERT INTO page_transfers (id, from_owner, to_email, token_hash, status, created_at, expires_at) VALUES (?, ?, ?, ?, 'cancelled', ?, ?)").run(`tf_earlier${String(i).padStart(6, "0")}`, OWNER, `e${i}@x.com`, `he${i}`, now - 3_600_000, now + 86_400_000);
+  }
+  assert.equal((await offer(["d5"], "p5@acme.com")).status, 201, "the 20th today");
+  const full = await offer(["d6"], "p6@acme.com");
+  assert.equal(full.status, 429);
+  assert.match((await json(full)).error.message, /20 transfer offers today/);
+  // No verified address: no offer.
+  await add("s1", STRANGER);
+  api.raw.prepare("UPDATE identities SET email_verified = 0 WHERE user_id = ?").run(STRANGER);
+  const unverified = await offer(["s1"], "client@acme.com", STRANGER);
+  assert.equal(unverified.status, 403);
+  assert.equal((await json(unverified)).error.code, "verified_email_required");
+});
+
+test("P3a: a racing accept that lost moves nothing, even for another account with the same address", async () => {
+  const { api, env, add, offer, lastCode, as, one } = await setup();
+  const { transferPagesStatement } = await import("../src/lib/pages-store.ts");
+  await add("pg1", OWNER);
+  seedOwned(api.raw, "pg1", OWNER);
+  await offer(["pg1"], "client@acme.com");
+  const code = lastCode();
+  const t = (await T.offerByCode(env.DB, code, Date.now()))!;
+  const reconnect = await T.sourcesToReconnect(env.DB, ["pg1"]);
+  assert.equal((await api.post("/api/transfers/accept", { code }, as(RECIPIENT))).status, 200);
+  // The other accept's batch, built from what it read before the winner committed, runs after it.
+  const loser = STRANGER;
+  const now = Date.now();
+  await env.DB.batch(T.acceptStatements(env.DB, { transfer: t, toUser: loser, nonce: "loser-nonce", pageIds: ["pg1"], reconnect, tokenHash: "x", now }, (m, a) => transferPagesStatement(env.DB, loser, "x", now, m, a)));
+  assert.equal(one("SELECT owner_id FROM pages WHERE id = 'pg1'")!.owner_id, RECIPIENT);
+  for (const table of [...T.OWNED_TABLES, "page_sources", "page_claims"]) {
+    assert.equal(one(`SELECT count(*) AS n FROM ${table} WHERE owner_id = ?`, loser)!.n, 0, table);
+  }
+  assert.equal(one("SELECT to_user_id FROM page_transfers")!.to_user_id, RECIPIENT);
+});
+
+test("P3b: the plan check uses the page's size now, not when it was offered", async () => {
+  const { api, add, offer, lastCode, as } = await setup({ billing: true });
+  await add("grows", OWNER, { size: 1000 });
+  await offer(["grows"], "client@acme.com");
+  const code = lastCode();
+  api.raw.prepare("UPDATE pages SET size = ? WHERE id = 'grows'").run(3 * 1024 * 1024);
+  const view = await json(await api.post("/api/transfers/view", { code }, as(RECIPIENT)));
+  assert.equal(view.pages[0].fits, false);
+  assert.ok(view.blocked);
+  assert.equal((await api.post("/api/transfers/accept", { code }, as(RECIPIENT))).status, 402);
+});
+
+test("P3c: the expired-page sweep removes a page's custom thumbnail too", async () => {
+  const { pageIdFromKey } = await import("../src/lib/expired-sweep.ts");
+  assert.equal(pageIdFromKey("pages/abc123/thumb"), "abc123");
+  assert.equal(pageIdFromKey("pages/abc123/thumbs"), null);
+});
+
+test("P3d: the offer and accept say the pages run the sender's code; the sender's design-system logo is copied into the page", async () => {
+  const { api, env, add, offer, lastCode, as, one } = await setup();
+  const r2 = new Map<string, { bytes: Uint8Array; meta: Record<string, string> }>();
+  let n = 0;
+  env.PAGES_BUCKET = {
+    async put(k: string, v: string | Uint8Array, o: { customMetadata?: Record<string, string> } = {}) { r2.set(k, { bytes: typeof v === "string" ? new TextEncoder().encode(v) : v, meta: o.customMetadata ?? {} }); return { key: k, etag: `e${++n}` }; },
+    async get(k: string) { const o = r2.get(k); return o ? { etag: `e${n}`, body: o.bytes, customMetadata: o.meta, async text() { return new TextDecoder().decode(o.bytes); }, async arrayBuffer() { return o.bytes.slice().buffer; } } : null; },
+    async head(k: string) { return r2.has(k) ? { key: k, etag: `e${n}` } : null; },
+    async delete(keys: string | string[]) { for (const k of [keys].flat()) r2.delete(k); },
+    async list() { return { objects: [], truncated: false }; },
+  };
+  await add("branded", OWNER);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(24).fill(0)]);
+  await env.PAGES_BUCKET.put("brand/kitOwner01/light.png", png);
+  api.raw.prepare("INSERT INTO brand_kits (id, owner_id, name, slug, is_default, tokens, logo_light, created_at, updated_at) VALUES ('kitOwner01', ?, 'Agency', 'agency', 1, '{}', ?, 1, 1)").run(OWNER, JSON.stringify({ key: "brand/kitOwner01/light.png", type: "image/png", bytes: png.length, hash: "h1" }));
+  const link = "https://aired.test/brand/kitOwner01/light?v=h1";
+  await env.PAGES_BUCKET.put("pages/branded/index.html", `<html><head><style id="aired-brand">:root{--brand-logo:url("${link}")}</style></head><body><img src="${link}"></body></html>`);
+  await offer(["branded"], "client@acme.com");
+  const code = lastCode();
+  const view = await json(await api.post("/api/transfers/view", { code }, as(RECIPIENT)));
+  assert.match(view.warning, /written by the sender/);
+  const body = await json(await api.post("/api/transfers/accept", { code }, as(RECIPIENT)));
+  assert.equal(body.logos_copied, 1);
+  assert.ok(body.notes.some((x: string) => /written by the sender/.test(x)));
+  const html = await (await env.PAGES_BUCKET.get("pages/branded/index.html"))!.text();
+  assert.ok(!html.includes("/brand/kitOwner01/"), "no link to the sender's design system left");
+  assert.equal((html.match(/data:image\/png;base64,/g) ?? []).length, 2);
+  // A new version, so History keeps the one before.
+  assert.ok(one("SELECT count(*) AS n FROM page_versions WHERE page_id = 'branded'")!.n >= 1);
+  // A link to someone else's kit (not the sender's) is left alone.
+  const { brandLogoLinks } = await import("../src/lib/transfer-brand.ts");
+  assert.equal(brandLogoLinks(`url("https://evil.example/brand/kitOwner01/light")`, "https://aired.test").length, 0, "only aired's own hosts");
 });

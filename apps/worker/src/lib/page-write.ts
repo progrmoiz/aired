@@ -46,7 +46,7 @@ import { deletePageComments } from "./comments-store.ts";
  * (docs/pages-in-d1.md, "Retiring the old copies").
  */
 
-type PageEnv = { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string; PAGE_ROOM?: DurableObjectNamespace; SOURCES_KEY?: string; SITE_ORIGIN?: string };
+export type PageEnv = { PAGES_KV: KVNamespace; PAGES_BUCKET: R2Bucket; DB: D1Database; BILLING_ENABLED?: string; PAGE_ROOM?: DurableObjectNamespace; SOURCES_KEY?: string; SITE_ORIGIN?: string };
 
 export const HTML_TYPE = { httpMetadata: { contentType: "text/html; charset=utf-8" } };
 

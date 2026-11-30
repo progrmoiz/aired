@@ -383,13 +383,10 @@ export function releasedRows(result: D1Result | undefined, now: number): PageRow
  * old owner's copy stops working. Pins of the old owner go in the same batch.
  * A statement with RETURNING; read its result with releasedRows.
  */
-export function transferPagesStatement(db: D1Database, transferId: string, toUser: number, tokenHash: string, now: number): D1PreparedStatement {
+export function transferPagesStatement(db: D1Database, toUser: number, tokenHash: string, now: number, moved: string, movedArgs: unknown[]): D1PreparedStatement {
   return db
-    .prepare(
-      `UPDATE pages SET owner_id = ?, token_hash = ?, prev_token_hash = NULL, claimed_at = ?, updated_at = ?
-       WHERE id IN (SELECT page_id FROM page_transfer_items WHERE transfer_id = ? AND moved = 1) RETURNING ${COLUMNS}`,
-    )
-    .bind(toUser, tokenHash, now, now, transferId);
+    .prepare(`UPDATE pages SET owner_id = ?, token_hash = ?, prev_token_hash = NULL, claimed_at = ?, updated_at = ? WHERE id IN (${moved}) RETURNING ${COLUMNS}`)
+    .bind(toUser, tokenHash, now, now, ...movedArgs);
 }
 
 /** releaseOwnerPagesStatement on its own. */
