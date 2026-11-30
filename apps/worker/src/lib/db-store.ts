@@ -357,6 +357,21 @@ export function decideWrite(input: WriteInput, stored: StoredRow | null): { ok: 
   return doc.ok ? { ok: true, doc } : doc;
 }
 
+/**
+ * The batch itself failed: D1 rolled all of it back, the gates (slots)
+ * included. Thrown only for that, never for an error after a batch that
+ * went through, so a caller can take the slots again on their own.
+ */
+export class BatchFailed extends Error {}
+
+async function sendBatch(db: D1Database, statements: D1PreparedStatement[]): Promise<D1Result[]> {
+  try {
+    return await db.batch(statements);
+  } catch (err) {
+    throw new BatchFailed(err instanceof Error ? err.message : String(err), { cause: err });
+  }
+}
+
 /** A gate (a rate-limit slot) refused: nothing was written. `held` is its index. */
 export type Held = { held: number };
 
@@ -405,7 +420,7 @@ export async function writeRowBatched(
     const count = db
       .prepare("UPDATE page_db SET rows = rows + 1, bytes = bytes + ?, version = version + 1, updated_at = ? WHERE page_id = ? AND changes() = 1 RETURNING version")
       .bind(doc.size, now, pageId);
-    const results = await db.batch([...gates, insert, count]);
+    const results = await sendBatch(db, [...gates, insert, count]);
     const held = heldAt(results, gates.length);
     if (held !== null) return held;
     const inserted = firstOf<Raw>(results[gates.length]);
@@ -436,7 +451,7 @@ export async function writeRowBatched(
       author.sub, author.kind, author.name, author.email, author.userId ?? null, input.private ? 1 : 0,
       ...unchangedArgs,
     );
-  const results = await db.batch([...gates, reserve, update]);
+  const results = await sendBatch(db, [...gates, reserve, update]);
   const held = heldAt(results, gates.length);
   if (held !== null) return held;
   const reserved = firstOf<{ version: number }>(results[gates.length]);
@@ -467,7 +482,7 @@ export async function deleteRowBatched(db: D1Database, input: DeleteInput, store
     )
     .bind(...rowArgs, input.now, input.pageId, ...rowArgs);
   const remove = db.prepare(`DELETE FROM page_db_rows WHERE ${row} AND changes() = 1 RETURNING size`).bind(...rowArgs);
-  const results = await db.batch([...gates, uncount, remove]);
+  const results = await sendBatch(db, [...gates, uncount, remove]);
   const held = heldAt(results, gates.length);
   if (held !== null) return held;
   const counted = firstOf<{ version: number }>(results[gates.length]);

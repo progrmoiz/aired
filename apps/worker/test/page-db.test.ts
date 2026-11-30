@@ -1111,7 +1111,7 @@ test("D1 decides, not the KV copy: a view limit only D1 has still closes the dat
   assert.equal((await s.call("track", "list", a.db!.token, { c: "tasks" })).status, 410);
 });
 
-test("db calls say where the time went in Server-Timing, readable by the page", async () => {
+test("db calls say where the time went in Server-Timing, not exposed to the page's scripts", async () => {
   const s = await setup();
   await s.setRulesAs("track", { tasks: { read: "viewer", write: "viewer" } });
   const a = await s.open("track");
@@ -1119,7 +1119,104 @@ test("db calls say where the time went in Server-Timing, readable by the page", 
   assert.equal(res.status, 200);
   const timing = res.headers.get("Server-Timing") ?? "";
   for (const step of ["read", "write", "push", "total"]) assert.match(timing, new RegExp(`(^|, )${step};dur=\\d+`), step);
-  assert.match(res.headers.get("Access-Control-Expose-Headers") ?? "", /Server-Timing/);
+  assert.equal(res.headers.get("Access-Control-Expose-Headers"), null);
+  assert.equal(res.headers.get("Timing-Allow-Origin"), null);
   const list = await s.call("track", "list", a.db!.token, { c: "tasks" });
   assert.match(list.headers.get("Server-Timing") ?? "", /read;dur=\d+, rows;dur=\d+, total;dur=\d+/);
+});
+
+/** D1 whose batches fail when any statement in them matches `re`; other batches and single calls go through. */
+function failBatchesWith(inner: D1Database, re: RegExp) {
+  const sql = new WeakMap<object, string>();
+  return {
+    prepare(q: string) { const st = inner.prepare(q); sql.set(st, q); return st; },
+    async batch(stmts: D1PreparedStatement[]) {
+      if (stmts.some((st) => re.test(sql.get(st) ?? ""))) throw new Error("D1_ERROR: injected failure");
+      return inner.batch(stmts);
+    },
+  } as unknown as D1Database;
+}
+
+/** Run `during` before the first batch goes: whatever it does lands between a call's reads and its write. */
+function beforeFirstBatch(inner: D1Database, during: () => Promise<void>) {
+  let first = true;
+  return {
+    prepare: (q: string) => inner.prepare(q),
+    async batch(stmts: D1PreparedStatement[]) {
+      if (first) { first = false; await during(); }
+      return inner.batch(stmts);
+    },
+  } as unknown as D1Database;
+}
+
+test("a write whose batch fails still takes its slots, as it did when they came first", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "viewer" } });
+  const slotCounts = () => Object.fromEntries((s.raw.prepare("SELECT bucket, count FROM rate_limits WHERE bucket LIKE 'db:%'").all() as Array<{ bucket: string; count: number }>).map((r) => [r.bucket.split(":")[1]!, r.count]));
+  const a = await s.open("track");
+  const ip = "203.0.113.40";
+  // The add's batch (slots, insert, count) fails as a whole; the slots are then taken on their own.
+  useDb(s, failBatchesWith(s.db, /INSERT INTO page_db_rows/));
+  const failed = await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 1 } }, ip);
+  assert.equal(failed.status, 503);
+  assert.deepEqual(slotCounts(), { v: 1, n: 1, p: 1 });
+  assert.equal(counters(s, "track").realRows, 0, "no row");
+  // A delete's batch the same.
+  useDb(s, s.db);
+  const id = (await json(await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 2 } }, ip))).row.id;
+  useDb(s, failBatchesWith(s.db, /DELETE FROM page_db_rows/));
+  assert.equal((await s.call("track", "delete", a.db!.token, { c: "tasks", id }, ip)).status, 503);
+  useDb(s, s.db);
+  assert.deepEqual(slotCounts(), { v: 3, n: 3, p: 3 });
+  const c = counters(s, "track");
+  assert.deepEqual([c.realRows, c.rows, c.bytes], [1, 1, c.realBytes], "the row is still there, counted");
+});
+
+test("a delete whose row went and came back as someone else's between the read and the write is not_yours", async () => {
+  const s = await setup();
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "self" } });
+  const a = await s.open("track");
+  const b = await s.open("track");
+  assert.equal((await s.call("track", "set", a.db!.token, { c: "tasks", id: "x", data: { by: "a" } })).status, 200);
+  useDb(s, beforeFirstBatch(s.db, async () => {
+    // A's other tab deletes it, then B makes "x" their own.
+    useDb(s, s.db);
+    assert.equal((await json(await s.call("track", "delete", a.db!.token, { c: "tasks", id: "x" }))).deleted, true);
+    assert.equal((await s.call("track", "set", b.db!.token, { c: "tasks", id: "x", data: { by: "b" } })).status, 200);
+  }));
+  const res = await s.call("track", "delete", a.db!.token, { c: "tasks", id: "x" });
+  assert.equal(res.status, 403);
+  assert.equal((await json(res)).code, "not_yours");
+  useDb(s, s.db);
+  assert.deepEqual((await json(await s.call("track", "get", b.db!.token, { c: "tasks", id: "x" }))).row.data, { by: "b" });
+  const c = counters(s, "track");
+  assert.deepEqual([c.rows, c.realRows, c.bytes], [1, 1, c.realBytes]);
+});
+
+test("a people list changed after the token was minted ends it for writes, whether or not the KV copy knows the page is people-only", async () => {
+  const s = await setup();
+  await s.add("team", 7, HTML, { access: "people" });
+  await replaceAccessList(s.db, "team", 7, ["kim@client.com"], NOW);
+  await s.setRulesAs("team", { tasks: { read: "viewer", write: "viewer" } });
+  const acc = `acc_team=${await accessCookieValue(SECRET, "team", "kim@client.com", Math.floor(Date.now() / 1000) + 3600)}`;
+  const kim = await s.open("team", { cookie: acc });
+  assert.equal((await s.call("team", "add", kim.db!.token, { c: "tasks", data: { n: 1 } })).status, 200);
+  // Someone joins the list: the page's gate moves, Kim's token is from before.
+  await replaceAccessList(s.db, "team", 7, ["kim@client.com", "lee@client.com"], NOW);
+  for (const op of ["add", "set"]) {
+    const res = await s.call("team", op, kim.db!.token, { c: "tasks", id: "r1", data: { n: 2 } });
+    assert.equal(res.status, 403, op);
+    assert.equal((await json(res)).code, "expired", op);
+  }
+  // A public page made people-only in D1, the KV copy not caught up (so the list isn't read early).
+  await s.setRulesAs("track", { tasks: { read: "viewer", write: "viewer" } });
+  const a = await s.open("track");
+  assert.equal((await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 1 } })).status, 200);
+  s.raw.prepare("UPDATE pages SET access = 'people' WHERE id = 'track'").run();
+  await replaceAccessList(s.db, "track", 7, ["kim@client.com"], NOW);
+  assert.equal(JSON.parse(s.kv.get("page:track")!).access, undefined);
+  const res = await s.call("track", "add", a.db!.token, { c: "tasks", data: { n: 2 } });
+  assert.equal(res.status, 403);
+  assert.equal((await json(res)).code, "expired");
+  assert.equal(counters(s, "track").realRows, 1, "nothing written");
 });

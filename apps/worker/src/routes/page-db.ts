@@ -8,7 +8,7 @@ import { getAccessEntries } from "../lib/access-store.ts";
 import { verifyDbToken, consentCookieName, consentCookieValue, consentNonce, verifyConsentCookie, verifyConsentNonce, cleanName, type Viewer } from "../lib/viewer-identity.ts";
 import { canWrite, readScope, ruleFor, pushAudience, DOC_ID, validCollection, type Resolved, type Actor } from "../lib/db-rules.ts";
 import {
-  checkQuery, collectionStamp, decideWrite, deleteRowBatched, getDb, getRow, listRows, newDocId, storedRow, writeRowBatched,
+  BatchFailed, checkQuery, collectionStamp, decideWrite, deleteRowBatched, getDb, getRow, listRows, newDocId, storedRow, writeRowBatched,
   type DbInfo, type DbRow, type StoredRow, type Where, type WriteInput,
 } from "../lib/db-store.ts";
 import { validateDocument } from "../lib/collect-validate.ts";
@@ -67,10 +67,10 @@ async function cors(c: Context<AppBindings>, next: () => Promise<void>): Promise
   c.res.headers.delete("Access-Control-Allow-Credentials");
   c.res.headers.set("Cache-Control", "no-store");
   c.res.headers.set("X-Robots-Tag", "noindex");
-  // Where the time went (read, write, push, total), readable by the page and by curl -i.
+  // Where the time went (read, write, push, total), for curl -i and the
+  // logs. Not exposed to the page's scripts: no Access-Control-Expose-Headers
+  // or Timing-Allow-Origin, so the steps of a call stay with us.
   c.res.headers.set("Server-Timing", t.header());
-  c.res.headers.set("Timing-Allow-Origin", "*");
-  c.res.headers.set("Access-Control-Expose-Headers", "Server-Timing");
   if (t.total() >= SLOW_MS) log("info", "db_slow", { path: new URL(c.req.url).pathname, status: c.res.status, timing: t.header() });
 }
 
@@ -430,8 +430,9 @@ pageDb.post("/c/:id/db/:op", async (c) => {
     let res: Awaited<ReturnType<typeof deleteRowBatched>>;
     try {
       res = await deleteRowBatched(c.env.DB, input, storedAuthor, durableSlotStatements(c.env.DB, slots, now));
-    } catch {
-      return unavailable(c);
+    } catch (err) {
+      // A failed batch took no slots with it: take them, as a failed delete always did.
+      return err instanceof BatchFailed ? afterSlots(() => unavailable(c)) : unavailable(c);
     }
     t.lap("write");
     if ("held" in res) return tooManyWrites(c);
@@ -482,7 +483,8 @@ pageDb.post("/c/:id/db/:op", async (c) => {
     res = await writeRowBatched(c.env.DB, input, current, decided.doc, durableSlotStatements(c.env.DB, slots, now));
   } catch (err) {
     console.error("db write failed", { id: who.id, err: String(err) });
-    return saveFailed(c);
+    // A failed batch took no slots with it: take them, as a failed write always did.
+    return err instanceof BatchFailed ? afterSlots(() => saveFailed(c)) : saveFailed(c);
   }
   t.lap("write");
   if ("held" in res) return tooManyWrites(c);
