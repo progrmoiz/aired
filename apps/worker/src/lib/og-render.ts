@@ -1,4 +1,6 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { siteFilesFor, type SiteFiles } from "./site-store.ts";
+import { contentTypeOf } from "./site-files.ts";
 import type { Browser } from "@cloudflare/puppeteer";
 import { PAGE_CSP } from "../middleware/security.js";
 import { SANDBOX_SHIM, injectEarlyScript } from "./sandbox-shim.js";
@@ -234,7 +236,8 @@ export async function renderShots(env: ShotEnv, jobs: ShotJob[]): Promise<string
         let images: Images;
         try {
           const moment = job.page.thumb?.kind === "moment" ? job.page.thumb : null;
-          images = await withTimeout(capture(browser, renderOrigin(siteOrigin(env)), job.id, job.html, shotAllowed(job.page, Date.now()), moment), RENDER_TIMEOUT_MS);
+          const files = await siteFilesFor(env.PAGES_BUCKET, job.id, contentTypeOf).catch(() => null);
+          images = await withTimeout(capture(browser, renderOrigin(siteOrigin(env)), job.id, job.html, shotAllowed(job.page, Date.now()), moment, files), RENDER_TIMEOUT_MS);
         } catch (err) {
           console.log({ event: "og_shot_failed", id: job.id, err: String(err) });
           continue;
@@ -285,11 +288,11 @@ export function thumbV(thumb: PageThumb | null | undefined): string {
   return thumb?.kind === "moment" ? thumb.v : "";
 }
 
-async function capture(browser: Browser, origin: string, id: string, html: string, withOg: boolean, moment: Extract<PageThumb, { kind: "moment" }> | null = null): Promise<Images> {
+async function capture(browser: Browser, origin: string, id: string, html: string, withOg: boolean, moment: Extract<PageThumb, { kind: "moment" }> | null = null, files: SiteFiles | null = null): Promise<Images> {
   const page = await browser.newPage();
   try {
     await page.setViewport({ width: SHOT_WIDTH, height: SHOT_HEIGHT, deviceScaleFactor: 1 });
-    const url = await serveStoredPage(page, origin, id, html);
+    const url = await serveStoredPage(page, origin, id, html, undefined, [], files);
 
     // A slow image or font shouldn't cost the screenshot: shoot what loaded.
     await page.goto(url, { waitUntil: "load", timeout: LOAD_TIMEOUT_MS }).catch(() => {});
@@ -336,6 +339,8 @@ export async function serveStoredPage(
   html: string,
   onBlocked?: (url: string, navigation: boolean, type: string) => void,
   extraHosts: string[] = [],
+  /** A multi-file site's files (lib/site-store.ts): the page is served at its folder and they load beside it. */
+  files: SiteFiles | null = null,
 ): Promise<string> {
   page.on("dialog", (d) => {
     d.dismiss().catch(() => {});
@@ -344,7 +349,8 @@ export async function serveStoredPage(
   page.on("popup", (p) => {
     p?.close().catch(() => {});
   });
-  const url = `${origin}/p/${encodeURIComponent(id)}`;
+  const url = `${origin}/p/${encodeURIComponent(id)}${files !== null ? "/" : ""}`;
+  const folder = `/p/${encodeURIComponent(id)}/`;
   const body = injectEarlyScript(html, SANDBOX_SHIM);
   let served = false;
   await page.setRequestInterception(true);
@@ -364,6 +370,18 @@ export async function serveStoredPage(
       return;
     }
     const leaving = req.isNavigationRequest() && req.frame() === page.mainFrame();
+    const sitePath = files !== null && !leaving ? siteFileOf(target, url, folder) : null;
+    if (sitePath !== null && files !== null) {
+      files
+        .get(sitePath)
+        .then((f) =>
+          f === null
+            ? req.respond({ status: 404, headers: {}, contentType: "text/plain", body: "Not found" })
+            : req.respond({ status: 200, headers: { "Content-Security-Policy": PAGE_CSP, "Access-Control-Allow-Origin": "*" }, contentType: f.type, body: f.body }),
+        )
+        .catch(() => req.abort().catch(() => {}));
+      return;
+    }
     if (leaving || isAired(target, extraHosts)) {
       onBlocked?.(target, leaving, req.resourceType());
       req.abort().catch(() => {});
@@ -420,7 +438,8 @@ export async function checkPage(
   }
   const origin = renderOrigin(siteOrigin(env));
   try {
-    return await withTimeout(observe(browser, origin, id, html, viewport, blockedHosts(env)), CHECK_TIMEOUT_MS);
+    const files = await siteFilesFor(env.PAGES_BUCKET, id, contentTypeOf).catch(() => null);
+    return await withTimeout(observe(browser, origin, id, html, viewport, blockedHosts(env), files), CHECK_TIMEOUT_MS);
   } finally {
     await browser.close().catch(() => {});
     await settle();
@@ -473,19 +492,20 @@ export async function renderPdf(
     throw new BrowserUnavailable(daily ? "budget" : "busy", wait);
   }
   try {
-    return await withTimeout(printPage(browser, renderOrigin(siteOrigin(env)), id, html, variant, blockedHosts(env)), PDF_TIMEOUT_MS);
+    const files = await siteFilesFor(env.PAGES_BUCKET, id, contentTypeOf).catch(() => null);
+    return await withTimeout(printPage(browser, renderOrigin(siteOrigin(env)), id, html, variant, blockedHosts(env), files), PDF_TIMEOUT_MS);
   } finally {
     await browser.close().catch(() => {});
     await settle();
   }
 }
 
-async function printPage(browser: Browser, origin: string, id: string, html: string, variant: PdfVariant, extraHosts: string[]): Promise<Uint8Array> {
+async function printPage(browser: Browser, origin: string, id: string, html: string, variant: PdfVariant, extraHosts: string[], files: SiteFiles | null = null): Promise<Uint8Array> {
   const page = await browser.newPage();
   try {
     // Decks lay out at their slide size; docs and pages at a laptop's width (print CSS takes over for the paper).
     await page.setViewport(variant.kind === "deck" ? { width: 1280, height: 720, deviceScaleFactor: 1 } : { width: 1280, height: 900, deviceScaleFactor: 1 });
-    const url = await serveStoredPage(page, origin, id, html, undefined, extraHosts);
+    const url = await serveStoredPage(page, origin, id, html, undefined, extraHosts, files);
     // A slow image or font shouldn't cost the PDF: print what loaded.
     await page.goto(url, { waitUntil: "load", timeout: PDF_LOAD_TIMEOUT_MS }).catch(() => {});
     await page
@@ -514,6 +534,7 @@ async function observe(
   html: string,
   viewport: CheckViewport,
   extraHosts: string[],
+  files: SiteFiles | null = null,
 ): Promise<{ obs: CheckObservations; screenshot: Uint8Array | null }> {
   const page = await browser.newPage();
   const obs: CheckObservations = { loadMs: 0, loaded: false, loadError: null, console: [], pageErrors: [], failedRequests: [], navigationsBlocked: [], dom: null };
@@ -554,7 +575,7 @@ async function observe(
       } else {
         ours.add(target);
       }
-    }, extraHosts);
+    }, extraHosts, files);
 
     const t0 = Date.now();
     // A timeout is a slow page; any other failure means the document itself never loaded.
@@ -578,6 +599,21 @@ async function observe(
     return { obs, screenshot };
   } finally {
     await page.close().catch(() => {});
+  }
+}
+
+/** The site path a request asks for, when it's under the site's folder on aired's own host; null otherwise. */
+function siteFileOf(target: string, pageUrl: string, folder: string): string | null {
+  try {
+    const t = new URL(target);
+    if (t.host !== new URL(pageUrl).host || !t.pathname.startsWith(folder)) return null;
+    const parts = t.pathname.slice(folder.length).split("/").map((s) => decodeURIComponent(s));
+    if (parts.some((s) => s === "." || s === ".." || s.includes("/"))) return null;
+    let path = parts.join("/");
+    if (path === "" || path.endsWith("/")) path += "index.html";
+    return path;
+  } catch {
+    return null;
   }
 }
 

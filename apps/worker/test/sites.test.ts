@@ -484,6 +484,8 @@ async function setup(opts: { billing?: boolean } = {}) {
   const { siteServe } = await import("../src/routes/site-serve.ts");
   const { viewer } = await import("../src/routes/viewer.ts");
   const { applyApiContract } = await import("../src/middleware/api-contract.ts");
+  const { versions } = await import("../src/routes/versions.ts");
+  const { library } = await import("../src/routes/library.ts");
   const { db, raw } = fakeD1();
   const r2 = fakeR2();
   const kv = new Map<string, string>();
@@ -500,6 +502,8 @@ async function setup(opts: { billing?: boolean } = {}) {
     c.set("requestId", "test");
     await next();
   }) as never);
+  app.route("/api", library as never);
+  app.route("/api", versions as never);
   app.route("/api", api as never);
   app.route("/api", sites as never);
   app.route("/", siteServe as never);
@@ -800,4 +804,37 @@ test("publish_site on the hosted MCP: a files map becomes a site, and can be rep
   const again = await owner("publish_site", { id: mine.structuredContent?.id, files: { "index.html": "<h1>mine v2</h1>" } });
   assert.equal(again.isError, undefined, again.content[0]!.text);
   assert.equal(again.structuredContent?.update_token, null);
+});
+
+test("restoring a site's earlier version brings back its index.html and keeps its files", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = first.body.id as string;
+  const next = makeZip([...BASIC.filter((e) => e.name !== "index.html"), { name: "index.html", data: "<!doctype html><title>v2</title><h1>Second</h1><link rel=stylesheet href=assets/app.css>" }]);
+  const upd = await t.publishZip(next, {}, { user: 7, path: `/api/pages/${id}/site`, method: "PUT" });
+  assert.equal(upd.status, 200, JSON.stringify(upd.body));
+  const set = t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site!;
+  const res = await t.fetch(`/api/pages/${id}/versions/1/restore`, { method: "POST", user: 7, headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal(t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site, set, "still the site, same files");
+  assert.match(await (await t.fetch(`/p/${id}/`)).text(), /<h1>Hello<\/h1>/);
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
+});
+
+test("duplicating a site copies its files to the new page", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = first.body.id as string;
+  const res = await t.fetch(`/api/pages/${id}/duplicate`, { method: "POST", user: 7, headers: { "Content-Type": "application/json" }, body: "{}" });
+  const body = (await res.json()) as Record<string, any>;
+  assert.equal(res.status, 200, JSON.stringify(body));
+  const copy = body.id as string;
+  assert.notEqual(copy, id);
+  const set = t.r2.objects.get(`pages/${copy}/index.html`)!.meta!.site!;
+  assert.match(set, /^[0-9a-f]{24}$/);
+  assert.equal(t.siteKeys(copy).length, BASIC.length + 1);
+  assert.equal((await t.fetch(`/p/${copy}/assets/app.css`)).status, 200);
+  assert.match(await (await t.fetch(`/p/${copy}/`)).text(), /<h1>Hello<\/h1>/);
+  // The original is untouched.
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
 });

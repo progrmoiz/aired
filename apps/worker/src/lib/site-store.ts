@@ -165,3 +165,42 @@ export async function readListing(bucket: Pick<R2Bucket, "head" | "get">, id: st
     return null;
   }
 }
+
+/**
+ * A copy of a page's live set under another page id (a duplicate), as a new
+ * set: each file is read and written again (R2 has no copy in Workers).
+ * Returns the new set id; on failure deletes what it wrote and throws.
+ */
+export async function copySet(bucket: Pick<R2Bucket, "get" | "put" | "delete" | "list">, fromId: string, fromSet: string, toId: string, now: number): Promise<string> {
+  const listObj = await bucket.get(siteListKey(fromId, fromSet));
+  if (listObj === null) throw new Error("site file list missing");
+  const listing = JSON.parse(await listObj.text()) as SiteListing;
+  const writer = new SetWriter(bucket, toId, newSetId());
+  try {
+    for (const f of listing.files) {
+      const obj = await bucket.get(siteFileKey(fromId, fromSet, f.path));
+      if (obj === null) throw new Error(`site file missing: ${f.path}`);
+      await writer.add(f.path, new Uint8Array(await obj.arrayBuffer()), f.type);
+    }
+    await writer.finish(now);
+    return writer.set;
+  } catch (err) {
+    await writer.abort();
+    throw err;
+  }
+}
+
+/** A site's files for the renderer (link previews, PDFs, images, check_page): read straight from R2. */
+export type SiteFiles = { get(path: string): Promise<{ body: Uint8Array; type: string } | null> };
+
+/** The live site's files, or null when the page is a single file. */
+export async function siteFilesFor(bucket: Pick<R2Bucket, "head" | "get">, id: string, typeOf: (path: string) => string): Promise<SiteFiles | null> {
+  const set = setOf(await bucket.head(`pages/${id}/index.html`));
+  if (set === null) return null;
+  return {
+    async get(path) {
+      const obj = await bucket.get(siteFileKey(id, set, path));
+      return obj === null ? null : { body: new Uint8Array(await obj.arrayBuffer()), type: typeOf(path) };
+    },
+  };
+}
