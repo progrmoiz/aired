@@ -2,7 +2,7 @@
 // list; "hero" is the whole first-run screen. Presentational: PublishZone
 // wires it to files, paste and the publish API.
 import type { DragEvent } from 'react'
-import { ClipboardPasteIcon, UploadIcon } from 'lucide-react'
+import { ClipboardPasteIcon, FolderUpIcon, UploadIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -22,9 +22,9 @@ export function AiToolLinks({ center, href = '#' }: { center?: boolean; href?: s
 
 type DropHandlers = { onDragOver?: (e: DragEvent) => void; onDragLeave?: (e: DragEvent) => void; onDrop?: (e: DragEvent) => void }
 
-export function DropZone({ size = 'compact', title, description, dragging, onChoose, onPaste, aiHref, drop }: {
+export function DropZone({ size = 'compact', title, description, dragging, onChoose, onChooseFolder, onPaste, aiHref, drop }: {
   size?: 'compact' | 'hero'; title: string; description: string; dragging?: boolean
-  onChoose?: () => void; onPaste?: () => void; aiHref?: string; drop?: DropHandlers
+  onChoose?: () => void; onChooseFolder?: () => void; onPaste?: () => void; aiHref?: string; drop?: DropHandlers
 }) {
   const hero = size === 'hero'
   return (
@@ -40,6 +40,7 @@ export function DropZone({ size = 'compact', title, description, dragging, onCho
         </div>
         <div className={cn('flex flex-wrap gap-2.5', hero ? 'justify-center' : 'md:ml-auto')}>
           <Button size="xl" shape="pill" onClick={onChoose}><UploadIcon />Choose a file</Button>
+          {onChooseFolder && <Button size="xl" shape="pill" variant="outline" onClick={onChooseFolder}><FolderUpIcon />Choose a folder</Button>}
           <Button size="xl" shape="pill" variant="outline" onClick={onPaste}><ClipboardPasteIcon />Paste HTML</Button>
         </div>
       </div>

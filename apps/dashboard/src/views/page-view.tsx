@@ -20,6 +20,7 @@ import { CommentsCard } from '@/components/comments-card'
 import { OpensCard } from '@/components/opens-card'
 import { QrCard } from '@/components/qr-card'
 import { ReplaceCard } from '@/components/replace-card'
+import { SiteFilesCard } from '@/components/site-files-card'
 import { SettingsCard } from '@/components/settings-card'
 import { PageThumb } from '@/components/page-thumb'
 import { PageCover } from '@/components/page-cover'
@@ -114,6 +115,7 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
             <CopyRow text={url} label="Copy link" />
           </div>
           <ThumbnailCard key={page.id} pageId={page.id} deck={page.kind === 'deck'} onChanged={reload} />
+          <SiteFilesCard key={`${page.id}:${rev}`} pageId={page.id} onReplaced={saved} />
           <ReplaceCard pageId={page.id} title={title} onReplaced={saved} />
           <QrCard pageId={page.id} url={url} />
           <nav aria-label="More for this page" className="grid gap-1">
