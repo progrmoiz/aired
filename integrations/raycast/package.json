@@ -1,0 +1,92 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "aired",
+  "title": "aired",
+  "description": "Turn any HTML file into a link anyone can open. Publish the selected Finder file or copied HTML, and keep track of your links and views.",
+  "icon": "icon.png",
+  "author": "progrmoiz",
+  "categories": [
+    "Developer Tools",
+    "Productivity",
+    "Web"
+  ],
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "publish-selected-file",
+      "title": "Publish Selected File",
+      "subtitle": "aired",
+      "description": "Publish the HTML or Markdown file (or a folder with index.html) selected in Finder, and copy the link.",
+      "mode": "no-view"
+    },
+    {
+      "name": "publish-clipboard",
+      "title": "Publish Clipboard HTML",
+      "subtitle": "aired",
+      "description": "Publish the HTML or Markdown on your clipboard, for code copied from Claude or ChatGPT, and copy the link.",
+      "mode": "no-view"
+    },
+    {
+      "name": "my-links",
+      "title": "My Links",
+      "subtitle": "aired",
+      "description": "Links you published from Raycast, with view counts. Copy, open, update from a file, or delete.",
+      "mode": "view"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "expiry",
+      "title": "Links last",
+      "description": "How long new links stay up.",
+      "type": "dropdown",
+      "required": false,
+      "default": "604800",
+      "data": [
+        {
+          "title": "1 day",
+          "value": "86400"
+        },
+        {
+          "title": "7 days",
+          "value": "604800"
+        },
+        {
+          "title": "30 days",
+          "value": "2592000"
+        },
+        {
+          "title": "Never (needs an API key)",
+          "value": "permanent"
+        }
+      ]
+    },
+    {
+      "name": "apiKey",
+      "title": "API key",
+      "description": "Optional. An aired API key (aired_sk_\u2026) from the aired dashboard puts links in your account and lets them last forever.",
+      "type": "password",
+      "required": false
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "2.12.1",
+    "@raycast/utils": "2.3.3"
+  },
+  "devDependencies": {
+    "@raycast/eslint-config": "2.2.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "eslint": "^9.0.0",
+    "prettier": "^3.0.0",
+    "typescript": "^5.7.0"
+  },
+  "scripts": {
+    "build": "ray build",
+    "dev": "ray develop",
+    "fix-lint": "ray lint --fix",
+    "lint": "ray lint",
+    "publish": "npx @raycast/api@latest publish",
+    "test": "node --experimental-strip-types --no-warnings --test 'test/*.test.ts'"
+  }
+}

@@ -34,6 +34,7 @@ test("source: CLI, stdio MCP, hosted MCP by OAuth or key, plain HTTP", () => {
   assert.equal(o("aired-mcp", { via: "oauth" }).source, "connector");
   assert.equal(o("aired-mcp", { via: "key" }).source, "mcp-remote");
   assert.equal(o("aired-mcp").source, "mcp-remote");
+  assert.deepEqual(o("aired-raycast/1.0.0 (darwin)"), { source: "raycast", os: "mac", guide: "" });
   assert.equal(o("curl/8.4.0").source, "http");
   assert.equal(o(undefined).source, "http");
 });
