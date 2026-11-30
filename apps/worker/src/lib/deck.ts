@@ -156,10 +156,18 @@ export function slideNotes(slide: string): { body: string; notes: string } {
 
 const capNote = (n: string): string => (n.length > MAX_NOTE_CHARS ? n.slice(0, MAX_NOTE_CHARS) : n);
 
-/** Whether HTML marks itself as a deck: <meta name="aired" content="deck">. */
+/** How far into a page htmlIsDeck looks for its marker: the marker belongs in <head>. */
+export const DECK_MARKER_SCAN = 64 * 1024;
+
+/**
+ * Whether HTML marks itself as a deck: <meta name="aired" content="deck"> in
+ * its first DECK_MARKER_SCAN characters. Runs on every publish, before the
+ * size check, so it reads a bounded slice and finds tags with indexOf
+ * (tagsIn), not a <meta[^>]*> regex that rescans the page for every
+ * unclosed "<meta".
+ */
 export function htmlIsDeck(html: string): boolean {
-  // tagsIn, not a <meta[^>]*> regex: linear on a page full of unclosed "<meta". Every meta, as before.
-  for (const tag of tagsIn(html, "meta", Infinity)) {
+  for (const tag of tagsIn(html.slice(0, DECK_MARKER_SCAN), "meta", Infinity)) {
     if (/\bname\s*=\s*["']?aired["'\s/>]/i.test(tag) && /\bcontent\s*=\s*["']?deck["'\s/>]/i.test(tag)) return true;
   }
   return false;

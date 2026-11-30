@@ -5,7 +5,7 @@ import { extractTitle } from "@aired/core";
 import { cardTitle } from "../src/lib/mcp-card.ts";
 import { pageMeta } from "../src/lib/aired-bar.ts";
 import { iconLinks } from "../src/lib/favicon.ts";
-import { firstHeading, htmlIsDeck, htmlText } from "../src/lib/deck.ts";
+import { DECK_MARKER_SCAN, firstHeading, htmlIsDeck, htmlText } from "../src/lib/deck.ts";
 import { appTitle, themeColorOf } from "../src/lib/app-install.ts";
 import { attr, elementText, tagsIn } from "../src/lib/html-tags.ts";
 
@@ -96,7 +96,14 @@ test("theme-color and icons: crafted <meta and <link stay fast", () => {
 
 test("slide titles: crafted unclosed headings stay fast and read the same", () => {
   assert.equal(fast("htmlIsDeck", () => htmlIsDeck(crafted("<meta "))), false);
-  assert.equal(htmlIsDeck(crafted("<meta name=x>") + '<META name="aired" content="deck">'), true, "a marker after many metas still counts");
+  for (const unit of ["<meta>", "<meta name=aired>", "<META NAME = ", "<meta name=\"aired\" content=x>"]) {
+    assert.equal(fast(`htmlIsDeck ${unit}`, () => htmlIsDeck(crafted(unit))), false);
+  }
+  // It reads only the first DECK_MARKER_SCAN characters, where the marker belongs (<head>).
+  const marker = '<META name="aired" content="deck">';
+  const filler = (n: number) => "<meta name=x>".repeat(Math.ceil(n / 13)).slice(0, n);
+  assert.equal(htmlIsDeck(filler(DECK_MARKER_SCAN - marker.length) + marker), true, "a marker inside the scanned slice counts after many metas");
+  assert.equal(htmlIsDeck(filler(DECK_MARKER_SCAN) + marker), false, "past the slice it isn't read");
   for (const unit of ["<h1>", "<h1 ", "<h2>x</h1>", "<h1></h1 x"]) {
     fast(`firstHeading ${unit}`, () => firstHeading(crafted(unit)));
   }
