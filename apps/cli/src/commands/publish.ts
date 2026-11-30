@@ -40,9 +40,9 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
     .description('Publish an HTML or Markdown file, or a directory (or pipe via stdin)')
     .argument('[file]', 'Path to an HTML or .md file, or a directory (omit to read stdin)')
     .option('-t, --title <title>', 'Custom title')
-    .option('-p, --pin <pin>', 'PIN-protect the page')
-    .option('--ttl <duration>', 'Expiry duration: 1h, 24h, 7d, 30d')
-    .option('--permanent', 'No expiry')
+    .option('-p, --pin <pin>', 'PIN-protect the page (needs an account: aired login)')
+    .option('--ttl <duration>', 'Expiry duration: 1h, 24h, 7d, 30d (without an account: 30d at most)')
+    .option('--permanent', 'No expiry (needs an account; signed-in publishes are permanent by default)')
     .option('--reads <n>', 'Max read count before page is gone')
     .option('--project <name>', 'Tag with a project (auto-detected from git/dir by default)')
     .option('--no-project', 'Do not tag this publish with a project')
@@ -154,7 +154,7 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
             jwt = undefined
             if (!shouldOutputJson(opts)) {
               process.stderr.write(
-                pc.yellow('Your aired session expired — publishing anonymously (expires in 7 days).\n') +
+                pc.yellow('Your aired session expired — publishing anonymously (lasts 30 days at most).\n') +
                 pc.dim('Run `aired login` to publish to your account.\n'),
               )
             }
@@ -192,8 +192,9 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
           const asLogin = usingKey ? ' (via AIRED_API_KEY)' : jwt !== undefined && session !== null ? ` as @${session.user.login}` : ''
           process.stdout.write(pc.green('Published!') + ' ' + pc.bold(result.url) + asLogin + '\n')
           // The server only adds claim_url to anonymous publishes (including an expired session).
+          // Those last 30 days at most; signing in keeps them (`aired login` adds this computer's pages).
           if (result.claim_url !== undefined) {
-            process.stdout.write(pc.dim(`Keep it in your account: ${result.claim_url}`) + '\n')
+            process.stdout.write(pc.yellow('Lasts 30 days, sign in free to keep it: ') + 'npx aired login' + pc.dim(` (or open ${result.claim_url})`) + '\n')
           }
           process.stdout.write(pc.dim('Token:   ') + result.update_token + '\n')
           process.stdout.write(pc.dim('Expires: ') + formatExpiry(result.expiresAt) + '\n')
@@ -216,10 +217,20 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
           if (tip !== null) process.stdout.write('\n' + pc.dim(tip) + '\n')
         }
       } catch (err) {
-        const error = err as NodeJS.ErrnoException & Error
+        const error = err as NodeJS.ErrnoException & Error & { apiCode?: string | null }
         if (error.code === 'RATE_LIMITED') {
           outputError({ code: 'RATE_LIMIT', message: error.message }, opts)
           process.exit(ExitCode.RATE_LIMITED)
+        }
+        // A PIN or no expiry without an account: the server says sign in first.
+        if (error.apiCode === 'sign_in_required') {
+          outputError({ code: 'SIGN_IN_REQUIRED', message: `${error.message} Run: npx aired login` }, opts)
+          process.exit(ExitCode.API_ERROR)
+        }
+        // The Free plan's page limits (live_pages, protected_pages) and other plan limits.
+        if (error.apiCode === 'plan_limit') {
+          outputError({ code: 'PLAN_LIMIT', message: error.message }, opts)
+          process.exit(ExitCode.API_ERROR)
         }
         outputError({ code: 'API', message: error.message }, opts)
         process.exit(ExitCode.API_ERROR)

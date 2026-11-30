@@ -103,15 +103,15 @@ export interface AuthTokenResult {
  * `{ error: "<message>", code }` (older servers, /auth, and what servers send
  * clients that identify as 1.10.0 or older).
  */
-export function apiErrorOf(body: unknown): { message: string | null; code: string | null } {
-  if (typeof body !== 'object' || body === null) return { message: null, code: null }
+export function apiErrorOf(body: unknown): { message: string | null; code: string | null; upgradeUrl: string | null } {
+  if (typeof body !== 'object' || body === null) return { message: null, code: null, upgradeUrl: null }
   const b = body as Record<string, unknown>
   const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
   if (typeof b['error'] === 'object' && b['error'] !== null) {
     const e = b['error'] as Record<string, unknown>
-    return { message: text(e['message']), code: text(e['code']) }
+    return { message: text(e['message']), code: text(e['code']), upgradeUrl: text(e['upgrade_url']) }
   }
-  return { message: text(b['error']), code: text(b['code']) }
+  return { message: text(b['error']), code: text(b['code']), upgradeUrl: text(b['upgrade_url']) }
 }
 
 async function handleResponse<T>(resp: Response, action: string): Promise<T> {
@@ -134,16 +134,20 @@ async function handleResponse<T>(resp: Response, action: string): Promise<T> {
   if (!resp.ok) {
     let message = `${action} failed (${resp.status})`
     let apiCode: string | null = null
+    let upgradeUrl: string | null = null
     try {
       const found = apiErrorOf(await resp.json())
       if (found.message !== null) message = found.message
       apiCode = found.code
+      upgradeUrl = found.upgradeUrl
     } catch {
       // ignore
     }
+    // A plan limit (the Free plan's pages that never expire or with a PIN, ...) says where to upgrade.
+    if (resp.status === 402 && upgradeUrl !== null) message = `${message} Upgrade: ${upgradeUrl}`
     // The status lets a command tell "try later" (502/503) from "no access" (401/403/404);
-    // apiCode is the API's own code (not_found, invalid_token, ...).
-    throw Object.assign(new Error(message), { status: resp.status, apiCode })
+    // apiCode is the API's own code (not_found, invalid_token, sign_in_required, plan_limit, ...).
+    throw Object.assign(new Error(message), { status: resp.status, apiCode, upgradeUrl })
   }
 
   try {
@@ -257,6 +261,16 @@ export async function updatePage(
   })
 
   return handleResponse<PublishResult>(resp, 'Update')
+}
+
+/** POST /api/pages/:id/restore: an expired page published without an account, back for 30 days by its token. */
+export type ExpiredRestoreResult = { id: string; url: string; restored: boolean; expiresAt: string; claim_url?: string; expiry_note?: string }
+
+export async function restoreExpiredPage(baseUrl: string, id: string, token: string): Promise<ExpiredRestoreResult> {
+  // The token goes in the body, so an API key (if set) never stands in for it.
+  const headers: Record<string, string> = { 'User-Agent': USER_AGENT, 'Content-Type': 'application/json', [CSRF_HEADER]: '1' }
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/restore`, { method: 'POST', headers, body: JSON.stringify({ update_token: token }) })
+  return handleResponse<ExpiredRestoreResult>(resp, 'Restore')
 }
 
 export async function deletePage(

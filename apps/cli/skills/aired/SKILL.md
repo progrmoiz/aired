@@ -5,7 +5,7 @@ description: Publishes HTML or Markdown to shareable links with aired.sh, from t
 
 # aired
 
-aired turns one HTML or Markdown file into a link at `https://aired.sh/p/<id>`. No deploy, no account needed. Signing in (or an API key) keeps your pages in a dashboard, raises the limits and unlocks the data features.
+aired turns one HTML or Markdown file into a link at `https://aired.sh/p/<id>`. No deploy, no account needed: a page published without one lasts 30 days. Signing in (free, or an API key) keeps your pages for good in a dashboard, raises the limits and unlocks PINs and the data features.
 
 ## Publish
 
@@ -15,10 +15,10 @@ npx aired notes.md                   # Markdown → a clean reading page
 npx aired ./site/                    # a folder with index.html; CSS, JS and images are put inside the page
 npx aired ./my-app --build           # a Vite/React/Astro/SvelteKit project: build it, publish dist/
 echo "<h1>Hi</h1>" | npx aired --json  # stdin; JSON is automatic when piped
-npx aired report.html --pin 4821 --ttl 24h
+npx aired report.html --pin 4821 --ttl 24h   # a PIN needs an account
 ```
 
-Over MCP it's `publish_html` with `html` or `markdown` (plus `title`, `pin`, `ttl_seconds`, `permanent`). Read `url`, `id` and `update_token` from the result's `structuredContent`, not from the text. Chat apps with MCP Apps (Claude, ChatGPT, VS Code, Cursor) also show the person a card with the page's screenshot and link; still give the link in your reply.
+Over MCP it's `publish_html` with `html` or `markdown` (plus `title`, `pin`, `ttl_seconds`, `permanent`). Read `url`, `id` and `update_token` from the result's `structuredContent`, not from the text. Published without an account, the result has a `claim_url`: tell the person the page lasts 30 days and that opening `claim_url` (a free sign-in) keeps it. Chat apps with MCP Apps (Claude, ChatGPT, VS Code, Cursor) also show the person a card with the page's screenshot and link; still give the link in your reply.
 
 Markdown renders as a readable page in light and dark, with highlighted code, tables and task lists. Front matter `title:` (or the first `# heading`) sets the title. Raw HTML inside Markdown shows as text, so publish an `.html` file when you need custom HTML.
 
@@ -86,13 +86,15 @@ Anything else (a prototype, a chart, a game, a page from a build): this skill is
 
 | How you publish | Publishes | Max page | Default expiry |
 |---|---|---|---|
-| Anonymous | 20 an hour per IP | 2 MB | 7 days |
-| Signed in, Free | 30 an hour | 2 MB | Never, unless you set one |
+| Anonymous | 20 an hour per IP | 2 MB | 30 days, and at most 30 days |
+| Signed in, Free | 30 an hour | 2 MB | Never, unless you set one (25 pages that never expire) |
 | Pro | 500 a day | 10 MB | Never, unless you set one |
 
-- **A person:** `aired login` (browser), or `aired login --device` over SSH. `aired claim --all` moves pages published from this machine into the account.
+- **A person:** `aired login` (browser), or `aired login --device` over SSH. Signing in adds the pages published from this machine to the account (`aired claim --all` does it again), which clears their 30-day expiry.
 - **An agent or CI:** an API key from the dashboard (API keys) in `AIRED_API_KEY=aired_sk_...`. The CLI, `aired --mcp` and the HTTP API (`Authorization: Bearer aired_sk_...`) then act as that account.
 - **A remote MCP client:** `https://aired.sh/mcp/account` signs in when the client asks; `https://aired.sh/mcp` with the API key header works too.
+- **Without an account:** no PIN, no `--permanent`, nothing past 30 days: HTTP 403 `sign_in_required`. A `--ttl` over 30 days or `--permanent` on publish is cut to 30 days instead (the answer's `expiry_note` says so). For 30 days after it expires, `aired restore <id>` (no version number) brings it back for another 30.
+- **Free keeps 25 pages that never expire and 3 with a PIN.** Past that, HTTP 402 `plan_limit` with `limit: "live_pages"` or `"protected_pages"`. A page with `--ttl` (up to a year) still publishes.
 - A Free limit answers HTTP 402 with `code: "plan_limit"` and an `upgrade_url`. Give the link to the person; agents can't pay.
 
 ## Rules that trip agents up
@@ -103,7 +105,7 @@ Anything else (a prototype, a chart, a game, a page from a build): this skill is
 - **One way in at a time:** anyone with the link, a PIN, or only named people. Setting a PIN on a named-people page switches it to the PIN.
 - **Updating needs the id and its token**, or the owner signed in. A token alone can't find the page. Tokens are kept in `~/.config/aired/tokens.json`; lose them on an anonymous page and you can't update it.
 - **A page that has collected responses** can be replaced or restored only by its owner, signed in. The update token is refused (`403 owner_required`).
-- **Updating a page that expires resets it to 7 days from then.** Set the expiry again afterwards if it should be shorter, or make it `--permanent`.
+- **Updating a page that expires resets it to 7 days from then.** Set the expiry again afterwards if it should be shorter, or make it `--permanent`. A page without an account never runs past 30 days from its publish this way, and an update never shortens it.
 - **Rate limited:** HTTP 429, CLI exit code 3. Wait, or sign in for higher limits.
 
 ## Change a page without publishing again
@@ -113,7 +115,7 @@ aired set <id> --pin 4821 --ttl 24h --reads 50 --title "Q4"
 aired set <id> --clear-pin --permanent
 ```
 
-Over MCP it's `set_options`; `get_page` reads the settings back (whether a PIN is on, never the PIN, and `allow_pdf`). Every update keeps the old content: `aired versions <id>` and `aired restore <id> <n>` (`list_versions`, `restore_version`). Details in `aired-report`.
+Over MCP it's `set_options`; `get_page` reads the settings back (whether a PIN is on, never the PIN, and `allow_pdf`). Every update keeps the old content: `aired versions <id>` and `aired restore <id> <n>` (`list_versions`, `restore_version`). Details in `aired-report`. `aired restore <id>` with no version is something else: it brings back an expired page published without an account.
 
 ## Install it as an app
 

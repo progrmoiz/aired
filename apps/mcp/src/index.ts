@@ -73,6 +73,7 @@ import {
   listCommentsText,
   replyCommentInput,
   resolveCommentInput,
+  anonKeepLine,
 } from "../../worker/src/lib/mcp-shapes.ts";
 import { registerPrompts, registerResources } from "../../worker/src/lib/mcp-extras.ts";
 import {
@@ -162,15 +163,29 @@ function authHeaders(): Record<string, string> {
  * An API error's message and code, from either shape: `{ error: { code, message } }`,
  * or the flat `{ error: "<message>", code }` older servers answer.
  */
-function apiErrorOf(body: unknown): { message: string | null; code: string | null } {
-  if (typeof body !== "object" || body === null) return { message: null, code: null };
+function apiErrorOf(body: unknown): { message: string | null; code: string | null; upgradeUrl: string | null } {
+  if (typeof body !== "object" || body === null) return { message: null, code: null, upgradeUrl: null };
   const b = body as Record<string, unknown>;
   const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
   if (typeof b["error"] === "object" && b["error"] !== null) {
     const e = b["error"] as Record<string, unknown>;
-    return { message: text(e["message"]), code: text(e["code"]) };
+    return { message: text(e["message"]), code: text(e["code"]), upgradeUrl: text(e["upgrade_url"]) };
   }
-  return { message: text(b["error"]), code: text(b["code"]) };
+  return { message: text(b["error"]), code: text(b["code"]), upgradeUrl: text(b["upgrade_url"]) };
+}
+
+/**
+ * An API error as the tool's message. A plan limit carries the link a
+ * person opens to upgrade (agents can't pay); "sign in first" (a PIN or no
+ * expiry without an account) says how this server gets an account.
+ */
+function errorText(status: number, body: unknown): string {
+  const e = apiErrorOf(body);
+  const message = e.message ?? `aired answered ${status}`;
+  if (status === 429) return `Rate limited: ${message}`;
+  if (e.code === "plan_limit" && e.upgradeUrl !== null) return `${message} A person needs to open this link to upgrade: ${e.upgradeUrl}`;
+  if (e.code === "sign_in_required") return `${message} The person runs \`npx aired login\` (or sets AIRED_API_KEY), then this server publishes as them.`;
+  return message;
 }
 
 /** Waits between publish retries: 1 s, then 3 s. */
@@ -212,10 +227,7 @@ async function api<T>(method: string, path: string, body?: unknown, extra: Recor
     if (last || !again) break;
     await sleep(RETRY_DELAYS_MS[attempt]!);
   }
-  if (!resp.ok) {
-    const message = apiErrorOf(parsed).message ?? `aired answered ${resp.status}`;
-    throw new Error(resp.status === 429 ? `Rate limited: ${message}` : message);
-  }
+  if (!resp.ok) throw new Error(errorText(resp.status, parsed));
   if (parsed === null) throw new Error("aired: unexpected response format");
   return parsed as T;
 }
@@ -358,9 +370,9 @@ server.registerTool(
       ...BRAND_INPUT,
       file_path: z.string().optional().describe("Path to an HTML or Markdown (.md) file, or a folder with index.html (alternative to html)"),
       title: z.string().optional().describe("Page title"),
-      pin: z.string().optional().describe("PIN to protect access"),
-      ttl_seconds: z.number().optional().describe("Time to live in seconds (default: 604800 = 7 days)"),
-      permanent: z.boolean().optional().describe("If true, page never expires"),
+      pin: z.string().optional().describe("PIN to protect access. Needs an account (aired login or AIRED_API_KEY)"),
+      ttl_seconds: z.number().optional().describe("Time to live in seconds (default: 604800 = 7 days; without an account 30 days, and at most 30 days)"),
+      permanent: z.boolean().optional().describe("If true, page never expires. Needs an account: without one a page lasts 30 days at most"),
       project: z.string().optional().describe("Group this page under a project on your dashboard (e.g. the repo or app name). Not auto-detected over MCP — pass it explicitly to organize related pages together."),
       update_token: z.string().optional().describe("Pass a previously returned token to update the same URL instead of creating a new one"),
       id: z.string().optional().describe("Page ID — required when update_token is provided to update the same URL"),
@@ -472,7 +484,8 @@ server.registerTool(
 
       lines.push("");
       lines.push("Pass update_token and id to update the same URL.");
-      if (result.claim_url) lines.push(`To keep this page in an aired account, open: ${result.claim_url}`);
+      // Without an account a page lasts 30 days at most; a free sign-in keeps it.
+      if (result.claim_url) lines.push(anonKeepLine(result.claim_url));
       const brandResult = brandOut(result);
       if (brandResult !== undefined) lines.push(brandResult.applied ? `Design system applied: ${JSON.stringify(brandResult.kit ?? "")}${brandResult.system !== undefined ? ` (${brandResult.system})` : ""}.` : (brandResult.message ?? "Published without the design system."));
       if (result.kind === "deck") {

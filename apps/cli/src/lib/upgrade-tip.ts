@@ -34,6 +34,6 @@ export function tipLine(prompt: unknown): string | null {
  */
 export function recipientLinksNeedPro(upgradeUrl: string | null): string {
   const where = upgradeUrl !== null && /^https?:\/\//.test(upgradeUrl) ? `: ${clean(upgradeUrl)}` : '.'
-  return 'Recipient links are part of Pro. Each person gets their own link to the page, and you see when they opened it, '
+  return 'Free includes 1 recipient link per page, and this page has it. With Pro each person gets their own link, and you see when they opened it, '
     + `for how long and which slides. Pro is $9 a month billed yearly, or $12 monthly${where}`
 }
