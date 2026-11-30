@@ -1,3 +1,4 @@
+import { lockedGateMaterial } from "../lib/room-lock.ts";
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
@@ -170,7 +171,7 @@ async function tokenViewer(c: C): Promise<TokenViewer | Response> {
     if (page === null || page.row.ownerId === null) return problem(c, 410, "gone", "This page is gone.");
     if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return problem(c, 410, "gone", "This page is gone.");
     if (page.row.access === "people") entries = await getAccessEntries(c.env.DB, id);
-    if ((await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries))) !== check.gate) return problem(c, 403, "expired", "This page's access changed. Reload it to keep going.");
+    if ((await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(page.row.pin, page.row.access, entries)))) !== check.gate) return problem(c, 403, "expired", "This page's access changed. Reload it to keep going.");
   } catch {
     return problem(c, 503, "unavailable", "Couldn't reach storage. Try again.");
   }

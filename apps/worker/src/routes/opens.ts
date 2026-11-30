@@ -1,3 +1,4 @@
+import { lockedGateMaterial } from "../lib/room-lock.ts";
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseMetadata, verifyToken } from "@aired/core";
@@ -107,7 +108,7 @@ openBeacon.post("/c/:id/open", async (c) => {
   const ownerId = live.ownerId;
   try {
     const entries = live.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-    const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(live.pin, live.access, entries));
+    const gate = await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(live.pin, live.access, entries)));
     // The PIN or list changed since the page was served: this load no longer counts.
     if (gate !== check.gate) return beaconProblem(c, 403, "pin_changed", "This page's access changed. Reload it.");
   } catch {

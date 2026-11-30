@@ -94,8 +94,9 @@ CREATE INDEX room_views_owner ON room_views (owner_id);
 -- owner unless they come through a live room that holds the page (a signed
 -- item link). Set by default when a page goes into a room that isn't public,
 -- kept when it leaves a room or the room is deleted (so taking a page out
--- never opens it up), and cleared only by the owner. A page that changes
--- hands loses it (owner_id must match pages.owner_id).
+-- never opens it up), and cleared only by the page's owner. The lock is the
+-- page's: it stays when the page moves to another account (only the new owner
+-- sees it until they unlock it) and goes with the page. owner_id is who locked it.
 CREATE TABLE page_room_only (
   page_id TEXT PRIMARY KEY,
   owner_id INTEGER NOT NULL,

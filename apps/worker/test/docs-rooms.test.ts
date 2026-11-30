@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setupApi } from "./helpers/api-app.ts";
 import { waitFor } from "./helpers/wait.ts";
+import { readFileSync } from "node:fs";
 
 const { viewer } = await import("../src/routes/viewer.ts");
 const { openBeacon } = await import("../src/routes/opens.ts");
@@ -211,7 +212,7 @@ test("viewer: a document gets a signed file link, the viewer marker and the deck
   const file = await t.call(t.pathOf(cfg.file), { headers: fetchLike });
   assert.equal(file.status, 200);
   assert.equal(file.headers.get("Content-Type"), "application/pdf");
-  assert.equal(file.headers.get("Content-Disposition"), null, "a view-only fetch gets no file name");
+  assert.equal(file.headers.get("Content-Disposition"), "attachment", "a view-only fetch gets no file name");
   // Opened by the browser itself (a pasted link, a new tab): refused.
   assert.equal((await t.call(t.pathOf(cfg.file), { headers: { "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" } })).status, 403);
   assert.equal((await t.call(t.pathOf(cfg.file), { headers: { "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "iframe" } })).status, 403);
@@ -665,4 +666,120 @@ test("room beacons per load are capped on the server", async () => {
   t.raw.prepare("DELETE FROM room_views").run();
   assert.equal((await send()).status, 204);
   assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM room_views").get() as Json).n, 0, "over the cap: nothing recorded");
+});
+
+// --- Second review round -----------------------------------------------------------------------
+
+async function lockedRoom(t: Awaited<ReturnType<typeof setup>>, items: string[]) {
+  const made = await makeRoom(t, { name: "Deal", access: "pin", pin: "2468", items, allow_download: true });
+  assert.equal(made.res.status, 201, JSON.stringify(made.body));
+  const room = made.body;
+  const pin = await t.call(`/r/${room.id}/pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: "2468" }) });
+  assert.equal(pin.status, 200, await pin.clone().text());
+  const cookie = pin.headers.get("Set-Cookie")!.split(";")[0]!;
+  return { room, links: itemLinks((await t.view(`/r/${room.id}`, { Cookie: cookie })).html) };
+}
+
+test("tokens handed out through a room end when the room changes: open beacon, file link", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.addPage("tokpage1", OWNER);
+  const { room, links } = await lockedRoom(t, ["tokpage1"]);
+  const item = await t.view(t.pathOf(links.get("tokpage1")!));
+  const token = /"token":"(o1\.[^"]+)"/.exec(item.html)![1]!;
+  const beacon = () => t.call("/c/tokpage1/open", { method: "POST", headers: { "Content-Type": "text/plain", Origin: "null", "User-Agent": CHROME }, body: JSON.stringify({ token, phase: "open", ms: 2000 }) });
+  await new Promise((r) => setTimeout(r, 1600));
+  assert.equal((await beacon()).status, 204, "fine while the room is as it was");
+  await t.post(`/api/rooms/${room.id}`, { pin: "1357" }, t.as(OWNER), "PATCH");
+  assert.equal((await beacon()).status, 403, "a new room PIN ends the page's tokens");
+});
+
+test("a page's gate is unchanged unless it's locked, and a locked page's gate follows its rooms", async () => {
+  const t = await setup();
+  const { lockedGateMaterial } = await import("../src/lib/room-lock.ts");
+  await t.addPage("gatepage", OWNER);
+  assert.equal(await lockedGateMaterial(t.env.DB, "gatepage", "pinhash"), "pinhash");
+  const { room } = await lockedRoom(t, ["gatepage"]);
+  const a = await lockedGateMaterial(t.env.DB, "gatepage", "pinhash");
+  assert.notEqual(a, "pinhash");
+  assert.match(a!, new RegExp(room.id), a!);
+  await t.post(`/api/rooms/${room.id}`, { pin: "9753" }, t.as(OWNER), "PATCH");
+  const b = await lockedGateMaterial(t.env.DB, "gatepage", "pinhash");
+  assert.notEqual(a, b, "a new room PIN changes it");
+  await t.call(`/api/rooms/${room.id}`, { method: "DELETE", headers: t.as(OWNER) });
+  assert.notEqual(await lockedGateMaterial(t.env.DB, "gatepage", "pinhash"), b, "deleting the room changes it");
+});
+
+test("account deletion deletes pages locked to rooms instead of making them public", async () => {
+  const t = await setup();
+  const { deleteRoomLockedPages } = await import("../src/lib/room-lock.ts");
+  await t.addPage("lockdel1", OWNER);
+  await t.addPage("freepg01", OWNER);
+  await lockedRoom(t, ["lockdel1"]);
+  const gone = await deleteRoomLockedPages(t.env as never, OWNER, () => {});
+  assert.deepEqual(gone, ["lockdel1"]);
+  assert.equal(await t.env.PAGES_KV.get("page:lockdel1"), null);
+  assert.ok((t.raw.prepare("SELECT deleted_at FROM pages WHERE id = 'lockdel1'").get() as Json).deleted_at);
+  assert.equal((t.raw.prepare("SELECT deleted_at FROM pages WHERE id = 'freepg01'").get() as Json).deleted_at, null, "unlocked pages are left to be released");
+  assert.match(readFileSync(new URL("../src/routes/me.ts", import.meta.url), "utf8"), /await deleteRoomLockedPages\(c\.env, userId,[\s\S]*await deleteAccountRows\(c\.env\.DB, userId, /, "me.ts deletes them before the account rows");
+});
+
+test("a locked page gives nothing away: no oEmbed, no install, no discovery tags; its view link is an attachment", async () => {
+  const t = await setup();
+  await t.addPage("quietpg1", OWNER);
+  const doc = await json(await t.upload(pdf(2)));
+  const { links } = await lockedRoom(t, ["quietpg1", doc.id]);
+  const oe = await t.call(`/api/oembed?url=${encodeURIComponent(`https://aired.test/p/quietpg1`)}`);
+  assert.equal(oe.status, 401);
+  const inRoom = await t.view(t.pathOf(links.get("quietpg1")!));
+  assert.doesNotMatch(inRoom.html, /application\/json\+oembed/);
+  assert.doesNotMatch(inRoom.html, /manifest\.webmanifest/);
+  assert.match(inRoom.res.headers.get("X-Robots-Tag") ?? "", /noindex/);
+  const { appRoutes } = await import("../src/routes/app.ts");
+  const res = await appRoutes.request("https://aired.test/p/quietpg1/manifest.webmanifest", {}, t.env as never);
+  assert.equal(res.status, 404);
+  const cfg = t.cfgOf((await t.view(t.pathOf(links.get(doc.id)!))).html)!;
+  const file = await t.call(t.pathOf(cfg.file), { headers: { "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" } });
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get("Content-Disposition"), "attachment");
+});
+
+test("a room's download link checks the room still allows downloads when it's used", async () => {
+  const t = await setup();
+  const doc = await json(await t.upload(pdf(2), OWNER, { allow_download: "true" }));
+  const { room, links } = await lockedRoom(t, [doc.id]);
+  const cfg = t.cfgOf((await t.view(t.pathOf(links.get(doc.id)!))).html)!;
+  assert.match(cfg.download, /&dl=1$/);
+  const exp = Number(new URL(cfg.download).searchParams.get("t")!.split(".")[2]);
+  assert.ok(exp - Date.now() / 1000 <= 30 * 60 + 5, "download links last 30 minutes");
+  await t.post(`/api/rooms/${room.id}`, { allow_download: false }, t.as(OWNER), "PATCH");
+  assert.equal((await t.call(t.pathOf(cfg.download))).status, 403);
+});
+
+test("making a public room private locks the pages already in it, unless told not to", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.addPage("pubitem1", OWNER);
+  await t.addPage("pubitem2", OWNER);
+  const room = (await makeRoom(t, { name: "Open", items: ["pubitem1"] })).body;
+  assert.equal(room.items[0].room_only, false);
+  const priv = await json(await t.post(`/api/rooms/${room.id}`, { access: "pin", pin: "2468" }, t.as(OWNER), "PATCH"));
+  assert.deepEqual(priv.items.map((i: Json) => i.room_only), [true]);
+  const room2 = (await makeRoom(t, { name: "Open 2", items: ["pubitem2"] })).body;
+  const kept = await json(await t.post(`/api/rooms/${room2.id}`, { access: "pin", pin: "2468", room_only: false }, t.as(OWNER), "PATCH"));
+  assert.deepEqual(kept.items.map((i: Json) => i.room_only), [false]);
+  assert.deepEqual(kept.exposed_items, ["pubitem2"]);
+});
+
+test("a locked page stays locked when it moves to another account; its new owner sees it and can unlock it", async () => {
+  const t = await setup();
+  await t.addPage("movepage", OWNER);
+  await lockedRoom(t, ["movepage"]);
+  t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = 'movepage'").run(OTHER);
+  const meta = JSON.parse((await t.env.PAGES_KV.get("page:movepage"))!);
+  await t.env.PAGES_KV.put("page:movepage", JSON.stringify({ ...meta, ownerId: OTHER }));
+  await pruneRooms(t.env.DB, Date.now(), 90 * 86_400_000);
+  assert.equal((await t.view("/p/movepage")).res.status, 403, "still locked for everyone else");
+  assert.equal((await t.view("/p/movepage", t.as(OTHER))).res.status, 200, "the new owner sees it");
+  assert.equal((await t.post("/api/pages/movepage/room-only", { on: false }, t.as(OWNER), "PUT")).status, 404, "the old owner can't touch it");
+  assert.equal((await t.post("/api/pages/movepage/room-only", { on: false }, t.as(OTHER), "PUT")).status, 200);
+  assert.equal((await t.view("/p/movepage")).res.status, 200);
 });

@@ -1,3 +1,4 @@
+import { lockedGateMaterial } from "../lib/room-lock.ts";
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseBody, parseMetadata, publishBody, verifyToken } from "@aired/core";
@@ -331,13 +332,13 @@ documentsSite.get("/p/:id/doc.pdf", async (c) => {
   try {
     // The gate as it is now: a PIN or list change since the page was served ends the link.
     const entries = meta.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-    if ((await pageGate(c.env.SESSION_SECRET, id, gateMaterial(meta.pin, meta.access, entries))) !== grant.gate) return fileProblem(403, "This document's access changed. Reload the page.");
+    if ((await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(meta.pin, meta.access, entries)))) !== grant.gate) return fileProblem(403, "This document's access changed. Reload the page.");
     doc = await getDocFile(c.env.DB, id, now);
     // Rooms: a link handed out through a room works only while that room still
     // holds the page with the same rule; a page locked to rooms gives nothing
     // to a link from its plain address; a room with downloads off wins there too.
     const rules = await roomRulesFor(c, id);
-    if (grant.via.kind === "room" && !(await roomStillOpens(c, grant.via.roomId, id, grant.via.roomGate))) return fileProblem(403, "This room link has changed. Reload the room.");
+    if (grant.via.kind === "room" && !(await roomStillOpens(c, grant.via.roomId, id, grant.via.roomGate, wantsDownload))) return fileProblem(403, wantsDownload ? "Downloads are off in this room." : "This room link has changed. Reload the room.");
     if (grant.via.kind === "page" && rules.roomOnly) return fileProblem(403, "This document opens in its data room.");
     if (wantsDownload && grant.via.kind === "page" && rules.noDownload) return fileProblem(403, "Downloads are off for this document.");
   } catch (err) {
@@ -350,12 +351,10 @@ documentsSite.get("/p/:id/doc.pdf", async (c) => {
 
   const headers = new Headers();
   headers.set("Content-Type", "application/pdf");
-  // A download is saved under its name; a view-only fetch gets no file name, and
-  // the browser's own PDF reader never opens either (navigations are refused above).
-  if (wantsDownload) {
-    const name = (doc.name || "document.pdf").replace(/[^A-Za-z0-9 ._-]/g, "_");
-    headers.set("Content-Disposition", `attachment; filename="${name}"`);
-  }
+  // Always an attachment, so the browser's own PDF reader never shows it: a
+  // download under its name, a view-only fetch with none (navigations are refused above anyway).
+  const name = (doc.name || "document.pdf").replace(/[^A-Za-z0-9 ._-]/g, "_");
+  headers.set("Content-Disposition", wantsDownload ? `attachment; filename="${name}"` : "attachment");
   headers.set("Content-Security-Policy", "default-src 'none'; sandbox");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "no-referrer");

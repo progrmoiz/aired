@@ -166,7 +166,7 @@ export async function roomItems(db: D1Database, roomId: string, ownerId: number,
   const res = await db
     .prepare(
       `SELECT i.page_id AS id, p.title AS title, i.position AS position, p.pin AS pin, p.access AS access,
-              (SELECT 1 FROM page_room_only o WHERE o.page_id = p.id AND o.owner_id = p.owner_id) AS room_only
+              (SELECT 1 FROM page_room_only o WHERE o.page_id = p.id) AS room_only
        FROM room_items i JOIN pages p ON p.id = i.page_id
        WHERE i.room_id = ? AND p.owner_id = ? AND p.deleted_at IS NULL AND (p.expires_at IS NULL OR p.expires_at > ?)
        ORDER BY i.position, i.added_at LIMIT 500`,
@@ -189,8 +189,8 @@ export async function setRoomOnly(db: D1Database, ownerId: number, pageIds: read
     const marks = chunk.map(() => "?").join(", ");
     stmts.push(
       on
-        ? db.prepare(`INSERT OR IGNORE INTO page_room_only (page_id, owner_id, created_at) SELECT id, owner_id, ? FROM pages WHERE owner_id = ? AND id IN (${marks})`).bind(now, ownerId, ...chunk)
-        : db.prepare(`DELETE FROM page_room_only WHERE owner_id = ? AND page_id IN (${marks})`).bind(ownerId, ...chunk),
+        ? db.prepare(`INSERT INTO page_room_only (page_id, owner_id, created_at) SELECT id, owner_id, ? FROM pages WHERE owner_id = ? AND id IN (${marks}) ON CONFLICT (page_id) DO UPDATE SET owner_id = excluded.owner_id`).bind(now, ownerId, ...chunk)
+        : db.prepare(`DELETE FROM page_room_only WHERE page_id IN (SELECT id FROM pages WHERE owner_id = ? AND id IN (${marks}))`).bind(ownerId, ...chunk),
     );
   }
   await db.batch(stmts);
@@ -204,14 +204,41 @@ export async function lockedOutsideRooms(db: D1Database, ownerId: number, pageId
     const chunk = pageIds.slice(i, i + 80);
     const res = await db
       .prepare(
-        `SELECT o.page_id AS id FROM page_room_only o WHERE o.owner_id = ? AND o.page_id IN (${chunk.map(() => "?").join(", ")})
-         AND NOT EXISTS (SELECT 1 FROM room_items i JOIN rooms r ON r.id = i.room_id WHERE i.page_id = o.page_id AND r.owner_id = o.owner_id AND r.deleted_at IS NULL AND (r.expires_at IS NULL OR r.expires_at > ?))`,
+        `SELECT o.page_id AS id FROM page_room_only o JOIN pages p ON p.id = o.page_id WHERE p.owner_id = ? AND o.page_id IN (${chunk.map(() => "?").join(", ")})
+         AND NOT EXISTS (SELECT 1 FROM room_items i JOIN rooms r ON r.id = i.room_id WHERE i.page_id = o.page_id AND r.owner_id = p.owner_id AND r.deleted_at IS NULL AND (r.expires_at IS NULL OR r.expires_at > ?))`,
       )
       .bind(ownerId, ...chunk, now)
       .all<{ id: string }>();
     for (const r of res.results ?? []) out.push(r.id);
   }
   return out;
+}
+
+/**
+ * For a page locked to rooms: a string that changes whenever any live room
+ * holding it changes who may come in (gate_v, mode, PIN), expires, is deleted
+ * or lets the page go. Folded into the page's gate (lib/room-lock.ts), so
+ * every token minted for the page (data layer, live channel, comments, data
+ * panel, opens, file links) ends with it. Null for a page that isn't locked.
+ */
+export async function roomLockMaterial(db: D1Database, pageId: string, now: number): Promise<string | null> {
+  const res = await db
+    .prepare(
+      `SELECT r.id AS id, r.gate_v AS v, r.access AS access, COALESCE(r.pin_hash, '') AS pin
+       FROM page_room_only o JOIN pages p ON p.id = o.page_id
+       LEFT JOIN room_items i ON i.page_id = o.page_id
+       LEFT JOIN rooms r ON r.id = i.room_id AND r.owner_id = p.owner_id AND r.deleted_at IS NULL AND (r.expires_at IS NULL OR r.expires_at > ?)
+       WHERE o.page_id = ? LIMIT 500`,
+    )
+    .bind(now, pageId)
+    .all<{ id: string | null; v: number | null; access: string | null; pin: string | null }>();
+  const rows = res.results ?? [];
+  if (rows.length === 0) return null;
+  return rows
+    .filter((r) => r.id !== null)
+    .map((r) => `${r.id}:${r.v}:${r.access}:${r.pin}`)
+    .sort()
+    .join(",");
 }
 
 export type RoomRules = {
@@ -226,7 +253,7 @@ export async function roomRules(db: D1Database, pageId: string, now: number): Pr
   const r = await db
     .prepare(
       `SELECT
-         (SELECT 1 FROM page_room_only o JOIN pages p ON p.id = o.page_id WHERE o.page_id = ? AND o.owner_id = p.owner_id) AS room_only,
+         (SELECT 1 FROM page_room_only o JOIN pages p ON p.id = o.page_id WHERE o.page_id = ? AND p.deleted_at IS NULL) AS room_only,
          (SELECT 1 FROM room_items i JOIN rooms r ON r.id = i.room_id JOIN pages p ON p.id = i.page_id
           WHERE i.page_id = ? AND r.owner_id = p.owner_id AND r.deleted_at IS NULL AND (r.expires_at IS NULL OR r.expires_at > ?) AND r.allow_download = 0 LIMIT 1) AS no_download`,
     )
@@ -341,7 +368,8 @@ export async function pruneRooms(db: D1Database, now: number, keepMs: number): P
     db.prepare(
       "DELETE FROM room_items WHERE (room_id, page_id) IN (SELECT i.room_id, i.page_id FROM room_items i JOIN rooms r ON r.id = i.room_id LEFT JOIN pages p ON p.id = i.page_id WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR p.owner_id IS NULL OR p.owner_id <> r.owner_id)",
     ),
-    db.prepare("DELETE FROM page_room_only WHERE page_id IN (SELECT o.page_id FROM page_room_only o LEFT JOIN pages p ON p.id = o.page_id WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR p.owner_id IS NULL OR p.owner_id <> o.owner_id)"),
+    // The lock is the page's: it stays through an ownership transfer, and goes only with the page.
+    db.prepare("DELETE FROM page_room_only WHERE page_id IN (SELECT o.page_id FROM page_room_only o LEFT JOIN pages p ON p.id = o.page_id WHERE p.id IS NULL OR p.deleted_at IS NOT NULL)"),
     // Deleted a month ago: the row itself goes.
     db.prepare("DELETE FROM rooms WHERE deleted_at IS NOT NULL AND deleted_at < ?").bind(now - 30 * 86_400_000),
   ]);

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseMetadata } from "@aired/core";
+import { isRoomLocked } from "../lib/room-lock.ts";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { viewWrite } from "../lib/view-write.ts";
@@ -35,6 +36,8 @@ oembed.get("/oembed", async (c) => {
   const refusal = embedRefusal(metadata, now);
   if (refusal === "expired") return apiError(c, 404, "not_found", "Page not found");
   if (refusal !== null) return apiError(c, 401, "not_embeddable", "This page can't be embedded. Open it on aired instead.");
+  // A page locked to data rooms opens only through them: never embedded, its title not given out.
+  if (metadata.ownerId !== null && (await isRoomLocked(c.env.DB, id, now))) return apiError(c, 401, "not_embeddable", "This page can't be embedded. Open it on aired instead.");
 
   let kind: PageKind = "page";
   try {

@@ -53,7 +53,7 @@ export const DOC_JSON_MAX_BYTES = 15 * 1024 * 1024;
  */
 export const DOC_VIEW_GRANT_SECONDS = 15 * 60;
 /** How long the Download button's link works (only when downloads are on). */
-export const DOC_DOWNLOAD_GRANT_SECONDS = 2 * 3600;
+export const DOC_DOWNLOAD_GRANT_SECONDS = 30 * 60;
 
 /** How long a room's PIN or email cookie lets a browser in. */
 export const ROOM_COOKIE_SECONDS = 12 * 3600;

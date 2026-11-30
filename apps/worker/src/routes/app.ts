@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseMetadata } from "@aired/core";
+import { isRoomLocked } from "../lib/room-lock.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { getEntitlements } from "../lib/entitlements.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
@@ -62,6 +63,8 @@ async function load(c: Context<AppBindings>): Promise<Loaded | null> {
   const meta = parseMetadata(raw);
   if (meta === null || meta.id !== id) return null;
   if (installRefusal(meta, Date.now()) !== null) return null;
+  // A page locked to data rooms isn't installable: its name and icon would go to anyone with the link.
+  if (meta.ownerId !== null && (await isRoomLocked(c.env.DB, id))) return null;
   const obj = await c.env.PAGES_BUCKET.get(`pages/${id}/index.html`);
   if (obj === null) return null;
   const html = await obj.text();

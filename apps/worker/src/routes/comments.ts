@@ -1,3 +1,4 @@
+import { lockedGateMaterial } from "../lib/room-lock.ts";
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { rateLimit } from "../middleware/rate-limit.ts";
@@ -283,7 +284,7 @@ async function visit(c: Ctx): Promise<Visit | Response> {
   let gate: string;
   try {
     const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-    gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries));
+    gate = await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(page.row.pin, page.row.access, entries)));
   } catch {
     return unavailable(c);
   }

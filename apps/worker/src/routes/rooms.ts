@@ -35,6 +35,7 @@ import {
   activityRows, countRooms, createRoom, deleteRoom, getRoom, getRoomPeople, itemOpensThrough, listRooms, loadSeen, lockedOutsideRooms, ownLivePages, ownRoom, recordBeat, roomExpired,
   roomItems, roomRules, roomVisitCounts, setRoomOnly, storedItems, updateRoom, type RoomChange, type RoomRow, type RoomRules,
 } from "../lib/rooms-store.ts";
+import { gateChanged } from "../lib/room-lock.ts";
 import { roomGatePage, roomHeaders, roomMessagePage, roomShellPage, type ShellItem } from "../lib/room-page.ts";
 
 /**
@@ -208,8 +209,9 @@ function accessProblem(c: Ctx, access: RoomAccess, hasPin: boolean, people: numb
 // --- The owner's API -----------------------------------------------------------------
 
 export const roomsApi = new Hono<AppBindings>();
-roomsApi.use("/rooms", rateLimit(TIERS.page_options));
-roomsApi.use("/rooms/*", rateLimit(TIERS.page_options));
+roomsApi.use("/rooms", rateLimit(TIERS.rooms));
+roomsApi.use("/rooms/*", rateLimit(TIERS.rooms));
+roomsApi.use("/pages/:id/room-only", rateLimit(TIERS.rooms));
 
 roomsApi.get("/rooms", async (c) => {
   const me = caller(c);
@@ -341,10 +343,12 @@ roomsApi.patch("/rooms/:id", async (c) => {
     if (!(await updateRoom(c.env.DB, id, me.id, change, now))) return roomNotFound(c);
     const after = input.items ?? before;
     if (input.roomOnly !== undefined) await setRoomOnly(c.env.DB, me.id, after, input.roomOnly, now);
-    else if (access !== "public") await setRoomOnly(c.env.DB, me.id, after.filter((p) => !before.includes(p)), true, now);
+    // A public room made private locks every item, as making it private would; otherwise only the new ones.
+    else if (access !== "public") await setRoomOnly(c.env.DB, me.id, room.access === "public" ? after : after.filter((p) => !before.includes(p)), true, now);
     const fresh = await ownRoom(c.env.DB, id, me.id);
     if (fresh === null) return roomNotFound(c);
     const removed = before.filter((p) => !after.includes(p));
+    if (change.bumpGate || change.expiresAt !== undefined || input.items !== undefined || input.roomOnly !== undefined) gateChanged(c.env, [...before, ...after], (w) => c.executionCtx.waitUntil(w));
     return c.json({ ...(await roomOut(c, fresh, true)), locked_outside_rooms: await lockedOutsideRooms(c.env.DB, me.id, removed, now) });
   } catch (err) {
     return unavailable(c, "room_update_failed", err);
@@ -360,6 +364,7 @@ roomsApi.delete("/rooms/:id", async (c) => {
     const now = Date.now();
     const items = await storedItems(c.env.DB, id);
     if (!(await deleteRoom(c.env.DB, id, me.id, now, roomCodeSubject(id)))) return roomNotFound(c);
+    gateChanged(c.env, items, (w) => c.executionCtx.waitUntil(w));
     // Pages locked to rooms stay locked: deleting a room never opens its pages up.
     return c.json({ ok: true, id, locked_outside_rooms: await lockedOutsideRooms(c.env.DB, me.id, items, now) });
   } catch (err) {
@@ -410,6 +415,7 @@ roomsApi.delete("/rooms/:id/items/:page", async (c) => {
     if (!items.includes(pageId)) return apiError(c, 404, "not_found", "That page isn't in this room.");
     const now = Date.now();
     if (!(await updateRoom(c.env.DB, id, me.id, { items: items.filter((p) => p !== pageId) }, now))) return roomNotFound(c);
+    gateChanged(c.env, [pageId], (w) => c.executionCtx.waitUntil(w));
     return c.json({ ...(await roomOut(c, room, true)), locked_outside_rooms: await lockedOutsideRooms(c.env.DB, me.id, [pageId], now) });
   } catch (err) {
     return unavailable(c, "room_item_remove_failed", err);
@@ -431,6 +437,7 @@ roomsApi.patch("/rooms/:id/items/:page", async (c) => {
     if (room === null) return roomNotFound(c);
     if (!(await storedItems(c.env.DB, id)).includes(pageId)) return apiError(c, 404, "not_found", "That page isn't in this room.");
     await setRoomOnly(c.env.DB, me.id, [pageId], body.room_only, Date.now());
+    gateChanged(c.env, [pageId], (w) => c.executionCtx.waitUntil(w));
     return c.json(await roomOut(c, room, true));
   } catch (err) {
     return unavailable(c, "room_item_lock_failed", err);
@@ -451,6 +458,7 @@ roomsApi.put("/pages/:id/room-only", async (c) => {
     const now = Date.now();
     if (!(await ownLivePages(c.env.DB, me.id, [pageId], now)).has(pageId)) return apiError(c, 404, "not_found", "Page not found");
     await setRoomOnly(c.env.DB, me.id, [pageId], body.on, now);
+    gateChanged(c.env, [pageId], (w) => c.executionCtx.waitUntil(w));
     return c.json({ id: pageId, room_only: body.on });
   } catch (err) {
     return unavailable(c, "room_only_set_failed", err);
@@ -756,8 +764,12 @@ export async function roomRulesFor(c: Ctx, pageId: string): Promise<RoomRules> {
   return roomRules(c.env.DB, pageId, Date.now());
 }
 
-/** For the document file route: whether a room named in a file link still holds the page, live, with the same gate. */
-export async function roomStillOpens(c: Ctx, roomId: string, pageId: string, gate: string): Promise<boolean> {
+/**
+ * For the document file route: whether a room named in a file link still holds
+ * the page, live, with the same gate, and (for a download) still allows downloads.
+ */
+export async function roomStillOpens(c: Ctx, roomId: string, pageId: string, gate: string, download = false): Promise<boolean> {
   const room = await itemOpensThrough(c.env.DB, roomId, pageId, Date.now());
-  return room !== null && (await roomGate(c.env.SESSION_SECRET, room)) === gate;
+  if (room === null || (download && !room.allowDownload)) return false;
+  return (await roomGate(c.env.SESSION_SECRET, room)) === gate;
 }

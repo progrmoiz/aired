@@ -67,8 +67,10 @@ og.get("/og/:id", async (c) => {
   if (metadata) {
     // A PIN-protected page's card shows neither its title nor its views
     // (lib/public-meta.ts).
-    title = cardTitle(metadata);
-    views = isGated(metadata) ? null : metadata.readCount;
+    // A page locked to data rooms is gated like a PIN page: no title, no views.
+    const gatedAs = lockedToRooms ? { ...metadata, pin: metadata.pin ?? "room" } : metadata;
+    title = cardTitle(gatedAs);
+    views = isGated(gatedAs) ? null : metadata.readCount;
     if (views !== null) {
       try {
         views = viewCountOf(await pageViewCounts(c.env.DB, [id]), id, metadata.readCount);

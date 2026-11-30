@@ -66,6 +66,7 @@ import { apiError } from '../lib/errors.ts';
 import { isOnboardingChoice, readOnboarding, saveOnboarding, type Onboarding } from '../lib/onboarding.ts';
 import { formsFor, kindsFor, pinsFor } from '../lib/library-store.ts';
 import { pendingAccountRevokes, sendRevokes, type PendingRevoke } from '../lib/source-revoke.ts';
+import { deleteRoomLockedPages } from '../lib/room-lock.ts';
 
 const me = new Hono<AppBindings>();
 
@@ -648,6 +649,14 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     brandLogoKeys = await ownerLogoKeys(c.env.DB, { kind: 'user', id: userId });
   } catch (err) {
     console.error('Failed to read brand kit logos during account deletion:', err);
+  }
+  // Pages locked to data rooms are deleted, not released: their rooms go with
+  // the account, and an anonymous page has none to be locked to (lib/room-lock.ts).
+  try {
+    await deleteRoomLockedPages(c.env, userId, c.executionCtx.waitUntil.bind(c.executionCtx));
+  } catch (err) {
+    console.error('Failed to delete room-locked pages during account deletion:', err);
+    return c.json({ error: 'Could not delete your account. Please try again.' }, 503);
   }
   // The account's pages become anonymous pages in D1 (the source of truth)
   // in the same batch as the account rows: both commit or neither, so a

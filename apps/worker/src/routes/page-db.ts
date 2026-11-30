@@ -1,3 +1,5 @@
+import { lockedGateMaterial, withRoomLock } from "../lib/room-lock.ts";
+import { roomLockMaterial } from "../lib/rooms-store.ts";
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
@@ -130,7 +132,7 @@ async function readBody(c: Context<AppBindings>): Promise<Record<string, unknown
 /** The page's gate as tokens are tied to it (same as routes/collect.ts). Throws on a D1 error. */
 async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined): Promise<string> {
   const entries = access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-  return pageGate(c.env.SESSION_SECRET, id, gateMaterial(pin, access, entries));
+  return pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(pin, access, entries)));
 }
 
 
@@ -210,6 +212,8 @@ async function dbCaller(c: Context<AppBindings>, op: string): Promise<DbCaller |
   const row = rowRead === null ? null : early(rowRead);
   const countsRead = early(kvRead().then((kv) => (kv !== null && kv.reads !== null ? pageViewCounts(env.DB, [id]) : null)));
   const entriesRead = early(kvRead().then((kv) => (kv?.access === "people" ? getAccessEntries(env.DB, id) : null)));
+  // A page locked to data rooms folds its rooms into the gate (lib/room-lock.ts): read alongside the rest.
+  const lockRead = early(roomLockMaterial(env.DB, id, now));
   const entRead = early(kvRead().then(async (kv) => (kv !== null && kv.ownerId !== null ? { ownerId: kv.ownerId, ent: await getEntitlements(env, kv.ownerId) } : null)));
 
   // As loadPage (lib/page-write.ts) has it, with the KV and D1 reads side by side.
@@ -233,7 +237,9 @@ async function dbCaller(c: Context<AppBindings>, op: string): Promise<DbCaller |
       if (counts !== null ? viewCountOf(counts, id, kvCount) >= reads : await viewsUsedUp(env.DB, id, reads, kvCount)) return problem(c, 410, "gone", "This page is gone.");
     }
     const entries = access === "people" ? ((await entriesRead()) ?? (await getAccessEntries(env.DB, id))) : [];
-    if ((await pageGate(env.SESSION_SECRET, id, gateMaterial(pin, access, entries))) !== check.gate) return GATE_CHANGED(c);
+    const lock = await lockRead();
+    const material = withRoomLock(gateMaterial(pin, access, entries), lock);
+    if ((await pageGate(env.SESSION_SECRET, id, material)) !== check.gate) return GATE_CHANGED(c);
   } catch {
     return unavailable(c);
   }

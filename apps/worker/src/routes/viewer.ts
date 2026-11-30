@@ -34,6 +34,7 @@ import { slideBeaconFor } from "../lib/slide-beacon.ts";
 import { openBeaconForRequest } from "./opens.ts";
 import { roomRulesFor, roomVisitFor } from "./rooms.ts";
 import { roomOnlyRefusal } from "../lib/room-page.ts";
+import { lockedGateMaterial } from "../lib/room-lock.ts";
 import { docViewFor } from "../lib/doc-serve.ts";
 import { commentPanelFor } from "../lib/comment-panel.ts";
 import { commentCounts } from "../lib/comments-store.ts";
@@ -172,6 +173,17 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     return embed ? embedCard(origin, id, "refused") : roomOnlyRefusal();
   }
   const allowPdf = metadata.allowPdf === true && roomVisit?.download !== false && !(roomVisit === null && !pageOwner && rules.noDownload);
+  // Every token this load gets is tied to the page's gate; a locked page's gate
+  // also holds its rooms, so changing or deleting a room ends them (lib/room-lock.ts).
+  let gateMat = gateMaterial(metadata.pin, metadata.access, entries);
+  if (rules.roomOnly) {
+    try {
+      gateMat = await lockedGateMaterial(c.env.DB, id, gateMat);
+    } catch (err) {
+      console.error("room lock read failed", { id, err: String(err) });
+      return new Response("This page can't be opened right now. Try again in a minute.", { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "30" } });
+    }
+  }
 
   // Count the view while R2 fetches the HTML: one D1 write (lib/view-counts.ts),
   // atomic, so a view limit holds. No KV write. If D1 fails, the page still
@@ -233,7 +245,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   if (visitor !== null && metadata.ownerId !== null) logVisit(c, id, metadata.ownerId, visitor);
 
   const headers = new Headers();
-  applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted && roomVisit === null, embed });
+  applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted && roomVisit === null && !rules.roomOnly, embed });
   // A private page is for this browser only: no shared cache keeps a copy.
   if (restricted) headers.set("Cache-Control", "private, no-store");
   // Inside a data room the page sits in the room's frame on aired's own origin.
@@ -275,7 +287,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // window.aired for pages that use the data layer (lib/collect-page.ts):
   // a per-viewer token, so the response is never cached.
   const dataLayer = await dataLayerFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMaterial(metadata.pin, metadata.access, entries), html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMat, html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known,
   });
   if (dataLayer !== null) {
     headers.set("Cache-Control", "private, no-store");
@@ -288,7 +300,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // A PDF document (lib/doc-serve.ts): its viewer gets signed links to the
   // file, and its own Download button instead of the exports below.
   const docView = await docViewFor({
-    db: c.env.DB, secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, html, gate: gateMaterial(metadata.pin, metadata.access, entries), download: allowPdf, via: roomVisit !== null ? { kind: "room", roomId: roomVisit.roomId, roomGate: roomVisit.gate } : pageOwner ? { kind: "owner" } : { kind: "page" }, plan, nowMs: now,
+    db: c.env.DB, secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, html, gate: gateMat, download: allowPdf, via: roomVisit !== null ? { kind: "room", roomId: roomVisit.roomId, roomGate: roomVisit.gate } : pageOwner ? { kind: "owner" } : { kind: "page" }, plan, nowMs: now,
   }).catch((err) => {
     console.error("document config failed", { id, err: String(err) });
     return { isDoc: false, script: "" };
@@ -315,7 +327,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Live reload (lib/live-reload.ts): an open tab picks up a new version
   // of the page within seconds. Tied to the page's gate, like the data layer.
   const liveReload = await liveReloadFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag: obj.etag, nowMs: now,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMat, etag: obj.etag, nowMs: now,
   }).catch((err) => {
     console.error("live reload token failed", { id, err });
     return "";
@@ -326,7 +338,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // layer it carries the db token (the room knows the viewer); otherwise a
   // watch token. Off whenever live reload is.
   const channel = liveReload === "" ? "" : await liveChannelFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag: obj.etag, dbToken: dataLayer?.dbToken ?? null, nowMs: now,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMat, etag: obj.etag, dbToken: dataLayer?.dbToken ?? null, nowMs: now,
   }).catch((err) => {
     console.error("live channel token failed", { id, err });
     return "";
@@ -337,7 +349,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // for how long. A page-scoped token, tied to the gate; no viewer id.
   const slideBeacon = await slideBeaconFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, html, ownerId: metadata.ownerId,
-    viewerId: viewerUser ? viewerUser.id : null, plan, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
+    viewerId: viewerUser ? viewerUser.id : null, plan, gate: gateMat, nowMs: now,
   }).catch((err) => {
     console.error("slide beacon token failed", { id, err });
     return "";
@@ -349,7 +361,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // owner or a bot reports an open once it has been on screen a moment,
   // under the visitor's confirmed email or recipient link (?r=) if any.
   const openBeacon = await openBeaconForRequest(c, {
-    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor ?? roomVisit?.email ?? null, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
+    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor ?? roomVisit?.email ?? null, html, embed, gate: gateMat, nowMs: now,
   }).catch((err) => {
     console.error("open beacon failed", { id, err: String(err) });
     return { script: "", recipient: false };
@@ -361,7 +373,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // to the gate, naming the owner when it's them looking; never anyone else.
   const commentPanel = await commentPanelFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, allowComments: metadata.allowComments === true, embed,
-    viewerId: viewerUser ? viewerUser.id : null, verifiedEmail: visitor, gate: gateMaterial(metadata.pin, metadata.access, entries),
+    viewerId: viewerUser ? viewerUser.id : null, verifiedEmail: visitor, gate: gateMat,
     open: async () => (await commentCounts(c.env.DB, id, metadata.ownerId!)).open, raised: badge || pdfHref !== null, nowMs: now,
   }).catch((err) => {
     console.error("comment panel failed", { id, err });
@@ -379,7 +391,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     const hasData = flags.sources > 0 || flags.hasData;
     const panel = hasData && (flags.dataPanel === "everyone" || (flags.dataPanel === "owner" && isOwner));
     dataPanel = await dataPanelFor({
-      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), panel, tables: flags.allowTables, owner: isOwner, ownerId: metadata.ownerId, nowMs: now,
+      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMat, panel, tables: flags.allowTables, owner: isOwner, ownerId: metadata.ownerId, nowMs: now,
     }).catch((err) => {
       console.error("data panel token failed", { id, err: String(err) });
       return "";
@@ -395,7 +407,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // response tells the page's service worker whether it may keep a copy
   // for offline. Never a copy that names its viewer or holds the owner's
   // tokens ("keep": the last anonymous copy stays).
-  const install = embed ? "embed" : installRefusal(metadata, now);
+  const install = embed ? "embed" : rules.roomOnly ? "off" : installRefusal(metadata, now);
   const personal = known !== null || visitor !== null || (viewerUser != null && viewerUser.id === metadata.ownerId);
   applyOfflineHeaders(headers, offlineMark({ refusal: install === "embed" ? "off" : install, embed, personal }), metadata.permanent ? null : metadata.expiresAt);
   // Only Pro pages use their own icon; a title that poses as a brand gets
@@ -425,7 +437,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
-    (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
+    (!embed && refusal === null && !rules.roomOnly ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
       appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + docView.script + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
   );
 
