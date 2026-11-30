@@ -35,7 +35,7 @@ export function AccountMenu({ name, plan, initial, defaultOpen, theme, onTheme, 
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem render={<a href="#account" />}><UserIcon />Account</DropdownMenuItem>
-        <DropdownMenuItem render={<a href="#brand" />}><PaletteIcon />Brand kit</DropdownMenuItem>
+        <DropdownMenuItem render={<a href="#brand" />}><PaletteIcon />Design systems</DropdownMenuItem>
         <DropdownMenuItem render={<a href="#billing" />}><CreditCardIcon />Plan &amp; billing</DropdownMenuItem>
         <DropdownMenuItem render={<a href="#connect" />}><PlugIcon />Connect your AI tools</DropdownMenuItem>
         <DropdownMenuItem render={<a href="#connect" />}><KeyRoundIcon />Developer keys</DropdownMenuItem>
