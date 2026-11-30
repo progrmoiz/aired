@@ -16,10 +16,13 @@
 --     'viewer', principal_id '<page>/<source>/<viewer>'), or NULL before it's
 --     finished.
 --   consent: SHA-256 of what the viewer agreed to (server, tool, arguments,
---     result, rows mode, scope). A run whose source no longer matches it
+--     result, transform, rows mode, scope). A run whose source no longer matches it
 --     never uses the token.
 --   status: pending (connecting), ok, error (last run failed) or reconnect.
---   rows, meta: the viewer's last good rows (JSON) and their facts.
+--   rows: the viewer's last good rows and their facts, AES-GCM sealed with
+--     SOURCES_KEY under the viewer's principal (lib/viewer-sources.ts), so
+--     the table (and D1 exports) never hold them readable. meta: unused (NULL).
+--     The table is also left out of backups (lib/backup.ts).
 --   version: goes up with every new set of rows.
 --   lease_until: unix ms a run holds it until; host: the server's host, for
 --     the per-host cap on runs at once.

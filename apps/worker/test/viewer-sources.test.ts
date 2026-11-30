@@ -31,8 +31,9 @@ const { listConnections, countConnections } = await import("../src/lib/source-co
 const { listPageDatasets } = await import("../src/lib/page-data-write.ts");
 const { PageRoom } = await import("../src/lib/page-room.ts");
 const { collectRuntime, usesDataLayer } = await import("../src/lib/collect-runtime.ts");
+const { BACKUP_SKIP_TABLES } = await import("../src/lib/backup.ts");
 const {
-  consentHash, dropPageViewers, pruneViewersOffList, pruneViewerSources, runViewerSource, viewerCounts, getViewerSource,
+  consentHash, dropPageViewers, isKnownMcpHost, openViewerRows, pruneViewersOffList, pruneViewerSources, runViewerSource, viewerCounts, getViewerSource,
 } = await import("../src/lib/viewer-sources.ts");
 const { setLogSink } = await import("../src/lib/log.ts");
 
@@ -82,7 +83,7 @@ async function mcpServer(url: string, init: RequestInit, prm: string): Promise<R
   if (init.method === "DELETE") return new Response(null, { status: 204 });
   const auth = new Headers(init.headers).get("Authorization");
   const who = auth?.startsWith("Bearer ") ? tokens.get(auth.slice(7)) : undefined;
-  if (who === undefined) return new Response("unauthorized", { status: 401, headers: { "WWW-Authenticate": `Bearer resource_metadata="${prm}", scope="read"` } });
+  if (who === undefined) return new Response("unauthorized", { status: 401, headers: { "WWW-Authenticate": as.noScopes ? `Bearer resource_metadata="${prm}"` : `Bearer resource_metadata="${prm}", scope="read"` } });
   const msg = JSON.parse(String(init.body)) as { id?: number; method: string; params?: Record<string, unknown> };
   if (msg.id === undefined) return new Response(null, { status: 202 });
   if (msg.method === "initialize") return rpc(msg.id, { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake" } });
@@ -99,17 +100,20 @@ const as = {
   revoked: [] as string[],
   registered: 0,
   n: 0,
+  /** The server names no scopes anywhere: the provider's default would be granted. */
+  noScopes: false,
 };
 function resetAs() {
   as.codes.clear();
   as.revoked = [];
   as.registered = 0;
   as.n = 0;
+  as.noScopes = false;
 }
 
 async function authServer(url: string, init: RequestInit): Promise<Response> {
   const u = new URL(url);
-  if (u.pathname === "/.well-known/oauth-protected-resource/mcp") return Response.json({ resource: `${u.origin}/mcp`, authorization_servers: ["https://auth.example.com"], scopes_supported: ["read"] });
+  if (u.pathname === "/.well-known/oauth-protected-resource/mcp") return Response.json({ resource: `${u.origin}/mcp`, authorization_servers: ["https://auth.example.com"], ...(as.noScopes ? {} : { scopes_supported: ["read"] }) });
   if (u.pathname === "/.well-known/oauth-authorization-server") {
     return Response.json({
       issuer: "https://auth.example.com",
@@ -364,7 +368,12 @@ test("viewers: each connects their own account and gets only their own rows; nob
   // The consent page, on aired, names the owner and the app, and says who sees the rows.
   const page = await t.viewerPage(await t.acc(ALICE));
   assert.equal(page.res.status, 200);
-  assert.match(page.html, /<b>Olive Owner<\/b> asks to show your <b>mcp\.example\.com<\/b> data on this page\. Only you will see it\./);
+  assert.match(page.html, /<b>Olive Owner<\/b> asks to show your <b>mcp\.example\.com<\/b> data on this page\./);
+  // Who gets access is said plainly: the server's domain, which aired can't vouch for.
+  assert.match(page.html, /<b>example\.com<\/b> receives access to your <b>mcp\.example\.com<\/b> account each time this page refreshes\. aired can't control what example\.com does with it\./);
+  assert.match(page.html, /<b>Unverified app\.<\/b> aired doesn't know who runs <b>mcp\.example\.com<\/b>/);
+  assert.match(page.html, /aired itself never shows your rows to Olive Owner/);
+  assert.ok(!page.html.includes("Only you will see it"), "no promise aired can't keep about the server's side");
   assert.match(page.html, /page's own code, which Olive Owner wrote, gets your rows/, "rows mode page says the page's code gets them");
   assert.match(page.res.headers.get("Content-Security-Policy") ?? "", /default-src 'none'/);
   assert.ok(!/<script/i.test(page.html), "no scripts on aired's own page");
@@ -495,8 +504,8 @@ test("rows mode private: the page's code learns only whether the viewer is conne
   const t = await setup();
   await addSource(t);
   const page = await t.viewerPage(await t.acc(ALICE));
-  assert.match(page.html, /Only you will see it\./);
-  assert.match(page.html, /not to the page's own code/);
+  assert.match(page.html, /aired itself never shows your rows to Olive Owner or to anyone else on the list, and doesn't hand them to the page's own code/);
+  assert.ok(!page.html.includes("page's own code, which Olive Owner wrote, gets your rows"), "no page-code warning in private mode");
   await t.connect(ALICE);
   const r = await t.vsource(await t.dbToken(ALICE), { name: "issues" });
   assert.equal(r.body.connected, true);
@@ -612,7 +621,7 @@ test("owner changes: new arguments, transform, server or rows mode drop every vi
   assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE principal_kind = 'viewer'").get()!.n, 0);
   assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM viewer_sources").get()!.n, 0);
   assert.equal(as.revoked.length - before, 2);
-  assert.ok(as.revoked.every((tok) => tok.startsWith("rt_")), "the refresh tokens, ending each grant");
+  assert.ok(as.revoked.every((tok) => tok.startsWith("at_")), "only access tokens: revoking a refresh token could end the person's grant to aired's shared app everywhere");
   // The page's code learns they must connect again; nothing ran with the old consent.
   const callsBefore = mcp.calls.length;
   const r = await t.vsource(await t.dbToken(ALICE), { name: "issues" });
@@ -667,7 +676,7 @@ test("tokens are deleted on disconnect (revoked), when the viewer leaves the lis
   assert.equal(out.body.disconnected, true);
   assert.equal(count(), 2);
   assert.equal(cons(), 2);
-  assert.match(as.revoked.at(-1)!, /^rt_carol_/);
+  assert.match(as.revoked.at(-1)!, /^at_carol_/);
   // And from aired's own page.
   await t.connect(CAROL);
   const c = await t.acc(CAROL);
@@ -764,9 +773,9 @@ test("limits: viewers per page, runs per viewer per hour, and runs per page per 
     assert.deepEqual(own.body.refresh, { status: "skipped", reason: "host_busy" }, "this owner's share (2) is taken");
     t.raw.prepare("DELETE FROM viewer_sources WHERE owner_id = 7 AND page_id = 'other'").run();
     t.raw.prepare("UPDATE viewer_sources SET lease_until = NULL WHERE viewer_id = ?").run(await t.vid(ALICE));
-    for (let i = 6; i < 16; i++) lease(8, i);
+    for (let i = 6; i < 64; i++) lease(8, i);
     const global = await t.vsource(await t.dbToken(BOB), { name: "issues", refresh: true });
-    assert.deepEqual(global.body.refresh, { status: "skipped", reason: "host_busy" }, "the host's global cap (16)");
+    assert.deepEqual(global.body.refresh, { status: "skipped", reason: "host_busy" }, "the host's global backstop (64)");
   } finally {
     Object.assign(SOURCE_LIMITS.free, saved);
   }
@@ -858,7 +867,7 @@ test("review fixes: consent shows arguments and scope; no opener; view limit; re
   }
   await addSource(t, { scope: "issues:read", viewer_rows: "private" });
   const page = await t.viewerPage(await t.acc(ALICE));
-  assert.match(page.html, /Arguments: <code>\{&quot;state&quot;:&quot;open&quot;\}<\/code>/);
+  assert.match(page.html, /Arguments sent with every call:<\/p><pre[^>]*>\{\n  &quot;state&quot;: &quot;open&quot;\n\}<\/pre>/);
   assert.match(page.html, /Access asked for: <code>issues:read<\/code>/);
   assert.equal(page.res.headers.get("Cross-Origin-Opener-Policy"), "same-origin");
   assert.equal(page.res.headers.get("Cross-Origin-Resource-Policy"), "same-origin");
@@ -893,4 +902,136 @@ test("review fixes: consent shows arguments and scope; no opener; view limit; re
   t.raw.prepare("INSERT OR REPLACE INTO page_views (page_id, count) VALUES ('team', 5)").run();
   const gone = await t.fetchApp("/p/team/source/issues", { cookie: await t.acc(ALICE) });
   assert.equal(gone.status, 410);
+});
+
+
+// --- Second review round ------------------------------------------------------------------
+
+test("consent: a known provider gets no warning; any other server is an unverified app, named by its domain", async () => {
+  assert.ok(isKnownMcpHost("mcp.linear.app") && isKnownMcpHost("MCP.SENTRY.DEV") && isKnownMcpHost("mcp.stripe.com"));
+  assert.ok(!isKnownMcpHost("mcp.linear.app.evil.com") && !isKnownMcpHost("linear.app") && !isKnownMcpHost("mcp.example.com"));
+  const t = await setup();
+  await addSource(t, { server: "https://mcp.linear.app/mcp" });
+  const known = await t.viewerPage(await t.acc(ALICE));
+  assert.match(known.html, /<b>linear\.app<\/b> receives access to your <b>mcp\.linear\.app<\/b> account each time this page refreshes/);
+  assert.ok(!known.html.includes("Unverified app"));
+  assert.match(known.html, /the provider's own MCP server/);
+});
+
+test("connect: a server that names no scopes (and none set) is refused, so its default access is never granted on a viewer's account", async () => {
+  const t = await setup();
+  await addSource(t);
+  as.noScopes = true;
+  const cookie = await t.acc(ALICE);
+  const { nonce } = await t.viewerPage(cookie);
+  const res = await t.post(cookie, { nonce, action: "connect" });
+  assert.equal(res.status, 409);
+  assert.match(await res.text(), /doesn&#39;t say what access it grants/);
+  assert.equal(as.registered, 0, "aired didn't even register");
+});
+
+test("storage: a viewer's rows are sealed in D1 under their principal, and left out of backups", async () => {
+  const t = await setup();
+  const s = await addSource(t, { viewer_rows: "page" });
+  await t.connect(ALICE);
+  const raw = t.raw.prepare("SELECT rows, meta FROM viewer_sources").get() as { rows: string; meta: string | null };
+  assert.match(raw.rows, /^v1\./);
+  assert.equal(raw.meta, null);
+  noSecrets(raw.rows, "the stored row");
+  const row = (await getViewerSource(t.db, "team", s.id, await t.vid(ALICE)))!;
+  assert.deepEqual((await openViewerRows(t.env, row))!.rows.map((r: any) => r.id), ["A-1", "A-2"]);
+  // Moved under another viewer's key, it doesn't open.
+  assert.equal(await openViewerRows(t.env, { ...row, viewerId: await t.vid(BOB) }), null);
+  assert.ok(BACKUP_SKIP_TABLES.has("viewer_sources"));
+});
+
+test("limits: each connected viewer keeps a fair share of the page's runs an hour", async () => {
+  const t = await setup();
+  const saved = { ...SOURCE_LIMITS.free };
+  try {
+    SOURCE_LIMITS.free.viewerRunsPerHour = 100;
+    SOURCE_LIMITS.free.pageViewerRunsPerHour = 4;
+    await addSource(t, { viewer_rows: "page" });
+    await t.connect(ALICE); // 1 of the page's 4
+    await t.connect(BOB); // 2 of 4
+    const alice = await t.dbToken(ALICE);
+    const bob = await t.dbToken(BOB);
+    assert.equal((await t.vsource(alice, { name: "issues", refresh: true })).body.refresh, undefined); // 3
+    assert.equal((await t.vsource(alice, { name: "issues", refresh: true })).body.refresh, undefined); // 4: used up
+    assert.deepEqual((await t.vsource(alice, { name: "issues", refresh: true })).body.refresh, { status: "skipped", reason: "page_limit" }, "Alice is past her share (4 / 2 viewers)");
+    assert.equal((await t.vsource(bob, { name: "issues", refresh: true })).body.refresh, undefined, "Bob still has his share although the page's budget is used up");
+    assert.deepEqual((await t.vsource(bob, { name: "issues", refresh: true })).body.refresh, { status: "skipped", reason: "page_limit" });
+  } finally {
+    Object.assign(SOURCE_LIMITS.free, saved);
+  }
+});
+
+test("private mode: pushes carry no version, whether a run worked or failed", async () => {
+  const t = await setup();
+  await addSource(t);
+  await t.connect(ALICE);
+  await t.vsource(await t.dbToken(ALICE), { name: "issues", refresh: true });
+  mcp.tools = [{ name: "my_issues", annotations: { readOnlyHint: false } }];
+  await t.vsource(await t.dbToken(ALICE), { name: "issues", refresh: true });
+  const vp = t.pushes.filter((p) => p.t === "vsource");
+  assert.ok(vp.length >= 3);
+  assert.ok(vp.every((p) => p.v === 0), JSON.stringify(vp.map((p) => p.v)));
+});
+
+test("owner changes: only the transform, or only rows mode private to page, revokes and deletes every viewer's token", async () => {
+  for (const change of ["transform", "rows_mode"] as const) {
+    const t = await setup();
+    const s = await addSource(t, { viewer_rows: "private" });
+    await t.connect(ALICE);
+    await t.connect(BOB);
+    const before = as.revoked.length;
+    const body = change === "transform" ? { transform: { fields: ["id"] } } : { config: { ...perViewer().config, viewer_rows: "page" } };
+    const res = await json(await t.owner("PATCH", `/api/pages/team/sources/${s.id}`, body));
+    assert.equal(res.viewers_disconnected, 2, change);
+    assert.equal(as.revoked.length - before, 2, `${change}: both revoked at the server`);
+    assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM source_connections WHERE principal_kind = 'viewer'").get() as { n: number }).n, 0, change);
+    assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM viewer_sources").get() as { n: number }).n, 0, change);
+  }
+});
+
+test("an owner-mode source naming a viewer's connection id is refused at create, test and run", async () => {
+  const t = await setup();
+  await addSource(t, { viewer_rows: "page" });
+  await t.connect(ALICE);
+  const cid = (t.raw.prepare("SELECT id FROM source_connections WHERE principal_kind = 'viewer'").get() as { id: string }).id;
+  const owned = { name: "steal", kind: "mcp", config: { server: SERVER, tool: "my_issues", auth: "oauth", connection: cid } };
+  const created = await t.owner("POST", "/api/pages/team/sources", owned);
+  assert.equal((await json(created)).error.code, "connect_required", "create");
+  const tested = await t.owner("POST", "/api/pages/team/sources/test", { kind: "mcp", config: owned.config });
+  assert.equal((await json(tested)).error.code, "connect_required", "test");
+  // Written straight into D1 (as a bug might), a run still can't load it as the owner's.
+  t.raw.prepare("INSERT INTO page_sources (id, page_id, owner_id, name, kind, config, schedule, created_at, updated_at) VALUES ('src_stealstealst', 'team', 7, 'steal', 'mcp', ?, 'manual', 0, 0)").run(JSON.stringify({ ...owned.config, result: "auto", arguments: {} }));
+  const calls = mcp.calls.length;
+  const run = await runSource(t.env as never, "src_stealstealst", "manual");
+  assert.equal(run.status === "error" && run.code, "reconnect", JSON.stringify(run));
+  assert.equal(mcp.calls.length, calls, "the tool was never called with Alice's token");
+});
+
+test("viewer B's token never gets viewer A's rows: not from /c/:id/vsource, not over the socket", async () => {
+  const t = await setup();
+  await addSource(t, { viewer_rows: "page" });
+  await t.connect(ALICE);
+  await t.connect(BOB);
+  const aliceId = await t.vid(ALICE);
+  const bobId = await t.vid(BOB);
+  // Both in the room, with their real ids.
+  const tab = (sub: string) => { const ws = new FakeSocket(); t.room.accept(ws as unknown as WebSocket, { sub, kind: "email", name: null }); ws.sent = []; return ws; };
+  const aSock = tab(aliceId);
+  const bSock = tab(bobId);
+  const bob = await t.dbToken(BOB);
+  for (const body of [{ name: "issues" }, { name: "issues", refresh: true }, { name: "issues", viewer: aliceId }, { name: "issues", token_for: ALICE }]) {
+    const r = await t.vsource(bob, body);
+    assert.deepEqual(r.body.rows.map((x: any) => x.id), ["B-1"], JSON.stringify(body));
+    noSecrets(JSON.stringify(r.body).replace(/bob medical leave/g, ""), "Bob's answer");
+  }
+  bSock.sent = [];
+  aSock.sent = [];
+  await t.vsource(await t.dbToken(ALICE), { name: "issues", refresh: true });
+  assert.equal(bSock.messages().length, 0, "Bob's socket hears nothing of Alice's run");
+  assert.deepEqual(aSock.messages().map((m) => Object.keys(m).sort()), [["name", "t", "v"]], "Alice's socket gets a signal with no rows");
 });

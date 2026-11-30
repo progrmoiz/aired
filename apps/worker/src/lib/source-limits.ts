@@ -80,8 +80,8 @@ export const VIEWER_ROWS_MAX_BYTES = 512 * 1024;
 export const VIEWER_IDLE_MS = 30 * 86_400_000;
 /** A per-viewer source with no "refresh on open" setting caches a viewer's rows this long. */
 export const VIEWER_DEFAULT_CACHE_SECONDS = 15 * 60;
-/** Runs for viewers of one server host at once, across every page and owner. */
-export const VIEWER_HOST_CONCURRENCY = 16;
+/** Runs for viewers of one server host at once, across every page and owner: a backstop, well above what a few owners can hold. */
+export const VIEWER_HOST_CONCURRENCY = 64;
 /** Of those, the most one owner's pages may hold, so one owner can't keep a host busy for everyone else. */
 export const VIEWER_HOST_CONCURRENCY_PER_OWNER = 2;
 /** How long one viewer run holds its lease beyond the plan's time per run. */

@@ -49,7 +49,7 @@ import { log } from "./log.ts";
 import { onList } from "./access-list.ts";
 import { getAccessEntries } from "./access-store.ts";
 import { emailViewerId } from "./viewer-identity.ts";
-import { redact, type Secrets, type SecretsEnv } from "./source-secrets.ts";
+import { encryptSecrets, openSecrets, redact, type Secrets, type SecretsEnv } from "./source-secrets.ts";
 import { dohResolver, SourceFetchError } from "./source-net.ts";
 import { revokeToken, sha256Hex } from "./source-oauth.ts";
 import { connectionAuth, getViewerConnection, openConnection, type ConnectionRow } from "./source-connections.ts";
@@ -58,6 +58,49 @@ import { sourceHost } from "./source-kinds.ts";
 import { takeDurableSlot } from "./durable-limit.ts";
 import { pushToRoom, type RoomEnv } from "./room-push.ts";
 import { sourceLimits, VIEWER_DEFAULT_CACHE_SECONDS, VIEWER_HOST_CONCURRENCY, VIEWER_HOST_CONCURRENCY_PER_OWNER, VIEWER_IDLE_MS, VIEWER_LEASE_EXTRA_MS, VIEWER_ROWS_MAX_BYTES } from "./source-limits.ts";
+
+/**
+ * MCP servers aired knows who runs (exact hosts). Any other server gets an
+ * "unverified app" warning on the consent page: whoever runs it receives the
+ * viewer's access token on every run. Add a host here only once it's checked
+ * to be the provider's own official MCP server.
+ */
+export const KNOWN_MCP_HOSTS: ReadonlySet<string> = new Set([
+  "mcp.linear.app",
+  "mcp.sentry.dev",
+  "mcp.stripe.com",
+  "mcp.notion.com",
+  "mcp.atlassian.com",
+  "mcp.asana.com",
+  "api.githubcopilot.com",
+  "mcp.intercom.com",
+]);
+
+export function isKnownMcpHost(host: string): boolean {
+  return KNOWN_MCP_HOSTS.has(host.toLowerCase().replace(/\.$/, ""));
+}
+
+/** A viewer's rows are sealed with SOURCES_KEY, bound to their principal: unreadable in D1, its backups, or under any other viewer. */
+const rowsAad = (principal: string) => `vrows:${principal}`;
+
+async function sealRows(env: SecretsEnv, principal: string, rows: string, meta: string): Promise<string> {
+  return encryptSecrets(env, rowsAad(principal), { rows, meta }, rowsAad(principal));
+}
+
+/** A viewer's own rows and their facts, or null when there are none (or they can't be read as theirs). */
+export async function openViewerRows(env: SecretsEnv, row: ViewerSourceRow): Promise<{ rows: unknown[]; meta: Record<string, unknown> | null } | null> {
+  if (row.sealed === null) return null;
+  const principal = viewerPrincipal(row.pageId, row.sourceId, row.viewerId);
+  try {
+    const opened = await openSecrets(env, rowsAad(principal), row.sealed);
+    if (opened.bound !== rowsAad(principal) || typeof opened.secrets.rows !== "string") return null;
+    const rows = JSON.parse(opened.secrets.rows) as unknown;
+    const meta = typeof opened.secrets.meta === "string" ? (JSON.parse(opened.secrets.meta) as Record<string, unknown>) : null;
+    return Array.isArray(rows) ? { rows, meta } : null;
+  } catch {
+    return null;
+  }
+}
 import type { SourceRow } from "./source-store.ts";
 import type { McpAuth } from "./source-mcp.ts";
 
@@ -115,8 +158,8 @@ export type ViewerSourceRow = {
   connectionId: string | null;
   consent: string;
   status: "pending" | "ok" | "error" | "reconnect";
-  rows: unknown[] | null;
-  meta: Record<string, unknown> | null;
+  /** The viewer's rows and meta, sealed (openViewerRows); null before a good run. */
+  sealed: string | null;
   rowCount: number | null;
   version: number;
   lastRunAt: number | null;
@@ -154,15 +197,6 @@ type DbRow = {
   last_used_at: number;
 };
 
-function parse<T>(text: string | null): T | null {
-  if (text === null) return null;
-  try {
-    return JSON.parse(text) as T;
-  } catch {
-    return null;
-  }
-}
-
 function fromDb(r: DbRow): ViewerSourceRow {
   const status = r.status === "ok" || r.status === "error" || r.status === "reconnect" ? r.status : "pending";
   return {
@@ -174,8 +208,7 @@ function fromDb(r: DbRow): ViewerSourceRow {
     connectionId: r.connection_id,
     consent: r.consent,
     status,
-    rows: parse<unknown[]>(r.rows),
-    meta: parse<Record<string, unknown>>(r.meta),
+    sealed: r.rows,
     rowCount: r.row_count,
     version: r.version,
     lastRunAt: r.last_run_at,
@@ -276,9 +309,10 @@ export async function revokeConnection(env: ViewerSourcesEnv, row: ConnectionRow
   const s = await openConnection(env, row).catch(() => null);
   if (s === null || !s.revocation_endpoint) return false;
   const opts = { deadline: Date.now() + 5000, maxBytes: 64 * 1024, ownHosts: ownHosts(env), resolve: dohResolver(fetcher ?? fetch), ...(fetcher ? { fetcher } : {}) };
-  // Revoking the refresh token ends the whole grant at servers that follow RFC 7009 2.1.
-  const token = s.tokens.refresh_token ?? s.tokens.access_token;
-  return revokeToken(s.revocation_endpoint, s.client, token, s.tokens.refresh_token ? "refresh_token" : "access_token", opts);
+  // Only the access token. Revoking the refresh token can end the person's whole grant to aired's
+  // shared app at that server: every page they connected and their own owner-mode sign-in. aired
+  // deletes its copy of the refresh token instead, which is what makes it unusable to aired.
+  return revokeToken(s.revocation_endpoint, s.client, s.tokens.access_token, "access_token", opts);
 }
 
 /** Delete viewer sign-ins by id (and revoke the first few), then their rows by the WHERE given. */
@@ -422,13 +456,16 @@ export async function runViewerSource(env: ViewerSourcesEnv, source: SourceRow, 
   }
   const row = fromDb(claimed);
   const release = () => env.DB.prepare("UPDATE viewer_sources SET lease_until = NULL WHERE page_id = ? AND source_id = ? AND viewer_id = ?").bind(source.pageId, source.id, viewerId).run();
+  // The page's runs an hour, with a fair share kept for each connected viewer: a viewer still
+  // within budget / viewers this hour runs even when others used the page's budget up.
   let underPage = true;
   try {
     underPage = await takeDurableSlot(env.DB, `vsrc:page:${source.pageId}`, { limit: limits.pageViewerRunsPerHour, windowSeconds: 3600 }, started);
   } catch {
     underPage = true; // the per-viewer count above still holds
   }
-  if (!underPage) {
+  const fairShare = underPage ? 0 : Math.floor(limits.pageViewerRunsPerHour / Math.max(1, (await connectedViewers(env.DB, source.pageId)).length));
+  if (!underPage && row.runsCount > fairShare) {
     await release().catch(() => {});
     return { status: "skipped", reason: "page_limit" };
   }
@@ -450,16 +487,18 @@ export async function runViewerSource(env: ViewerSourcesEnv, source: SourceRow, 
     const text = JSON.stringify(got.rows);
     if (text.length > VIEWER_ROWS_MAX_BYTES) throw new SourceFetchError("too_large", `Your rows come to more than ${VIEWER_ROWS_MAX_BYTES / 1024} KB, the most aired keeps for one person.`);
     const meta = { ...datasetMeta(source, got.columns, got.rows.length, now()), per_viewer: true, ...(got.note ? { note: got.note.slice(0, 300) } : {}) };
+    const sealed = await sealRows(env, principal, text, JSON.stringify(meta));
     const saved = await env.DB
       .prepare(
-        `UPDATE viewer_sources SET rows = ?, meta = ?, row_count = ?, version = version + 1, status = 'ok', last_ok_at = ?, last_error = NULL, fail_count = 0, lease_until = NULL, updated_at = ?
+        `UPDATE viewer_sources SET rows = ?, meta = NULL, row_count = ?, version = version + 1, status = 'ok', last_ok_at = ?, last_error = NULL, fail_count = 0, lease_until = NULL, updated_at = ?
          WHERE page_id = ? AND source_id = ? AND viewer_id = ? AND consent = ? AND connection_id = ? RETURNING version`,
       )
-      .bind(text, JSON.stringify(meta), got.rows.length, now(), now(), source.pageId, source.id, viewerId, consent, row.connectionId)
+      .bind(sealed, got.rows.length, now(), now(), source.pageId, source.id, viewerId, consent, row.connectionId)
       .first<{ version: number }>();
     // The source changed (or the viewer disconnected) while this ran: nothing is kept.
     if (saved === null) return { status: "skipped", reason: "not_connected" };
-    await pushToRoom(env, source.pageId, { t: "vsource", name: source.name, v: saved.version, viewer: viewerId });
+    // Private: no version, so the push says nothing about whether the run worked.
+    await pushToRoom(env, source.pageId, { t: "vsource", name: source.name, v: rowsMode(source.config) === "private" ? 0 : saved.version, viewer: viewerId });
     log("info", "viewer_source_run", { source: source.id, page: source.pageId, trigger, rows: got.rows.length, ms: now() - started });
     return { status: "ok", rows: got.rows.length, version: saved.version, durationMs: now() - started };
   } catch (err) {
@@ -473,7 +512,7 @@ export async function runViewerSource(env: ViewerSourcesEnv, source: SourceRow, 
       .catch(() => {});
     // The owner's logs get the code only: a viewer's error can carry their data.
     log("warn", "viewer_source_run_failed", { source: source.id, page: source.pageId, trigger, code, err: redact(code, hidden()) });
-    await pushToRoom(env, source.pageId, { t: "vsource", name: source.name, v: row.version, viewer: viewerId });
+    await pushToRoom(env, source.pageId, { t: "vsource", name: source.name, v: rowsMode(source.config) === "private" ? 0 : row.version, viewer: viewerId });
     return { status: "error", code, error, durationMs: now() - started };
   }
 }

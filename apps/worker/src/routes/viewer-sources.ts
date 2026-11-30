@@ -21,7 +21,7 @@ import { sourceLimits, MCP_META_MAX_BYTES, MCP_OAUTH_FLOW_SECONDS } from "../lib
 import { redact, sourcesKeySet } from "../lib/source-secrets.ts";
 import { checkSourceUrl, dohResolver, plainText, safeFetch, SourceFetchError } from "../lib/source-net.ts";
 import { MCP_PROTOCOL_VERSION } from "../lib/source-mcp.ts";
-import { authorizeUrl, discoverOAuth, exchangeCode, loadPsl, pkceChallenge, randomToken, registerClient, sameSite, sha256Hex } from "../lib/source-oauth.ts";
+import { authorizeUrl, discoverOAuth, exchangeCode, loadPsl, pkceChallenge, randomToken, registerClient, sameSite, sha256Hex, siteOf } from "../lib/source-oauth.ts";
 import {
   clientRedirect,
   completeConnection,
@@ -40,7 +40,9 @@ import { ownHosts } from "../lib/source-runner.ts";
 import {
   connectedViewers,
   getViewerSource,
+  isKnownMcpHost,
   isPerViewer,
+  openViewerRows,
   isStale,
   linkConnection,
   removeViewer,
@@ -181,7 +183,7 @@ async function tokenViewer(c: C): Promise<TokenViewer | Response> {
 }
 
 /** What the page's code gets: rows only in rows mode "page"; never anyone else's, never the owner's view. */
-function stateView(origin: string, page: LoadedPage, s: SourceRow, row: ViewerSourceRow | null, run: ViewerRunResult | null) {
+function stateView(origin: string, page: LoadedPage, s: SourceRow, row: ViewerSourceRow | null, run: ViewerRunResult | null, opened: { rows: unknown[]; meta: Record<string, unknown> | null } | null) {
   const mode = rowsMode(s.config);
   const connected = row !== null && row.connectionId !== null && row.status !== "reconnect";
   const out: Record<string, unknown> = {
@@ -198,8 +200,8 @@ function stateView(origin: string, page: LoadedPage, s: SourceRow, row: ViewerSo
     connect_url: `${origin}/p/${encodeURIComponent(page.row.id)}/source/${encodeURIComponent(s.name)}`,
   };
   if (mode === "page") {
-    out.rows = connected && row !== null && row.rows !== null ? row.rows : null;
-    out.meta = connected && row !== null ? row.meta : null;
+    out.rows = connected && opened !== null ? opened.rows : null;
+    out.meta = connected && opened !== null ? opened.meta : null;
     out.error = row !== null && (row.status === "error" || row.status === "reconnect") ? row.lastError : null;
   } else {
     // Private: the page's code learns only whether this viewer is connected. aired's own page shows the rows.
@@ -232,7 +234,9 @@ viewerSources.post("/c/:id/vsource", async (c) => {
       row = await getViewerSource(c.env.DB, who.page.row.id, s.id, who.viewer.id);
     }
   }
-  return c.json(stateView(siteOrigin(c.env), who.page, s, row, run));
+  // Rows are opened only for this viewer, and only when the page's code may have them.
+  const opened = row !== null && rowsMode(s.config) === "page" ? await openViewerRows(c.env, row) : null;
+  return c.json(stateView(siteOrigin(c.env), who.page, s, row, run, opened));
 });
 
 viewerSources.post("/c/:id/vsource/disconnect", async (c) => {
@@ -370,17 +374,37 @@ function rowsTable(rows: unknown[]): string {
   return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>${rows.length > VIEW_ROWS ? `<p class="meta">Showing ${VIEW_ROWS} of ${rows.length} rows.</p>` : ""}`;
 }
 
-/** The words a viewer agrees to: who asks, what aired calls, who sees the rows. */
-function consentText(owner: string, s: SourceRow): string {
-  const app = esc(hostOf(s));
-  const ask = `<p class="lead"><b>${esc(owner)}</b> asks to show your <b>${app}</b> data on this page. Only you will see it.</p>`;
-  const args = JSON.stringify(s.config.arguments ?? {});
-  const details = `<p class="meta">Arguments: <code>${esc(args.length > 300 ? `${args.slice(0, 299)}…` : args)}</code>${typeof s.config.scope === "string" ? ` · Access asked for: <code>${esc(s.config.scope)}</code>` : " · Access asked for: only the read scopes the server offers"}${s.transform ? " · The rows are reshaped before they're shown" : ""}</p>`;
-  const what = `<p>aired will call <b>${esc(String(s.config.tool))}</b> on <b>${app}</b> with your account when you open this page or refresh it. It only calls a tool that ${app} itself marks read-only, with settings ${esc(owner)} chose and can't change without asking you again.</p>${details}`;
-  if (rowsMode(s.config) === "page") {
-    return `${ask}${what}<p>aired never shows your rows to ${esc(owner)} or to anyone else on the list.</p><p class="warn">This page's own code, which ${esc(owner)} wrote, gets your rows to draw them in your browser. Like any web page's code, it could send what it shows you elsewhere. Connect only if you trust ${esc(owner)} with this data.</p>`;
+/** The server's registrable domain (lib/source-oauth.ts siteOf): who receives the viewer's access. */
+async function serverDomain(s: SourceRow): Promise<string> {
+  const host = hostOf(s);
+  try {
+    return siteOf(host, await loadPsl());
+  } catch {
+    return host;
   }
-  return `${ask}${what}<p>Your rows are shown only on this aired page, to you: not to ${esc(owner)}, not to anyone else on the list, and not to the page's own code. Disconnect any time and aired deletes your sign-in.</p>`;
+}
+
+/**
+ * The words a viewer agrees to: who asks, who receives access to their
+ * account (the server's domain, which the owner chose and aired can't
+ * vouch for), what aired calls, and who aired shows the rows to.
+ */
+function consentText(owner: string, s: SourceRow, domain: string): string {
+  const host = hostOf(s);
+  const app = esc(host);
+  const ask = `<p class="lead"><b>${esc(owner)}</b> asks to show your <b>${app}</b> data on this page.</p>`;
+  const access = `<p class="lead"><b>${esc(domain)}</b> receives access to your <b>${app}</b> account each time this page refreshes. aired can't control what ${esc(domain)} does with it.</p>`;
+  const trust = isKnownMcpHost(host)
+    ? `<p class="meta">${app} is the provider's own MCP server, as far as aired knows.</p>`
+    : `<p class="warn"><b>Unverified app.</b> aired doesn't know who runs <b>${app}</b>. ${esc(owner)} chose it, and whoever runs ${esc(domain)} gets access to your account there, and sees your data. Connect only if you know and trust who runs ${esc(domain)}.</p>`;
+  const args = JSON.stringify(s.config.arguments ?? {}, null, 2);
+  const details = `<p class="meta">Access asked for: ${typeof s.config.scope === "string" ? `<code>${esc(s.config.scope)}</code>` : "only the read scopes the server offers"}${s.transform ? " · The rows are reshaped before they're shown" : ""}. Arguments sent with every call:</p><pre style="max-height:220px;overflow:auto;background:#141416;border:1px solid #222;border-radius:8px;padding:10px;font-size:12px;color:#ddd;white-space:pre-wrap;word-break:break-all">${esc(args)}</pre>`;
+  const what = `<p>aired will call <b>${esc(String(s.config.tool))}</b> on <b>${app}</b> with your account when you open this page or refresh it. It only calls a tool that ${app} itself marks read-only, with settings ${esc(owner)} chose and can't change without asking you again.</p>${details}`;
+  const airedSide = `<p>aired itself never shows your rows to ${esc(owner)} or to anyone else on the list${rowsMode(s.config) === "page" ? "" : ", and doesn't hand them to the page's own code: only this aired page shows them, to you"}. Disconnect any time and aired deletes your sign-in.</p>`;
+  const pageCode = rowsMode(s.config) === "page"
+    ? `<p class="warn">This page's own code, which ${esc(owner)} wrote, gets your rows to draw them in your browser. Like any web page's code, it could send what it shows you elsewhere. Connect only if you trust ${esc(owner)} with this data.</p>`
+    : "";
+  return `${ask}${access}${trust}${what}${airedSide}${pageCode}`;
 }
 
 viewerSources.get("/p/:id/source/:name", async (c) => {
@@ -403,22 +427,26 @@ viewerSources.get("/p/:id/source/:name", async (c) => {
   const connected = row !== null && row.connectionId !== null && row.status !== "reconnect";
   if (!connected) {
     const again = row !== null && row.status === "reconnect" ? `<p class="warn">Your sign-in expired, was revoked, or the page's owner changed what's asked. Connect again to keep seeing your data.</p>` : "";
-    return htmlPage(200, title, `<h1>${esc(title)}</h1>${you}${again}${consentText(owner, s)}<div class="row">${form("connect", `Connect ${esc(hostOf(s))}`, "go")}${back}</div>`);
+    return htmlPage(200, title, `<h1>${esc(title)}</h1>${you}${again}${consentText(owner, s, await serverDomain(s))}<div class="row">${form("connect", `Connect ${esc(hostOf(s))}`, "go")}${back}</div>`);
   }
   if (row !== null && row.connectionId !== null && isStale(row, s, now)) {
     await runViewerSource(c.env, s, who.viewerId, "open").catch(() => null);
   }
   const fresh = (await getViewerSource(c.env.DB, id, s.id, who.viewerId)) ?? row!;
   await touchViewerSource(c.env.DB, id, s.id, who.viewerId, now).catch(() => {});
+  const mineRows = await openViewerRows(c.env, fresh);
   const status = fresh.status === "error" ? `<p class="warn">The last refresh failed: ${esc(fresh.lastError ?? "unknown error")}</p>` : "";
   const when = fresh.lastOkAt !== null ? `Updated ${esc(new Date(fresh.lastOkAt).toISOString().replace("T", " ").slice(0, 16))} UTC · ${fresh.rowCount ?? 0} ${fresh.rowCount === 1 ? "row" : "rows"}` : "Not loaded yet";
   const justNow = c.req.query("connected") === "1" ? `<p class="lead">Connected. You can close this tab: the page shows your data now.</p>` : "";
-  const shown = rowsMode(s.config) === "page" ? `Only you see these rows on aired. The page's code gets them too, to draw them.` : `Only you see these rows: the page's owner and its code don't.`;
+  const domain = await serverDomain(s);
+  const shown = rowsMode(s.config) === "page"
+    ? `aired shows these rows only to you. The page's code gets them too, to draw them, and <b>${esc(domain)}</b> holds access to your account.`
+    : `aired shows these rows only to you, not to the page's owner or its code. <b>${esc(domain)}</b> holds access to your account while you stay connected.`;
   return htmlPage(
     200,
     title,
     `<h1>${esc(title)}</h1>${you}${justNow}<p>Your <b>${esc(hostOf(s))}</b> account is connected. ${shown}</p>${status}<p class="meta">${when} · <b>${esc(String(s.config.tool))}</b></p>
-<div class="row">${form("refresh", "Refresh", "go")}${form("disconnect", "Disconnect", "no")}${back}</div>${fresh.rows !== null ? rowsTable(fresh.rows) : ""}`,
+<div class="row">${form("refresh", "Refresh", "go")}${form("disconnect", "Disconnect", "no")}${back}</div>${mineRows !== null ? rowsTable(mineRows.rows) : ""}`,
   );
 });
 
@@ -501,8 +529,11 @@ async function startConnect(c: C, page: LoadedPage, s: SourceRow, email: string,
     if (!sameSite(as.issuer, server, psl)) {
       return connectError(409, s, page, `${hostOf(s)} sends sign-ins to another site (${new URL(as.issuer).hostname}), so aired won't connect your account through it.`);
     }
-    if (as.scope === null && as.scopes_offered !== null && typeof s.config.scope !== "string") {
-      return connectError(409, s, page, `${hostOf(s)} offers no read-only scope. The page's owner needs to choose the scopes viewers are asked for.`);
+    // Without a read scope to ask for, the server would grant its default access, often read-write: never on someone else's account.
+    if (as.scope === null) {
+      return connectError(409, s, page, as.scopes_offered === null
+        ? `${hostOf(s)} doesn't say what access it grants, so aired can't ask it for read-only access to your account. The page's owner can set the read scopes viewers are asked for.`
+        : `${hostOf(s)} offers no read-only scope. The page's owner needs to choose the read scopes viewers are asked for.`);
     }
     const authCheck = checkSourceUrl(as.authorization_endpoint, ownHosts(c.env));
     if (!authCheck.ok) return connectError(502, s, page, `The server's sign-in page can't be used: ${authCheck.error}`);
