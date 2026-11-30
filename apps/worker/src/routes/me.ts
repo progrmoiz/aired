@@ -35,6 +35,15 @@ import { PREVIEW_HEADERS, previewDecision } from '../lib/page-preview.js';
 import { readShotRows, renderShots, type ShotJob } from '../lib/og-render.js';
 import { BACKFILL_MAX, SHOT_CONTENT_TYPE, needsBackfill, renderAllowed, tileCacheControl, tileInfo, tileKey, versionFromEtag } from '../lib/og-shot.js';
 import { DELETED_TOKEN_HASH, claimedPageIds, releaseClaimsStatement } from '../lib/page-claims.ts';
+import { imageVersion, thumbHeaders, thumbKey } from '../lib/thumbnail.ts';
+import type { PageThumb } from '@aired/core';
+
+/** The page list's tile: an upload is its own tile (no placeholder); a moment's version names the moment too. */
+function tileWithThumb(tile: { v: string; lqip: string } | null, thumb: PageThumb | null): { v: string; lqip: string } | null {
+  if (thumb === null) return tile;
+  if (thumb.kind === 'upload') return { v: imageVersion('', thumb), lqip: '' };
+  return tile === null ? null : { v: imageVersion(tile.v, thumb), lqip: tile.lqip };
+}
 import type { ClaimRecord } from '../lib/claim-decision.js';
 import {
   claimPageRow,
@@ -270,7 +279,8 @@ me.get('/pages', async (c) => {
   if (pages.length > 0) {
     try {
       const rows = await readShotRows(c.env.DB, pages.map((p) => p.id));
-      for (const p of pages) p.tile = tileInfo(rows.get(p.id));
+      const thumbs = new Map(listed.rows.map((r) => [r.id, r.thumb]));
+      for (const p of pages) p.tile = tileWithThumb(tileInfo(rows.get(p.id)), thumbs.get(p.id) ?? null);
     } catch (err) {
       console.error('page_shots lookup failed while listing pages', { ownerId, err });
     }
@@ -350,11 +360,21 @@ async function ownedPage(c: { env: AppBindings['Bindings'] }, userId: number, id
 me.get('/pages/:id/tile', async (c) => {
   const user = c.get('user')!;
   const id = c.req.param('id');
-  if ((await ownedPage(c, user.id, id)) === null) return c.json({ error: 'Page not found' }, 404);
+  const facts = await ownedPage(c, user.id, id);
+  if (facts === null) return c.json({ error: 'Page not found' }, 404);
+  const asked = c.req.query('v');
+  // An uploaded thumbnail is the tile (lib/thumbnail.ts).
+  const thumb = facts.thumb ?? null;
+  if (thumb !== null && thumb.kind === 'upload') {
+    const up = await c.env.PAGES_BUCKET.get(thumbKey(id));
+    if (up === null) return c.json({ error: 'Page not found' }, 404);
+    return new Response(up.body, {
+      headers: thumbHeaders(thumb.type, tileCacheControl(asked !== undefined && asked === imageVersion('', thumb) && up.customMetadata?.v === thumb.v), { 'Cross-Origin-Resource-Policy': 'same-origin' }),
+    });
+  }
   const obj = await c.env.PAGES_BUCKET.get(tileKey(id));
   if (obj === null) return c.json({ error: 'Page not found' }, 404);
-  const version = obj.customMetadata?.html ? versionFromEtag(obj.customMetadata.html) : null;
-  const asked = c.req.query('v');
+  const version = obj.customMetadata?.html ? imageVersion(versionFromEtag(obj.customMetadata.html), thumb) : null;
   return new Response(obj.body, {
     headers: {
       'Content-Type': SHOT_CONTENT_TYPE,
@@ -387,10 +407,12 @@ me.post('/pages/shots', requireCsrfHeader, async (c) => {
   const rows = await readShotRows(c.env.DB, ids);
   const wanted = ids.filter((id) => needsBackfill(rows.get(id), now));
   const jobs: ShotJob[] = [];
+  const thumbs = new Map<string, PageThumb | null>();
   for (const id of wanted) {
     if (jobs.length >= BACKFILL_MAX) break;
     const metadata = await ownedPage(c, user.id, id);
     if (metadata === null || !renderAllowed(metadata, now)) continue;
+    thumbs.set(id, metadata.thumb ?? null);
     const obj = await c.env.PAGES_BUCKET.get(`pages/${id}/index.html`);
     if (obj === null) continue;
     jobs.push({ id, page: metadata, html: await obj.text(), htmlEtag: obj.etag });
@@ -398,7 +420,7 @@ me.post('/pages/shots', requireCsrfHeader, async (c) => {
   const done = await renderShots(c.env, jobs);
   const after = done.length > 0 ? await readShotRows(c.env.DB, done) : new Map();
   const tiles: Record<string, { v: string; lqip: string } | null> = {};
-  for (const id of done) tiles[id] = tileInfo(after.get(id));
+  for (const id of done) tiles[id] = tileWithThumb(tileInfo(after.get(id)), thumbs.get(id) ?? null);
   return c.json({ tiles });
 });
 

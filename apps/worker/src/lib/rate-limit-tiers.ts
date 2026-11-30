@@ -109,6 +109,15 @@ export const TIERS = {
   // Brand book pages and their files (/ds/:key...), per network: each reads
   // D1 (and R2 for an export). Public when shared by link.
   design_book:   { bucketPrefix: 'rl:dsbook', limit: 600, windowSeconds: 3600, network: true },
+  // Custom thumbnails (routes/thumbnail.ts): an upload writes R2, a moment
+  // runs the screenshotter (inside the shared browser budget). Per caller.
+  thumbnail:     { bucketPrefix: 'rl:thumb',  limit: 30, windowSeconds: 3600 },
+  // Ownership transfer offers (routes/transfers.ts): each sends an email to
+  // an address the sender typed. Per account, durable, so it holds across
+  // isolates; lib/transfer.ts also caps offers per recipient address a day.
+  transfer_offer: { bucketPrefix: 'rl:xfer',  limit: 20, windowSeconds: 3600, durable: true },
+  // Reading, accepting and declining an offer by its code, per caller (or IP).
+  transfer_code: { bucketPrefix: 'rl:xcode',  limit: 60, windowSeconds: 3600 },
   // CLI device sign-in polls: one every 5 seconds for up to 10 minutes.
   device_poll:   { bucketPrefix: 'rl:devpoll', limit: 400, windowSeconds: 3600 },
 } as const satisfies Record<string, RateLimitTier>;

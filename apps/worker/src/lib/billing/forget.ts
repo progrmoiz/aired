@@ -57,6 +57,13 @@ export async function deleteAccountRows(
     // Sign-ins to remote MCP servers (their encrypted OAuth tokens).
     db.prepare('DELETE FROM source_connections WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM viewer_sources WHERE owner_id = ?').bind(uid),
+    // Ownership transfer offers the account made (lib/transfer.ts): its pages
+    // become anonymous, so there's nothing left to give. Offers made to its
+    // address by others are addressed to an inbox, not an account: they stay
+    // until they expire, and only someone signed in with that verified
+    // address can accept one.
+    db.prepare('DELETE FROM page_transfer_items WHERE transfer_id IN (SELECT id FROM page_transfers WHERE from_owner = ?)').bind(uid),
+    db.prepare('DELETE FROM page_transfers WHERE from_owner = ?').bind(uid),
     // The account's dashboard pins (migrations/0023_dashboard_basics.sql).
     db.prepare('DELETE FROM page_pins WHERE owner_id = ?').bind(uid),
     // Comments on the account's pages: viewers' names and emails go with it.

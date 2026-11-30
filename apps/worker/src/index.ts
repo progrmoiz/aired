@@ -23,6 +23,8 @@ import { presenter } from "./routes/presenter.ts";
 import { pruneAccessData } from "./lib/access-store.ts";
 import { pruneLibraryData } from "./lib/library-store.ts";
 import { pruneComments } from "./lib/comments-store.ts";
+import { pruneTransfers } from "./lib/transfer.ts";
+import { transferPage } from "./routes/transfers.ts";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -201,6 +203,8 @@ app.route("/", upgrade);
 
 // Mount dashboard route (authenticated HTML shell)
 app.route("/", dashboard);
+// The link in an ownership transfer email (/transfer#<code>): hands the code to the dashboard.
+app.route("/", transferPage);
 // The CLI device sign-in page (served with no-framing headers)
 app.get("/device", devicePage);
 
@@ -369,7 +373,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "feedback_keys_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, viewerSourceRows });
+  // Ownership transfer offers decided or expired a month ago (lib/transfer.ts).
+  const transfers = await pruneTransfers(env.DB, now).catch((err) => {
+    log("error", "transfers_prune_failed", { err: String(err) });
+    return 0;
+  });
+  log("info", "housekeeping", { transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, viewerSourceRows });
 }
 
 /**

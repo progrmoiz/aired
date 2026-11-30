@@ -26,6 +26,7 @@
  */
 
 import { PRODUCTION_ORIGIN } from "./origin.ts";
+import type { PageThumb } from "@aired/core";
 
 export const SHOT_WIDTH = 1200;
 export const SHOT_HEIGHT = 630;
@@ -94,6 +95,8 @@ export type ShotPage = {
   size: number;
   permanent: boolean;
   expiresAt: string | null;
+  /** The owner's custom thumbnail (lib/thumbnail.ts): an upload isn't drawn; a moment is drawn there. */
+  thumb?: PageThumb | null;
 };
 
 /** Whether this page is drawn at all (its owner's tile): live and not too big. */

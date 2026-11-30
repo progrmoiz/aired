@@ -23,6 +23,8 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired links <id>` | Recipient links: `add "Acme – Sarah"` makes a named link for one person, no action lists them with opens, `rename <link> <name>`, `rm <link>` turns one off. Pro by default. Signed in |
 | `aired opens <id>` | Who opened the page: opens, visits, time on page, slides, per recipient link or confirmed email (`--days 7`, `30` or `90`). Signed in |
 | `aired alerts <id> [off\|first\|every]` | Email me when it's opened (`--digest`, `--link <link>`, `--email <email>`). Signed in |
+| `aired thumbnail <id> [file]` | The image the dashboard and link previews show: a PNG, JPEG or WebP file (up to 3 MB), `--slide N` of a deck, `--scroll PX` down the page, or `--reset` to the automatic screenshot. Pages with a PIN, named people or a view limit keep a title card in link previews. Owner or update token |
+| `aired transfer <id> [<id>…] <email>` | Give pages to another aired account: they get an Accept / Decline email, nothing moves until they accept (7 days). `list`, `cancel <offer>`; the recipient runs `accept <code>` or `decline <code>`. Owner, signed in (an update token can't; API keys can offer but not accept) |
 | `aired comments <id>` | The comments people left on your page (open ones; `--resolved`, `--all`). `aired comments resolve <thread>`, `reopen <thread>`, `reply <thread> "text"`, `delete <thread>`. Signed in |
 | `aired embed <id>` | Print the code to show the page on another site: the embed link, an `<iframe>`, and a linked preview image for READMEs |
 | `aired info <id>` | Title, size, views and expiry; `--slides` (your own deck, Pro, signed in) adds per slide how many reached it, the typical time and where people stopped (`--days 7\|30\|90`) |
@@ -135,6 +137,20 @@ aired links abc123 rm Xk3pQ9aB2cDe        # turn it off: still opens the page, s
 
 Send each person their own link. An open counts only in a real browser after about 1.5 s on screen: link previews, bots, email scanners and you never count. On a page shared with named people, the recipient is the confirmed email. Free shows total opens and sends a first-open email; recipient links, per-recipient detail and every-visit alerts are Pro. `--json` prints the API's answer.
 
+
+## aired thumbnail, aired transfer
+
+```bash
+aired thumbnail abc123 cover.png          # your own image as the dashboard tile and link preview
+aired thumbnail abc123 --slide 3          # a deck's third slide, re-shot on every update
+aired thumbnail abc123 --reset            # back to the automatic screenshot
+aired transfer abc123 def456 sam@client.com   # offer two pages; Sam accepts from the email
+aired transfer list                       # your offers: pending, accepted, declined, expired
+aired transfer cancel tf_0123456789abcdef
+aired transfer accept tr_…                # as the recipient, signed in with the address it went to
+```
+
+A transfer moves the pages with their history, views, recipient links, comments, responses and data, and they leave your account. Data sources that used your tokens or sign-ins arrive paused for the new owner to reconnect. Ask the user before offering, and confirm the address.
 ## aired embed
 
 ```bash

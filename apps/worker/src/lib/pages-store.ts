@@ -1,4 +1,5 @@
-import type { PageMetadata } from '@aired/core';
+import type { PageMetadata, PageThumb } from '@aired/core';
+import { parseThumb } from '@aired/core';
 import type { ClaimRecord } from './claim-decision.ts';
 import { DELETED_TOKEN_HASH, getClaim } from './page-claims.ts';
 
@@ -48,6 +49,8 @@ export type PageRow = {
   allowComments: boolean;
   /** May be installed as an app while it's public (migrations/0030_page_installable.sql); off for pages from before it. */
   installable: boolean;
+  /** The owner's custom thumbnail (migrations/0036_transfers_thumbnails.sql), or null for the automatic one. */
+  thumb: PageThumb | null;
 };
 
 type DbRow = {
@@ -72,10 +75,11 @@ type DbRow = {
   allow_embed: number;
   allow_comments: number;
   installable: number;
+  thumb: string | null;
 };
 
 const COLUMNS =
-  'id, owner_id, workspace_id, project, title, size, token_hash, prev_token_hash, claimed_at, pin, reads, permanent, created_at, expires_at, deleted_at, updated_at, access, allow_pdf, allow_embed, allow_comments, installable';
+  'id, owner_id, workspace_id, project, title, size, token_hash, prev_token_hash, claimed_at, pin, reads, permanent, created_at, expires_at, deleted_at, updated_at, access, allow_pdf, allow_embed, allow_comments, installable, thumb';
 
 function fromDb(r: DbRow): PageRow {
   return {
@@ -100,6 +104,7 @@ function fromDb(r: DbRow): PageRow {
     allowEmbed: r.allow_embed !== 0,
     allowComments: r.allow_comments === 1,
     installable: r.installable === 1,
+    thumb: parseThumb(r.thumb),
   };
 }
 
@@ -126,6 +131,7 @@ function toDb(row: PageRow): DbRow {
     allow_embed: row.allowEmbed ? 1 : 0,
     allow_comments: row.allowComments ? 1 : 0,
     installable: row.installable ? 1 : 0,
+    thumb: row.thumb === null ? null : JSON.stringify(row.thumb),
   };
 }
 
@@ -165,6 +171,7 @@ export function rowFromMetadata(meta: PageMetadata, claim: ClaimRecord | null, n
     allowEmbed: meta.allowEmbed !== false,
     allowComments: meta.allowComments === true,
     installable: meta.installable === true,
+    thumb: meta.thumb ?? null,
   };
 }
 
@@ -188,6 +195,7 @@ export function metadataFromRow(row: PageRow, readCount: number): PageMetadata {
     allowEmbed: row.allowEmbed,
     allowComments: row.allowComments,
     installable: row.installable,
+    thumb: row.thumb,
   };
 }
 
@@ -205,8 +213,8 @@ export async function getPageRow(db: D1Database, id: string): Promise<PageRow | 
 export async function insertPageRow(db: D1Database, row: PageRow): Promise<boolean> {
   const v = toDb(row);
   const result = await db
-    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments, v.installable)
+    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments, v.installable, v.thumb)
     .run();
   return result.meta.changes === 1;
 }
@@ -304,6 +312,18 @@ export async function updatePageOptions(
   return result.meta.changes === 1;
 }
 
+/**
+ * Set or clear a live page's custom thumbnail (lib/thumbnail.ts). Returns
+ * the row as it is now, or null when the page is gone.
+ */
+export async function setPageThumb(db: D1Database, id: string, thumb: PageThumb | null, now: number): Promise<PageRow | null> {
+  const r = await db
+    .prepare(`UPDATE pages SET thumb = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?) RETURNING ${COLUMNS}`)
+    .bind(thumb === null ? null : JSON.stringify(thumb), now, id, now)
+    .first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
 /** Deleted: no token matches it again, and it leaves every list. */
 export async function markPageDeleted(db: D1Database, id: string, now: number): Promise<void> {
   await db
@@ -355,6 +375,21 @@ export function releaseOwnerPagesStatement(db: D1Database, ownerId: number, now:
 /** The live pages a release statement returned, as they are now, for refreshing their KV records. */
 export function releasedRows(result: D1Result | undefined, now: number): PageRow[] {
   return ((result?.results ?? []) as DbRow[]).map(fromDb).filter((r) => isLive(r, now));
+}
+
+/**
+ * A transfer's accept (lib/transfer.ts acceptStatements): the pages it marked
+ * moved become the new owner's, with an update token nobody holds, so the
+ * old owner's copy stops working. Pins of the old owner go in the same batch.
+ * A statement with RETURNING; read its result with releasedRows.
+ */
+export function transferPagesStatement(db: D1Database, transferId: string, toUser: number, tokenHash: string, now: number): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE pages SET owner_id = ?, token_hash = ?, prev_token_hash = NULL, claimed_at = ?, updated_at = ?
+       WHERE id IN (SELECT page_id FROM page_transfer_items WHERE transfer_id = ? AND moved = 1) RETURNING ${COLUMNS}`,
+    )
+    .bind(toUser, tokenHash, now, now, transferId);
 }
 
 /** releaseOwnerPagesStatement on its own. */

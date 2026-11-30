@@ -174,12 +174,12 @@ test("og-render.ts: renders the stored HTML in the sandbox, never through /p/:id
   // A page updated or deleted mid-render doesn't get the old image.
   assert.match(code, /current === null \|\| current\.etag !== job\.htmlEtag/);
   // The public preview is only taken for pages allowed one; the tile always.
-  assert.match(code, /capture\(browser, renderOrigin\(siteOrigin\(env\)\), job\.id, job\.html, shotAllowed\(job\.page, Date\.now\(\)\)\)/);
+  assert.match(code, /capture\(browser, renderOrigin\(siteOrigin\(env\)\), job\.id, job\.html, shotAllowed\(job\.page, Date\.now\(\)\), moment\)/);
   assert.match(code, /const og = withOg \?/);
 });
 
-test("viewer.ts passes the HTML etag as the og:image version", () => {
-  assert.match(src("../src/routes/viewer.ts"), /imageVersion: versionFromEtag\(obj\.etag\)/);
+test("viewer.ts passes the HTML etag, and the custom thumbnail's version, as the og:image version", () => {
+  assert.match(src("../src/routes/viewer.ts"), /imageVersion: imageVersion\(versionFromEtag\(obj\.etag\), metadata\.thumb\)/);
 });
 
 test("wrangler.toml binds Browser Rendering and the budget table has a migration", () => {
@@ -226,13 +226,13 @@ test("me.ts: the tile route is owner-only and the list carries tiles", () => {
   const start = code.indexOf("me.get('/pages/:id/tile'");
   assert.ok(start > 0);
   const route = code.slice(start, code.indexOf("\n});", start));
-  assert.match(route, /ownedPage\(c, user\.id, id\)\) === null\) return c\.json\(\{ error: 'Page not found' \}, 404\)/);
+  assert.match(route, /const facts = await ownedPage\(c, user\.id, id\);\s*if \(facts === null\) return c\.json\(\{ error: 'Page not found' \}, 404\)/);
   assert.match(route, /PAGES_BUCKET\.get\(tileKey\(id\)\)/);
   assert.doesNotMatch(route, /shotKey|PAGES_KV\.put|readCount/);
   // ownedPage uses the preview route's owner/expiry rule.
   const helper = code.slice(code.indexOf("async function ownedPage"), code.indexOf("me.get('/pages/:id/tile'"));
   assert.match(helper, /previewDecision\(facts, userId, false, Date\.now\(\)\)\.ok \? facts : null/);
-  assert.match(code, /p\.tile = tileInfo\(rows\.get\(p\.id\)\)/);
+  assert.match(code, /p\.tile = tileWithThumb\(tileInfo\(rows\.get\(p\.id\)\), thumbs\.get\(p\.id\) \?\? null\)/);
 });
 
 test("me.ts: the backfill checks ownership, skips recent tries and caps the batch", () => {

@@ -15,6 +15,7 @@ import {
   type PageRow,
 } from "./pages-store.ts";
 import { forgetShots } from "./og-render.js";
+import { thumbKey } from "./thumbnail.ts";
 import { isPinHash } from "./pin-hash.js";
 import { kindOf, sidecarKey, writeSidecar, type DocSidecar } from "./page-content.ts";
 import { deletePageCollectData } from "./collect-store.ts";
@@ -312,6 +313,8 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
   }
   try {
     await forgetShots(env, row.id);
+    // And its custom thumbnail (lib/thumbnail.ts).
+    await env.PAGES_BUCKET.delete(thumbKey(row.id));
   } catch (err) {
     console.error("screenshot cleanup failed on delete", { id: row.id, err });
   }
