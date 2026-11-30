@@ -7,6 +7,7 @@
  *           web                         another aired.sh page (the dashboard)
  *           cli                         the aired CLI (User-Agent aired/<ver>)
  *           mcp-stdio                   the local MCP server (aired-mcp/<ver>)
+ *           raycast                     the Raycast extension (aired-raycast/<ver>)
  *           connector                   the hosted MCP over OAuth (Claude, ChatGPT)
  *           mcp-remote                  the hosted MCP with an API key or none
  *           http                        everything else: curl, scripts, AI apps
@@ -36,7 +37,7 @@
 
 export const PUBLISHES_DATASET = 'aired_publishes';
 
-export const PUBLISH_SOURCES = ['home', 'viewer', 'guide', 'web', 'cli', 'mcp-stdio', 'connector', 'mcp-remote', 'http'] as const;
+export const PUBLISH_SOURCES = ['home', 'viewer', 'guide', 'web', 'cli', 'raycast', 'mcp-stdio', 'connector', 'mcp-remote', 'http'] as const;
 export type PublishSource = (typeof PUBLISH_SOURCES)[number];
 
 export const OS_FAMILIES = ['mac', 'windows', 'linux', 'ios', 'android', 'other'] as const;
@@ -64,6 +65,7 @@ export function publishOrigin(input: {
   }
   if (ua.startsWith('aired-mcp/')) return { source: 'mcp-stdio', os, guide: '' };
   if (ua.startsWith('aired/')) return { source: 'cli', os, guide: '' };
+  if (ua.startsWith('aired-raycast/')) return { source: 'raycast', os, guide: '' };
   if (input.origin !== undefined && sameOrigin(input.origin, input.site)) {
     const header = (input.sourceHeader ?? '').trim().toLowerCase();
     if (header === 'home' || header === 'viewer') return { source: header, os, guide: '' };
