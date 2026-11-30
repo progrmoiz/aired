@@ -138,7 +138,7 @@ app.get("/p/:id/:file{icon-(?:180|192|512)(?:-maskable)?\\.png}", async (c) => {
   const headers = { "Content-Type": "image/png", "Cache-Control": "public, max-age=604800, immutable", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" };
 
   // The page's own icon, as given, when "any" and it's big enough.
-  if (shape !== "maskable" && page.look.ownIcon) {
+  if (shape !== "maskable" && page.look.ownIcon !== null) {
     const own = ownIconOf(page.html);
     if (own !== null && pngSize(own) !== null) return new Response(own, { headers });
   }

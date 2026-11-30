@@ -13,8 +13,9 @@
  * - /p/<id>/manifest.webmanifest  the web app manifest (CORS *: the page's
  *   opaque origin fetches it).
  * - /p/<id>/app                    the app shell and the manifest's start_url:
- *   a tiny aired page (no page content) that registers the service worker,
- *   then opens /p/<id>. In a browser tab it offers "Install" instead.
+ *   a tiny aired page (no page content). Launched as the installed app it
+ *   registers the service worker, then opens /p/<id>. In a browser tab it
+ *   offers "Install" and registers nothing until the app is installed.
  * - /p/<id>/sw.js                  the service worker, scope /p/<id>.
  * - /p/<id>/icon-*.png             icons (lib/app-icon.ts).
  *
@@ -86,8 +87,12 @@ export const INSTALL_REFUSAL_TEXT: Record<InstallRefusal, string> = {
   off: "installing is turned off for it",
 };
 
-/** Page ids: what generateId makes, with room for older ones. */
-const ID_RE = /^[0-9A-Za-z]{6,32}$/;
+/**
+ * Page ids: exactly what generateId has always made (10 base62 characters).
+ * One length only, so one page's scope (/p/<id>, no trailing slash, to
+ * cover the page itself) can never be the start of another page's path.
+ */
+const ID_RE = /^[0-9A-Za-z]{10}$/;
 export const validAppId = (id: string): boolean => ID_RE.test(id);
 
 export const appPath = (id: string): string => `/p/${id}`;
@@ -133,9 +138,52 @@ export function normalizeColor(value: string | undefined | null): string | null 
   return NAMED[v] ?? null;
 }
 
+// Parsing a page's HTML runs on every public view and on the app routes,
+// which anyone can call, so it must stay linear in the page's size: tags are
+// found with indexOf, never with a [^>]* regex that rescans to the end of
+// the file for every unclosed "<link" (quadratic on a crafted page).
+
+/** How much of a page is read: its head (room for an inline icon), and the start of the document. */
+const HEAD_MAX = 384 * 1024;
+const DOC_MAX = 256 * 1024;
+const STYLE_MAX = 64 * 1024;
+const TAGS_MAX = 400;
+
 function headOf(html: string): string {
   const end = html.search(/<\/head>|<body[\s>]/i);
-  return html.slice(0, end === -1 ? 65536 : end);
+  return html.slice(0, Math.min(end === -1 ? 65536 : end, HEAD_MAX));
+}
+
+const isTagEnd = (c: number) => c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 47 || c === 62; // space, tab, LF, CR, FF, / or >
+
+/** The opening tags named `name` in `text`, in one pass. */
+export function tagsIn(text: string, name: string): string[] {
+  const lower = text.toLowerCase();
+  const needle = "<" + name;
+  const out: string[] = [];
+  let i = 0;
+  while (out.length < TAGS_MAX && (i = lower.indexOf(needle, i)) !== -1) {
+    if (!isTagEnd(lower.charCodeAt(i + needle.length))) { i += needle.length; continue; }
+    const end = lower.indexOf(">", i);
+    if (end === -1) break;
+    out.push(text.slice(i, end + 1));
+    i = end + 1;
+  }
+  return out;
+}
+
+/** The text inside the first <name>…</name>, or null. */
+function elementText(text: string, name: string): string | null {
+  const lower = text.toLowerCase();
+  let i = 0;
+  while ((i = lower.indexOf("<" + name, i)) !== -1) {
+    if (!isTagEnd(lower.charCodeAt(i + name.length + 1))) { i += name.length + 1; continue; }
+    const open = lower.indexOf(">", i);
+    if (open === -1) return null;
+    const close = lower.indexOf("</" + name, open);
+    return close === -1 ? null : text.slice(open + 1, close);
+  }
+  return null;
 }
 
 function attr(tag: string, name: string): string | undefined {
@@ -146,7 +194,7 @@ function attr(tag: string, name: string): string | undefined {
 /** The page's own <meta name="theme-color">: one without a media query first. */
 export function themeColorOf(html: string): string | null {
   let withMedia: string | null = null;
-  for (const tag of headOf(html).match(/<meta\b[^>]*>/gi) ?? []) {
+  for (const tag of tagsIn(headOf(html), "meta")) {
     if ((attr(tag, "name") ?? "").trim().toLowerCase() !== "theme-color") continue;
     const color = normalizeColor(attr(tag, "content"));
     if (color === null) continue;
@@ -162,8 +210,9 @@ export function themeColorOf(html: string): string | null {
  * colours; a gradient or a variable is no answer.
  */
 export function backgroundOf(html: string): string | null {
-  const body = /<body\b[^>]*>/i.exec(html);
-  const inline = body ? attr(body[0], "style") : undefined;
+  const doc = html.slice(0, DOC_MAX);
+  const body = tagsIn(doc, "body")[0];
+  const inline = body ? attr(body, "style") : undefined;
   const fromDecl = (decls: string): string | null => {
     const m = /(?:^|;|\s)background(?:-color)?\s*:\s*([^;}!]+)/i.exec(decls);
     return m ? normalizeColor(m[1]!.trim().split(/\s+(?![^(]*\))/)[0]) : null;
@@ -172,10 +221,22 @@ export function backgroundOf(html: string): string | null {
     const c = fromDecl(inline);
     if (c !== null) return c;
   }
-  const styles = (html.slice(0, 262144).match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) ?? []).join("\n");
-  const rule = /(^|[}\s,;>])(html|body|:root)\s*(?:,[^{]*)?\{([^}]*)\}/gi;
-  for (let m = rule.exec(styles); m !== null; m = rule.exec(styles)) {
-    const c = fromDecl(m[3]!);
+  // The <style> blocks' text, then each "selectors { declarations }" rule.
+  const lower = doc.toLowerCase();
+  let styles = "";
+  for (let i = 0; styles.length < STYLE_MAX && (i = lower.indexOf("<style", i)) !== -1; ) {
+    const open = lower.indexOf(">", i);
+    const close = open === -1 ? -1 : lower.indexOf("</style", open);
+    if (close === -1) break;
+    styles += doc.slice(open + 1, close) + "\n";
+    i = close;
+  }
+  for (const chunk of styles.slice(0, STYLE_MAX).split("}")) {
+    const brace = chunk.indexOf("{");
+    if (brace === -1) continue;
+    const selectors = chunk.slice(0, brace).replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((s) => s.trim().toLowerCase());
+    if (!selectors.some((s) => s === "html" || s === "body" || s === ":root")) continue;
+    const c = fromDecl(chunk.slice(brace + 1));
     if (c !== null) return c;
   }
   return null;
@@ -183,8 +244,8 @@ export function backgroundOf(html: string): string | null {
 
 /** The page's <title>, else the stored title, else a plain name. */
 export function appTitle(html: string, stored: string | null): string {
-  const m = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
-  const raw = (m?.[1] ?? "").replace(/\s+/g, " ").trim() || (stored ?? "").trim() || "aired page";
+  const own = elementText(html.slice(0, DOC_MAX), "title") ?? "";
+  const raw = own.replace(/\s+/g, " ").trim() || (stored ?? "").trim() || "aired page";
   return decodeEntities(raw);
 }
 
@@ -219,23 +280,50 @@ export const OWN_ICON_MAX_BYTES = 256 * 1024;
  * ever served (the route checks the bytes).
  */
 export function ownIconOf(html: string): Uint8Array | null {
-  for (const tag of headOf(html).match(/<link\b[^>]*>/gi) ?? []) {
+  const ref = ownIconRef(html);
+  if (ref === null) return null;
+  try {
+    const bytes = Uint8Array.from(atob(ref.b64), (c) => c.charCodeAt(0));
+    return pngDims(bytes) !== null ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The page's inline icon without decoding all of it (the viewer reads this
+ * on every view): its base64, checked to be a square PNG of 192px or more
+ * from its first bytes, and a short hash that changes with its bytes.
+ */
+export function ownIconRef(html: string): { b64: string; hash: string } | null {
+  for (const tag of tagsIn(headOf(html), "link")) {
     const rel = (attr(tag, "rel") ?? "").toLowerCase().split(/\s+/);
     if (!rel.includes("icon") && !rel.includes("apple-touch-icon")) continue;
-    const href = attr(tag, "href") ?? "";
-    const m = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/i.exec(href.trim());
-    if (m === null || m[1]!.length > (OWN_ICON_MAX_BYTES * 4) / 3 + 8) continue;
-    let bytes: Uint8Array;
+    const href = (attr(tag, "href") ?? "").trim();
+    const prefix = "data:image/png;base64,";
+    if (href.slice(0, prefix.length).toLowerCase() !== prefix) continue;
+    const b64 = href.slice(prefix.length).replace(/\s+/g, "");
+    if (b64.length > (OWN_ICON_MAX_BYTES * 4) / 3 + 8 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) continue;
+    let head: Uint8Array;
     try {
-      const bin = atob(m[1]!.replace(/\s+/g, ""));
-      bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      head = Uint8Array.from(atob(b64.slice(0, 32)), (c) => c.charCodeAt(0));
     } catch {
       continue;
     }
-    const size = pngDims(bytes);
-    if (size !== null && size.width === size.height && size.width >= 192) return bytes;
+    const size = pngDims(head);
+    if (size !== null && size.width === size.height && size.width >= 192) return { b64, hash: fnv1a(b64) };
   }
   return null;
+}
+
+/** FNV-1a, 32 bits, as 8 hex characters: enough to tell icon versions apart. */
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
 }
 
 function pngDims(b: Uint8Array): { width: number; height: number } | null {
@@ -255,8 +343,8 @@ export type AppLook = {
   background: string;
   /** The letter on the icon, or null for aired's mark. */
   letter: string | null;
-  /** The page has its own PNG icon (ownIconOf). */
-  ownIcon: boolean;
+  /** A hash of the page's own PNG icon (ownIconRef), or null when it has none. */
+  ownIcon: string | null;
 };
 
 export function appLook(html: string, storedTitle: string | null, letterOf: (t: string) => string | null): AppLook {
@@ -269,13 +357,13 @@ export function appLook(html: string, storedTitle: string | null, letterOf: (t: 
     theme,
     background: background ?? theme,
     letter: letterOf(title),
-    ownIcon: ownIconOf(html) !== null,
+    ownIcon: ownIconRef(html)?.hash ?? null,
   };
 }
 
 /** Changes whenever the icon would: letter, colour, own icon. */
 export function iconVersion(look: AppLook): string {
-  return `${look.letter ?? "_"}${look.theme.slice(1)}${look.ownIcon ? "o" : ""}`;
+  return `${look.letter ?? "_"}${look.theme.slice(1)}${look.ownIcon !== null ? look.ownIcon : ""}`;
 }
 
 /** The web app manifest for one page. Scope and start_url never reach past /p/<id>. */
@@ -323,14 +411,16 @@ export function appHeadTags(origin: string, id: string, look: AppLook, html: str
   const v = encodeURIComponent(iconVersion(look));
   const head = headOf(html);
   const tags = [`<link rel="manifest" href="${origin}${manifestPath(id)}" crossorigin="anonymous" />`];
-  if (!/<meta\b[^>]*name\s*=\s*["']?theme-color/i.test(head)) tags.push(`<meta name="theme-color" content="${look.theme}" />`);
+  const metas = tagsIn(head, "meta");
+  if (!metas.some((t) => (attr(t, "name") ?? "").trim().toLowerCase() === "theme-color")) tags.push(`<meta name="theme-color" content="${look.theme}" />`);
   tags.push(
     `<meta name="mobile-web-app-capable" content="yes" />`,
     `<meta name="apple-mobile-web-app-capable" content="yes" />`,
     `<meta name="apple-mobile-web-app-status-bar-style" content="${look.theme === "#000000" || isDark(look.theme) ? "black-translucent" : "default"}" />`,
     `<meta name="apple-mobile-web-app-title" content="${escapeAttr(look.shortName)}" />`,
   );
-  if (!/<link\b[^>]*rel\s*=\s*["']?apple-touch-icon/i.test(head)) tags.push(`<link rel="apple-touch-icon" href="${origin}/p/${id}/icon-180.png?v=${v}" />`);
+  const links = tagsIn(head, "link");
+  if (!links.some((t) => (attr(t, "rel") ?? "").toLowerCase().split(/\s+/).includes("apple-touch-icon"))) tags.push(`<link rel="apple-touch-icon" href="${origin}/p/${id}/icon-180.png?v=${v}" />`);
   return `\n  <!-- aired app -->${tags.map((t) => `\n  ${t}`).join("")}\n`;
 }
 
@@ -439,15 +529,21 @@ export function shellHtml(opts: { id: string; look: AppLook; nonce: string; orig
   var C = ${cfg};
   var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
   function open(){ location.replace(C.page); }
-  var ready = Promise.resolve();
-  if ('serviceWorker' in navigator) {
-    ready = navigator.serviceWorker.register(C.sw, { scope: C.scope }).then(function(reg){
+  var sw = 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+  // The worker is registered only by the installed app (or right after an
+  // install), never by a visit in a browser tab, so a page can't make its
+  // visitors store copies they never asked for. A worker already there is
+  // re-checked, so one for a page that can't be installed any more goes.
+  function register(){
+    if (!sw) return Promise.resolve();
+    return sw.register(C.sw, { scope: C.scope }).then(function(reg){
       reg.update().catch(function(){});
       // Wait (briefly) for the worker, so the page's first load is saved.
-      return Promise.race([navigator.serviceWorker.ready, new Promise(function(r){ setTimeout(r, 2500); })]);
+      return Promise.race([sw.ready, new Promise(function(r){ setTimeout(r, 2500); })]);
     }).catch(function(){});
   }
-  if (standalone) { ready.then(open, open); return; }
+  if (standalone) { register().then(open, open); return; }
+  if (sw) sw.getRegistration(C.scope).then(function(r){ if (r) r.update().catch(function(){}); }).catch(function(){});
   var lead = document.getElementById('lead');
   var ua = navigator.userAgent;
   var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
@@ -456,7 +552,7 @@ export function shellHtml(opts: { id: string; look: AppLook; nonce: string; orig
   if (ios) document.getElementById('ios').hidden = false;
   var prompt = null, go = document.getElementById('go');
   addEventListener('beforeinstallprompt', function(e){ e.preventDefault(); prompt = e; go.hidden = false; });
-  addEventListener('appinstalled', function(){ go.hidden = true; lead.textContent = 'Installed. Open it from your apps.'; });
+  addEventListener('appinstalled', function(){ register(); go.hidden = true; lead.textContent = 'Installed. Open it from your apps.'; });
   go.addEventListener('click', function(){ if (!prompt) return; prompt.prompt(); prompt.userChoice.finally(function(){ prompt = null; go.hidden = true; }); });
   if (!ios) setTimeout(function(){ if (!prompt) lead.textContent = 'Use your browser\\u2019s Install app or Add to Home Screen option to open it like an app, even offline.'; }, 1500);
 })();
