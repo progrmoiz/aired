@@ -34,6 +34,11 @@ import { slideBeaconFor } from "../lib/slide-beacon.ts";
 import { openBeaconForRequest } from "./opens.ts";
 import { commentPanelFor } from "../lib/comment-panel.ts";
 import { commentCounts } from "../lib/comments-store.ts";
+import { leadGate } from "../lib/lead-gate.ts";
+import { closingPanelFor } from "../lib/closing-panel.ts";
+import { acceptedSummary } from "../lib/closing-store.ts";
+import { versionOf } from "../lib/closing.ts";
+import { CLOSING_LIMITS } from "../lib/closing-limits.ts";
 import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import { pageDataFlags } from "../lib/source-store.ts";
 import { dataPanelFor } from "../lib/data-panel.ts";
@@ -139,6 +144,13 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     entries = gate.entries;
   }
 
+  // "Ask for name and email before viewing" (lib/lead-gate.ts): the form,
+  // until this browser has given them. Not on a people-only page, not for
+  // the signed-in owner. The email given links the visitor's opens to the lead.
+  const lead = await leadGate(c, { id, title: metadata.title, ownerId: metadata.ownerId, access: metadata.access, closing: metadata.closing });
+  if (lead instanceof Response) return lead;
+  const leadEmail = lead === null ? null : lead.email;
+
   // Count the view while R2 fetches the HTML: one D1 write (lib/view-counts.ts),
   // atomic, so a view limit holds. No KV write. If D1 fails, the page still
   // opens and the view goes uncounted.
@@ -202,6 +214,8 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   applyPageHeaders(headers, { indexable: metadata.ownerId !== null && !restricted, embed });
   // A private page is for this browser only: no shared cache keeps a copy.
   if (restricted) headers.set("Cache-Control", "private, no-store");
+  // Nor a page behind the lead gate: a cached copy would skip the form.
+  if (metadata.closing?.lead != null) headers.set("Cache-Control", "private, no-store");
 
   // Extract title from HTML for OG tags (linear: a crafted page can't make this slow).
   const pageTitle = extractTitle(html) || metadata.title || "Shared page";
@@ -299,10 +313,10 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // owner or a bot reports an open once it has been on screen a moment,
   // under the visitor's confirmed email or recipient link (?r=) if any.
   const openBeacon = await openBeaconForRequest(c, {
-    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
+    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor ?? leadEmail, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
   }).catch((err) => {
     console.error("open beacon failed", { id, err: String(err) });
-    return { script: "", recipient: false };
+    return { script: "", recipient: false, recipientKey: "" };
   });
   // A token per page load: no cache may hand one load's beacon to another.
   if (openBeacon.script !== "") headers.set("Cache-Control", "private, no-store");
@@ -318,6 +332,18 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     return "";
   });
   if (commentPanel !== "") headers.set("Cache-Control", "private, no-store");
+
+  // Closing tools (lib/closing-panel.ts): the book-a-call button and, on
+  // Pro, "Accept". A token per load, tied to the gate and the version shown.
+  const closingPanel = await closingPanelFor({
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, closing: metadata.closing, acceptAllowed: CLOSING_LIMITS[plan].accept, embed,
+    viewerId: viewerUser ? viewerUser.id : null, gate: gateMaterial(metadata.pin, metadata.access, entries), version: versionOf(obj.etag), recipient: openBeacon.recipientKey,
+    accepted: () => acceptedSummary(c.env.DB, id, metadata.ownerId!), nowMs: now,
+  }).catch((err) => {
+    console.error("closing panel failed", { id, err: String(err) });
+    return "";
+  });
+  if (closingPanel !== "") headers.set("Cache-Control", "private, no-store");
 
   // The Data button and table downloads (lib/data-panel.ts), for a page
   // with sources or named datasets whose owner shows them to this visitor.
@@ -376,7 +402,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
+      appTags + (embed ? "" : standaloneNotice(siteOrigin(c.env), id)) + SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + closingPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

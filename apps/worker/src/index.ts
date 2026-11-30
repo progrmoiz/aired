@@ -18,6 +18,8 @@ import { viewerSources } from "./routes/viewer-sources.ts";
 import { pruneViewerSources } from "./lib/viewer-sources.ts";
 import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
+import { closingViewer } from "./routes/closing-viewer.ts";
+import { pruneClosing } from "./lib/closing-store.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { appRoutes } from "./routes/app.ts";
@@ -239,6 +241,9 @@ app.route("/", collect);
 // The comment panel's calls (POST /c/:id/comments/*), after the data layer,
 // whose /c/* middleware (body cap, CORS, no-store) they share (routes/comments.ts).
 app.route("/", pageComments);
+// The closing bar's calls (POST /c/:id/closing/*), the receipt link and the
+// lead gate's form (POST /p/:id/lead), before the viewer (routes/closing-viewer.ts).
+app.route("/", closingViewer);
 
 // Installable pages: manifest, app shell, service worker and icons under
 // /p/:id/ (routes/app.ts), before the viewer.
@@ -384,7 +389,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "transfers_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
+  // Acceptances, leads and CTA clicks of pages that are gone or changed owner, and clicks past 90 days.
+  const closingRows = await pruneClosing(env.DB, now).catch((err) => {
+    log("error", "closing_prune_failed", { err: String(err) });
+    return 0;
+  });
+  log("info", "housekeeping", { closingRows, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
 }
 
 /**

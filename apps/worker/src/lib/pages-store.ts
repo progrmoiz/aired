@@ -1,5 +1,5 @@
-import type { PageMetadata, PageThumb } from '@aired/core';
-import { parseThumb } from '@aired/core';
+import type { ClosingSettings, PageMetadata, PageThumb } from '@aired/core';
+import { parseClosing, parseThumb } from '@aired/core';
 import type { ClaimRecord } from './claim-decision.ts';
 import { DELETED_TOKEN_HASH, getClaim } from './page-claims.ts';
 
@@ -51,6 +51,8 @@ export type PageRow = {
   installable: boolean;
   /** The owner's custom thumbnail (migrations/0036_transfers_thumbnails.sql), or null for the automatic one. */
   thumb: PageThumb | null;
+  /** The owner's closing tools (migrations/0041_closing_tools.sql, lib/closing.ts), or null when all are off. */
+  closing: ClosingSettings | null;
 };
 
 type DbRow = {
@@ -76,10 +78,11 @@ type DbRow = {
   allow_comments: number;
   installable: number;
   thumb: string | null;
+  closing: string | null;
 };
 
 const COLUMNS =
-  'id, owner_id, workspace_id, project, title, size, token_hash, prev_token_hash, claimed_at, pin, reads, permanent, created_at, expires_at, deleted_at, updated_at, access, allow_pdf, allow_embed, allow_comments, installable, thumb';
+  'id, owner_id, workspace_id, project, title, size, token_hash, prev_token_hash, claimed_at, pin, reads, permanent, created_at, expires_at, deleted_at, updated_at, access, allow_pdf, allow_embed, allow_comments, installable, thumb, closing';
 
 function fromDb(r: DbRow): PageRow {
   return {
@@ -105,6 +108,7 @@ function fromDb(r: DbRow): PageRow {
     allowComments: r.allow_comments === 1,
     installable: r.installable === 1,
     thumb: parseThumb(r.thumb),
+    closing: parseClosing(r.closing),
   };
 }
 
@@ -132,6 +136,7 @@ function toDb(row: PageRow): DbRow {
     allow_comments: row.allowComments ? 1 : 0,
     installable: row.installable ? 1 : 0,
     thumb: row.thumb === null ? null : JSON.stringify(row.thumb),
+    closing: row.closing === null ? null : JSON.stringify(row.closing),
   };
 }
 
@@ -172,6 +177,7 @@ export function rowFromMetadata(meta: PageMetadata, claim: ClaimRecord | null, n
     allowComments: meta.allowComments === true,
     installable: meta.installable === true,
     thumb: meta.thumb ?? null,
+    closing: meta.closing ?? null,
   };
 }
 
@@ -196,6 +202,7 @@ export function metadataFromRow(row: PageRow, readCount: number): PageMetadata {
     allowComments: row.allowComments,
     installable: row.installable,
     thumb: row.thumb,
+    closing: row.closing,
   };
 }
 
@@ -213,8 +220,8 @@ export async function getPageRow(db: D1Database, id: string): Promise<PageRow | 
 export async function insertPageRow(db: D1Database, row: PageRow): Promise<boolean> {
   const v = toDb(row);
   const result = await db
-    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments, v.installable, v.thumb)
+    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments, v.installable, v.thumb, v.closing)
     .run();
   return result.meta.changes === 1;
 }
@@ -320,6 +327,18 @@ export async function setPageThumb(db: D1Database, id: string, thumb: PageThumb 
   const r = await db
     .prepare(`UPDATE pages SET thumb = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?) RETURNING ${COLUMNS}`)
     .bind(thumb === null ? null : JSON.stringify(thumb), now, id, now)
+    .first<DbRow>();
+  return r === null ? null : fromDb(r);
+}
+
+/**
+ * Set a live page's closing tools (routes/closing.ts), null for all off.
+ * Returns the row as it is now, or null when the page is gone.
+ */
+export async function setPageClosing(db: D1Database, id: string, closing: ClosingSettings | null, now: number): Promise<PageRow | null> {
+  const r = await db
+    .prepare(`UPDATE pages SET closing = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?) RETURNING ${COLUMNS}`)
+    .bind(closing === null ? null : JSON.stringify(closing), now, id, now)
     .first<DbRow>();
   return r === null ? null : fromDb(r);
 }

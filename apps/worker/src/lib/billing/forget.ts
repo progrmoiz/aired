@@ -1,6 +1,7 @@
+import { deleteAccountClosingStatements } from '../closing-store.ts';
 /**
  * Account deletion: remove everything D1 holds about the user's billing and
- * sign-in, and the data-layer entries on their pages. Link (Stripe) keeps its own record of each sale. No imports, so
+ * sign-in, and the data-layer entries on their pages. Link (Stripe) keeps its own record of each sale. Only import-free imports, so
  * tests run it against the real migrations on node:sqlite.
  */
 export async function deleteAccountRows(
@@ -69,6 +70,9 @@ export async function deleteAccountRows(
     // Comments on the account's pages: viewers' names and emails go with it.
     db.prepare('DELETE FROM comment_replies WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM comment_threads WHERE owner_id = ?').bind(uid),
+    // Closing tools: acceptances, leads and CTA clicks on the account's pages,
+    // and leads this person left elsewhere (lib/closing-store.ts). Before identities go.
+    ...deleteAccountClosingStatements(db, uid),
     // API keys stop working with the account.
     // The account's brand kits (their logo files go from R2 in routes/me.ts).
     db.prepare('DELETE FROM brand_kits WHERE owner_id = ?').bind(uid),

@@ -13,6 +13,7 @@ import { pageDbOwner } from "./page-db-owner.ts";
 import { versions } from "./versions.ts";
 import { slides } from "./slides.ts";
 import { comments } from "./comments.ts";
+import { closing } from "./closing.ts";
 import { openapi } from "./openapi.ts";
 import { oembed } from "./oembed.ts";
 import { api } from "./api.js";
@@ -63,6 +64,8 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // "See who opened it": opens, recipient links and alerts (routes/opens.ts).
   ["/api", opensApi],
   ["/api", comments],
+  // Closing tools: Accept, the CTA button and the lead gate, the owner's side (routes/closing.ts).
+  ["/api", closing],
   ["/api", responses],
   ["/api", sources],
   ["/api", pageDbOwner],

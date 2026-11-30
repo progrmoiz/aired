@@ -26,6 +26,7 @@ import {
   type AlertSetting,
 } from "../lib/opens-store.ts";
 import { openBeaconFor } from "../lib/open-beacon.ts";
+import { ctaClicks } from "../lib/closing-store.ts";
 import { servedIsDeck } from "../lib/slide-beacon.ts";
 
 /**
@@ -182,14 +183,14 @@ openBeacon.on(["GET", "PUT", "PATCH", "DELETE"], "/c/:id/open", (c) => beaconPro
 export async function openBeaconForRequest(
   c: Ctx,
   o: { id: string; ownerId: number | null; tokenHash: string; visitorEmail: string | null; html: string; embed: boolean; gate: string | null; nowMs: number },
-): Promise<{ script: string; recipient: boolean }> {
-  if (o.ownerId === null || o.embed) return { script: "", recipient: false };
+): Promise<{ script: string; recipient: boolean; recipientKey: string }> {
+  if (o.ownerId === null || o.embed) return { script: "", recipient: false, recipientKey: "" };
   const user = c.get("user");
   let isOwner = user !== null && user !== undefined && user.id === o.ownerId;
   // The owner's own tools: a request carrying the page's update token.
   const bearer = bearerToken(c.req.header("Authorization"));
   if (!isOwner && bearer !== null && o.tokenHash) isOwner = await verifyToken(bearer, o.tokenHash).catch(() => false);
-  if (isOwner) return { script: "", recipient: false };
+  if (isOwner) return { script: "", recipient: false, recipientKey: "" };
   let recipient = "";
   if (o.visitorEmail !== null) recipient = `e:${o.visitorEmail}`;
   else {
@@ -206,7 +207,8 @@ export async function openBeaconForRequest(
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id: o.id, ownerId: o.ownerId, isOwner: false, embed: o.embed,
     headers: c.req.raw.headers, recipient, deck: servedIsDeck(o.html), gate: o.gate, nowMs: o.nowMs,
   });
-  return { script, recipient: recipient !== "" };
+  // The key goes to the closing bar too (lib/closing-panel.ts), so a CTA click counts under the same person.
+  return { script, recipient: recipient !== "", recipientKey: recipient };
 }
 
 // --- The owner's API ----------------------------------------------------------------
@@ -261,16 +263,19 @@ opensApi.get("/pages/:id/opens", async (c) => {
   if (![7, 30, 90].includes(days)) return apiError(c, 400, "invalid_input", "days must be 7, 30 or 90", { field: "days" });
   try {
     const now = Date.now();
-    const [rows, links, alerts, ent, email] = await Promise.all([
+    const [rows, links, alerts, ent, email, cta] = await Promise.all([
       openRows(c.env.DB, page.id, page.ownerId, now - days * 86_400_000),
       listLinks(c.env.DB, page.id, page.ownerId),
       listAlerts(c.env.DB, page.id, page.ownerId),
       getEntitlements(c.env, page.ownerId),
       ownerEmail(c.env.DB, page.ownerId),
+      ctaClicks(c.env.DB, page.id, page.ownerId, now - days * 86_400_000),
     ]);
     const report = buildReport({ id: page.id, origin: siteOrigin(c.env), days, rows, links, limits: ent.opens });
+    // Book-a-call clicks (routes/closing-viewer.ts), per recipient where the plan shows recipients.
+    const withCta = { ...report, recipients: report.recipients === null ? null : report.recipients.map((r) => ({ ...r, cta_clicks: cta.byRecipient[r.key] ?? 0 })) };
     c.header("Cache-Control", "private, no-store");
-    return c.json({ ...report, alerts: alerts.map(alertOut), alert_email: email, upgrade_url: ent.plan === "pro" ? null : planLimitError("open_details", siteOrigin(c.env), "opens").upgrade_url });
+    return c.json({ ...withCta, cta_clicks: { total: cta.total, others: cta.byRecipient[""] ?? 0 }, alerts: alerts.map(alertOut), alert_email: email, upgrade_url: ent.plan === "pro" ? null : planLimitError("open_details", siteOrigin(c.env), "opens").upgrade_url });
   } catch (err) {
     return unavailable(c, "opens_report_failed", page.id, err);
   }

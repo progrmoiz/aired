@@ -100,6 +100,7 @@ import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING
 import { registerBrandTools } from "../../worker/src/lib/mcp-brand.ts";
 import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
 import { registerOpensTools } from "../../worker/src/lib/mcp-opens.ts";
+import { registerClosingTools } from "../../worker/src/lib/mcp-closing.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
 import { SKILL_FILES } from "../../worker/src/lib/skill-files.ts";
 
@@ -884,6 +885,7 @@ const SIGN_IN_FIRST = "Sign in first: run `aired login`, or set AIRED_API_KEY.";
 registerSourceTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // "See who opened it": recipient links and who opened a page.
 registerOpensTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
+registerClosingTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // Brand kits: get_brand_kit and set_brand_kit; a logo can be a local file here.
 registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg });
 

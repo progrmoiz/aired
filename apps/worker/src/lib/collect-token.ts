@@ -35,13 +35,13 @@ const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const enc = new TextEncoder();
 
-function b64url(bytes: Uint8Array): string {
+export function b64url(bytes: Uint8Array): string {
   let s = "";
   for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromB64url(s: string): Uint8Array | null {
+export function fromB64url(s: string): Uint8Array | null {
   if (!/^[A-Za-z0-9_-]*$/.test(s)) return null;
   try {
     const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));
@@ -56,14 +56,14 @@ export function usableSecret(secret: string | undefined | null): secret is strin
   return typeof secret === "string" && secret.length >= 16;
 }
 
-async function mac(secret: string, purpose: string, message: string): Promise<Uint8Array> {
+export async function mac(secret: string, purpose: string, message: string): Promise<Uint8Array> {
   if (!usableSecret(secret)) throw new Error("SESSION_SECRET is missing or too short");
   // A purpose string keeps these MACs apart from every other use of the secret.
   const key = await crypto.subtle.importKey("raw", enc.encode(`aired-collect:${purpose}:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(message)));
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;

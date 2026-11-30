@@ -27,10 +27,12 @@ export type EmbedPage = {
   expiresAt: string | null;
   /** Absent: on (pages from before the setting). */
   allowEmbed?: boolean;
+  /** The closing tools (lib/closing.ts): a page that asks for name and email first is never framed. */
+  closing?: { lead: unknown } | null;
 };
 
 /** Why a page can't be embedded. */
-export type EmbedRefusal = "expired" | "pin" | "people" | "view_limit" | "off";
+export type EmbedRefusal = "expired" | "pin" | "people" | "view_limit" | "lead" | "off";
 
 export function embedRefusal(page: EmbedPage, nowMs: number): EmbedRefusal | null {
   if (!page.permanent && page.expiresAt !== null) {
@@ -40,6 +42,7 @@ export function embedRefusal(page: EmbedPage, nowMs: number): EmbedRefusal | nul
   if (page.access === "people") return "people";
   if (page.pin !== null) return "pin";
   if (page.reads !== null) return "view_limit";
+  if (page.closing != null && page.closing.lead != null) return "lead";
   if (page.allowEmbed === false) return "off";
   return null;
 }
@@ -50,6 +53,7 @@ export const REFUSAL_TEXT: Record<EmbedRefusal, string> = {
   pin: "it needs a PIN",
   people: "only the people on its list can open it",
   view_limit: "it has a view limit",
+  lead: "it asks for name and email before viewing",
   off: "embedding is turned off for it",
 };
 

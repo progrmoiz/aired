@@ -113,6 +113,7 @@ import { registerBrandTools } from "../lib/mcp-brand.ts";
 import { registerSourceTools } from "../lib/mcp-sources.ts";
 import { registerOpensTools } from "../lib/mcp-opens.ts";
 import { registerTransferTools } from "../lib/mcp-transfer.ts";
+import { registerClosingTools } from "../lib/mcp-closing.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
 import { SKILL_FILES } from "../lib/skill-files.ts";
 
@@ -812,6 +813,8 @@ export function createAiredMcpServer(
   registerOpensTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Ownership transfer: transfer_page offers only; accepting is never a tool (lib/mcp-transfer.ts).
   registerTransferTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
+  // Closing tools: Accept, the book-a-call button and the lead gate (lib/mcp-closing.ts).
+  registerClosingTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Brand kits: get_brand_kit and set_brand_kit (lib/mcp-brand.ts).
   registerBrandTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   registerPrompts(server);
