@@ -34,6 +34,11 @@
 | `get_responses` | owner, signed in | What viewers saved with `aired.collect`; `limit` (up to 200), `cursor`, `format: "csv"` |
 | `create_recipient_link` | owner, signed in | A named link to the page for one person (`name`, like "Acme – Sarah"): send them `url`; opens through it are recorded under that name. Pro by default |
 | `list_recipient_links` | owner, signed in | Who opened the page: total `opens` and `visits`, then each recipient link or confirmed email with opens, visits, last open, `total_seconds` and `slides`. Last 90 days |
+| `publish_document` | signed in | A PDF (`pdf_base64`, or on the local server a `file_path` inside its folder) as a page shown page by page: `title`, `pin`, `ttl`, `permanent`, `reads`, `project`, `allow_download`. Opens record which pages each person reached. Free 10 MB / 50 pages, Pro 50 MB / 300; base64 up to 15 MB. Export slides as PDF first |
+| `list_rooms` | signed in | Your data rooms: name, link, access, items, visits in the last 30 days, and the plan's limits |
+| `create_room` | signed in | A data room: `name`, `access` (`public`, `pin`, `email`, `people`) with `pin` or `emails` and `domains`, `allow_download`, `ttl` or `permanent`, `items` (page ids in order). Send the room's `url` |
+| `update_room` | room owner | Change any of those; `items` is the full ordered list. Changing access, the PIN or the list signs everyone out of the room |
+| `get_room_activity` | room owner | Who looked at what in a room: each confirmed email or anonymous visit, visits, seconds per item; `days` 7, 30 or 90 |
 | `list_comments` | owner, signed in | The comments people left on the page: each thread's `id`, `slide` or `quote`, author name and email, body and replies; `status` `open` (default), `resolved` or `all` |
 | `reply_comment` | owner, signed in | Reply to a thread by its `thread` id; viewers of the page see it, marked as the owner's |
 | `resolve_comment` | owner, signed in | Mark a thread resolved once it's dealt with; `resolved: false` reopens it |

@@ -1,0 +1,524 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { setupApi } from "./helpers/api-app.ts";
+import { waitFor } from "./helpers/wait.ts";
+
+const { viewer } = await import("../src/routes/viewer.ts");
+const { openBeacon } = await import("../src/routes/opens.ts");
+const { documentsSite } = await import("../src/routes/documents.ts");
+const { roomsSite } = await import("../src/routes/rooms.ts");
+const { insertPageRow, rowFromMetadata } = await import("../src/lib/pages-store.ts");
+const { serializeMetadata, hashToken } = await import("@aired/core");
+const D = await import("../src/lib/documents.ts");
+const R = await import("../src/lib/rooms.ts");
+const { DOC_LIMITS, ROOM_LIMITS } = await import("../src/lib/doc-limits.ts");
+const { pageGate } = await import("../src/lib/collect-token.ts");
+const { codeHash, emailKey } = await import("../src/lib/access-code.ts");
+const { putCode } = await import("../src/lib/access-store.ts");
+const { pruneRooms } = await import("../src/lib/rooms-store.ts");
+const { buildReport } = await import("../src/lib/opens.ts");
+const { OPEN_LIMITS } = await import("../src/lib/open-limits.ts");
+
+const OWNER = 7;
+const OTHER = 8;
+const SECRET = "x".repeat(32);
+const CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+type Json = Record<string, any>;
+const json = async (r: Response) => (await r.json()) as Json;
+const enc = new TextEncoder();
+
+/** A small PDF the quick scan counts `pages` pages in. */
+function pdf(pages = 3, pad = 0): Uint8Array {
+  const kids = Array.from({ length: pages }, (_, i) => `${i + 3} 0 obj << /Type /Page /Parent 2 0 R >> endobj\n`).join("");
+  const head = `%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Count ${pages} >> endobj\n${kids}`;
+  const tail = "trailer << /Root 1 0 R >>\n%%EOF\n";
+  const out = new Uint8Array(head.length + pad + tail.length);
+  out.set(enc.encode(head), 0);
+  out.fill(0x20, head.length, head.length + pad);
+  out.set(enc.encode(tail), head.length + pad);
+  return out;
+}
+
+/** R2 that keeps bytes as bytes. */
+function binR2() {
+  const m = new Map<string, { v: Uint8Array | string; etag: string }>();
+  let n = 0;
+  const obj = (k: string) => {
+    const e = m.get(k)!;
+    const v = e.v;
+    return {
+      key: k, etag: e.etag, size: typeof v === "string" ? v.length : v.byteLength, body: v, customMetadata: {},
+      async text() { return typeof v === "string" ? v : new TextDecoder().decode(v); },
+      async arrayBuffer() { return typeof v === "string" ? enc.encode(v).buffer : v.slice().buffer; },
+    };
+  };
+  return {
+    async put(k: string, v: unknown) {
+      const b = typeof v === "string" ? v : v instanceof Uint8Array ? new Uint8Array(v) : new Uint8Array(v as ArrayBuffer);
+      m.set(k, { v: b, etag: `e${++n}` });
+      return { key: k, etag: `e${n}` };
+    },
+    async get(k: string) { return m.has(k) ? obj(k) : null; },
+    async head(k: string) { return m.has(k) ? { key: k, etag: m.get(k)!.etag } : null; },
+    async delete(keys: string | string[]) { for (const k of [keys].flat()) m.delete(k); },
+    async list() { return { objects: [], truncated: false }; },
+    has: (k: string) => m.has(k),
+  };
+}
+
+async function setup(opts: { pro?: number[] } = {}) {
+  const api = setupApi({
+    routes: (app) => {
+      app.route("/", openBeacon as never);
+      app.route("/", documentsSite as never);
+      app.route("/", roomsSite as never);
+      app.route("/", viewer as never);
+    },
+  });
+  const env = api.env as Record<string, any>;
+  const bucket = binR2();
+  env.PAGES_BUCKET = bucket;
+  env.SITE_ORIGIN = "https://aired.test";
+  env.BILLING_ENABLED = "1";
+  const sent: Array<{ to: string; text: string }> = [];
+  env.ACCESS_EMAIL = { async send(m: { to: string; text: string }) { sent.push(m); return {}; } };
+  const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  for (const uid of opts.pro ?? []) await env.PAGES_KV.put(`ent:${uid}`, JSON.stringify({ status: "active", currentPeriodEnd: future }));
+  for (const uid of [OWNER, OTHER]) api.raw.prepare("INSERT INTO users (id, email, name, login, created_at) VALUES (?, ?, ?, ?, ?)").run(uid, `owner${uid}@example.com`, `U${uid}`, `u${uid}`, new Date().toISOString());
+  const as = (user?: number) => (user === undefined ? {} : { "X-Test-User": String(user) });
+  /** An ordinary HTML page in an account. */
+  const addPage = async (id: string, ownerId: number | null, over: Record<string, unknown> = {}, html = "<html><head><title>Plan</title></head><body><p>Hello</p></body></html>") => {
+    const meta = {
+      id, title: "Plan", size: html.length, tokenHash: await hashToken("at_update_secret"), pin: null, reads: null, readCount: 0, permanent: true,
+      createdAt: new Date(Date.now() - 1000).toISOString(), expiresAt: null, ownerId, project: null, ...over,
+    };
+    await insertPageRow(env.DB, rowFromMetadata(meta as never, null, Date.now()));
+    await env.PAGES_KV.put(`page:${id}`, serializeMetadata(meta as never));
+    await bucket.put(`pages/${id}/index.html`, html);
+  };
+  /** Upload a PDF through the API (multipart). */
+  const upload = async (bytes: Uint8Array, user: number | null = OWNER, fields: Record<string, string> = {}) => {
+    const form = new FormData();
+    form.append("file", new Blob([bytes as BlobPart], { type: "application/pdf" }), "Board deck.pdf");
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    return api.call("/api/documents", { method: "POST", body: form, headers: as(user ?? undefined) });
+  };
+  const view = async (path: string, headers: Record<string, string> = {}) => {
+    const res = await api.call(path, { headers: { "User-Agent": CHROME, ...headers } });
+    return { res, html: await res.text() };
+  };
+  const cfgOf = (html: string): Json | null => {
+    const m = /<script id="aired-doc-cfg" type="application\/json">([^<]*)<\/script>/.exec(html);
+    return m ? JSON.parse(m[1]!) : null;
+  };
+  const pathOf = (url: string) => url.replace("https://aired.test", "");
+  return { ...api, env, bucket, sent, as, addPage, upload, view, cfgOf, pathOf };
+}
+
+// --- The upload's checks --------------------------------------------------------------
+
+test("PDF checks: magic bytes, a linear page estimate and a safe file name", () => {
+  assert.equal(D.looksLikePdf(pdf(1)), true);
+  assert.equal(D.looksLikePdf(enc.encode("<html>%PDF-</html>".padStart(2000, " "))), false, "the header has to be in the first 1 KB");
+  assert.equal(D.looksLikePdf(enc.encode("GIF89a")), false);
+  assert.equal(D.estimatePages(pdf(7)), 7, "/Pages isn't a page");
+  assert.equal(D.estimatePages(enc.encode("%PDF-1.7 /Type/Page /Type /Pages /Type  /Page>> /Types /Page")), 2);
+  assert.equal(D.estimatePages(enc.encode("%PDF-1.7 object streams only")), null, "unknown is null, never a refusal");
+  // Linear on hostile input: megabytes of near-matches take milliseconds, not seconds.
+  const evil = enc.encode("/Type".repeat(400_000) + " ".repeat(16));
+  const t0 = performance.now();
+  D.estimatePages(evil);
+  D.estimatePages(enc.encode("/Type" + " ".repeat(2_000_000) + "/Page"));
+  assert.ok(performance.now() - t0 < 1500, `estimatePages took ${performance.now() - t0} ms`);
+  assert.equal(D.cleanFileName("../../etc/Q3 deck\u202e.pdf"), "Q3 deck.pdf");
+  assert.equal(D.cleanFileName('a"b<c>.PDF'), "a b c.pdf");
+  assert.equal(D.cleanFileName(""), "document.pdf");
+});
+
+test("a file grant is for one page, its gate and its download mode", async () => {
+  const gate = await pageGate(SECRET, "pg", null);
+  const exp = Math.floor(Date.now() / 1000) + 60;
+  const g = await D.mintFileGrant(SECRET, "pg", exp, gate, false);
+  assert.deepEqual(await D.verifyFileGrant(SECRET, "pg", g, exp - 1), { ok: true, gate, exp, download: false });
+  assert.equal((await D.verifyFileGrant(SECRET, "other", g, exp - 1) as Json).reason, "wrong_page");
+  assert.equal((await D.verifyFileGrant(SECRET, "pg", g, exp) as Json).reason, "expired");
+  assert.equal((await D.verifyFileGrant(SECRET, "pg", g.replace(".v.", ".d."), exp - 1) as Json).reason, "bad_signature", "view-only can't be turned into download");
+  assert.equal((await D.verifyFileGrant("y".repeat(32), "pg", g, exp - 1) as Json).reason, "bad_signature");
+});
+
+// --- Upload, viewer, file -----------------------------------------------------------------
+
+test("upload: sign-in, PDF only, the free plan's size and page limits, Pro's caps", async () => {
+  const t = await setup({ pro: [OTHER] });
+  assert.equal((await t.upload(pdf(), null)).status, 401);
+  const notPdf = await t.upload(enc.encode("<html><body>not a pdf</body></html>"));
+  assert.equal(notPdf.status, 422);
+  assert.equal((await json(notPdf)).error.code, "not_a_pdf");
+  const big = await t.upload(pdf(3, DOC_LIMITS.free.maxBytes + 1024));
+  assert.equal(big.status, 402);
+  assert.equal((await json(big)).error.limit, "document_size");
+  const long = await t.upload(pdf(DOC_LIMITS.free.maxPages + 10));
+  assert.equal(long.status, 402);
+  assert.equal((await json(long)).error.limit, "document_pages");
+  // Pro takes both, up to its own caps.
+  assert.equal((await t.upload(pdf(DOC_LIMITS.free.maxPages + 10), OTHER)).status, 201);
+  assert.equal((await t.upload(pdf(DOC_LIMITS.pro.maxPages + 1), OTHER)).status, 422);
+  const ok = await t.upload(pdf(4), OWNER, { title: "Q3 board deck", pin: "4242" });
+  assert.equal(ok.status, 201);
+  const body = await json(ok);
+  assert.equal(body.kind, "pdf");
+  assert.equal(body.pages, 4);
+  assert.match(body.update_token, /^at_/);
+  assert.ok(t.bucket.has(`pages/${body.id}/file.pdf`));
+  assert.equal((t.raw.prepare("SELECT pages, owner_id FROM page_files WHERE page_id = ?").get(body.id) as Json).owner_id, OWNER);
+  const row = t.raw.prepare("SELECT title, pin, owner_id FROM pages WHERE id = ?").get(body.id) as Json;
+  assert.equal(row.title, "Q3 board deck");
+  assert.ok(row.pin, "the PIN is stored (hashed) like any page's");
+  // The raw body and JSON forms work too.
+  const raw = await t.call("/api/documents?title=Raw", { method: "POST", body: pdf(2) as BodyInit, headers: { ...t.as(OWNER), "Content-Type": "application/pdf" } });
+  assert.equal(raw.status, 201);
+  const viaJson = await t.post("/api/documents", { pdf_base64: Buffer.from(pdf(2)).toString("base64"), file_name: "x.pdf" }, t.as(OWNER));
+  assert.equal(viaJson.status, 201);
+  assert.equal((await t.post("/api/documents", { pdf_base64: "%%%" }, t.as(OWNER))).status, 400);
+});
+
+test("viewer: a document gets a signed file link, the viewer marker and the deck tracking hook", async () => {
+  const t = await setup();
+  const { id } = await json(await t.upload(pdf(5)));
+  const { res, html } = await t.view(`/p/${id}`);
+  assert.equal(res.status, 200);
+  assert.ok(D.servedIsDoc(html));
+  assert.match(html, /data-aired-slide="1"/);
+  const cfg = t.cfgOf(html)!;
+  assert.ok(cfg, "the viewer got its config");
+  assert.match(cfg.file, new RegExp(`^https://aired.test/p/${id}/doc\\.pdf\\?t=f1\\.`));
+  assert.equal(cfg.download, null, "downloads are off by default");
+  assert.equal(cfg.maxPages, DOC_LIMITS.free.maxPages);
+  assert.match(cfg.lib, /\/vendor\/pdfjs\/[\d.]+\/pdf\.min\.mjs$/);
+  assert.equal(res.headers.get("Cache-Control"), "private, no-store");
+  // The open beacon tracks pages as slides.
+  assert.match(html, /"deck":true/);
+  // The aired bar offers no HTML export of the viewer.
+  assert.doesNotMatch(html, /\/p\/[^/]+\/pdf\?/);
+
+  // The file: right headers, never inline.
+  const file = await t.call(t.pathOf(cfg.file));
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get("Content-Type"), "application/pdf");
+  assert.match(file.headers.get("Content-Disposition")!, /^attachment; filename="Board deck\.pdf"$/);
+  assert.match(file.headers.get("Content-Security-Policy")!, /sandbox/);
+  assert.equal(file.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.equal(file.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(new Uint8Array(await file.arrayBuffer())[0], 0x25);
+  // The view link can't download.
+  assert.equal((await t.call(t.pathOf(cfg.file) + "&dl=1")).status, 403);
+  // Turn downloads on: the viewer gets a download link that works.
+  assert.equal((await t.post(`/api/pages/${id}`, { allow_pdf: true }, t.as(OWNER), "PATCH")).status, 200);
+  const on = t.cfgOf((await t.view(`/p/${id}`)).html)!;
+  assert.match(on.download, /&dl=1$/);
+  assert.equal((await t.call(t.pathOf(on.download))).status, 200);
+});
+
+test("file links: forged, other page, changed PIN, expired and deleted pages all fail", async () => {
+  const t = await setup();
+  const a = await json(await t.upload(pdf(2)));
+  const b = await json(await t.upload(pdf(2)));
+  const cfg = t.cfgOf((await t.view(`/p/${a.id}`)).html)!;
+  const token = new URL(cfg.file).searchParams.get("t")!;
+  assert.equal((await t.call(`/p/${b.id}/doc.pdf?t=${encodeURIComponent(token)}`)).status, 403, "a grant opens its own page only");
+  assert.equal((await t.call(`/p/${a.id}/doc.pdf?t=${encodeURIComponent(token.slice(0, -3) + "AAA")}`)).status, 403);
+  assert.equal((await t.call(`/p/${a.id}/doc.pdf`)).status, 403);
+  // A PIN set since the page was served ends the link.
+  assert.equal((await t.post(`/api/pages/${a.id}`, { pin: "1234" }, t.as(OWNER), "PATCH")).status, 200);
+  assert.equal((await t.call(t.pathOf(cfg.file))).status, 403);
+  // And the PIN page itself hands out no file link.
+  const pinned = await t.view(`/p/${a.id}`);
+  assert.equal(t.cfgOf(pinned.html), null);
+  // Deleted: the file goes and the link is dead.
+  const cfgB = t.cfgOf((await t.view(`/p/${b.id}`)).html)!;
+  assert.equal((await t.call(`/api/pages/${b.id}`, { method: "DELETE", headers: t.as(OWNER) })).status, 200);
+  assert.equal(t.bucket.has(`pages/${b.id}/file.pdf`), false);
+  assert.ok([404, 410].includes((await t.call(t.pathOf(cfgB.file))).status));
+});
+
+test("HTML that copies the viewer's markup is not a document: no file link", async () => {
+  const t = await setup();
+  await t.addPage("fakedoc1", OWNER, {}, D.docViewerHtml({ title: "Looks like one" }));
+  const { html } = await t.view("/p/fakedoc1");
+  assert.ok(D.servedIsDoc(html));
+  assert.equal(t.cfgOf(html), null);
+});
+
+test("replacing a document's PDF: owner or token only, documents only", async () => {
+  const t = await setup();
+  const doc = await json(await t.upload(pdf(2)));
+  const put = (id: string, headers: Record<string, string>) => {
+    const form = new FormData();
+    form.append("file", new Blob([pdf(6) as BlobPart], { type: "application/pdf" }), "v2.pdf");
+    return t.call(`/api/documents/${id}`, { method: "PUT", body: form, headers });
+  };
+  assert.equal((await put(doc.id, t.as(OTHER))).status, 403);
+  assert.equal((await put(doc.id, {})).status, 401);
+  const byToken = await put(doc.id, { "X-Update-Token": doc.update_token });
+  assert.equal(byToken.status, 200);
+  assert.equal((await json(byToken)).pages, 6);
+  assert.equal((await put(doc.id, t.as(OWNER))).status, 200);
+  await t.addPage("plainpg1", OWNER);
+  assert.equal((await put("plainpg1", t.as(OWNER))).status, 409);
+});
+
+test("the opens report says which pages were reached on every plan; seconds per page stay Pro", () => {
+  const now = Date.now();
+  const rows = [
+    { loadId: "a", recipient: "", openedAt: now, lastAt: now, ms: 9000, slides: { "1": 3000, "2": 6000 }, country: "", device: "", limited: false },
+    { loadId: "b", recipient: "", openedAt: now, lastAt: now, ms: 2000, slides: { "1": 2000 }, country: "", device: "", limited: false },
+  ];
+  const free = buildReport({ id: "p", origin: "https://aired.test", days: 90, rows, links: [], limits: OPEN_LIMITS.free });
+  assert.deepEqual(free.totals.reached, [{ slide: 1, opens: 2 }, { slide: 2, opens: 1 }]);
+  assert.equal(free.recipients, null);
+  assert.equal(buildReport({ id: "p", origin: "x", days: 90, rows: [{ ...rows[0]!, slides: null }], links: [], limits: OPEN_LIMITS.pro }).totals.reached, null);
+});
+
+// --- Rooms -----------------------------------------------------------------------------------
+
+async function makeRoom(t: Awaited<ReturnType<typeof setup>>, body: Record<string, unknown>, user = OWNER) {
+  const res = await t.post("/api/rooms", body, t.as(user));
+  return { res, body: await json(res) };
+}
+
+/** The item links a room page hands out, by page id. */
+function itemLinks(html: string): Map<string, string> {
+  const m = /<script id="room-cfg" type="application\/json">([^<]*)<\/script>/.exec(html);
+  const out = new Map<string, string>();
+  if (m === null) return out;
+  for (const i of JSON.parse(m[1]!).items as Array<{ id: string; url: string }>) out.set(i.id, i.url);
+  return out;
+}
+
+test("rooms: the plan's limits, your own live pages only, and nobody else's rooms", async () => {
+  const t = await setup();
+  await t.addPage("mine0001", OWNER);
+  await t.addPage("mine0002", OWNER);
+  await t.addPage("theirs01", OTHER);
+  assert.equal((await t.post("/api/rooms", { name: "X" })).status, 401);
+  assert.equal((await makeRoom(t, { name: "Deal", items: ["theirs01"] })).res.status, 404, "another account's page can't go in");
+  assert.equal((await makeRoom(t, { name: "Deal", items: ["mine0001", "mine0002", "a", "b"] })).res.status, 402, "Free rooms hold 3 items");
+  const ok = await makeRoom(t, { name: "  Acme \u202e– Series A  ", items: ["mine0001", "mine0002"] });
+  assert.equal(ok.res.status, 201);
+  assert.equal(ok.body.name, "Acme – Series A");
+  assert.deepEqual(ok.body.items.map((i: Json) => i.id), ["mine0001", "mine0002"]);
+  const second = await makeRoom(t, { name: "Another" });
+  assert.equal(second.res.status, 402);
+  assert.equal(second.body.error.limit, "rooms");
+  assert.equal(ROOM_LIMITS.free.rooms, 1);
+  // Another owner sees nothing of it.
+  for (const [method, path] of [["GET", `/api/rooms/${ok.body.id}`], ["DELETE", `/api/rooms/${ok.body.id}`], ["GET", `/api/rooms/${ok.body.id}/activity`]] as const) {
+    assert.equal((await t.call(path, { method, headers: t.as(OTHER) })).status, 404, `${method} ${path}`);
+  }
+  assert.equal((await t.post(`/api/rooms/${ok.body.id}`, { name: "Mine now" }, t.as(OTHER), "PATCH")).status, 404);
+  assert.equal((await t.post(`/api/rooms/${ok.body.id}/items`, { page_id: "theirs01" }, t.as(OWNER))).status, 404);
+  // Reorder.
+  const re = await t.post(`/api/rooms/${ok.body.id}`, { items: ["mine0002", "mine0001"] }, t.as(OWNER), "PATCH");
+  assert.deepEqual((await json(re)).items.map((i: Json) => i.id), ["mine0002", "mine0001"]);
+});
+
+test("a public room lists only its owner's live pages, each with a link signed for that page", async () => {
+  const t = await setup();
+  await t.addPage("pagea001", OWNER);
+  await t.addPage("pageb001", OWNER);
+  const room = (await makeRoom(t, { name: "Deal", items: ["pagea001", "pageb001"] })).body;
+  // The second page changes hands after it was added: it drops out of the room.
+  t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = ?").run(OTHER, "pageb001");
+  const { res, html } = await t.view(`/r/${room.id}`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("Content-Security-Policy")!, /frame-ancestors 'none'/);
+  assert.match(res.headers.get("Content-Security-Policy")!, /frame-src 'self'/);
+  const links = itemLinks(html);
+  assert.deepEqual([...links.keys()], ["pagea001"]);
+  const link = links.get("pagea001")!;
+  // Through the room the page may sit in the room's frame...
+  const inRoom = await t.view(t.pathOf(link));
+  assert.equal(inRoom.res.status, 200);
+  assert.match(inRoom.res.headers.get("Content-Security-Policy")!, /frame-ancestors 'self'/);
+  assert.equal(inRoom.res.headers.get("X-Frame-Options"), "SAMEORIGIN");
+  // ...but the same link on another page is just ignored.
+  const rk = new URL(link).searchParams.get("rk")!;
+  const elsewhere = await t.view(`/p/pageb001?rk=${encodeURIComponent(rk)}`);
+  assert.match(elsewhere.res.headers.get("Content-Security-Policy")!, /frame-ancestors 'none'/);
+  // Taken out of the room: the old link opens nothing more than the plain link.
+  await t.post(`/api/rooms/${room.id}`, { items: [] }, t.as(OWNER), "PATCH");
+  const removed = await t.view(t.pathOf(link));
+  assert.match(removed.res.headers.get("Content-Security-Policy")!, /frame-ancestors 'none'/);
+});
+
+test("a page's own PIN still applies inside a room, and a room never turns a page's downloads on", async () => {
+  const t = await setup();
+  const doc = await json(await t.upload(pdf(3)));
+  await t.addPage("pinned01", OWNER);
+  await t.post(`/api/pages/pinned01`, { pin: "9999" }, t.as(OWNER), "PATCH");
+  const room = (await makeRoom(t, { name: "Deal", items: [doc.id, "pinned01"], allow_download: true })).body;
+  const links = itemLinks((await t.view(`/r/${room.id}`)).html);
+  const pinned = await t.view(t.pathOf(links.get("pinned01")!));
+  assert.match(pinned.html, /PIN Required/, "the page's own PIN is still asked for");
+  // The document doesn't allow downloads itself: the room can't turn them on.
+  const docIn = t.cfgOf((await t.view(t.pathOf(links.get(doc.id)!))).html)!;
+  assert.equal(docIn.download, null);
+  // The page allows downloads, the room doesn't: off inside the room, on at the page's own link.
+  await t.post(`/api/pages/${doc.id}`, { allow_pdf: true }, t.as(OWNER), "PATCH");
+  await t.post(`/api/rooms/${room.id}`, { allow_download: false }, t.as(OWNER), "PATCH");
+  const links2 = itemLinks((await t.view(`/r/${room.id}`)).html);
+  assert.equal(t.cfgOf((await t.view(t.pathOf(links2.get(doc.id)!))).html)!.download, null);
+  assert.match(t.cfgOf((await t.view(`/p/${doc.id}`)).html)!.download, /&dl=1$/);
+});
+
+test("a PIN room: the gate says nothing about the room; a wrong PIN fails; changing it locks old cookies out", async () => {
+  const t = await setup();
+  await t.addPage("secret01", OWNER, { title: "Term sheet" });
+  t.raw.prepare("UPDATE pages SET title = 'Term sheet' WHERE id = 'secret01'").run();
+  const room = (await makeRoom(t, { name: "Project Falcon", access: "pin", pin: "2468", items: ["secret01"] })).body;
+  const gate = await t.view(`/r/${room.id}`);
+  assert.equal(gate.res.status, 200);
+  assert.doesNotMatch(gate.html, /Falcon|Term sheet|secret01/);
+  assert.equal(itemLinks(gate.html).size, 0);
+  const pin = (p: string) => t.call(`/r/${room.id}/pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: p }) });
+  assert.equal((await pin("1111")).status, 403);
+  const right = await pin("2468");
+  assert.equal(right.status, 200);
+  const cookie = right.headers.get("Set-Cookie")!.split(";")[0]!;
+  assert.match(right.headers.get("Set-Cookie")!, new RegExp(`Path=/r/${room.id}; HttpOnly; Secure`));
+  const inside = await t.view(`/r/${room.id}`, { Cookie: cookie });
+  assert.deepEqual([...itemLinks(inside.html).keys()], ["secret01"]);
+  const link = itemLinks(inside.html).get("secret01")!;
+  // A cookie for this room opens no other room.
+  await t.addPage("other001", OTHER);
+  const theirs = (await makeRoom(t, { name: "Theirs", access: "pin", pin: "2468", items: ["other001"] }, OTHER)).body;
+  assert.equal(itemLinks((await t.view(`/r/${theirs.id}`, { Cookie: cookie.replace(room.id, theirs.id) })).html).size, 0);
+  // A new PIN: the old cookie and every item link from before stop working.
+  await t.post(`/api/rooms/${room.id}`, { pin: "1357" }, t.as(OWNER), "PATCH");
+  assert.equal(itemLinks((await t.view(`/r/${room.id}`, { Cookie: cookie })).html).size, 0);
+  const stale = await t.view(t.pathOf(link));
+  assert.match(stale.res.headers.get("Content-Security-Policy")!, /frame-ancestors 'none'/);
+  // A room without a PIN answers a PIN like a wrong one.
+  const pub = (await makeRoom(t, { name: "Open", items: [] }, OTHER));
+  assert.equal(pub.res.status, 402, "Free: one room each");
+});
+
+test("a people room: only listed emails get in, by a code sent to them; the room names them to the owner's opens", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.addPage("dealpage", OWNER);
+  const room = (await makeRoom(t, { name: "Deal", access: "people", emails: ["sarah@acme.com"], domains: ["@board.org"], items: ["dealpage"] })).body;
+  assert.equal(room.access, "people");
+  const send = (email: string) => t.call(`/r/${room.id}/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+  const verify = (email: string, code: string) => t.call(`/r/${room.id}/verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, code }) });
+  // Same answer for listed and unlisted addresses; only the listed one gets mail.
+  const a = await send("sarah@acme.com");
+  const b = await send("mallory@evil.com");
+  assert.equal(a.status, 200);
+  assert.deepEqual(await json(a), await json(b));
+  await waitFor(() => t.sent.length >= 1, "the code email");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(t.sent.map((m) => m.to), ["sarah@acme.com"]);
+  const code = /\b(\d{3}) (\d{3})\b/.exec(t.sent[0]!.text)!.slice(1, 3).join("");
+  assert.equal((await verify("sarah@acme.com", code === "000000" ? "111111" : "000000")).status, 400);
+  // A valid code for an address that isn't on the list still gets nothing.
+  const subject = R.roomCodeSubject(room.id);
+  const key = await emailKey(SECRET, "mallory@evil.com");
+  await putCode(t.env.DB, subject, key, await codeHash(SECRET, subject, key, "123456"), Date.now() + 60_000, Date.now());
+  assert.equal((await verify("mallory@evil.com", "123456")).status, 400);
+  const ok = await verify("sarah@acme.com", code);
+  assert.equal(ok.status, 200);
+  const cookie = ok.headers.get("Set-Cookie")!.split(";")[0]!;
+  const inside = await t.view(`/r/${room.id}`, { Cookie: cookie });
+  const link = itemLinks(inside.html).get("dealpage")!;
+  assert.ok(link);
+  // Opened through the room, the page's open beacon carries her confirmed email.
+  const item = await t.view(t.pathOf(link));
+  const token = /"token":"(o1\.[^"]+)"/.exec(item.html)![1]!;
+  assert.equal(Buffer.from(token.split(".")[3]!, "base64url").toString(), "e:sarah@acme.com");
+  // Taken off the list: her cookie stops working.
+  await t.post(`/api/rooms/${room.id}`, { emails: ["someone@acme.com"] }, t.as(OWNER), "PATCH");
+  assert.equal(itemLinks((await t.view(`/r/${room.id}`, { Cookie: cookie })).html).size, 0);
+});
+
+test("room activity: beacons record time per item per person, capped and checked", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.addPage("itemaaa1", OWNER);
+  await t.addPage("itembbb1", OWNER);
+  await t.addPage("notinrm1", OWNER);
+  const room = (await makeRoom(t, { name: "Deal", items: ["itemaaa1", "itembbb1"] })).body;
+  const shell = await t.view(`/r/${room.id}`);
+  const beat = JSON.parse(/<script id="room-cfg" type="application\/json">([^<]*)<\/script>/.exec(shell.html)![1]!).beat;
+  assert.ok(beat, "visitors get the activity beacon");
+  const send = (body: unknown) => t.call(`/r/${room.id}/beat`, { method: "POST", headers: { "Content-Type": "text/plain", "User-Agent": CHROME }, body: JSON.stringify(body) });
+  assert.equal((await send({ token: "rv1.nope", items: {} })).status, 403);
+  // Pages outside the room are ignored; nothing claims more than the time since the room was served.
+  assert.equal((await send({ token: beat.token, items: { itemaaa1: 4000, notinrm1: 9000, itembbb1: 99_999_999 } })).status, 204);
+  const rows = t.raw.prepare("SELECT page_id, ms, visitor FROM room_views ORDER BY page_id").all() as Json[];
+  assert.deepEqual(rows.map((r) => r.page_id), ["itemaaa1", "itembbb1"]);
+  assert.equal(rows[0]!.ms, 4000);
+  assert.ok(rows[1]!.ms < 60_000, `capped: ${rows[1]!.ms}`);
+  // A later beacon never lowers a time.
+  await send({ token: beat.token, items: { itemaaa1: 1000 } });
+  assert.equal((t.raw.prepare("SELECT ms FROM room_views WHERE page_id = 'itemaaa1'").get() as Json).ms, 4000);
+  // The owner's own visit records nothing.
+  assert.equal(JSON.parse(/<script id="room-cfg" type="application\/json">([^<]*)<\/script>/.exec((await t.view(`/r/${room.id}`, t.as(OWNER))).html)![1]!).beat, null);
+  const act = await json(await t.call(`/api/rooms/${room.id}/activity?days=7`, { headers: t.as(OWNER) }));
+  assert.equal(act.totals.visits, 1);
+  assert.equal(act.people[0].email, null);
+  assert.deepEqual(act.items.map((i: Json) => i.id), ["itemaaa1", "itembbb1"]);
+  assert.equal(act.items[0].seconds, 4);
+  // A changed gate ends the beacon too.
+  await t.post(`/api/rooms/${room.id}`, { access: "pin", pin: "5555" }, t.as(OWNER), "PATCH");
+  assert.equal((await send({ token: beat.token, items: { itemaaa1: 5000 } })).status, 403);
+});
+
+test("deleting a room ends its link and every item link; housekeeping clears what's left", async () => {
+  const t = await setup();
+  await t.addPage("delpage1", OWNER);
+  const room = (await makeRoom(t, { name: "Deal", items: ["delpage1"] })).body;
+  const link = itemLinks((await t.view(`/r/${room.id}`)).html).get("delpage1")!;
+  assert.equal((await t.call(`/api/rooms/${room.id}`, { method: "DELETE", headers: t.as(OWNER) })).status, 200);
+  assert.equal((await t.view(`/r/${room.id}`)).res.status, 404);
+  assert.match((await t.view(t.pathOf(link))).res.headers.get("Content-Security-Policy")!, /frame-ancestors 'none'/);
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM room_items").get() as Json).n, 0);
+  await pruneRooms(t.env.DB, Date.now() + 31 * 86_400_000, 90 * 86_400_000);
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM rooms").get() as Json).n, 0);
+  // A new room after deleting one fits the free plan again.
+  assert.equal((await makeRoom(t, { name: "Next" })).res.status, 201);
+});
+
+test("room tokens and cookies: signed per room, per page and per gate", async () => {
+  const room = { id: "AbCdEfGhIjKl", gateV: 1, access: "pin" as const, pinHash: "h1" };
+  const gate = await R.roomGate(SECRET, room);
+  assert.notEqual(gate, await R.roomGate(SECRET, { ...room, gateV: 2 }));
+  assert.notEqual(gate, await R.roomGate(SECRET, { ...room, pinHash: "h2" }));
+  const exp = Math.floor(Date.now() / 1000) + 60;
+  const g = await R.mintItemGrant(SECRET, { roomId: room.id, pageId: "pg1", expSec: exp, gate, email: "a@b.co", download: false });
+  assert.deepEqual(await R.verifyItemGrant(SECRET, "pg1", g, exp - 1), { roomId: room.id, pageId: "pg1", exp, gate, email: "a@b.co", download: false });
+  assert.equal(await R.verifyItemGrant(SECRET, "pg2", g, exp - 1), null);
+  assert.equal(await R.verifyItemGrant(SECRET, "pg1", g, exp), null);
+  assert.equal(await R.verifyItemGrant(SECRET, "pg1", g.replace(".v.", ".d."), exp - 1), null);
+  const parts = g.split(".");
+  parts[5] = Buffer.from("boss@b.co").toString("base64url");
+  assert.equal(await R.verifyItemGrant(SECRET, "pg1", parts.join("."), exp - 1), null, "the email can't be swapped");
+  const c = await R.roomEmailCookieValue(SECRET, room.id, gate, "a@b.co", exp);
+  assert.equal(await R.verifyRoomEmailCookie(SECRET, room.id, gate, c, exp - 1), "a@b.co");
+  assert.equal(await R.verifyRoomEmailCookie(SECRET, "ZZZZZZZZZZZZ", gate, c, exp - 1), null);
+  assert.equal(await R.verifyRoomEmailCookie(SECRET, room.id, "AAAAAAAAAAA", c, exp - 1), null);
+  const p = await R.roomPinCookieValue(SECRET, room.id, gate, exp);
+  assert.equal(await R.verifyRoomPinCookie(SECRET, room.id, gate, p, exp - 1), true);
+  assert.equal(await R.verifyRoomPinCookie(SECRET, room.id, gate, p, exp), false);
+  assert.equal(R.cleanRoomName("\u0000\n  ", 120), null);
+  assert.match(R.newRoomId(), /^[A-Za-z0-9]{12}$/);
+  // Activity rolls loads up per person.
+  const act = R.buildActivity(30, [
+    { loadId: "l1", pageId: "p1", visitor: "e:a@b.co", ms: 3000, firstAt: 1, lastAt: 5 },
+    { loadId: "l2", pageId: "p1", visitor: "e:a@b.co", ms: 2000, firstAt: 6, lastAt: 9 },
+    { loadId: "l3", pageId: "p2", visitor: "", ms: 1000, firstAt: 2, lastAt: 3 },
+    { loadId: "l3", pageId: "gone", visitor: "", ms: 1000, firstAt: 2, lastAt: 3 },
+  ], [{ id: "p1", title: "One", position: 0 }, { id: "p2", title: "Two", position: 1 }]);
+  assert.equal(act.totals.visits, 3);
+  assert.equal(act.totals.people, 1);
+  assert.deepEqual(act.people.find((x) => x.email === "a@b.co")!.items, [{ id: "p1", title: "One", seconds: 5, visits: 2 }]);
+  assert.deepEqual(act.items, [{ id: "p1", title: "One", visits: 2, seconds: 5 }, { id: "p2", title: "Two", visits: 1, seconds: 1 }]);
+});

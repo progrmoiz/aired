@@ -11,6 +11,8 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired new [template]` | Write a starter to fill in: `deck`, `deck-html`, `report`, `one-pager`, `dashboard-live` (no name lists them); `--brand [slug]` sets it to use your default design system, or the one named |
 | `aired brand` | Your design systems, signed in: `aired brand list`, `aired brand show [slug]`, `aired brand create <name>` (`--slug`, `--default`), `aired brand set [slug] [file.json]` (`--name`, `--primary`, `--accent`, `--background`, `--text`, `--chart`, `--font`, `--heading-font`, `--body-font`, `--footer`, `--radius`, `--density`, `--logo`, `--logo-dark`, `--theme <id>`, `--readme README.md`), `aired brand use <slug>` (make it the default), `aired brand default [slug\|none]`, `aired brand duplicate <slug>`, `aired brand rename <slug> <new-slug>`, `aired brand delete <slug> --yes`, `aired brand import <file\|url>` (tokens.css or CSS, DESIGN.md, tokens.json, or a website), `aired brand export [slug] -o brand.zip`, `aired brand css [slug]`, `aired brand book [slug]` (the brand book link), `aired brand share <slug> on\|off`, `aired brand fonts` |
 | `aired update <id> <file>` | Replace a page's content at the same link (`-m "note"` labels the version). Open tabs reload by themselves |
+| `aired publish <file.pdf>` | A PDF as a page shown page by page, with per-page tracking (signed in): `--title`, `--pin`, `--ttl`, `--permanent`, `--reads`, `--download`. `aired update <id> new.pdf` puts a new file behind the same link. Export slides as PDF first |
+| `aired room` | Data rooms, signed in: `aired room` lists them, `aired room create <name>` (`--add <ids>`, `--public`, `--pin`, `--email`, `--people <emails, @domains>`, `--download`, `--ttl`), then `aired room <id>` with `add`, `rm`, `move <page> <position>`, `set`, `activity` (`--days`) or `delete` |
 | `aired list` | Your pages: id, title, link, last update, views (`--project`, `--limit`, `--json`; signed out: pages you have tokens for) |
 | `aired pull <id>` | Download a page's current source to edit: `<id>.md` for Markdown pages, else `<id>.html` (`-o file`, `-o -` prints it) |
 | `aired watch <path>` | Publish a file or folder, then update the page on every save (`--id` to update an existing page). A project folder is rebuilt on each save |
@@ -137,6 +139,18 @@ aired links abc123 rm Xk3pQ9aB2cDe        # turn it off: still opens the page, s
 
 Send each person their own link. An open counts only in a real browser after about 1.5 s on screen: link previews, bots, email scanners and you never count. On a page shared with named people, the recipient is the confirmed email. Free shows total opens and sends a first-open email; recipient links, per-recipient detail and every-visit alerts are Pro. `--json` prints the API's answer.
 
+
+## aired room
+
+```bash
+aired room create "Acme – Series A" --email --add abc123,def456   # one link, anyone after a code to their email
+aired room Xk3pQ9aB2cDe add ghi789        # another page or PDF at the end
+aired room Xk3pQ9aB2cDe move ghi789 1     # reorder: 1 is first
+aired room Xk3pQ9aB2cDe set --people "sarah@acme.com, @acme.com"   # only these people; signs everyone out
+aired room Xk3pQ9aB2cDe activity          # each person: visits, time, time on each item
+```
+
+A room is one link (`/r/<id>`) for a set of your pages and PDFs. Visitors see an index beside the item they picked. A page keeps its own PIN or list inside a room, and downloads are on only where the page allows them. Free keeps 1 room of 3 items; Pro 100 rooms of 200.
 
 ## aired thumbnail, aired transfer
 
