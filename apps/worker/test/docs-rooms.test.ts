@@ -290,7 +290,8 @@ test("the opens report says which pages were reached on every plan; seconds per 
   ];
   const free = buildReport({ id: "p", origin: "https://aired.test", days: 90, rows, links: [], limits: OPEN_LIMITS.free });
   assert.deepEqual(free.totals.reached, [{ slide: 1, opens: 2 }, { slide: 2, opens: 1 }]);
-  assert.equal(free.recipients, null);
+  // Free names who opened it on its one recipient link (lib/free-limits.ts): a list, empty with no links.
+  assert.deepEqual(free.recipients, []);
   assert.equal(buildReport({ id: "p", origin: "x", days: 90, rows: [{ ...rows[0]!, slides: null }], links: [], limits: OPEN_LIMITS.pro }).totals.reached, null);
 });
 
