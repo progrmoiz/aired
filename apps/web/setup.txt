@@ -8,7 +8,7 @@ Set up aired (https://aired.sh) so you can publish web pages for me as links any
 
 3. Sign me in, so the pages go to my aired account:
    npx -y aired@latest login --device
-   (@latest makes sure you get the current version, even if an older one is installed.) It opens a page in my browser and prints a link and a short code, then waits up to 15 minutes for me to approve. If your terminal only shows output when a command finishes, run it in the background and read its output. Show me the link and the code, and ask me to check the code matches and click Approve. If I'm already signed in to aired.sh in that browser, Approve is the only click; if not, that page lets me sign in or make an account with Google, GitHub or my email. Any pages you published from this computer before signing in move into my account.
+   (@latest makes sure you get the current version, even if an older one is installed.) It opens a page in my browser and prints a link and a short code, then waits up to 15 minutes for me to approve. If your terminal only shows output when a command finishes, run it in the background and read its output. Show me the link and the code, and ask me to check the code matches and click Approve. If I'm already signed in to aired.sh in that browser, Approve is the only click; if not, that page lets me sign in or make an account. Any pages you published from this computer before signing in move into my account.
 
 4. Check it worked: run `npx -y aired@latest whoami`. It should say who I'm signed in as.
 
