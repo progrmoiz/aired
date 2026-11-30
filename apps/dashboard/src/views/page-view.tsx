@@ -25,20 +25,22 @@ import { PageThumb } from '@/components/page-thumb'
 import { PageCover } from '@/components/page-cover'
 import { ThumbnailCard } from '@/components/thumbnail-card'
 import { TransferDialog } from '@/components/transfer-dialog'
+import { PeopleShareDialog } from '@/components/people-share-dialog'
 import type { PagesState } from '@/App'
 import type { Page } from '@/lib/api'
 import { expiryWords, isExpired, kindOf, limitReached, plural, relativeAge, sizeWords, viewsOf } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { ArrowRightLeftIcon, DatabaseIcon } from 'lucide-react'
 
-export function PageView({ sub, pages, isPro, reload, section: forced }: {
-  sub: string; pages: PagesState; isPro: boolean; reload: () => void; section?: string
+export function PageView({ sub, pages, isPro, reload, section: forced, teamEnabled = false }: {
+  sub: string; pages: PagesState; isPro: boolean; reload: () => void; section?: string; teamEnabled?: boolean
 }) {
   const [pageId, section = forced] = sub.split('/')
   const page = pages.status === 'ready' ? pages.pages.find((p) => p.id === pageId) : undefined
   // Settings saved elsewhere on the panel change what the PDF card may offer.
   const [rev, setRev] = useState(0)
   const [transferring, setTransferring] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const saved = () => { reload(); setRev((n) => n + 1) }
 
   useEffect(() => {
@@ -87,6 +89,16 @@ export function PageView({ sub, pages, isPro, reload, section: forced }: {
             <OpensCard pageId={page.id} />
           </section>
           <SettingsCard key={`${page.id}:${page.title}:${page.reads}:${page.expiresAt}:${page.permanent}`} page={page} onSaved={saved} />
+          {teamEnabled && (
+            <Card className="flex-row flex-wrap items-center justify-between gap-3 px-5 py-4" aria-label="People and groups">
+              <div className="min-w-0">
+                <h2 className="text-base font-medium">People and groups</h2>
+                <p className="mt-0.5 text-sm text-muted-foreground">Share with teammates, a group, the whole team or a guest, at Can view, comment, edit or Full access.</p>
+              </div>
+              <Button onClick={() => setSharing(true)}><UsersIcon />Share</Button>
+              <PeopleShareDialog open={sharing} onOpenChange={(o) => { setSharing(o); if (!o) saved() }} pageId={page.id} url={url} />
+            </Card>
+          )}
           <section id="section-access" aria-label="Who can open it" className="min-w-0 scroll-mt-24">
             <AccessCard pageId={page.id} isPro={isPro} onSaved={saved} />
           </section>

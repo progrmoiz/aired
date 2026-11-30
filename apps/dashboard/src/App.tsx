@@ -20,6 +20,9 @@ import { SourcesView } from '@/views/sources-view'
 import { PageView } from '@/views/page-view'
 import { DesignSystemsView } from '@/views/design-systems-view'
 import { TransferView } from '@/views/transfer-view'
+import { TeamView } from '@/views/team-view'
+import { JoinDialog, TeamSwitcher } from '@/components/team-switcher'
+import { type Workspace, clearJoinToken, currentWorkspace, listWorkspaces, setCurrentWorkspace, takeJoinToken } from '@/lib/workspaces'
 
 // The Views page (charts, flags, brand icons) loads only when it's opened.
 const ViewsView = lazy(() => import('@/views/views-view').then((m) => ({ default: m.ViewsView })))
@@ -37,6 +40,12 @@ export default function App() {
   const [pages, setPages] = useState<PagesState>({ status: 'loading' })
   const planApi = usePlan()
   const plan = planApi.plan
+  // Team workspaces (lib/workspaces.ts): the list for the switcher, and the one you're in.
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [teamEnabled, setTeamEnabled] = useState(false)
+  const [current, setCurrent] = useState<string>(() => currentWorkspace() ?? 'personal')
+  // An invite link opened in this browser (#join=…), kept through signing in.
+  const [joinToken, setJoinToken] = useState<string | null>(() => takeJoinToken())
 
   const reloadPages = useCallback(() => {
     setPages((p) => (p.status === 'ready' ? p : { status: 'loading' }))
@@ -55,6 +64,17 @@ export default function App() {
       .then(async (res) => {
         if (res.status === 401) { window.location.href = SIGN_IN; return }
         setUser(await res.json())
+        // A team you're no longer in (removed, or the team is gone) falls back to personal.
+        const ws = await listWorkspaces().catch(() => null)
+        if (ws !== null) {
+          setWorkspaces(ws.workspaces)
+          setTeamEnabled(ws.team_enabled)
+          const stored = currentWorkspace()
+          if (stored !== null && !ws.workspaces.some((w) => w.id === stored)) {
+            setCurrentWorkspace(null)
+            setCurrent('personal')
+          }
+        }
         reloadPages()
       })
       .catch(() => setPages({ status: 'error' }))
@@ -85,12 +105,28 @@ export default function App() {
     setPages((p) => (p.status === 'ready' ? { ...p, pages: p.pages.map((x) => (x.id === id ? { ...x, ...patch } : x)) } : p))
   }, [])
 
+  const switchTo = useCallback((id: string) => {
+    setCurrentWorkspace(id)
+    setCurrent(id)
+    setPages({ status: 'loading' })
+    if (window.location.hash !== '#pages' && window.location.hash !== '#team') window.location.hash = 'pages'
+    reloadPages()
+  }, [reloadPages])
+  const joined = useCallback((w: Workspace) => {
+    clearJoinToken()
+    setJoinToken(null)
+    listWorkspaces().then((r) => setWorkspaces(r.workspaces)).catch(() => setWorkspaces((list) => [...list, w]))
+    switchTo(w.id)
+  }, [switchTo])
+  const inTeam = current !== 'personal' && workspaces.some((w) => w.id === current)
+
   const links = [
     { label: 'Pages', href: '#pages', current: view === 'pages' },
     { label: 'Views', href: '#views', current: view === 'views' },
     { label: 'AI tools', href: '#connect', current: view === 'connect' },
     { label: 'Design systems', href: '#brand', current: view === 'brand' },
     { label: 'Plan', href: '#billing', current: view === 'billing' },
+    ...(inTeam ? [{ label: 'Team', href: '#team', current: view === 'team' }] : []),
   ]
 
   return (
@@ -98,6 +134,9 @@ export default function App() {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-3 focus:py-2 focus:text-primary-foreground">Skip to content</a>
       <TopBar
         links={links}
+        switcher={teamEnabled && workspaces.length > 0 ? (
+          <TeamSwitcher workspaces={workspaces} current={current} personalName={user?.name || (user ? '@' + user.login : 'Personal')} onChange={switchTo} onJoined={joined} />
+        ) : undefined}
         right={<>
           {plan.loaded && plan.enabled && !plan.isPro && (
             <Badge variant="outline" className="hidden h-8 rounded-full border-hairline-strong px-3 text-sm text-muted-foreground sm:inline-flex" render={<a href="#billing" />}>
@@ -128,15 +167,19 @@ export default function App() {
         {view === 'data' && <DataView pageId={sub} pages={pages} />}
         {view === 'sources' && <SourcesView pageId={sub} pages={pages} />}
         {view === 'history' && <HistoryView pageId={sub} pages={pages} onRestored={reloadPages} />}
-        {view === 'page' && <PageView sub={sub} pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
-        {view === 'share' && <PageView sub={sub} section="access" pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
+        {view === 'page' && <PageView sub={sub} pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} teamEnabled={teamEnabled} />}
+        {view === 'share' && <PageView sub={sub} section="access" pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} teamEnabled={teamEnabled} />}
         {view === 'connect' && <ConnectView onSetup={openSetup} sub={sub} />}
         {view === 'billing' && <BillingView {...planApi} />}
         {view === 'account' && <AccountView user={user} />}
         {view === 'brand' && <DesignSystemsView sub={sub} />}
         {view === 'transfer' && <TransferView onAccepted={reloadPages} />}
+        {view === 'team' && (inTeam
+          ? <TeamView key={current} workspace={current} meId={user?.id ?? null} onLeft={() => { listWorkspaces().then((r) => setWorkspaces(r.workspaces)).catch(() => {}); switchTo('personal') }} />
+          : <p className="text-sm text-muted-foreground">Switch to a team workspace to see its members.</p>)}
       </main>
       <SiteFooter />
+      {teamEnabled && joinToken !== null && <JoinDialog open token={joinToken} onOpenChange={(o) => { if (!o) { clearJoinToken(); setJoinToken(null) } }} onJoined={joined} />}
       <Onboarding open={setupOpen} onOpenChange={setSetupOpen} current={user?.onboarding?.choice ?? null} onSaved={onboardingSaved} />
     </div>
   )
