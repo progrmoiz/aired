@@ -19,13 +19,12 @@
  * whose user agent is a bot or unfurler, not a prefetch.
  */
 
-import { OPEN_MIN_MS } from "./open-limits.ts";
+import { OPEN_MIN_MS, OPEN_TOKEN_SECONDS } from "./open-limits.ts";
 import { isBotAgent, isPrefetch, mintOpenToken, newLoadId } from "./opens.ts";
 import { pageGate, usableSecret } from "./collect-token.ts";
 import { scriptJson } from "./collect-runtime.ts";
 
-/** How long a load's open token works: a tab left open a day stops reporting. */
-export const OPEN_TOKEN_SECONDS = 24 * 3600;
+export { OPEN_TOKEN_SECONDS };
 /** Beacons one page load sends at most. */
 const MAX_PER_LOAD = 300;
 

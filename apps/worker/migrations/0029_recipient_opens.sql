@@ -69,12 +69,15 @@ CREATE INDEX open_alerts_owner ON open_alerts (owner_id);
 
 -- Opens whose alert is waiting to be sent. The cron sends once the visit has
 -- gone quiet, so the email can say how long it lasted and which slides were
--- seen, and folds a page's waiting opens into one email.
+-- seen, and folds a page's waiting opens into one email. not_before: when the
+-- page is next worth looking at (its visit still going, or its email window
+-- still closed), so pages that have to wait don't hold up pages that are due.
 CREATE TABLE open_alert_queue (
   page_id TEXT NOT NULL,
   load_id TEXT NOT NULL,
   owner_id INTEGER NOT NULL,
   queued_at INTEGER NOT NULL,
+  not_before INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (page_id, load_id)
 ) WITHOUT ROWID;
-CREATE INDEX open_alert_queue_time ON open_alert_queue (queued_at);
+CREATE INDEX open_alert_queue_time ON open_alert_queue (not_before, queued_at);

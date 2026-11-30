@@ -112,6 +112,11 @@ export async function insertOpen(
   return row !== null;
 }
 
+/** Whether this page load's open is already recorded (a replayed beacon). */
+export async function openExists(db: D1Database, pageId: string, loadId: string): Promise<boolean> {
+  return (await db.prepare("SELECT 1 AS ok FROM page_opens WHERE page_id = ? AND load_id = ?").bind(pageId, loadId).first<{ ok: number }>()) !== null;
+}
+
 /**
  * Later beacons from the same load: its visible time and slide times so far.
  * Time never goes down, and can't run ahead of the clock since the open
@@ -135,15 +140,17 @@ export async function updateOpen(db: D1Database, pageId: string, loadId: string,
 }
 
 /**
- * Whether this open starts a new visit: no other open of the same recipient
- * was active in the VISIT_GAP_MS before it. Every anonymous open is its own
- * visit (nothing tells two people apart).
+ * Whether this open starts a new visit, for "every visit" alerts: no other
+ * open of the same recipient was active in the VISIT_GAP_MS before it.
+ * Anonymous opens go together the same way (any anonymous open of the page
+ * in the gap), so strangers opening a page over and over set off one
+ * whole-page alert per quiet spell, not one each. (The report still counts
+ * each anonymous open as its own visit: nothing tells two people apart.)
  */
-export async function startsVisit(db: D1Database, pageId: string, recipient: string, loadId: string, now: number): Promise<boolean> {
-  if (recipient === "") return true;
+export async function startsVisit(db: D1Database, pageId: string, ownerId: number, recipient: string, loadId: string, now: number): Promise<boolean> {
   const row = await db
-    .prepare("SELECT 1 AS ok FROM page_opens WHERE page_id = ? AND recipient = ? AND load_id <> ? AND last_at >= ? LIMIT 1")
-    .bind(pageId, recipient, loadId, now - VISIT_GAP_MS)
+    .prepare("SELECT 1 AS ok FROM page_opens WHERE page_id = ? AND owner_id = ? AND recipient = ? AND load_id <> ? AND last_at >= ? LIMIT 1")
+    .bind(pageId, ownerId, recipient, loadId, now - VISIT_GAP_MS)
     .first<{ ok: number }>();
   return row === null;
 }
@@ -261,13 +268,31 @@ export async function queueAlert(db: D1Database, pageId: string, loadId: string,
 
 export type QueuedAlert = { pageId: string; loadId: string; ownerId: number; queuedAt: number };
 
-/** Pages with alerts queued before `before`, oldest first. */
-export async function queuedPages(db: D1Database, before: number, max: number): Promise<string[]> {
+/**
+ * Pages that are due: an alert queued before `before`, and not put off past
+ * `now` (not_before). Oldest first, with the owner their oldest entry names
+ * (only for sharing a run out fairly; the sender reads the real owner).
+ */
+export async function queuedPages(db: D1Database, before: number, now: number, max: number): Promise<Array<{ pageId: string; ownerId: number }>> {
   const res = await db
-    .prepare("SELECT page_id, MIN(queued_at) AS first FROM open_alert_queue WHERE queued_at <= ? GROUP BY page_id ORDER BY first LIMIT ?")
-    .bind(before, max)
-    .all<{ page_id: string }>();
-  return (res.results ?? []).map((r) => r.page_id);
+    .prepare(
+      `SELECT page_id, MIN(owner_id) AS owner_id, MIN(queued_at) AS first FROM open_alert_queue
+       WHERE queued_at <= ? AND not_before <= ? GROUP BY page_id ORDER BY first LIMIT ?`,
+    )
+    .bind(before, now, max)
+    .all<{ page_id: string; owner_id: number }>();
+  return (res.results ?? []).map((r) => ({ pageId: r.page_id, ownerId: r.owner_id }));
+}
+
+/** Put a page's waiting alerts off until `until`. */
+export async function deferPage(db: D1Database, pageId: string, until: number): Promise<void> {
+  await db.prepare("UPDATE open_alert_queue SET not_before = ? WHERE page_id = ?").bind(Math.ceil(until), pageId).run();
+}
+
+/** When a durable limit's current window ends, or null when it has none open. */
+export async function windowEndsAt(db: D1Database, bucket: string, now: number): Promise<number | null> {
+  const row = await db.prepare("SELECT expires_at FROM rate_limits WHERE bucket = ? AND expires_at > ?").bind(bucket, now).first<{ expires_at: number }>();
+  return row?.expires_at ?? null;
 }
 
 export async function queuedFor(db: D1Database, pageId: string): Promise<QueuedAlert[]> {
@@ -309,7 +334,8 @@ export async function pruneOpens(db: D1Database, nowMs: number): Promise<number>
   const stmts: D1PreparedStatement[] = [db.prepare("DELETE FROM page_opens WHERE opened_at < ?").bind(cutoff)];
   for (const t of TABLES) {
     stmts.push(db.prepare(`DELETE FROM ${t} WHERE page_id IN (SELECT id FROM pages WHERE deleted_at IS NOT NULL)`));
-    stmts.push(db.prepare(`DELETE FROM ${t} WHERE page_id IN (SELECT x.page_id FROM ${t} x JOIN pages p ON p.id = x.page_id WHERE p.owner_id IS NULL OR p.owner_id <> x.owner_id)`));
+    // Only the rows of a previous owner (or of a page with none now): the new owner's own rows stay.
+    stmts.push(db.prepare(`DELETE FROM ${t} WHERE EXISTS (SELECT 1 FROM pages p WHERE p.id = ${t}.page_id AND (p.owner_id IS NULL OR p.owner_id <> ${t}.owner_id))`));
   }
   const results = await db.batch(stmts);
   return results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0);

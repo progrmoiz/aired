@@ -26,6 +26,11 @@ export async function deleteAccountRows(
     db.prepare('UPDATE page_db_rows SET editor_name = NULL, editor_email = NULL, editor_user_id = NULL WHERE editor_user_id = ?').bind(uid),
     db.prepare(`UPDATE page_db_rows SET author_name = NULL, author_email = NULL WHERE author_kind = 'email' AND lower(author_email) IN (${theirEmails})`).bind(uid, uid),
     db.prepare(`UPDATE page_db_rows SET editor_name = NULL, editor_email = NULL WHERE editor_kind = 'email' AND lower(editor_email) IN (${theirEmails})`).bind(uid, uid),
+    // Opens this person made on other owners' pages as a confirmed email ("only these
+    // people"): the open stays in the owner's totals, without the address. Alerts set
+    // for that address go too.
+    db.prepare(`UPDATE page_opens SET recipient = '' WHERE recipient LIKE 'e:%' AND substr(recipient, 3) IN (${theirEmails})`).bind(uid, uid),
+    db.prepare(`DELETE FROM open_alerts WHERE scope LIKE 'e:%' AND substr(scope, 3) IN (${theirEmails})`).bind(uid, uid),
     // What viewers saved on the account's pages, and their live data: the
     // pages become anonymous, and anonymous pages hold no responses.
     db.prepare('DELETE FROM responses WHERE owner_id = ?').bind(uid),

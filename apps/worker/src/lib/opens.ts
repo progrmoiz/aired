@@ -208,7 +208,7 @@ export async function mintOpenToken(secret: string, pageId: string, loadId: stri
 }
 
 export type OpenTokenCheck =
-  | { ok: true; loadId: string; recipient: string; gate: string }
+  | { ok: true; loadId: string; recipient: string; gate: string; exp: number }
   | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" };
 
 export async function verifyOpenToken(secret: string, pageId: string, token: unknown, nowSec: number): Promise<OpenTokenCheck> {
@@ -231,7 +231,19 @@ export async function verifyOpenToken(secret: string, pageId: string, token: unk
     if (bytes === null) return { ok: false, reason: "malformed" };
     recipient = new TextDecoder().decode(bytes);
   }
-  return { ok: true, loadId: load, recipient, gate };
+  return { ok: true, loadId: load, recipient, gate, exp: Number(exp) };
+}
+
+/**
+ * A short keyed hash for rate-limit bucket names: a visitor's network or a recipient, HMAC'd
+ * with the server secret, so a stored bucket name can't be turned back into an address or an
+ * email by trying every value.
+ */
+export async function keyedHash(secret: string, purpose: string, value: string): Promise<string> {
+  if (typeof secret !== "string" || secret.length < 16) throw new Error("SESSION_SECRET is missing or too short");
+  const key = await crypto.subtle.importKey("raw", enc.encode(`aired-opens:${purpose}:${secret}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(value)));
+  return [...bytes.subarray(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 // --- The beacon's fields --------------------------------------------------------
@@ -264,6 +276,22 @@ export function parseOpenBeacon(body: Record<string, unknown>): { ok: true; beac
     }
   }
   return { ok: true, beacon: { phase, ms: limited ? 0 : total, slides, limited } };
+}
+
+/**
+ * A beacon's times can't be more than the page load has existed: the token says when it was
+ * minted (at serve time), so the load's visible time, and each slide's, is capped at the time
+ * since then plus a little slack.
+ */
+export function capBeacon(b: Beacon, maxMs: number): Beacon {
+  const cap = Math.max(0, Math.floor(maxMs));
+  const ms = Math.min(b.ms, cap);
+  let slides: Record<string, number> | null = null;
+  if (b.slides !== null) {
+    slides = {};
+    for (const [k, v] of Object.entries(b.slides)) slides[k] = Math.min(v, ms);
+  }
+  return { ...b, ms, slides };
 }
 
 // --- Visits and the report ------------------------------------------------------

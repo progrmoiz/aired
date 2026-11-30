@@ -12,8 +12,17 @@ const { deleteAccountRows } = await import("../src/lib/billing/forget.ts");
 const O = await import("../src/lib/opens.ts");
 const { pruneOpens } = await import("../src/lib/opens-store.ts");
 const { runOpenAlerts } = await import("../src/lib/open-alerts.ts");
-const { OPEN_LIMITS, ALERT_QUIET_MS, ALERT_PAGE_GAP_SECONDS, VISIT_GAP_MS, OPENS_PER_NETWORK_DAY, OPENS_PER_PAGE_DAY, OPEN_UPDATES_PER_LOAD } = await import("../src/lib/open-limits.ts");
+const { OPEN_LIMITS, ALERT_QUIET_MS, ALERT_PAGE_GAP_SECONDS, VISIT_GAP_MS, OPENS_PER_NETWORK_DAY, OPENS_PER_PAGE_DAY, OPEN_UPDATES_PER_LOAD, OPENS_PER_RECIPIENT_DAY, RECIPIENT_OPENS_PER_NETWORK_DAY, ALERT_PAGES_PER_OWNER } = await import("../src/lib/open-limits.ts");
 const { pageGate } = await import("../src/lib/collect-token.ts");
+const { visitorNetwork } = await import("../src/lib/pin-guess.ts");
+const { hashToHex } = await import("@aired/core");
+
+// A test clock: each page served moves time on 2.5 s, as a person reading it would, so
+// the open beacon that follows is past the threshold since the page was served.
+const realNow = Date.now.bind(Date);
+let skew = 0;
+Date.now = () => realNow() + skew;
+const read = (ms = 2500) => { skew += ms; };
 
 const OWNER = 7;
 const OTHER = 8;
@@ -72,6 +81,7 @@ async function setup(opts: { pro?: number[] } = {}) {
   const open = async (path: string, headers: Record<string, string> = {}) => {
     const res = await api.call(path, { headers: { "User-Agent": CHROME, ...headers } });
     const html = await res.text();
+    read();
     const m = /"token":"(o1\.[^"]+)"/.exec(html);
     return { res, html, token: m ? m[1]! : null };
   };
@@ -153,7 +163,7 @@ test("an open token is for one page and one load; the recipient inside can't be 
   const exp = Math.floor(Date.now() / 1000) + 60;
   const load = O.newLoadId();
   const token = await O.mintOpenToken(SECRET, "pg", load, "l:AAAAAAAAAAAA", exp, gate);
-  assert.deepEqual(await O.verifyOpenToken(SECRET, "pg", token, exp - 1), { ok: true, loadId: load, recipient: "l:AAAAAAAAAAAA", gate });
+  assert.deepEqual(await O.verifyOpenToken(SECRET, "pg", token, exp - 1), { ok: true, loadId: load, recipient: "l:AAAAAAAAAAAA", gate, exp });
   assert.equal((await O.verifyOpenToken(SECRET, "other", token, exp - 1) as Json).reason, "wrong_page");
   assert.equal((await O.verifyOpenToken(SECRET, "pg", token, exp) as Json).reason, "expired");
   const parts = token.split(".");
@@ -534,14 +544,17 @@ test("alerts are throttled per page (5 min, or an hour with the digest) and capp
   // Well past the quiet time, so a slow machine can't make a visit look active.
   const quiet = () => t.raw.prepare("UPDATE page_opens SET last_at = last_at - ?, opened_at = opened_at - ?").run(ALERT_QUIET_MS * 3, ALERT_QUIET_MS * 3);
   const age = () => t.raw.prepare("UPDATE open_alert_queue SET queued_at = queued_at - ?").run(ALERT_QUIET_MS * 3);
-  for (let i = 0; i < 3; i++) await t.visit("/p/pg");
+  // Three people, each through their own link.
+  const links = [];
+  for (const n of ["Ann", "Bo", "Cy", "Di", "Ed"]) links.push(await t.link("pg", n));
+  for (const l of links.slice(0, 3)) await t.visit(`/p/pg?r=${l.id}`);
   quiet(); age();
   let now = Date.now();
   await runOpenAlerts(t.env as never, now, sender);
   assert.equal(sent.length, 1, "three visits, one email");
   assert.match(sent[0]!.subject, /^3 visits to “Proposal”$/);
   // More visits right after: they wait for the page's gap.
-  for (let i = 0; i < 2; i++) await t.visit("/p/pg");
+  for (const l of links.slice(3)) await t.visit(`/p/pg?r=${l.id}`);
   quiet(); age();
   await runOpenAlerts(t.env as never, now + 1000, sender);
   assert.equal(sent.length, 1);
@@ -552,20 +565,23 @@ test("alerts are throttled per page (5 min, or an hour with the digest) and capp
   // The digest: one an hour.
   await t.post("/api/pages/pg/alerts", { mode: "every", digest: true }, t.as(OWNER), "PUT");
   t.raw.prepare("DELETE FROM rate_limits").run();
-  await t.visit("/p/pg");
+  const more = [await t.link("pg", "Fay"), await t.link("pg", "Gus")];
+  await t.visit(`/p/pg?r=${more[0]!.id}`);
   quiet(); age();
   now = Date.now();
   await runOpenAlerts(t.env as never, now, sender);
   assert.equal(sent.length, 3);
-  await t.visit("/p/pg");
+  await t.visit(`/p/pg?r=${more[1]!.id}`);
   quiet(); age();
   await runOpenAlerts(t.env as never, now + 10 * 60_000, sender);
   assert.equal(sent.length, 3, "within the hour: waits");
+  assert.ok((t.queue()[0]!.not_before as number) >= now + 59 * 60_000, "and the page is put off until its window ends");
   await runOpenAlerts(t.env as never, now + 61 * 60_000, sender);
   assert.equal(sent.length, 4);
 
-  // The account's daily ceiling: past it, visits are dropped, not sent.
+  // The account's ceiling for anonymous opens: past it, those visits are dropped, not sent.
   t.raw.prepare("DELETE FROM rate_limits").run();
+  t.raw.prepare("UPDATE page_opens SET opened_at = opened_at - ?, last_at = last_at - ?").run(VISIT_GAP_MS * 2, VISIT_GAP_MS * 2);
   t.raw.prepare("INSERT INTO rate_limits (bucket, window_start, count, expires_at) VALUES (?, ?, ?, ?)").run(`alert:o:${OWNER}`, Date.now(), OPEN_LIMITS.pro.alertsPerDay, Date.now() + 86_400_000);
   await t.visit("/p/pg");
   quiet(); age();
@@ -658,6 +674,125 @@ test("an alert queued after a page changed hands goes to its new owner, never th
   await runOpenAlerts(t.env as never, Date.now() + ALERT_QUIET_MS * 2, sender);
   assert.deepEqual(sent.map((m) => m.to), [`owner${OTHER}@example.com`]);
   assert.equal(t.queue().length, 0);
+});
+
+// --- Second security review ---------------------------------------------------------------------
+
+test("a replayed open never touches a budget; one recipient and one network each have their own cap", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.add("pg", OWNER);
+  const [sarah, sam] = [await t.link("pg", "Sarah"), await t.link("pg", "Sam")];
+  const page = await t.open(`/p/pg?r=${sarah.id}`);
+  for (let i = 0; i < 40; i++) assert.equal((await t.beacon("pg", { token: page.token, phase: "open", ms: 2000 })).status, 204);
+  assert.equal(t.rows().length, 1);
+  const used = (b: string) => ((t.raw.prepare("SELECT count FROM rate_limits WHERE bucket = ?").get(b) as Json | undefined)?.count ?? 0);
+  assert.equal(used("opens:r:pg"), 1, "40 replays, one slot");
+  // One recipient's cap: someone holding Sarah's link can only crowd out Sarah's opens.
+  const recipientBucket = (t.raw.prepare("SELECT bucket FROM rate_limits WHERE bucket LIKE 'opens:rr:pg:%'").get() as Json).bucket as string;
+  t.raw.prepare("UPDATE rate_limits SET count = ? WHERE bucket = ?").run(OPENS_PER_RECIPIENT_DAY, recipientBucket);
+  await t.visit(`/p/pg?r=${sarah.id}`);
+  assert.equal(t.rows().length, 1, "Sarah's cap reached");
+  await t.visit(`/p/pg?r=${sam.id}`);
+  assert.equal(t.rows().length, 2, "Sam still counts");
+  // One network's cap for recipient opens.
+  const net = await O.keyedHash(SECRET, "net", visitorNetwork("203.0.113.9"));
+  t.raw.prepare("INSERT OR REPLACE INTO rate_limits (bucket, window_start, count, expires_at) VALUES (?, ?, ?, ?)").run(`opens:rn:pg:${net}`, Date.now(), RECIPIENT_OPENS_PER_NETWORK_DAY, Date.now() + 86_400_000);
+  t.raw.prepare("DELETE FROM page_opens").run();
+  await t.visit(`/p/pg?r=${sam.id}`);
+  assert.equal(t.rows().length, 0, "that network's recipient opens are capped");
+  await t.visit(`/p/pg?r=${sam.id}`, { "CF-Connecting-IP": "192.0.2.77" });
+  assert.equal(t.rows().length, 1, "another network still counts");
+});
+
+test("a beacon can't claim more time than has passed since the page was served", async () => {
+  const t = await setup();
+  await t.add("deck", OWNER, {}, DECK);
+  // An open sent at once, before the threshold could have passed.
+  const res = await t.call("/p/deck", { headers: { "User-Agent": CHROME } });
+  const token = /"token":"(o1\.[^"]+)"/.exec(await res.text())![1]!;
+  assert.equal((await t.beacon("deck", { token, phase: "open", ms: 2000 })).status, 422);
+  // 2.5 s later it may open, but claiming 4 hours and every slide is cut to what's possible.
+  read();
+  assert.equal((await t.beacon("deck", { token, phase: "open", ms: 4 * 3_600_000, slides: { "1": 4 * 3_600_000, "2": 3_000_000 } })).status, 204);
+  const row = t.rows()[0]!;
+  assert.ok((row.ms as number) <= 2500 + 10_000 + 2000, String(row.ms)); // the time since serving, plus slack (and a little real time)
+  for (const v of Object.values(JSON.parse(row.slides as string) as Record<string, number>)) assert.ok(v <= (row.ms as number));
+});
+
+test("rate-limit buckets name the network by a keyed hash, never a plain hash of the address", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.visit("/p/pg", { "CF-Connecting-IP": "198.51.100.23" });
+  const buckets = (t.raw.prepare("SELECT bucket FROM rate_limits").all() as Json[]).map((r) => r.bucket as string).join(" ");
+  assert.ok(buckets.includes(await O.keyedHash(SECRET, "net", visitorNetwork("198.51.100.23"))));
+  assert.ok(!buckets.includes(await hashToHex(visitorNetwork("198.51.100.23"), 16)), "the unsalted hash isn't there");
+});
+
+test("strangers opening a page over and over set off one whole-page alert, and can't use up named alerts", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.add("pg", OWNER);
+  await t.post("/api/pages/pg/alerts", { mode: "every" }, t.as(OWNER), "PUT");
+  for (let i = 0; i < 5; i++) await t.visit("/p/pg", { "CF-Connecting-IP": `198.51.100.${i + 1}` });
+  assert.equal(t.queue().length, 1, "five anonymous opens within 30 minutes: one alert");
+  // The anonymous allowance is used up; a recipient's visit still emails.
+  t.raw.prepare("INSERT INTO rate_limits (bucket, window_start, count, expires_at) VALUES (?, ?, ?, ?)").run(`alert:o:${OWNER}`, Date.now(), OPEN_LIMITS.pro.alertsPerDay, Date.now() + 86_400_000);
+  const l = await t.link("pg", "Acme – Sarah");
+  await t.visit(`/p/pg?r=${l.id}`);
+  t.raw.prepare("UPDATE page_opens SET opened_at = opened_at - ?, last_at = last_at - ?").run(ALERT_QUIET_MS * 3, ALERT_QUIET_MS * 3);
+  t.raw.prepare("UPDATE open_alert_queue SET queued_at = queued_at - ?").run(ALERT_QUIET_MS * 3);
+  const { sent, sender } = sink();
+  const r = await runOpenAlerts(t.env as never, Date.now() + 1000, sender);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!.subject, /^Acme – Sarah opened/);
+  assert.equal(r.dropped, 1, "the anonymous one is dropped");
+});
+
+test("the alert cron takes due pages only, a few per account, within its time budget", async () => {
+  const t = await setup({ pro: [OWNER, OTHER] });
+  const queueRow = (page: string, owner: number, notBefore = 0) => {
+    t.raw.prepare("INSERT INTO page_opens (page_id, load_id, owner_id, recipient, opened_at, last_at, ms) VALUES (?, ?, ?, '', ?, ?, 2000)").run(page, `L${page}`.padEnd(22, "x"), owner, Date.now() - 3_600_000, Date.now() - 3_600_000);
+    t.raw.prepare("INSERT INTO open_alert_queue (page_id, load_id, owner_id, queued_at, not_before) VALUES (?, ?, ?, ?, ?)").run(page, `L${page}`.padEnd(22, "x"), owner, Date.now() - 3_600_000 + Number(page.slice(1)), notBefore);
+  };
+  // 30 of OWNER's pages are put off (a closed digest window); 8 more are due; OTHER has one due.
+  for (let i = 0; i < 38; i++) {
+    await t.add(`a${i}`, OWNER);
+    queueRow(`a${i}`, OWNER, i < 30 ? Date.now() + 3_600_000 : 0);
+  }
+  await t.add("b1", OTHER);
+  queueRow("b1", OTHER);
+  const { sent, sender } = sink();
+  const r = await runOpenAlerts(t.env as never, Date.now(), sender);
+  assert.equal(r.pages, ALERT_PAGES_PER_OWNER + 1, "OWNER gets a few turns, OTHER gets one");
+  assert.ok(sent.some((m) => m.to === `owner${OTHER}@example.com`), "the other account isn't held up");
+  assert.equal(sent.filter((m) => m.to === `owner${OWNER}@example.com`).length, ALERT_PAGES_PER_OWNER);
+  // No time left: nothing is taken.
+  assert.equal((await runOpenAlerts(t.env as never, Date.now(), sender, 0)).pages, 0);
+});
+
+test("housekeeping keeps a new owner's opens when it removes the previous owner's", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.visit("/p/pg");
+  t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = 'pg'").run(OTHER);
+  const meta = JSON.parse((await t.env.PAGES_KV.get("page:pg"))!);
+  await t.env.PAGES_KV.put("page:pg", JSON.stringify({ ...meta, ownerId: OTHER }));
+  await t.visit("/p/pg");
+  assert.equal(t.rows().length, 2);
+  await pruneOpens(t.env.DB, Date.now());
+  assert.deepEqual(t.rows().map((r) => r.owner_id), [OTHER]);
+});
+
+test("a visitor who deletes their aired account is taken out of other owners' open records", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.add("pg", OWNER);
+  const VISITOR = 9;
+  t.raw.prepare("INSERT INTO users (id, email, name, login, created_at) VALUES (?, 'Sam@Client.com', 'Sam', 'sam', ?)").run(VISITOR, new Date().toISOString());
+  t.raw.prepare("INSERT INTO page_opens (page_id, load_id, owner_id, recipient, opened_at, last_at) VALUES ('pg', ?, ?, 'e:sam@client.com', 1, 1)").run("S".repeat(22), OWNER);
+  t.raw.prepare("INSERT INTO page_opens (page_id, load_id, owner_id, recipient, opened_at, last_at) VALUES ('pg', ?, ?, 'e:kim@client.com', 1, 1)").run("K".repeat(22), OWNER);
+  t.raw.prepare("INSERT INTO open_alerts (page_id, scope, owner_id, mode, created_at) VALUES ('pg', 'e:sam@client.com', ?, 'every', 1)").run(OWNER);
+  await deleteAccountRows(t.env.DB, VISITOR);
+  assert.deepEqual(t.rows().map((r) => r.recipient).sort(), ["", "e:kim@client.com"], "the open stays in the totals, without the address");
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM open_alerts").get() as Json).n, 0);
 });
 
 // --- Cleanup -------------------------------------------------------------------------------------

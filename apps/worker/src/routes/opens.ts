@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
-import { hashToHex, parseMetadata, verifyToken } from "@aired/core";
+import { parseMetadata, verifyToken } from "@aired/core";
 import { apiError } from "../lib/errors.ts";
 import { getEntitlements, planLimitError } from "../lib/entitlements.ts";
 import { siteOrigin } from "../lib/origin.ts";
@@ -15,12 +15,14 @@ import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { isEmail, normalizeEmail } from "../lib/access-list.ts";
 import { bearerToken } from "../lib/page-token.ts";
-import { OPEN_MIN_MS, OPENS_KEEP_DAYS, OPENS_PER_NETWORK_DAY, OPENS_PER_PAGE_DAY } from "../lib/open-limits.ts";
 import {
-  LINK_TOKEN, buildReport, cleanLinkName, countryOf, deviceOf, isBotAgent, linkUrl, parseOpenBeacon, privacySignal, verifyOpenToken, type LinkInfo,
+  OPEN_CLOCK_SLACK_MS, OPEN_MIN_MS, OPEN_TOKEN_SECONDS, OPENS_KEEP_DAYS, OPENS_PER_NETWORK_DAY, OPENS_PER_PAGE_DAY, OPENS_PER_RECIPIENT_DAY, RECIPIENT_OPENS_PER_NETWORK_DAY,
+} from "../lib/open-limits.ts";
+import {
+  LINK_TOKEN, buildReport, capBeacon, cleanLinkName, countryOf, deviceOf, isBotAgent, keyedHash, linkUrl, parseOpenBeacon, privacySignal, verifyOpenToken, type LinkInfo,
 } from "../lib/opens.ts";
 import {
-  createLink, fireAlerts, getLink, insertOpen, listAlerts, listLinks, liveLink, openRows, ownerEmail, queueAlert, renameLink, revokeLink, setAlert, startsVisit, updateOpen,
+  createLink, fireAlerts, getLink, insertOpen, listAlerts, openExists, listLinks, liveLink, openRows, ownerEmail, queueAlert, renameLink, revokeLink, setAlert, startsVisit, updateOpen,
   type AlertSetting,
 } from "../lib/opens-store.ts";
 import { openBeaconFor } from "../lib/open-beacon.ts";
@@ -70,13 +72,15 @@ const beaconProblem = (c: Ctx, status: 400 | 403 | 404 | 410 | 413 | 422 | 429 |
 openBeacon.post("/c/:id/open", async (c) => {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return beaconProblem(c, 404, "not_found", "Page not found");
-  const network = await hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
+  if (!usableSecret(c.env.SESSION_SECRET)) return beaconProblem(c, 503, "unavailable", "Open tracking isn't set up on this server.");
+  // The visitor's network (IPv6 by /64), keyed with the server secret: it names rate-limit
+  // buckets, some stored in D1, and can't be turned back into an address by trying them all.
+  const network = await keyedHash(c.env.SESSION_SECRET, "net", visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"));
   // The beacons' per-network flood guard, shared with slide beacons.
   if (c.env.SLIDE_BURST !== undefined && !(await underBurstLimit(c.env.SLIDE_BURST, `open:${network}`))) {
     c.header("Retry-After", "60");
     return beaconProblem(c, 429, "rate_limited", "Too many requests. Wait a minute and try again.");
   }
-  if (!usableSecret(c.env.SESSION_SECRET)) return beaconProblem(c, 503, "unavailable", "Open tracking isn't set up on this server.");
   if (Number(c.req.header("Content-Length") ?? "0") > BODY_MAX) return beaconProblem(c, 413, "too_large", "Request body too large.");
   let body: Record<string, unknown>;
   try {
@@ -110,7 +114,10 @@ openBeacon.post("/c/:id/open", async (c) => {
     return beaconProblem(c, 503, "unavailable", "Couldn't reach storage. Try again.");
   }
 
-  const b = fields.beacon;
+  // The token says when the page was served: no beacon can claim more time on screen than
+  // has passed since then (plus slack), and an open can't come sooner than the threshold.
+  const sinceServed = now - (check.exp - OPEN_TOKEN_SECONDS) * 1000;
+  const b = capBeacon(fields.beacon, sinceServed + OPEN_CLOCK_SLACK_MS);
   const limited = b.limited || privacySignal(c.req.raw.headers);
   try {
     if (b.phase !== "open") {
@@ -118,7 +125,11 @@ openBeacon.post("/c/:id/open", async (c) => {
       return c.body(null, 204);
     }
     // The browser said it was visible long enough; a beacon that says less isn't an open.
-    if (b.ms < OPEN_MIN_MS && !b.limited) return beaconProblem(c, 422, "invalid_input", `An open needs at least ${OPEN_MIN_MS} ms on screen.`);
+    if ((b.ms < OPEN_MIN_MS && !b.limited) || sinceServed < OPEN_MIN_MS - 500) {
+      return beaconProblem(c, 422, "invalid_input", `An open needs at least ${OPEN_MIN_MS} ms on screen.`);
+    }
+    // A replayed open (same page load) is answered and never counted, before it touches any budget.
+    if (await openExists(c.env.DB, id, check.loadId)) return c.body(null, 204);
     // A recipient link turned off (or made by a previous owner) since the page was served counts as nobody.
     let recipient = check.recipient;
     if (recipient.startsWith("l:") && !(await liveLink(c.env.DB, id, ownerId, recipient.slice(2)))) recipient = "";
@@ -126,9 +137,15 @@ openBeacon.post("/c/:id/open", async (c) => {
     // budget, and one network only a small share of it: a flood of fake opens can't use up
     // the budget of opens through recipient links or confirmed emails (their tokens can't be faked).
     const day = { windowSeconds: 86_400 };
+    // Recipient opens have their own budgets too: per recipient (someone holding one link
+    // can only crowd out that link), per network, then the page's.
     const caps: Array<[string, number]> = recipient === ""
       ? [[`opens:n:${id}:${network}`, OPENS_PER_NETWORK_DAY], [`opens:p:${id}`, OPENS_PER_PAGE_DAY]]
-      : [[`opens:r:${id}`, OPENS_PER_PAGE_DAY]];
+      : [
+          [`opens:rn:${id}:${network}`, RECIPIENT_OPENS_PER_NETWORK_DAY],
+          [`opens:rr:${id}:${await keyedHash(c.env.SESSION_SECRET, "recipient", recipient)}`, OPENS_PER_RECIPIENT_DAY],
+          [`opens:r:${id}`, OPENS_PER_PAGE_DAY],
+        ];
     for (const [bucket, limit] of caps) {
       if (!(await takeDurableSlot(c.env.DB, bucket, { limit, ...day }, now))) return c.body(null, 204);
     }
@@ -137,7 +154,7 @@ openBeacon.post("/c/:id/open", async (c) => {
       country: countryOf(c.req.raw.headers), device: deviceOf(ua), limited,
     });
     if (!fresh) return c.body(null, 204);
-    const newVisit = await startsVisit(c.env.DB, id, recipient, check.loadId, now);
+    const newVisit = await startsVisit(c.env.DB, id, ownerId, recipient, check.loadId, now);
     const ent = await getEntitlements(c.env, ownerId);
     const fire = await fireAlerts(c.env.DB, {
       pageId: id, ownerId, recipient, newVisit, everyVisit: ent.opens.everyVisitAlerts, recipientAlerts: ent.opens.recipientAlerts, now,
