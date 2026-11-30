@@ -1,22 +1,26 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
-import { hashToHex, parseMetadata } from "@aired/core";
+import { hashToHex, kvKeys, parseMetadata, type PageMetadata } from "@aired/core";
 import { pageGate, usableSecret, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { verifyDbToken, consentCookieName, consentCookieValue, consentNonce, verifyConsentCookie, verifyConsentNonce, cleanName, type Viewer } from "../lib/viewer-identity.ts";
 import { canWrite, readScope, ruleFor, pushAudience, DOC_ID, validCollection, type Resolved, type Actor } from "../lib/db-rules.ts";
-import { checkQuery, collectionStamp, deleteRow, getDb, getRow, listRows, newDocId, writeRow, type DbRow, type Where } from "../lib/db-store.ts";
+import {
+  checkQuery, collectionStamp, decideWrite, deleteRowBatched, getDb, getRow, listRows, newDocId, storedRow, writeRowBatched,
+  type DbInfo, type DbRow, type StoredRow, type Where, type WriteInput,
+} from "../lib/db-store.ts";
 import { validateDocument } from "../lib/collect-validate.ts";
 import { ANONYMOUS_CONNECTIONS, DB_LIST_MAX, DB_NETWORK_WRITES, DB_ROW_MAX_DEPTH, DB_WHERE_MAX, SIGN_IN_CONSENT_SECONDS } from "../lib/db-limits.ts";
 import { datasetVersion, readPageDataset, DATASET_NAME } from "../lib/page-data-write.ts";
-import { takeDurableSlot } from "../lib/durable-limit.ts";
-import { getEntitlements } from "../lib/entitlements.js";
+import { durableSlotStatements, takeDurableSlots, type DurableSlot } from "../lib/durable-limit.ts";
+import { getEntitlements, type Entitlements } from "../lib/entitlements.js";
 import { loadPage } from "../lib/page-write.ts";
+import { ensurePageRow, getPageRow, isLive, type PageRow } from "../lib/pages-store.ts";
 import { visitorNetwork } from "../lib/pin-guess.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
-import { viewsUsedUp } from "../lib/view-counts.ts";
+import { pageViewCounts, viewCountOf, viewsUsedUp } from "../lib/view-counts.ts";
 import { pushToRoom, connectRoom, WS_PROTOCOL } from "../lib/room-push.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { verifyPinCookie } from "../lib/pin-hash.js";
@@ -56,12 +60,49 @@ pageDb.use("/c/:id/db/*", cors);
 pageDb.use("/c/:id/dataset", cors);
 
 async function cors(c: Context<AppBindings>, next: () => Promise<void>): Promise<void> {
+  const t = startTimer();
+  timers.set(c.req.raw, t);
   await next();
   c.res.headers.set("Access-Control-Allow-Origin", "*");
   c.res.headers.delete("Access-Control-Allow-Credentials");
   c.res.headers.set("Cache-Control", "no-store");
   c.res.headers.set("X-Robots-Tag", "noindex");
+  // Where the time went (read, write, push, total), readable by the page and by curl -i.
+  c.res.headers.set("Server-Timing", t.header());
+  c.res.headers.set("Timing-Allow-Origin", "*");
+  c.res.headers.set("Access-Control-Expose-Headers", "Server-Timing");
+  if (t.total() >= SLOW_MS) log("info", "db_slow", { path: new URL(c.req.url).pathname, status: c.res.status, timing: t.header() });
 }
+
+// --- Timing -------------------------------------------------------------------
+//
+// Each step's wall time, as a Server-Timing header. In a Worker the clock
+// moves only across I/O, which is what these steps are: "read" is the page,
+// its rules and the row (one D1 round trip, side by side), "write" the
+// batch, "push" the room. A call over SLOW_MS is logged with them.
+
+const SLOW_MS = 1_000;
+
+type Timer = { lap(name: string): void; header(): string; total(): number };
+
+function startTimer(): Timer {
+  const start = Date.now();
+  let last = start;
+  const laps: string[] = [];
+  return {
+    lap(name) {
+      const now = Date.now();
+      laps.push(`${name};dur=${now - last}`);
+      last = now;
+    },
+    header: () => [...laps, `total;dur=${Date.now() - start}`].join(", "),
+    total: () => Date.now() - start,
+  };
+}
+
+const timers = new WeakMap<Request, Timer>();
+const NO_TIMER: Timer = { lap() {}, header: () => "", total: () => 0 };
+const timerOf = (c: Context<AppBindings>): Timer => timers.get(c.req.raw) ?? NO_TIMER;
 
 async function network(c: Context<AppBindings>): Promise<string> {
   return hashToHex(visitorNetwork(c.req.header("CF-Connecting-IP") ?? "unknown"), 16);
@@ -94,10 +135,56 @@ async function currentGate(c: Context<AppBindings>, id: string, pin: string | nu
 
 const GATE_CHANGED = (c: Context<AppBindings>) => problem(c, 403, "expired", "This page's access changed. Reload it to keep going.");
 
-type DbCaller = { id: string; viewer: Viewer; ownerId: number; body: Record<string, unknown> };
+/** A read sent early, alongside the others; awaited (and its error thrown) only where it's needed. */
+type Early<T> = () => Promise<T>;
 
-/** The checks every db call makes; the caller, or the answer to give. */
-async function dbCaller(c: Context<AppBindings>): Promise<DbCaller | Response> {
+function early<T>(p: Promise<T>): Early<T> {
+  const settled = p.then((v) => ({ ok: true as const, v }), (err: unknown) => ({ ok: false as const, err }));
+  return async () => {
+    const r = await settled;
+    if (!r.ok) throw r.err;
+    return r.v;
+  };
+}
+
+/** The row a get, set, update or delete names, as each needs it. */
+type EarlyRow = { kind: "row"; row: DbRow | null } | { kind: "stored"; stored: StoredRow | null };
+
+type DbCaller = {
+  id: string;
+  viewer: Viewer;
+  ownerId: number;
+  body: Record<string, unknown>;
+  /** The page's database (rules and counters), read alongside the page. */
+  info: Early<DbInfo | null>;
+  /** The row the call names, read alongside the page; null when it names none. */
+  row: Early<EarlyRow> | null;
+  /** The owner's plan. */
+  ent: () => Promise<Entitlements>;
+};
+
+/** The row the call names, if it names a valid one; started before anything is checked. */
+function earlyRow(db: D1Database, op: string, pageId: string, viewer: Viewer, body: Record<string, unknown>): Promise<EarlyRow> | null {
+  const collection = body.c;
+  const id = docId(body.id);
+  if (!validCollection(collection) || id === null) return null;
+  if (op === "get") return getRow(db, pageId, collection, id, viewer.id).then((row) => ({ kind: "row", row }));
+  if (op === "set" || op === "update" || op === "delete") return storedRow(db, pageId, collection, id, viewer.id).then((stored) => ({ kind: "stored", stored }));
+  return null;
+}
+
+/**
+ * The checks every db call makes; the caller, or the answer to give.
+ *
+ * Every read the call needs goes out at once, before any of it is checked:
+ * the page (KV and D1), its database, and the row the call names; the view
+ * count and the people list as soon as the KV copy says the page has them.
+ * Far from the D1 primary that's one round trip instead of up to five. D1
+ * still decides: the checks run on its row in the same order as before, a
+ * guess the KV copy got wrong is read again, and nothing read early is used
+ * by a call that fails them.
+ */
+async function dbCaller(c: Context<AppBindings>, op: string): Promise<DbCaller | Response> {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return problem(c, 404, "not_found", "Page not found");
   if (!(await underBurstLimit(c.env.COLLECT_BURST, await network(c)))) {
@@ -113,21 +200,49 @@ async function dbCaller(c: Context<AppBindings>): Promise<DbCaller | Response> {
       ? problem(c, 403, "expired", "This page has been open too long. Reload it to keep going.")
       : problem(c, 403, "forbidden", "Reload the page and try again.");
   }
-  let page: Awaited<ReturnType<typeof loadPage>>;
+  const env = c.env;
+  const now = Date.now();
+  const kvRead = early(env.PAGES_KV.get(kvKeys.page(id)).then((raw) => (raw === null ? null : parseMetadata(raw))));
+  const pageRead = early(getPageRow(env.DB, id));
+  const info = early(getDb(env.DB, id));
+  const rowRead = earlyRow(env.DB, op, id, check.viewer, body);
+  const row = rowRead === null ? null : early(rowRead);
+  const countsRead = early(kvRead().then((kv) => (kv !== null && kv.reads !== null ? pageViewCounts(env.DB, [id]) : null)));
+  const entriesRead = early(kvRead().then((kv) => (kv?.access === "people" ? getAccessEntries(env.DB, id) : null)));
+  const entRead = early(kvRead().then(async (kv) => (kv !== null && kv.ownerId !== null ? { ownerId: kv.ownerId, ent: await getEntitlements(env, kv.ownerId) } : null)));
+
+  // As loadPage (lib/page-write.ts) has it, with the KV and D1 reads side by side.
+  let page: { row: PageRow; kv: PageMetadata | null } | null;
   try {
-    page = await loadPage(c.env, id);
+    const kv = await kvRead();
+    const found = await pageRead();
+    const r = found !== null || kv === null || kv.id !== id ? found : await ensurePageRow(env.DB, kv, now);
+    page = r === null || !isLive(r, now) ? null : { row: r, kv };
   } catch {
     return unavailable(c);
   }
   if (page === null) return problem(c, 410, "gone", "This page is gone.");
-  if (page.row.ownerId === null) return problem(c, 403, "sign_in_required", "Only pages published from an aired account have a database.");
+  const ownerId = page.row.ownerId;
+  if (ownerId === null) return problem(c, 403, "sign_in_required", "Only pages published from an aired account have a database.");
   try {
-    if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return problem(c, 410, "gone", "This page is gone.");
-    if ((await currentGate(c, id, page.row.pin, page.row.access)) !== check.gate) return GATE_CHANGED(c);
+    const { reads, pin, access } = page.row;
+    const kvCount = page.kv?.readCount ?? 0;
+    if (reads !== null) {
+      const counts = await countsRead();
+      if (counts !== null ? viewCountOf(counts, id, kvCount) >= reads : await viewsUsedUp(env.DB, id, reads, kvCount)) return problem(c, 410, "gone", "This page is gone.");
+    }
+    const entries = access === "people" ? ((await entriesRead()) ?? (await getAccessEntries(env.DB, id))) : [];
+    if ((await pageGate(env.SESSION_SECRET, id, gateMaterial(pin, access, entries))) !== check.gate) return GATE_CHANGED(c);
   } catch {
     return unavailable(c);
   }
-  return { id, viewer: check.viewer, ownerId: page.row.ownerId, body };
+  return {
+    id, viewer: check.viewer, ownerId, body, info, row,
+    ent: async () => {
+      const guess = await entRead().catch(() => null);
+      return guess !== null && guess.ownerId === ownerId ? guess.ent : getEntitlements(env, ownerId);
+    },
+  };
 }
 
 /** The page's rules and the one for this collection; an answer when there's none. */
@@ -136,9 +251,9 @@ async function collectionRule(c: Context<AppBindings>, who: DbCaller): Promise<{
   if (!validCollection(collection)) {
     return problem(c, 422, "invalid", 'collection() takes a name like "tasks" or "me/checklist": a letter, then letters, digits, _ or -.');
   }
-  let info: Awaited<ReturnType<typeof getDb>>;
+  let info: DbInfo | null;
   try {
-    info = await getDb(c.env.DB, who.id);
+    info = await who.info();
   } catch {
     return unavailable(c);
   }
@@ -170,27 +285,21 @@ function actorOf(v: Viewer): Actor {
   return { kind: "viewer", sub: v.id };
 }
 
-/** The write limits: per viewer and per page from the plan, per network on every plan. */
-async function writeAllowed(c: Context<AppBindings>, who: DbCaller): Promise<Response | null> {
-  const limits = (await getEntitlements(c.env, who.ownerId)).db;
-  const net = await network(c);
-  const now = Date.now();
-  try {
-    for (const [bucket, rule] of [
-      [`db:v:${who.id}:${who.viewer.id}`, { limit: limits.viewerWritesPerMinute, windowSeconds: 60 }],
-      [`db:n:${who.id}:${net}`, DB_NETWORK_WRITES],
-      [`db:p:${who.id}`, { limit: limits.pageWritesPerMinute, windowSeconds: 60 }],
-    ] as const) {
-      if (!(await takeDurableSlot(c.env.DB, bucket, rule, now))) {
-        c.header("Retry-After", "60");
-        return problem(c, 429, "rate_limited", "Too many writes. Wait a minute and try again.");
-      }
-    }
-  } catch {
-    return problem(c, 503, "unavailable", "Couldn't save right now. Try again.");
-  }
-  return null;
+/** The write limits, in the order they're taken: per viewer and per page from the plan, per network on every plan. */
+function writeSlots(who: DbCaller, limits: Entitlements["db"], net: string): DurableSlot[] {
+  return [
+    [`db:v:${who.id}:${who.viewer.id}`, { limit: limits.viewerWritesPerMinute, windowSeconds: 60 }],
+    [`db:n:${who.id}:${net}`, DB_NETWORK_WRITES],
+    [`db:p:${who.id}`, { limit: limits.pageWritesPerMinute, windowSeconds: 60 }],
+  ];
 }
+
+function tooManyWrites(c: Context<AppBindings>): Response {
+  c.header("Retry-After", "60");
+  return problem(c, 429, "rate_limited", "Too many writes. Wait a minute and try again.");
+}
+
+const saveFailed = (c: Context<AppBindings>) => problem(c, 503, "unavailable", "Couldn't save right now. Try again.");
 
 async function pushRow(c: Context<AppBindings>, pageId: string, r: Resolved, collection: string, op: "put" | "del", id: string, author: string, row: DbRow | null, version: number | null): Promise<void> {
   const audience = pushAudience(r);
@@ -210,10 +319,16 @@ const WRITE_PROBLEMS: Record<string, [Status, string]> = {
   exists: [409, "exists"], limit: [409, "limit"], busy: [409, "busy"], too_large: [413, "too_large"], invalid_record: [422, "invalid"], blocked: [422, "blocked"],
 };
 
+const writeProblem = (c: Context<AppBindings>, res: { code: string; error: string }) => {
+  const [status, code] = WRITE_PROBLEMS[res.code] ?? [403, "forbidden"];
+  return problem(c, status, code, res.error);
+};
+
 pageDb.post("/c/:id/db/:op", async (c) => {
   const op = c.req.param("op");
   if (!["list", "get", "add", "set", "update", "delete", "version"].includes(op)) return problem(c, 404, "not_found", "Unknown call.");
-  const who = await dbCaller(c);
+  const t = timerOf(c);
+  const who = await dbCaller(c, op);
   if (who instanceof Response) return who;
 
   // What a polling tab compares: a stamp per collection it watches and may
@@ -222,15 +337,16 @@ pageDb.post("/c/:id/db/:op", async (c) => {
   if (op === "version") {
     const asked = Array.isArray(who.body.c) ? who.body.c.filter(validCollection).slice(0, 20) : [];
     try {
-      const info = await getDb(c.env.DB, who.id);
+      const info = await who.info();
+      t.lap("read");
       const rules = info !== null && info.ownerId === who.ownerId ? info.rules : {};
-      const stamps: Record<string, string> = {};
-      for (const col of new Set(asked)) {
+      const stamped = await Promise.all([...new Set(asked)].map(async (col) => {
         const r = ruleFor(rules, col);
         const scope = r === null ? "none" : readScope(r, actorOf(who.viewer));
-        if (scope === "all" || scope === "own") stamps[col] = await collectionStamp(c.env.DB, who.id, col, scope === "own" ? who.viewer.id : null);
-      }
-      return c.json({ stamps });
+        return scope === "all" || scope === "own" ? ([col, await collectionStamp(c.env.DB, who.id, col, scope === "own" ? who.viewer.id : null)] as const) : null;
+      }));
+      t.lap("stamps");
+      return c.json({ stamps: Object.fromEntries(stamped.filter((s) => s !== null)) });
     } catch {
       return unavailable(c);
     }
@@ -240,6 +356,7 @@ pageDb.post("/c/:id/db/:op", async (c) => {
   if (rule instanceof Response) return rule;
   const { resolved, collection } = rule;
   const actor = actorOf(who.viewer);
+  t.lap("read");
 
   if (op === "list" || op === "get") {
     const scope = readScope(resolved, actor);
@@ -248,7 +365,8 @@ pageDb.post("/c/:id/db/:op", async (c) => {
       if (op === "get") {
         const id = docId(who.body.id);
         if (id === null) return problem(c, 422, "invalid", "get() takes a row id.");
-        const r = await getRow(c.env.DB, who.id, collection, id, who.viewer.id);
+        const read = who.row === null ? null : await who.row();
+        const r = read?.kind === "row" ? read.row : await getRow(c.env.DB, who.id, collection, id, who.viewer.id);
         const visible = r !== null && (scope === "all" || r.author === who.viewer.id);
         return c.json({ row: visible ? viewerRow(r) : null });
       }
@@ -262,72 +380,118 @@ pageDb.post("/c/:id/db/:op", async (c) => {
       const rows = await listRows(c.env.DB, who.id, collection, {
         author: scope === "own" ? who.viewer.id : null, where, orderBy, limit: Math.min(limitRaw, DB_LIST_MAX),
       });
+      t.lap("rows");
       return c.json({ rows: rows.map(viewerRow) });
     } catch {
       return unavailable(c);
     }
   }
 
-  // Writes.
-  const limited = await writeAllowed(c, who);
-  if (limited) return limited;
+  // Writes. The slots (per viewer, network and page) come first, as they
+  // always have: every answer from here on, a refusal included, counts
+  // against them. A write sends them in the same batch as the write itself
+  // (lib/db-store.ts); anything else takes them on their own, then answers.
+  const ent = await who.ent();
+  const net = await network(c);
+  const slots = writeSlots(who, ent.db, net);
   const now = Date.now();
+  const afterSlots = async (answer: () => Response): Promise<Response> => {
+    try {
+      if ((await takeDurableSlots(c.env.DB, slots, now)) !== null) return tooManyWrites(c);
+    } catch {
+      return saveFailed(c);
+    }
+    t.lap("write");
+    return answer();
+  };
+  /** The row as it was read alongside the page (or now, if it wasn't). */
+  const stored = async (id: string): Promise<StoredRow | null> => {
+    const read = who.row === null ? null : await who.row();
+    return read?.kind === "stored" ? read.stored : storedRow(c.env.DB, who.id, collection, id, who.viewer.id);
+  };
   const author = {
     sub: who.viewer.id, kind: who.viewer.kind, name: who.viewer.kind === "aired" ? who.viewer.name : null, email: who.viewer.email,
-    userId: who.viewer.kind === "aired" ? who.viewer.userId ?? null : null, net: await network(c),
+    userId: who.viewer.kind === "aired" ? who.viewer.userId ?? null : null, net,
   };
 
   if (op === "delete") {
     const id = docId(who.body.id);
-    if (id === null) return problem(c, 422, "invalid", "delete() takes a row id.");
-    let res: Awaited<ReturnType<typeof deleteRow>>;
+    if (id === null) return afterSlots(() => problem(c, 422, "invalid", "delete() takes a row id."));
+    const input = { pageId: who.id, collection, id, author: who.viewer.id, check: (existing: string) => canWrite(resolved, actor, id, existing), now };
+    let storedAuthor: string | null;
     try {
-      res = await deleteRow(c.env.DB, { pageId: who.id, collection, id, author: who.viewer.id, check: (existing) => canWrite(resolved, actor, id, existing), now });
+      storedAuthor = (await stored(id))?.author ?? null;
+    } catch {
+      return afterSlots(() => unavailable(c));
+    }
+    if (storedAuthor === null) return afterSlots(() => c.json({ deleted: false }));
+    const allowed = input.check(storedAuthor);
+    if (!allowed.ok) return afterSlots(() => writeProblem(c, allowed));
+    let res: Awaited<ReturnType<typeof deleteRowBatched>>;
+    try {
+      res = await deleteRowBatched(c.env.DB, input, storedAuthor, durableSlotStatements(c.env.DB, slots, now));
     } catch {
       return unavailable(c);
     }
-    if (!res.ok) {
-      const [status, code] = WRITE_PROBLEMS[res.code] ?? [403, "forbidden"];
-      return problem(c, status, code, res.error);
+    t.lap("write");
+    if ("held" in res) return tooManyWrites(c);
+    if (!res.ok) return writeProblem(c, res);
+    if (res.deleted) {
+      await pushRow(c, who.id, resolved, collection, "del", id, who.viewer.id, null, res.version);
+      t.lap("push");
     }
-    if (res.deleted) await pushRow(c, who.id, resolved, collection, "del", id, who.viewer.id, null, res.version);
     return c.json({ deleted: res.deleted });
   }
 
-  const ent = await getEntitlements(c.env, who.ownerId);
   const data = who.body.data;
   let id: string | null;
   if (op === "add") id = resolved.perViewer ? null : newDocId();
   else id = docId(who.body.id);
-  if (id === null) return problem(c, 422, "invalid", op === "add" ? "Each viewer has one row here: use set(data) instead of add()." : `${op}() takes a row id (letters, digits and _ . : -).`);
+  if (id === null) {
+    const error = op === "add" ? "Each viewer has one row here: use set(data) instead of add()." : `${op}() takes a row id (letters, digits and _ . : -).`;
+    return afterSlots(() => problem(c, 422, "invalid", error));
+  }
   const rowId = id;
-  if (op === "update" && (typeof data !== "object" || data === null || Array.isArray(data))) return problem(c, 422, "invalid", "update() takes an object of fields to change.");
+  if (op === "update" && (typeof data !== "object" || data === null || Array.isArray(data))) return afterSlots(() => problem(c, 422, "invalid", "update() takes an object of fields to change."));
   const validate = (value: unknown) => {
     const v = validateDocument(value, { maxBytes: ent.db.rowBytes, maxDepth: DB_ROW_MAX_DEPTH, fromViewer: true });
     if (!v.ok && v.code === "blocked") log("warn", "db_blocked", { pageId: who.id, ownerId: who.ownerId });
     return v.ok ? v : { ok: false as const, code: v.code, error: v.error };
   };
-  let res: Awaited<ReturnType<typeof writeRow>>;
+  const input: WriteInput = {
+    pageId: who.id, ownerId: who.ownerId, collection, id: rowId, author,
+    mode: op === "add" ? "create" : op === "set" ? "replace" : "merge",
+    prepare: (existing) => validate(op === "update" ? { ...(existing as Record<string, unknown> ?? {}), ...(data as Record<string, unknown>) } : data),
+    check: (existingAuthor) => canWrite(resolved, actor, rowId, existingAuthor),
+    limits: { rows: ent.db.rows, storedBytes: ent.db.storedBytes, perAuthor: ent.db.rowsPerViewer, perNetwork: ent.db.rowsPerNetwork },
+    private: resolved.rule.private,
+    now,
+  };
+  // add() names a fresh random id: there's no row to read.
+  let current: StoredRow | null;
   try {
-    res = await writeRow(c.env.DB, {
-      pageId: who.id, ownerId: who.ownerId, collection, id: rowId, author,
-      mode: op === "add" ? "create" : op === "set" ? "replace" : "merge",
-      prepare: (existing) => validate(op === "update" ? { ...(existing as Record<string, unknown> ?? {}), ...(data as Record<string, unknown>) } : data),
-      check: (existingAuthor) => canWrite(resolved, actor, rowId, existingAuthor),
-      limits: { rows: ent.db.rows, storedBytes: ent.db.storedBytes, perAuthor: ent.db.rowsPerViewer, perNetwork: ent.db.rowsPerNetwork },
-      private: resolved.rule.private,
-      now,
-    });
+    current = op === "add" ? null : await stored(rowId);
   } catch (err) {
     console.error("db write failed", { id: who.id, err: String(err) });
-    return problem(c, 503, "unavailable", "Couldn't save right now. Try again.");
+    return afterSlots(() => saveFailed(c));
   }
+  const decided = decideWrite(input, current);
+  if (!decided.ok) return afterSlots(() => writeProblem(c, decided));
+  let res: Awaited<ReturnType<typeof writeRowBatched>>;
+  try {
+    res = await writeRowBatched(c.env.DB, input, current, decided.doc, durableSlotStatements(c.env.DB, slots, now));
+  } catch (err) {
+    console.error("db write failed", { id: who.id, err: String(err) });
+    return saveFailed(c);
+  }
+  t.lap("write");
+  if ("held" in res) return tooManyWrites(c);
   if (!res.ok) {
     if (res.code === "limit") log("info", "db_limit", { pageId: who.id, ownerId: who.ownerId, plan: ent.plan });
-    const [status, code] = WRITE_PROBLEMS[res.code] ?? [403, "forbidden"];
-    return problem(c, status, code, res.error);
+    return writeProblem(c, res);
   }
   await pushRow(c, who.id, resolved, collection, "put", res.row.id, res.row.author, res.row, res.version);
+  t.lap("push");
   // A writer who may not read the row (write viewer, read owner/self/none)
   // gets its id back, never its contents: update() merges the stored fields in.
   const scope = readScope(resolved, actor);
