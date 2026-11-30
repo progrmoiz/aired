@@ -6,19 +6,26 @@
 
 /**
  * Who may open a page with an email code: its list (emails, and domains as
- * `@domain`) plus the guests it's shared with by email in the Share dialog
- * (page_shares, migrations/0044_team_workspaces.sql) whose share is still in
- * date. Every gate reads this, so a guest gets in wherever a listed person
- * does, and an expired or removed share stops working everywhere at once.
+ * `@domain`) and, when `guests` (Team switched on), the guests it's shared
+ * with by email in the Share dialog whose share is still in date (page_shares,
+ * migrations/0044_team_workspaces.sql). Every gate reads this, so a guest gets
+ * in wherever a listed person does, and an expired or removed share stops
+ * working everywhere at once; with Team off, shares count for nothing.
+ *
+ * It also carries the page's access version as an entry `#v<n>` (never an
+ * address, so it matches nobody): it goes into the gate material
+ * (lib/access-list.ts gateMaterial), so bumping it when a share or a member
+ * goes ends every viewer token issued before.
  */
-export async function getAccessEntries(db: D1Database, pageId: string): Promise<string[]> {
+export async function getAccessEntries(db: D1Database, pageId: string, guests = false): Promise<string[]> {
   const res = await db
     .prepare(
       `SELECT entry FROM page_access WHERE page_id = ?
-       UNION SELECT grantee FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND (expires_at IS NULL OR expires_at > ?)
+       ${guests ? "UNION SELECT grantee FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND (expires_at IS NULL OR expires_at > ?)" : ""}
+       UNION SELECT '#v' || access_version FROM pages WHERE id = ? AND access_version > 0
        ORDER BY 1`,
     )
-    .bind(pageId, pageId, Date.now())
+    .bind(...(guests ? [pageId, pageId, Date.now(), pageId] : [pageId, pageId]))
     .all<{ entry: string }>();
   return (res.results ?? []).map((r) => r.entry);
 }

@@ -54,7 +54,8 @@ api.post("/publish", idempotentPublish, publishRateLimit, async (c) => {
   if (!parsed.ok) return invalidInput(c, parsed.error, parsed.field);
   const { update_token, id: existingId, message } = parsed.data;
   // Markdown rendered, an HTML deck's notes cut out, the plan's size limit (lib/pages-service.ts).
-  const prepared = await prepareContent(c, parsed.data);
+  const isUpdate = typeof update_token === "string" && typeof existingId === "string";
+  const prepared = await prepareContent(c, parsed.data, isUpdate ? { id: existingId } : null);
   if (prepared instanceof Response) return prepared;
 
   // Update path: update_token + id provided
@@ -75,7 +76,7 @@ api.put("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_update), async (c)
   const parsed = parseBody(updateBody, json.body);
   if (!parsed.ok) return invalidInput(c, parsed.error, parsed.field);
   const update_token = readUpdateToken(parsed.data.update_token, c.req.header("Authorization"));
-  const prepared = await prepareContent(c, parsed.data);
+  const prepared = await prepareContent(c, parsed.data, { id });
   if (prepared instanceof Response) return prepared;
 
   const page = await pageFor(c, id, "put");

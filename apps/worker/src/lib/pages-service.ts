@@ -272,16 +272,25 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
  * everyone else gets the size error as a 400. The title is the one sent,
  * else the Markdown's, else the HTML's <title>, cut to 200 characters.
  */
-export async function prepareContent(c: C, data: PublishBody | UpdateBody): Promise<PreparedContent | Response> {
+export async function prepareContent(c: C, data: PublishBody | UpdateBody, update: { id: string } | null = null): Promise<PreparedContent | Response> {
   const ask = brandAsk(data);
   const branding = ask !== null ? await brandFor(c, ask, typeof data.markdown === "string") : null;
   const content = buildContent(data, branding?.brand ?? null);
   const html = content.html;
   const user = c.get("user");
-  // The plan that counts is the publishing workspace's: the person's, or the team's.
-  const owner = user !== null ? await publishOwner(c) : null;
-  if (owner instanceof Response) return owner;
-  const ent = user !== null ? await getEntitlements(c.env, owner?.ownerId ?? user.id) : null;
+  // The plan that counts: for a new page, the publishing workspace's (the
+  // person's, or the acting team's); for an update, a team page's own team's
+  // whatever the request's workspace header says, else the caller's as before.
+  let planOwner: number | null = null;
+  if (user !== null && update === null) {
+    const owner = await publishOwner(c);
+    if (owner instanceof Response) return owner;
+    planOwner = owner.ownerId ?? user.id;
+  } else if (user !== null) {
+    const row = await c.env.DB.prepare("SELECT owner_id FROM pages WHERE id = ?").bind(update!.id).first<{ owner_id: number | null }>().catch(() => null);
+    planOwner = row !== null && row.owner_id !== null && row.owner_id < 0 ? row.owner_id : user.id;
+  }
+  const ent = user !== null ? await getEntitlements(c.env, planOwner) : null;
   const maxBytes = ent !== null ? ent.maxBytes : MAX_SIZE;
   const validation = validateHtml(html, maxBytes);
   if (!validation.ok) {

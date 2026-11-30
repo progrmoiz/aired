@@ -77,8 +77,8 @@ test("switched off: only the personal workspace exists and nothing about teams i
   // Personal publishing is unchanged.
   const mine = await publish(s, as(OWNER));
   assert.equal(mine.res.status, 200);
-  // The Share dialog's routes are off too.
-  assert.equal((await s.call(`/api/pages/${mine.body.id}/shares`, { headers: as(OWNER) })).status, 404);
+  // New shares are off too; seeing and removing them stay, for cleaning up.
+  assert.equal((await s.call(`/api/pages/${mine.body.id}/shares`, { headers: as(OWNER) })).status, 200);
   assert.equal((await s.post(`/api/pages/${mine.body.id}/shares`, { to: "kim@client.com", level: "view" }, as(OWNER))).status, 404);
   assert.equal((await s.post(`/api/pages/${mine.body.id}/general-access`, { access: "restricted" }, as(OWNER), "PUT")).status, 404);
   assert.deepEqual(row(s, mine.body.id), { owner_id: OWNER, workspace_id: null, created_by: null });
@@ -111,7 +111,11 @@ test("publishing in a team: owned by the workspace, published by the person; Vie
   assert.equal((await errorOf(v.res)).code, "role_forbidden");
   const x = await publish(s, inWs(STRANGER, ws));
   assert.equal(x.res.status, 404, "a stranger can't tell the workspace exists");
-  // Team pages get the Team plan: no badge, Pro limits.
+  // A new workspace is pending: Free limits, badge on, until billing marks it Team.
+  const pending = await getEntitlements(s.env as never, -wsId);
+  assert.equal(pending.plan, "free");
+  assert.equal(pending.badge, true);
+  s.raw.prepare("UPDATE workspaces SET plan = 'team' WHERE id = ?").run(wsId);
   const ent = await getEntitlements(s.env as never, -wsId);
   assert.equal(ent.plan, "team");
   assert.equal(ent.paid, true);
@@ -412,20 +416,22 @@ test("guests: an email share lets them through the email-code gate until it expi
   } finally {
     console.log = orig;
   }
-  assert.deepEqual(await getAccessEntries(s.env.DB, id), ["dana@client.com"]);
+  assert.deepEqual(await getAccessEntries(s.env.DB, id, true), ["dana@client.com"]);
+  assert.deepEqual(await getAccessEntries(s.env.DB, id), [], "with Team off, shares count for nothing");
   const shares = await json(await s.call(`/api/pages/${id}/shares`, { headers: as(OWNER) }));
   assert.equal(shares.general_access, "restricted");
   const guest = shares.shares.find((x: any) => x.type === "guest");
   assert.equal(guest.level, "comment");
   assert.ok(guest.expires_at !== null, "guest shares expire");
   s.raw.prepare("UPDATE page_shares SET expires_at = 1 WHERE grantee = 'dana@client.com'").run();
-  assert.deepEqual(await getAccessEntries(s.env.DB, id), []);
+  assert.deepEqual(await getAccessEntries(s.env.DB, id, true), []);
   s.raw.prepare("UPDATE page_shares SET expires_at = NULL WHERE grantee = 'dana@client.com'").run();
   assert.equal((await s.call(`/api/pages/${id}/shares`, { method: "DELETE", body: JSON.stringify({ to: "dana@client.com" }), headers: { ...as(OWNER), "Content-Type": "application/json" } })).status, 200);
-  assert.deepEqual(await getAccessEntries(s.env.DB, id), []);
+  // Removing it bumps the page's access version: tokens issued before stop.
+  assert.deepEqual(await getAccessEntries(s.env.DB, id, true), ["#v1"]);
   // The page's own people list still works as before.
   assert.equal((await s.post(`/api/pages/${id}`, { access: { mode: "people", emails: ["kim@client.com"], domains: [] } }, as(OWNER), "PATCH")).status, 200);
-  assert.deepEqual(await getAccessEntries(s.env.DB, id), ["kim@client.com"]);
+  assert.deepEqual(await getAccessEntries(s.env.DB, id, true), ["#v1", "kim@client.com"]);
 });
 
 test("personal pages: share with a guest by email, never with a workspace", async () => {
@@ -498,9 +504,15 @@ test("MCP list_workspaces and share_page call the API as the signed-in caller; b
   const list = await tools.get("list_workspaces")!.run({});
   assert.equal(list.structuredContent.workspaces[1].name, "Acme ", "names reach the agent as one clean line");
   assert.equal((await tools.get("share_page")!.run({ id: "../x", to: "workspace" })).isError, true);
-  const shared = await tools.get("share_page")!.run({ id: "pg1", to: "dana@client.com", level: "comment" });
-  assert.deepEqual(calls.at(-1), ["POST", "/api/pages/pg1/shares", { to: "dana@client.com", level: "comment" }]);
+  // Never an email: that would send the page outside the team.
+  const before = calls.length;
+  assert.equal((await tools.get("share_page")!.run({ id: "pg1", to: "dana@client.com", level: "comment" })).isError, true);
+  assert.equal(calls.length, before);
+  assert.equal(tools.get("share_page")!.config.annotations.destructiveHint, true);
+  const shared = await tools.get("share_page")!.run({ id: "pg1", to: "group:3", level: "comment" });
+  assert.deepEqual(calls.at(-1), ["POST", "/api/pages/pg1/shares", { to: "group:3", level: "comment" }]);
   assert.equal(shared.structuredContent.expires_at, "2026-12-31T00:00:00.000Z");
+  assert.match(list.content[0].text, /"Acme "/, "names are fenced as JSON strings");
   assert.deepEqual(workspaceHeaders(" acme "), { "X-Aired-Workspace": "acme" });
   assert.deepEqual(workspaceHeaders(undefined), {});
   const { readFileSync } = await import("node:fs");

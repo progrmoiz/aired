@@ -4,6 +4,7 @@ import type { AppBindings } from "../types.js";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { loadPage, type LoadedPage } from "../lib/page-write.ts";
 import { networkKey } from "../lib/visitor-key.js";
 import { underBurstLimit } from "../lib/burst-limit.js";
@@ -87,7 +88,7 @@ async function visit(c: C, token: unknown, purpose: PanelPurpose): Promise<Visit
     const [views, flags, entries] = await Promise.all([
       page.row.reads === null ? Promise.resolve(null) : pageViewCounts(c.env.DB, [id]),
       pageDataFlags(c.env.DB, id),
-      page.row.access === "people" ? getAccessEntries(c.env.DB, id) : Promise.resolve([] as string[]),
+      page.row.access === "people" ? getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : Promise.resolve([] as string[]),
     ]);
     settings = flags;
     // The owner's token counts only while that account owns the page (a transfer ends it).

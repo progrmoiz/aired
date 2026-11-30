@@ -14,6 +14,7 @@ import { isEmail, normalizeEmail, onList, fromEntries } from "../lib/access-list
 import { ACCESS_COOKIE_SECONDS, ACCESS_RATE_LIMITS, CODE_MAX_ATTEMPTS, CODE_TTL_MS } from "../lib/access-limits.ts";
 import { accessCookieName, accessCookieValue, cleanCode, codeHash, emailKey, newCode, ownerAccessCookieName, ownerAccessCookieValue, verifyAccessCookie, verifyOwnerAccessCookie } from "../lib/access-code.ts";
 import { durableUsed, getAccessEntries, listAccessEntries, listVisitors, putCode, recordVisit, useCode } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { accessCodeEmail, emailSenderFor } from "../lib/email-sender.ts";
 import { accessGatePage, gateHeaders, newNonce } from "../lib/access-page.ts";
 import { levelOn } from "../lib/workspace-access.ts";
@@ -120,7 +121,7 @@ access.post("/p/:id/access/send", async (c) => {
 async function sendCodeIfListed(c: Context<AppBindings>, id: string, email: string, key: string, now: number): Promise<void> {
   const page = await restrictedPage(c.env.PAGES_KV, id);
   if (page === null) return;
-  const entries = await getAccessEntries(c.env.DB, id);
+  const entries = await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env));
   if (!onList(email, entries)) return;
   const sender = emailSenderFor(c.env);
   if (sender === null) {
@@ -185,7 +186,7 @@ access.post("/p/:id/access/verify", async (c) => {
     const result = page === null ? "none" : await useCode(c.env.DB, id, key, await codeHash(c.env.SESSION_SECRET, id, key, code), now, CODE_MAX_ATTEMPTS);
     if (result === "ok") {
       // Still on the list: the owner may have taken them off since the code went out.
-      allowed = onList(email, await getAccessEntries(c.env.DB, id));
+      allowed = onList(email, await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)));
     } else if (result === "wrong") {
       // A guess at a code that exists: it counts against the page, after the answer.
       c.executionCtx.waitUntil(
@@ -243,7 +244,7 @@ export async function accessGate(
   // The list, as it is now: who may come in, and what the page's data-layer tokens are tied to.
   let entries: string[];
   try {
-    entries = await getAccessEntries(c.env.DB, id);
+    entries = await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env));
   } catch (err) {
     console.error("access list lookup failed", { id, err });
     return new Response("This page can't be opened right now. Try again in a minute.", {
@@ -266,7 +267,7 @@ export async function accessGate(
 /** Whether the signed-in website visitor has at least Can view on a page they don't own. */
 async function signedInViewer(c: Context<AppBindings>, id: string, ownerId: number, createdBy: number | null): Promise<boolean> {
   const user = c.get("user");
-  if (user === null || user === undefined || c.get("via") === "key") return false;
+  if (user === null || user === undefined || c.get("via") === "key" || !teamPlanEnabled(c.env)) return false;
   try {
     return (await levelOn(c.env, { id: user.id, email: user.email }, { id, ownerId, createdBy })) !== null;
   } catch (err) {

@@ -4,6 +4,7 @@ import type { AppBindings } from "../types.js";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
 import { gateMaterial, onList } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { accessCookieName, verifyAccessCookie } from "../lib/access-code.ts";
 import { verifyDbToken, cleanName, type Viewer } from "../lib/viewer-identity.ts";
 import { loadPage, type LoadedPage } from "../lib/page-write.ts";
@@ -169,7 +170,7 @@ async function tokenViewer(c: C): Promise<TokenViewer | Response> {
     page = await loadPage(c.env, id);
     if (page === null || page.row.ownerId === null) return problem(c, 410, "gone", "This page is gone.");
     if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return problem(c, 410, "gone", "This page is gone.");
-    if (page.row.access === "people") entries = await getAccessEntries(c.env.DB, id);
+    if (page.row.access === "people") entries = await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env));
     if ((await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries))) !== check.gate) return problem(c, 403, "expired", "This page's access changed. Reload it to keep going.");
   } catch {
     return problem(c, 503, "unavailable", "Couldn't reach storage. Try again.");
@@ -345,7 +346,7 @@ async function cookieViewer(c: C, id: string): Promise<CookieViewer | Response> 
   if (user !== null && user !== undefined && user.id === page.row.ownerId) return { kind: "owner", page };
   const email = await verifyAccessCookie(c.env.SESSION_SECRET, id, getCookie(c, accessCookieName(id)), Math.floor(Date.now() / 1000));
   if (email === null) return c.redirect(`/p/${encodeURIComponent(id)}`, 303);
-  const entries = await getAccessEntries(c.env.DB, id).catch(() => null);
+  const entries = await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)).catch(() => null);
   if (entries === null) return htmlPage(503, "Try again", "<h1>This page can't be opened right now</h1><p>Try again in a minute.</p>");
   if (!onList(email, entries)) return c.redirect(`/p/${encodeURIComponent(id)}`, 303);
   return { kind: "viewer", page, email, viewerId: await viewerIdFor(c.env, id, email) };
@@ -592,7 +593,7 @@ export async function finishViewerFlow(c: C, row: ConnectionRow, flow: Flow, cod
   }
   const page = await loadPage(c.env, vf.page).catch(() => null);
   if (page === null || page.row.ownerId !== row.ownerId || page.row.access !== "people") return refuse(410, "This page isn't shared with you any more.", "The page is gone or not shared with named people.");
-  const entries = await getAccessEntries(c.env.DB, vf.page).catch(() => [] as string[]);
+  const entries = await getAccessEntries(c.env.DB, vf.page, teamPlanEnabled(c.env)).catch(() => [] as string[]);
   if (!onList(vf.email, entries) || (await viewerIdFor(c.env, vf.page, vf.email)) !== vf.viewer) return refuse(403, "This page isn't shared with you any more.", "The viewer isn't on the list.");
   const s = await getSource(c.env.DB, vf.page, vf.source).catch(() => null);
   if (s === null || !isPerViewer(s) || s.ownerId !== row.ownerId || (await sourceConsent(s)) !== vf.consent) {

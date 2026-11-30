@@ -9,6 +9,7 @@ import { loadPage, type LoadedPage } from "../lib/page-write.ts";
 import { pageGate, usableSecret, verifyCommentToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { underBurstLimit } from "../lib/burst-limit.ts";
 import { networkKey } from "../lib/visitor-key.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
@@ -282,7 +283,7 @@ async function visit(c: Ctx): Promise<Visit | Response> {
   if (page.row.ownerId === null || !page.row.allowComments) return apiError(c, 403, "comments_off", "Comments are off for this page.");
   let gate: string;
   try {
-    const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
+    const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
     gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries));
   } catch {
     return unavailable(c);

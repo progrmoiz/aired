@@ -5,6 +5,7 @@ import { kvKeys, parseMetadata, type PageMetadata } from "@aired/core";
 import { pageGate, usableSecret, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { verifyDbToken, consentCookieName, consentCookieValue, consentNonce, verifyConsentCookie, verifyConsentNonce, cleanName, type Viewer } from "../lib/viewer-identity.ts";
 import { canWrite, readScope, ruleFor, pushAudience, DOC_ID, validCollection, type Resolved, type Actor } from "../lib/db-rules.ts";
 import {
@@ -129,7 +130,7 @@ async function readBody(c: Context<AppBindings>): Promise<Record<string, unknown
 
 /** The page's gate as tokens are tied to it (same as routes/collect.ts). Throws on a D1 error. */
 async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined): Promise<string> {
-  const entries = access === "people" ? await getAccessEntries(c.env.DB, id) : [];
+  const entries = access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
   return pageGate(c.env.SESSION_SECRET, id, gateMaterial(pin, access, entries));
 }
 
@@ -209,7 +210,7 @@ async function dbCaller(c: Context<AppBindings>, op: string): Promise<DbCaller |
   const rowRead = earlyRow(env.DB, op, id, check.viewer, body);
   const row = rowRead === null ? null : early(rowRead);
   const countsRead = early(kvRead().then((kv) => (kv !== null && kv.reads !== null ? pageViewCounts(env.DB, [id]) : null)));
-  const entriesRead = early(kvRead().then((kv) => (kv?.access === "people" ? getAccessEntries(env.DB, id) : null)));
+  const entriesRead = early(kvRead().then((kv) => (kv?.access === "people" ? getAccessEntries(env.DB, id, teamPlanEnabled(env)) : null)));
   const entRead = early(kvRead().then(async (kv) => (kv !== null && kv.ownerId !== null ? { ownerId: kv.ownerId, ent: await getEntitlements(env, kv.ownerId) } : null)));
 
   // As loadPage (lib/page-write.ts) has it, with the KV and D1 reads side by side.
@@ -232,7 +233,7 @@ async function dbCaller(c: Context<AppBindings>, op: string): Promise<DbCaller |
       const counts = await countsRead();
       if (counts !== null ? viewCountOf(counts, id, kvCount) >= reads : await viewsUsedUp(env.DB, id, reads, kvCount)) return problem(c, 410, "gone", "This page is gone.");
     }
-    const entries = access === "people" ? ((await entriesRead()) ?? (await getAccessEntries(env.DB, id))) : [];
+    const entries = access === "people" ? ((await entriesRead()) ?? (await getAccessEntries(env.DB, id, teamPlanEnabled(env)))) : [];
     if ((await pageGate(env.SESSION_SECRET, id, gateMaterial(pin, access, entries))) !== check.gate) return GATE_CHANGED(c);
   } catch {
     return unavailable(c);

@@ -13,6 +13,7 @@ import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
+import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { isEmail, normalizeEmail } from "../lib/access-list.ts";
 import { bearerToken } from "../lib/page-token.ts";
 import {
@@ -106,7 +107,7 @@ openBeacon.post("/c/:id/open", async (c) => {
   if (live === null || live.ownerId === null || (live.expiresAt !== null && Date.parse(live.expiresAt) <= now)) return beaconProblem(c, 410, "gone", "This page is gone.");
   const ownerId = live.ownerId;
   try {
-    const entries = live.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
+    const entries = live.access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
     const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(live.pin, live.access, entries));
     // The PIN or list changed since the page was served: this load no longer counts.
     if (gate !== check.gate) return beaconProblem(c, 403, "pin_changed", "This page's access changed. Reload it.");

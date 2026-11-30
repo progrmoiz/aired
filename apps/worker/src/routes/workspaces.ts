@@ -7,7 +7,8 @@ import { rateLimit } from '../middleware/rate-limit.js';
 import { TIERS } from '../lib/rate-limit-tiers.js';
 import { apiError } from '../lib/errors.ts';
 import { siteOrigin } from '../lib/origin.ts';
-import { teamPlanEnabled } from '../lib/entitlements.ts';
+import { getEntitlements, planLimitError, teamPlanEnabled } from '../lib/entitlements.ts';
+import { impersonationRisk } from '../lib/app-brand.ts';
 import { emailSenderFor, pageSharedEmail, workspaceInviteEmail } from '../lib/email-sender.ts';
 import { isEmail, normalizeEmail } from '../lib/access-list.ts';
 import { listKeysInWorkspace, revokeWorkspaceKey } from '../lib/api-keys.ts';
@@ -44,6 +45,11 @@ import {
   sharesOf,
   slugify,
   activeRole,
+  invitesByInviterToday,
+  INVITES_PER_INVITER_PER_DAY,
+  reserveEmailSend,
+  workspacesMade,
+  WORKSPACES_PER_DAY,
   type Workspace,
 } from '../lib/workspace-store.ts';
 import {
@@ -129,6 +135,7 @@ workspaces.use('/workspaces', requireAuth);
 workspaces.use('/workspaces/*', requireAuth);
 workspaces.use('/pages/:id/shares', requireAuth);
 workspaces.use('/pages/:id/general-access', requireAuth);
+workspaces.use('/workspaces', rateLimit(TIERS.workspaces));
 workspaces.use('/workspaces/*', rateLimit(TIERS.workspaces));
 workspaces.use('/pages/:id/shares', rateLimit(TIERS.workspaces));
 workspaces.use('/pages/:id/general-access', rateLimit(TIERS.workspaces));
@@ -156,6 +163,17 @@ function cleanName(v: unknown): string | null {
   return n.length >= 1 && n.length <= NAME_MAX ? n : null;
 }
 
+/**
+ * A workspace's name goes into invite and share emails, so it gets the same
+ * check an installable app's name does (lib/app-brand.ts): plain characters,
+ * no well-known brand or login/bank/wallet words, no gambling words.
+ */
+function nameRefused(c: C, name: string): Response | null {
+  return impersonationRisk(name) === null
+    ? null
+    : apiError(c, 400, 'name_refused', "That name can't be used: it looks like another company's brand, or uses characters invite emails can't show safely. Pick a plain name.", { field: 'name' });
+}
+
 // POST /api/workspaces {name, slug?} — a new team workspace; you're its Owner.
 workspaces.post('/workspaces', requireCsrfHeader, async (c) => {
   if (!teamPlanEnabled(c.env)) return off(c);
@@ -170,11 +188,15 @@ workspaces.post('/workspaces', requireCsrfHeader, async (c) => {
   if (!/^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/.test(slug) || RESERVED_SLUGS.has(slug)) {
     return apiError(c, 400, 'invalid_input', 'The slug needs 2 to 40 lowercase letters, digits or dashes.', { field: 'slug' });
   }
+  const refusedName = nameRefused(c, name);
+  if (refusedName) return refusedName;
   const user = c.get('user')!;
   try {
-    // A person can own at most 10 team workspaces: invite spam is this feature's classic abuse.
-    const mine = (await listMyWorkspaces(c.env.DB, user.id)).filter((w) => w.primaryOwnerId === user.id);
-    if (mine.length >= 10) return apiError(c, 409, 'workspace_limit', 'You can own up to 10 team workspaces.');
+    // Invite spam is this feature's classic abuse: at most 10 live team
+    // workspaces each, and 3 new ones a day, deleted ones counted.
+    const made = await workspacesMade(c.env.DB, user.id, Date.now());
+    if (made.live >= 10) return apiError(c, 409, 'workspace_limit', 'You can own up to 10 team workspaces.');
+    if (made.today >= WORKSPACES_PER_DAY) return apiError(c, 429, 'rate_limited', `You can make ${WORKSPACES_PER_DAY} team workspaces a day. Try again tomorrow.`);
     const ws = await createWorkspace(c.env.DB, { name, slug, ownerId: user.id, now: Date.now() });
     if (ws === null) return apiError(c, 409, 'slug_taken', `"${slug}" is taken. Pick another slug.`, { field: 'slug' });
     return c.json(wsOut(ws, 'owner'), 201);
@@ -255,6 +277,8 @@ workspaces.patch('/workspaces/:ws', requireCsrfHeader, async (c) => {
   if (json instanceof Response) return json;
   const name = cleanName((json.body as Record<string, unknown> | null)?.name);
   if (name === null) return apiError(c, 400, 'invalid_input', `Give the workspace a name of 1 to ${NAME_MAX} characters.`, { field: 'name' });
+  const refusedName = nameRefused(c, name);
+  if (refusedName) return refusedName;
   try {
     await renameWorkspace(c.env.DB, m.ws.id, name, c.get('user')!.id, Date.now());
     return c.json(wsOut({ ...m.ws, name }, m.role));
@@ -414,6 +438,12 @@ workspaces.post('/workspaces/:ws/invites', requireCsrfHeader, async (c) => {
       .first<{ n: number }>();
     const cap = now - m.ws.createdAt < 24 * 3600 * 1000 ? INVITES_PER_DAY_NEW : INVITES_PER_DAY;
     if ((recent?.n ?? 0) >= cap) return apiError(c, 429, 'rate_limited', `This workspace can send ${cap} invites a day. Try again tomorrow.`);
+    if ((await invitesByInviterToday(c.env.DB, user.id, now)) >= INVITES_PER_INVITER_PER_DAY) {
+      return apiError(c, 429, 'rate_limited', `You can make ${INVITES_PER_INVITER_PER_DAY} invites a day across your workspaces. Try again tomorrow.`);
+    }
+    if (email !== null && !(await reserveEmailSend(c.env.DB, user.id, 'invite', now))) {
+      return apiError(c, 429, 'rate_limited', "You've sent as many invite and share emails as you can today. Try again tomorrow, or make an invite link.");
+    }
     const token = generateToken();
     const id = `inv_${generateId(16)}`;
     const res = await createInvite(c.env.DB, { id, workspaceId: m.ws.id, kind: email === null ? 'link' : 'email', email, role, tokenHash: await hashToHex(token), invitedBy: user.id, now });
@@ -588,9 +618,11 @@ function parseTarget(v: unknown): Target | null {
 }
 
 /** The page and the caller's level on it; 404 when they can't even open it (a stranger can't tell it's there). */
-async function sharePage(c: C, need: Level) {
-  // The Share dialog ships with Team: off with the switch, like everything here.
-  if (!teamPlanEnabled(c.env)) return off(c);
+async function sharePage(c: C, need: Level, cleanup = false) {
+  // The Share dialog ships with Team: new shares are off with the switch. Seeing
+  // and removing them (cleanup) still works, so an owner can tidy up after it's
+  // turned off; shares count for nothing meanwhile (lib/workspace-access.ts).
+  if (!teamPlanEnabled(c.env) && !cleanup) return off(c);
   const page = await pageFor(c, c.req.param('id') ?? '', 'shares');
   if (page instanceof Response) return page;
   let level: Level | null;
@@ -606,7 +638,7 @@ async function sharePage(c: C, need: Level) {
 
 // GET /api/pages/:id/shares — who has access, for the Share dialog. Editors and up.
 workspaces.get('/pages/:id/shares', async (c) => {
-  const s = await sharePage(c, 'edit');
+  const s = await sharePage(c, 'edit', true);
   if (s instanceof Response) return s;
   const { page, level, workspaceId } = s;
   try {
@@ -657,6 +689,10 @@ workspaces.post('/pages/:id/shares', requireCsrfHeader, async (c) => {
   if (target === null) return apiError(c, 400, 'invalid_input', 'to must be "workspace", "group:<id>", "user:<id>" or an email address.', { field: 'to' });
   if (level === null) return apiError(c, 400, 'invalid_input', 'level must be view, comment, edit or full.', { field: 'level' });
   if (page.row.ownerId === null) return apiError(c, 403, 'owner_required', 'Only pages in an account can be shared.');
+  // Sharing outside the team by email is for a person (the dashboard or the
+  // CLI), never an API key or a connected app: an agent talked into it by a
+  // page or a prompt could send a page to anyone.
+  const agent = c.get('via') === 'key' || c.get('via') === 'oauth';
   const user = c.get('user')!;
   const now = Date.now();
   try {
@@ -683,18 +719,43 @@ workspaces.post('/pages/:id/shares', requireCsrfHeader, async (c) => {
     } else cap = levelCap('guest');
     const allowed = shareAllowed(actorLevel, level, cap);
     if (!allowed.ok) return apiError(c, 400, 'level_too_high', allowed.reason, { field: 'level', max: cap });
+    // A member's email became their user share above; anything still an email is a guest.
+    if (agent && target.type === 'email') {
+      return apiError(c, 403, 'person_required', 'Sharing with an email address outside the team needs a person in the aired dashboard. Agents and API keys can share with members, groups or the whole team.');
+    }
     const count = await c.env.DB.prepare('SELECT count(*) AS n FROM page_shares WHERE page_id = ?').bind(page.row.id).first<{ n: number }>();
     if ((count?.n ?? 0) >= MAX_SHARES_PER_PAGE) return apiError(c, 409, 'share_limit', `A page can be shared with up to ${MAX_SHARES_PER_PAGE} people and groups.`);
     const guest = target.type === 'email';
+    // An unexpired share to this address already exists: change it, send nothing again.
+    const existing = guest
+      ? await c.env.DB.prepare(`SELECT 1 AS x FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND grantee = ? AND (expires_at IS NULL OR expires_at > ?)`).bind(page.row.id, target.grantee, now).first<{ x: number }>()
+      : null;
+    // On a personal page, guests count toward the plan's "only these people" limit, with the page's own list.
+    if (guest && existing === null && workspaceId === null) {
+      const ent = await getEntitlements(c.env, page.row.ownerId);
+      const used = await c.env.DB
+        .prepare(`SELECT (SELECT count(*) FROM page_access WHERE page_id = ? AND entry NOT LIKE '@%')
+          + (SELECT count(*) FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND (expires_at IS NULL OR expires_at > ?)) AS n`)
+        .bind(page.row.id, page.row.id, now)
+        .first<{ n: number }>();
+      if ((used?.n ?? 0) >= ent.access.people) {
+        const message = `This page can be shared with ${ent.access.people} people on your plan.`;
+        return ent.paid ? apiError(c, 400, 'invalid_input', message, { field: 'to' }) : c.json({ ...planLimitError('access_people', siteOrigin(c.env), 'share'), error: message }, 402);
+      }
+    }
     let expiresAt: number | null = null;
     if (guest) {
       const days = typeof body.days === 'number' && Number.isInteger(body.days) && body.days >= 1 && body.days <= 365 ? body.days : GUEST_DAYS;
       expiresAt = now + days * 86400000;
     }
-    const sender = guest ? emailSenderFor(c.env) : null;
-    if (guest && sender === null) return apiError(c, 503, 'email_unavailable', "Sharing with a guest needs email, which isn't set up on this server.");
+    const sendEmail = guest && existing === null;
+    const sender = sendEmail ? emailSenderFor(c.env) : null;
+    if (sendEmail && sender === null) return apiError(c, 503, 'email_unavailable', "Sharing with a guest needs email, which isn't set up on this server.");
+    if (sendEmail && !(await reserveEmailSend(c.env.DB, user.id, 'share', now))) {
+      return apiError(c, 429, 'rate_limited', "You've sent as many invite and share emails as you can today. Try again tomorrow.");
+    }
     await putShare(c.env.DB, { pageId: page.row.id, type: target.type, grantee: target.grantee, level, createdBy: user.id, now, expiresAt, workspaceId });
-    if (guest) {
+    if (sendEmail) {
       const ws = workspaceId !== null ? await getWorkspace(c.env.DB, workspaceId) : null;
       try {
         await sender!.send(pageSharedEmail({ to: target.grantee, workspace: ws?.name ?? null, title: page.row.title, link: `${siteOrigin(c.env)}/p/${page.row.id}`, days: expiresAt === null ? null : Math.round((expiresAt - now) / 86400000) }));
@@ -711,7 +772,7 @@ workspaces.post('/pages/:id/shares', requireCsrfHeader, async (c) => {
 
 // DELETE /api/pages/:id/shares {to} — stop sharing. Full access needed.
 workspaces.delete('/pages/:id/shares', requireCsrfHeader, async (c) => {
-  const s = await sharePage(c, 'full');
+  const s = await sharePage(c, 'full', true);
   if (s instanceof Response) return s;
   const json = await readJson(c);
   if (json instanceof Response) return json;

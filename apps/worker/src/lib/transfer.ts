@@ -459,6 +459,8 @@ export function acceptStatements(
     ...OWNED_TABLES.map((table) => db.prepare(`UPDATE ${table} SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, ...movedArgs)),
     // The old owner's dashboard pins of these pages.
     db.prepare(`DELETE FROM page_pins WHERE page_id IN (${moved})`).bind(...movedArgs),
+    // Who the old owner shared them with (page_shares): the new owner starts from their own choices.
+    db.prepare(`DELETE FROM page_shares WHERE page_id IN (${moved})`).bind(...movedArgs),
     // Pages from before D1 pages still have a claims row: it follows.
     db.prepare(`UPDATE page_claims SET owner_id = ?, token_hash = ?, claimed_at = ? WHERE page_id IN (${moved})`).bind(toUser, tokenHash, now, ...movedArgs),
     pagesStatement(moved, movedArgs),

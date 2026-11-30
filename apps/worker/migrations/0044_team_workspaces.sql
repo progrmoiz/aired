@@ -1,6 +1,14 @@
 -- Team workspaces, members, invites, groups and page shares (Phases 8–11).
--- Additive only: new tables and one new nullable column. No existing row is
--- rewritten, so a rollback restores code and loses nothing.
+-- Additive only: new tables and new columns. No existing row is rewritten.
+--
+-- Deploy order: apply this migration before deploying the code that reads it
+-- (`wrangler d1 migrations apply DB --remote`, then deploy).
+--
+-- Rollback: code from before this migration doesn't know api_keys.workspace_id,
+-- so it would treat a team key as its person's personal key. Before rolling
+-- the code back, revoke every team key first:
+--   UPDATE api_keys SET revoked_at = <now ms> WHERE workspace_id IS NOT NULL AND revoked_at IS NULL;
+-- Team pages (owner_id < 0) stay unreachable to old code, which is safe.
 --
 -- Every account has a personal workspace. It has no row here: it is the set
 -- of pages with owner_id = that user and workspace_id NULL, which is every
@@ -20,8 +28,10 @@ CREATE TABLE workspaces (
   -- Lowercase letters, digits and dashes; what `aired workspace use <slug>` takes.
   slug TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
-  -- 'team' while it may publish as a team; 'lapsed' when billing ends.
-  plan TEXT NOT NULL DEFAULT 'team',
+  -- 'pending' until billing starts (Free limits), 'team' while a Team
+  -- subscription is paid (set only by the signed Stripe webhook or the
+  -- operator's ADMIN_TOKEN route), 'lapsed' when it ends (Free limits again).
+  plan TEXT NOT NULL DEFAULT 'pending',
   -- 'month' | 'year' | NULL (not billed yet).
   billing_interval TEXT,
   -- Editor seats bought beyond the 5 the flat price includes.
@@ -115,6 +125,20 @@ CREATE TABLE workspace_audit (
 );
 CREATE INDEX workspace_audit_ws ON workspace_audit (workspace_id, at DESC);
 
+-- Emails sent on a person's behalf (workspace invites, guest shares), for a
+-- daily cap per sender across every workspace, deleted ones included. Rows
+-- older than two days are pruned as new ones go in.
+CREATE TABLE workspace_email_sends (
+  sender_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX workspace_email_sends_sender ON workspace_email_sends (sender_id, at);
+
 -- Who published a team page. owner_id is the workspace; this is the person.
 -- NULL on every page from before (personal pages: the owner published them).
 ALTER TABLE pages ADD COLUMN created_by INTEGER;
+
+-- Bumped when a share or a member goes: it's part of the "only these people"
+-- gate material (lib/access-store.ts), so viewer tokens issued before stop.
+ALTER TABLE pages ADD COLUMN access_version INTEGER NOT NULL DEFAULT 0;

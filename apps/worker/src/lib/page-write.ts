@@ -1,4 +1,5 @@
 import { DEFAULT_TTL, kvKeys, parseMetadata, serializeMetadata } from "@aired/core";
+import { deletePageShares } from "./workspace-store.ts";
 import type { PageMetadata } from "@aired/core";
 import {
   getPageRow,
@@ -321,6 +322,12 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
     await env.PAGES_BUCKET.delete(thumbKey(row.id));
   } catch (err) {
     console.error("screenshot cleanup failed on delete", { id: row.id, err });
+  }
+  // Who it was shared with (lib/workspace-store.ts page_shares).
+  try {
+    await deletePageShares(env.DB, row.id);
+  } catch (err) {
+    console.error("share cleanup failed on delete", { id: row.id, err });
   }
   // What viewers saved and the live data go too. If this fails, hourly
   // housekeeping deletes them (lib/collect-store.ts pruneCollectData).

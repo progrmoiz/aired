@@ -135,13 +135,18 @@ export const pageWorkspace = (ownerId: number | null): number | null => (ownerId
  * and the page's shares. Throws on a D1 error (callers fail closed).
  */
 export async function levelOn(
-  env: Pick<Env, 'DB'>,
+  env: Pick<Env, 'DB' | 'TEAM_PLAN_ENABLED'>,
   caller: { id: number; email: string | null; keyWorkspace?: number },
   page: PageRef,
   now = Date.now(),
 ): Promise<Level | null> {
   if (page.ownerId === null) return null;
   const ws = pageWorkspace(page.ownerId);
+  // The kill switch: with Team off, no membership, group or share counts;
+  // only a personal page's own owner has it (not through a team key).
+  if (!teamPlanEnabled(env)) {
+    return ws === null && page.ownerId === caller.id && (caller.keyWorkspace === undefined || caller.keyWorkspace === 0) ? 'full' : null;
+  }
   if (caller.keyWorkspace !== undefined) {
     // Keys: their own workspace's pages only, never through a share.
     if (caller.keyWorkspace === 0) return ws === null && page.ownerId === caller.id ? 'full' : null;
@@ -214,8 +219,10 @@ export async function publishOwner(c: C): Promise<{ ownerId: number | null; crea
   if (!can(acting.role, 'pages.create')) {
     return apiError(c, 403, 'role_forbidden', `Viewers can't publish in ${acting.workspace.name}. Ask an admin for a Member seat, or publish in your personal workspace.`);
   }
-  if (acting.workspace.plan !== 'team') {
-    return apiError(c, 402, 'plan_limit', `${acting.workspace.name}'s Team plan isn't active, so it can't publish new pages.`, { limit: 'team_plan' });
+  // 'pending' (no subscription yet) publishes with Free limits (getEntitlements);
+  // a workspace whose Team plan ended can't publish new pages.
+  if (acting.workspace.plan === 'lapsed') {
+    return apiError(c, 402, 'plan_limit', `${acting.workspace.name}'s Team plan has ended, so it can't publish new pages.`, { limit: 'team_plan' });
   }
   return { ownerId: -acting.workspace.id, createdBy: user.id };
 }

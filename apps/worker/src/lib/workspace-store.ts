@@ -8,7 +8,7 @@
  * in the same batch.
  */
 import type { Grant, Level, MemberRole } from './workspace-roles.ts';
-import { INCLUDED_EDITORS } from './workspace-roles.ts';
+import { INCLUDED_EDITORS, canInvite } from './workspace-roles.ts';
 
 export type Workspace = {
   id: number;
@@ -53,10 +53,14 @@ export function slugify(name: string): string {
 
 export const RESERVED_SLUGS = new Set(['personal', 'me', 'new', 'all', 'api', 'admin', 'settings']);
 
-/** Make a team workspace with its creator as Owner. Null when the slug is taken. */
+/**
+ * Make a team workspace with its creator as Owner. Null when the slug is
+ * taken. It starts 'pending': Free limits until billing marks it 'team'
+ * (setWorkspacePlan), so making a workspace never unlocks paid features.
+ */
 export async function createWorkspace(db: D1Database, ws: { name: string; slug: string; ownerId: number; now: number }): Promise<Workspace | null> {
   const row = await db
-    .prepare(`INSERT OR IGNORE INTO workspaces (slug, name, plan, primary_owner_id, created_at) VALUES (?, ?, 'team', ?, ?) RETURNING ${WS_COLUMNS}`)
+    .prepare(`INSERT OR IGNORE INTO workspaces (slug, name, plan, primary_owner_id, created_at) VALUES (?, ?, 'pending', ?, ?) RETURNING ${WS_COLUMNS}`)
     .bind(ws.slug, ws.name, ws.ownerId, ws.now)
     .first<WsRow>();
   if (row === null) return null;
@@ -98,6 +102,30 @@ export async function deleteWorkspace(db: D1Database, id: number, actorId: numbe
     db.prepare(`UPDATE api_keys SET revoked_at = ? WHERE workspace_id = ? AND revoked_at IS NULL`).bind(now, String(id)),
     auditStatement(db, { workspaceId: id, at: now, actorId, action: 'workspace.deleted' }),
   ]);
+  return true;
+}
+
+export type WorkspacePlan = 'pending' | 'team' | 'lapsed';
+
+/**
+ * The workspace's plan and bought seats. Called only by billing (the signed
+ * Stripe webhook) and the operator's ADMIN_TOKEN route: nothing a member can
+ * reach. False when there's no such live workspace.
+ */
+export async function setWorkspacePlan(
+  db: D1Database,
+  id: number,
+  change: { plan: WorkspacePlan; interval?: 'month' | 'year' | null; extraSeats?: number },
+  actor: string,
+  now: number,
+): Promise<boolean> {
+  const sets = ['plan = ?'];
+  const args: unknown[] = [change.plan];
+  if (change.interval !== undefined) { sets.push('billing_interval = ?'); args.push(change.interval); }
+  if (change.extraSeats !== undefined) { sets.push('extra_seats = ?'); args.push(Math.max(0, Math.floor(change.extraSeats))); }
+  const res = await db.prepare(`UPDATE workspaces SET ${sets.join(', ')} WHERE id = ? AND deleted_at IS NULL`).bind(...args, id).run();
+  if (res.meta.changes !== 1) return false;
+  await auditStatement(db, { workspaceId: id, at: now, actorId: null, action: 'workspace.plan_changed', detail: { ...change, by: actor } }).run();
   return true;
 }
 
@@ -173,6 +201,13 @@ export async function changeRole(db: D1Database, workspaceId: number, userId: nu
       .prepare(`INSERT INTO workspace_audit (workspace_id, at, actor_id, action, target_type, target_id, detail)
         SELECT ?, ?, ?, 'member.role_changed', 'user', ?, ? WHERE changes() = 1`)
       .bind(workspaceId, now, actorId, String(userId), JSON.stringify({ from: current.role, to })),
+    // Demoted: invites they made above what they may now invite are revoked (a
+    // Viewer can't invite at all), so they can't leave and come back higher.
+    db
+      .prepare(`UPDATE workspace_invites SET revoked_at = ? WHERE workspace_id = ? AND invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL
+        AND role IN (SELECT value FROM json_each(?))
+        AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ? AND user_id = ? AND status = 'active' AND role = ?)`)
+      .bind(now, workspaceId, userId, JSON.stringify((['admin', 'member', 'viewer'] as const).filter((r) => !canInvite(to, r))), workspaceId, userId, to),
   ]);
   if (changesOf(res) === 1) return 'ok';
   if (current.role === 'owner') return 'last_owner';
@@ -213,8 +248,24 @@ function revokeMemberAccess(db: D1Database, workspaceId: number, userId: number,
     db.prepare(`UPDATE api_keys SET revoked_at = ? WHERE user_id = ? AND workspace_id = ? AND revoked_at IS NULL`).bind(now, userId, String(workspaceId)),
     db.prepare(`DELETE FROM workspace_group_members WHERE user_id = ? AND group_id IN (SELECT id FROM workspace_groups WHERE workspace_id = ?)`).bind(userId, workspaceId),
     db.prepare(`DELETE FROM page_shares WHERE grantee_type = 'user' AND grantee = ? AND page_id IN (SELECT id FROM pages WHERE owner_id = ?)`).bind(String(userId), -workspaceId),
+    // Shares to their email on this workspace's pages go too: they'd make them a guest of pages they just lost.
+    db.prepare(`DELETE FROM page_shares WHERE grantee_type = 'email' AND grantee = (SELECT lower(email) FROM users WHERE id = ?) AND page_id IN (SELECT id FROM pages WHERE owner_id = ?)`).bind(userId, -workspaceId),
+    // Their open invites (a link they made could let them straight back in).
+    db.prepare(`UPDATE workspace_invites SET revoked_at = ? WHERE workspace_id = ? AND invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL`).bind(now, workspaceId, userId),
+    // Viewer tokens issued on the workspace's "only these people" pages end (lib/access-store.ts).
+    bumpAccessVersions(db, workspaceId),
     auditStatement(db, { workspaceId, at: now, actorId, action, targetType: 'user', targetId: String(userId) }),
   ];
+}
+
+/** A new access version for every "only these people" page of a workspace: viewer tokens issued before stop working. */
+function bumpAccessVersions(db: D1Database, workspaceId: number): D1PreparedStatement {
+  return db.prepare(`UPDATE pages SET access_version = access_version + 1 WHERE owner_id = ? AND access = 'people' AND deleted_at IS NULL`).bind(-workspaceId);
+}
+
+/** A new access version for one page (a share went or got smaller). */
+export function bumpPageAccessVersion(db: D1Database, pageId: string): D1PreparedStatement {
+  return db.prepare(`UPDATE pages SET access_version = access_version + 1 WHERE id = ?`).bind(pageId);
 }
 
 /** Every team membership of an account that's being deleted ends, with its keys and shares. */
@@ -315,10 +366,14 @@ export async function acceptInvite(db: D1Database, tokenHash: string, user: { id
   const inv = await findInvite(db, tokenHash, now);
   if (inv === null) return { ok: false, reason: 'invalid' };
   if (inv.kind === 'email' && (user.email === null || user.email.toLowerCase() !== inv.email)) return { ok: false, reason: 'wrong_email' };
+  // Nobody accepts their own invite, and the inviter must still be allowed to
+  // invite at that role (still a member, not demoted below it).
+  if (inv.invitedBy === user.id) return { ok: false, reason: 'invalid' };
+  if (!canInvite(await activeRole(db, inv.workspaceId, inv.invitedBy), inv.role)) return { ok: false, reason: 'invalid' };
   const [marked] = await db.batch([
     db
-      .prepare(`UPDATE workspace_invites SET accepted_at = ?, accepted_by = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ? RETURNING 1 AS ok`)
-      .bind(now, user.id, inv.id, now),
+      .prepare(`UPDATE workspace_invites SET accepted_at = ?, accepted_by = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ? AND invited_by != ? RETURNING 1 AS ok`)
+      .bind(now, user.id, inv.id, now, user.id),
     db
       .prepare(`INSERT INTO workspace_members (workspace_id, user_id, role, status, source, invited_by, joined_at)
         SELECT workspace_id, ?, role, 'active', CASE kind WHEN 'email' THEN 'invite' ELSE 'link' END, invited_by, ? FROM workspace_invites
@@ -460,6 +515,8 @@ export async function putShare(
 
 export async function deleteShare(db: D1Database, pageId: string, type: Grant['type'], grantee: string, actorId: number, now: number, workspaceId: number | null): Promise<boolean> {
   const res = await db.prepare('DELETE FROM page_shares WHERE page_id = ? AND grantee_type = ? AND grantee = ?').bind(pageId, type, grantee).run();
+  // Viewer tokens issued while they had it stop (lib/access-store.ts).
+  if (res.meta.changes === 1) await bumpPageAccessVersion(db, pageId).run();
   if (res.meta.changes === 1 && workspaceId !== null) {
     await auditStatement(db, { workspaceId, at: now, actorId, action: 'page.unshared', targetType: 'page', targetId: pageId, detail: { to: `${type}:${grantee}` } }).run();
   }
@@ -487,4 +544,46 @@ export async function pagesSharedWith(db: D1Database, user: { id: number; email:
 
 export async function deletePageShares(db: D1Database, pageId: string): Promise<void> {
   await db.prepare('DELETE FROM page_shares WHERE page_id = ?').bind(pageId).run();
+}
+
+// ---- Anti-abuse ------------------------------------------------------------
+
+/** Invite and guest-share emails one person may cause in 24 hours, across every workspace. */
+export const EMAILS_PER_SENDER_PER_DAY = 40;
+/** Invites (email or link) one person may make in 24 hours, across every workspace, deleted ones included. */
+export const INVITES_PER_INVITER_PER_DAY = 60;
+/** Team workspaces one person may make in 24 hours, deleted ones included. */
+export const WORKSPACES_PER_DAY = 3;
+
+/**
+ * Take one of the sender's daily emails: the count and the insert are one
+ * statement, so parallel requests can't both get the last one. False when
+ * the day's allowance is used.
+ */
+export async function reserveEmailSend(db: D1Database, senderId: number, kind: 'invite' | 'share', now: number, cap = EMAILS_PER_SENDER_PER_DAY): Promise<boolean> {
+  const day = now - 24 * 3600 * 1000;
+  const [, ins] = await db.batch([
+    db.prepare('DELETE FROM workspace_email_sends WHERE sender_id = ? AND at < ?').bind(senderId, now - 2 * 24 * 3600 * 1000),
+    db
+      .prepare(`INSERT INTO workspace_email_sends (sender_id, kind, at) SELECT ?, ?, ?
+        WHERE (SELECT count(*) FROM workspace_email_sends WHERE sender_id = ? AND at > ?) < ? RETURNING 1 AS ok`)
+      .bind(senderId, kind, now, senderId, day, cap),
+  ]);
+  return changesOf(ins) === 1;
+}
+
+/** Invites this person made in the last 24 hours, in any workspace (deleted ones too). */
+export async function invitesByInviterToday(db: D1Database, inviterId: number, now: number): Promise<number> {
+  const r = await db.prepare('SELECT count(*) AS n FROM workspace_invites WHERE invited_by = ? AND created_at > ?').bind(inviterId, now - 24 * 3600 * 1000).first<{ n: number }>();
+  return r?.n ?? 0;
+}
+
+/** Workspaces this person made in the last 24 hours (deleted ones too), and how many live ones they own. */
+export async function workspacesMade(db: D1Database, userId: number, now: number): Promise<{ today: number; live: number }> {
+  const r = await db
+    .prepare(`SELECT (SELECT count(*) FROM workspaces WHERE primary_owner_id = ? AND created_at > ?) AS today,
+      (SELECT count(*) FROM workspaces WHERE primary_owner_id = ? AND deleted_at IS NULL) AS live`)
+    .bind(userId, now - 24 * 3600 * 1000, userId)
+    .first<{ today: number; live: number }>();
+  return { today: r?.today ?? 0, live: r?.live ?? 0 };
 }
