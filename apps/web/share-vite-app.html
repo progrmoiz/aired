@@ -220,7 +220,7 @@
         <li><strong>Add the single-file plugin.</strong> In your app's folder, run <code>npm i -D vite-plugin-singlefile</code>. It puts every script, stylesheet, font and imported image inside <code>index.html</code>.</li>
         <li><strong>Add a second build config.</strong> Save the file below as <code>vite.singlefile.config.ts</code> next to <code>vite.config.ts</code>. Your normal build stays as it is.</li>
         <li><strong>Build it.</strong> Run <code>npx vite build -c vite.singlefile.config.ts</code>. You get one file, <code>dist-single/index.html</code>.</li>
-        <li><strong>Publish it.</strong> Run <code>npx aired dist-single/index.html --permanent</code>, or drop the file into the box above.</li>
+        <li><strong>Publish it.</strong> Run <code>npx aired dist-single/index.html --permanent</code>, or drop the file into the box above. <code>--permanent</code> needs an account (<code>npx aired login</code>); without one the link lasts 30 days.</li>
         <li><strong>Open the link yourself first, then send it.</strong> If it's blank or says "Not Found", see <a href="#gotchas">the three usual causes</a>.</li>
       </ol>
 

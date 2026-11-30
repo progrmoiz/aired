@@ -13,7 +13,7 @@ Source: https://aired.sh/html-viewer
 ## How sharing works
 
 1. Open your page above: drop the file, choose it, or paste the code. Check it at desktop, tablet and phone width.
-2. Press **Get a link**. Choose how long it lasts: 1 day, 7 days, 30 days or never. Add a PIN if only some people should see it.
+2. Press **Get a link**. Choose how long it lasts: 1 day, 7 days or 30 days, or never once you sign in (free). Signed in, you can add a PIN if only some people should see it.
 3. The link is copied for you. Paste it into Slack, WhatsApp, iMessage or an email. The preview shows the page's title and a picture of it.
 4. To change the page, edit it above and press **Update link** while the tab is open. Or keep the update token and change it later.
 
@@ -47,7 +47,7 @@ Yes. Scripts, charts and canvas drawings run in a sandboxed frame. The sandbox k
 
 ### How long do links last?
 
-You choose: 1 day, 7 days, 30 days or never. The default is 7 days. Without an account you can make 20 links an hour.
+You choose: 1 day, 7 days or 30 days. Without an account the default is 30 days, and that's the longest; sign in (free) to keep it for good. Without an account you can make 20 links an hour.
 
 ### Do viewers need an account?
 

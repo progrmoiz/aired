@@ -47,8 +47,8 @@ If you're looking for a Claude artifacts alternative for sharing, this is the ho
 | Viewer needs Claude | Usually not, but some content needs sign-in and an "unverified" notice can show | No |
 | Page can load other websites | Then it can't be shared by public link | Yes |
 | Works from API, Claude Code, CI | No | Yes, through the CLI, MCP or HTTP API |
-| Password | No. Email invites work, but each person needs a Claude account | Optional PIN |
-| Expiry | Stays until you unpublish | 1 hour to permanent, your choice |
+| Password | No. Email invites work, but each person needs a Claude account | Optional PIN, with a free account |
+| Expiry | Stays until you unpublish | Up to 30 days without an account; permanent with a free one |
 | Page can call Claude | Yes, but not for people opening a public link | No. Scripts run, but there is no Claude inside |
 | Price | Part of your Claude plan | Free |
 
@@ -74,11 +74,11 @@ Yes. In Claude Code, install the aired skill with `npx skills add progrmoiz/aire
 
 ### Can I password-protect a shared artifact?
 
-Yes. Add a PIN before you publish. Visitors type it before the page loads.
+Yes. Sign in (free) and add a PIN before you publish. Visitors type it before the page loads.
 
 ### How long does the link last?
 
-Seven days by default. You can choose 1 hour, 1 day, 30 days or permanent.
+Without an account, 30 days. Sign in (free) to keep it for good. You can also choose 1 hour, 1 day or 7 days.
 
 ### Is it free?
 

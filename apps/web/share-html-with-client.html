@@ -105,7 +105,7 @@
             "name": "Can I tell if the client opened it?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Publish while signed in and the dashboard counts every open, and you can get an email on the first open. On Pro, give each person their own link to see who opened it, for how long and which slides."
+              "text": "Yes. Publish while signed in and the dashboard counts every open, and you can get an email on the first open. Give one person their own link to see who opened it and when, free; on Pro, a link for each person, with how long and which slides."
             }
           },
           {
@@ -195,8 +195,8 @@
       <ol class="steps">
         <li><strong>Give it a clear title.</strong> The <code>&lt;title&gt;</code> is what your client sees in the browser tab and in the Slack or email preview, so make it "Q3 report for Acme", not "index".</li>
         <li><strong>Paste or drop the file above.</strong> One HTML page up to 2 MB. Put images in the page, or use <code>npx aired ./folder</code> to bundle a folder.</li>
-        <li><strong>Add a PIN if it's confidential.</strong> Send the PIN in a separate message.</li>
-        <li><strong>Pick how long it lasts.</strong> 30 days covers most review rounds. Choose permanent for something they'll come back to.</li>
+        <li><strong>Add a PIN if it's confidential.</strong> Sign in first (free). Send the PIN in a separate message.</li>
+        <li><strong>Pick how long it lasts.</strong> 30 days covers most review rounds. Signed in, choose permanent for something they'll come back to.</li>
         <li><strong>Publish, open the link yourself on your phone, then send it.</strong></li>
       </ol>
       <figure class="g2-shot"><div class="seen-cap"><span>What your client opens</span><span class="mono">aired.sh/p/brightside-home</span></div><div class="crop" aria-label="Example of a homepage mockup sent to a client"><div class="report site"><div class="site-nav"><b>Brightside Bakery</b><span>Menu</span><span>Order</span><span>Visit</span></div><div class="site-hero"><h4>Fresh bread, every morning</h4><p>Order by 8 pm, pick up from 7 am.</p><i>Order for pickup</i></div><div class="site-cards"><span>Sourdough</span><span>Croissants</span><span>Cakes</span></div><span class="site-ver">Version 3 · updated today, same link</span></div><span class="badge"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Shared with aired</span></div></figure>
@@ -232,7 +232,7 @@
       <div class="acc">
         <details open><summary>Does my client need an account to open the link?<i></i></summary><p>No. It opens in any browser on any device, and they never need to sign up.</p></details>
         <details><summary>Can I update the page without sending a new link?<i></i></summary><p>Yes. Keep the update token from the first publish. The CLI, the API or your AI agent can use it to replace the page at the same link.</p></details>
-        <details><summary>Can I tell if the client opened it?<i></i></summary><p>Yes. Publish while signed in and the dashboard counts every open, and you can get an email on the first open. On Pro, give each person their own link to see who opened it, for how long and which slides. See <a href="/client-reports">send a client report</a>.</p></details>
+        <details><summary>Can I tell if the client opened it?<i></i></summary><p>Yes. Publish while signed in and the dashboard counts every open, and you can get an email on the first open. Give one person their own link to see who opened it and when, free; on Pro, a link for each person, with how long and which slides. See <a href="/client-reports">send a client report</a>.</p></details>
         <details><summary>Can I remove the aired badge?<i></i></summary><p>Yes, on <a href="/pricing">Pro</a>. Pro pages have no badge.</p></details>
         <details><summary>Is it free?<i></i></summary><p>Yes. Publishing, PINs and viewing are free, and there's no limit on views.</p></details>
       </div>

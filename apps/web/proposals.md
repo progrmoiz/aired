@@ -7,15 +7,15 @@ Source: https://aired.sh/proposals
 ## How to do it
 
 1. **Publish the proposal** A page or a deck, from a file or your AI tool.
-2. **Send their own link** One per person on Pro, named so you know who it is.
+2. **Send their own link** Named so you know who it is. Free: 1 per page; Pro: one per person.
 3. **Know when they open it** An email after the visit, with how long they read.
 
 ## How to send it
 
 1. **Sign in and publish the proposal.** Drop the HTML file above, run `npx aired proposal.html`, or ask your AI tool to publish it.
-2. **Make a recipient link for each person (Pro).** On the page's **Who opened it** card, add “Acme – Sarah”, or run `npx aired links <id> add "Acme – Sarah"`.
+2. **Make a recipient link for each person.** Free makes 1 per page; Pro, one for everyone. On the page's **Who opened it** card, add “Acme – Sarah”, or run `npx aired links <id> add "Acme – Sarah"`.
 3. **Turn on the email.** Pick First open to hear when they first look, or Every visit (Pro) to hear each time they come back.
-4. **Send the link.** When they open it, you get an email after the visit. On Pro it says who, how long they read and, for a deck, the slides they saw.
+4. **Send the link.** When they open it, you get an email after the visit. It says who opened it, and on Pro how long they read and, for a deck, the slides they saw.
 
 ## Send a pitch deck as slides
 
@@ -38,8 +38,8 @@ Downloads are off on pages with a view limit, so a file can't outlive the limit.
 
 ## Set a deadline or a view limit
 
-- **PIN.** Free on every page. Send the PIN in a separate message.
-- **Only these people.** Viewers type their email and get a 6-digit code. Free lists 3 people a page. Pro lists 500 people and 25 whole domains, like `@acme.com`. On Pro, you see the email each person confirmed, so you don't need recipient links.
+- **PIN.** Free on 3 pages, every page on Pro. Send the PIN in a separate message.
+- **Only these people.** Viewers type their email and get a 6-digit code. Free lists 3 people a page. Pro lists 500 people and 25 whole domains, like `@acme.com`. You see the email each person confirmed, so you don't need recipient links.
 - **Expiry.** 1 hour, 1 day, 7 days, 30 days or never.
 - **View limit.** The page stops opening after a set number of views: `npx aired set <id> --reads 20`.
 
@@ -55,11 +55,13 @@ Your page, full screen, in their own browser. No account, no app, no file to sav
 
 |  | Free | Pro |
 | --- | --- | --- |
-| Publish, PIN, expiry and view limits | Yes | Yes |
+| Publish, expiry and view limits | Yes | Yes |
+| Links that never expire | 25 | No limit |
+| PIN | 3 pages | No limit |
 | How many opens and visits | Yes | Yes |
-| Email on the first open | Yes. It says “Someone opened it” and when | Yes, with who and for how long |
-| Recipient links (a link per person) | No | 200 per page |
-| Who opened it, and each visit | No | Yes |
+| Email on the first open | Yes, with who and when | Yes, with who and for how long |
+| Recipient links (a link per person) | 1 per page | 200 per page |
+| Who opened it, when and how often | Yes, on that link | Yes, and each visit |
 | Time on page, country and device | No | Yes |
 | Slides seen, and time on each (decks) | No | Yes |
 | Email on every visit, or for one person | No | Yes |
@@ -67,9 +69,9 @@ Your page, full screen, in their own browser. No account, no app, no file to sav
 | PDF, PowerPoint and PNG downloads | Yes | Yes, with a bigger daily allowance |
 | aired badge on your pages | Shown | Off |
 
-Pro is $9 a month billed yearly, or $12 month to month. Plans as set in aired on 30 November 2026; see [pricing](https://aired.sh/pricing). Opens are recorded the same way on both plans and kept for 90 days. If you upgrade, you also see the detail (time, slides) of earlier opens, and who opened it if they came through a confirmed email.
+Pro is $9 a month billed yearly, or $12 month to month. Plans as set in aired on 1 December 2026; see [pricing](https://aired.sh/pricing). Opens are recorded the same way on both plans and kept for 90 days. If you upgrade, you also see the detail (time, slides) of earlier opens.
 
-Get Pro to make recipient links
+Get Pro for a link per person
 
 Or publish now, no account
 
@@ -77,7 +79,7 @@ Or publish now, no account
 
 ### How do I know if a client opened my proposal?
 
-On Pro, send them their own recipient link and turn on the open email. You get an email after their visit and see it on the dashboard. On the free plan you see total opens and get an email on the first open, without names.
+Send them their own recipient link and turn on the open email. You get an email after their visit and see it on the dashboard. The free plan names who opened it on 1 recipient link per page; Pro gives everyone their own link, with how long they read.
 
 ### Can I see which slides an investor looked at?
 

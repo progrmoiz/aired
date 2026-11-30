@@ -55,8 +55,8 @@
         "mainEntity": [
           { "@type": "Question", "name": "Do I need an account to share an HTML file?", "acceptedAnswer": { "@type": "Answer", "text": "No. Paste the HTML or drop the file and you get a link right away. Sign in only if you want your pages in one place." } },
           { "@type": "Question", "name": "Does the person I send it to need anything?", "acceptedAnswer": { "@type": "Answer", "text": "Just a browser. No account, no app, no sign-in." } },
-          { "@type": "Question", "name": "How long does the link last?", "acceptedAnswer": { "@type": "Answer", "text": "Seven days by default. You can pick 1 hour, 1 day, 30 days or never before you publish." } },
-          { "@type": "Question", "name": "Can I keep a page private?", "acceptedAnswer": { "@type": "Answer", "text": "Add a password before you publish. Pages published without an account are hidden from search engines." } },
+          { "@type": "Question", "name": "How long does the link last?", "acceptedAnswer": { "@type": "Answer", "text": "Without an account, 30 days. Sign in (free) to keep it. Signed in, you pick 1 hour, 1 day, 7 days, 30 days or never before you publish." } },
+          { "@type": "Question", "name": "Can I keep a page private?", "acceptedAnswer": { "@type": "Answer", "text": "Sign in (free) and add a password before you publish. Pages published without an account are hidden from search engines." } },
           { "@type": "Question", "name": "What can I publish?", "acceptedAnswer": { "@type": "Answer", "text": "Any single HTML page up to 2 MB: reports, dashboards, decks and games. Scripts and styles run as written." } },
           { "@type": "Question", "name": "Is aired free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Publishing and viewing are free, and the code is open source. Paid plans for your own domain and open tracking are coming." } }
         ]
@@ -100,6 +100,7 @@
           <button class="publish" type="submit" id="submit-btn" disabled>Publish</button>
         </div>
       </form>
+      <p id="anon-note" class="anon-note hidden">Without an account, a link lasts 30 days. <a href="/auth/login?return=/dashboard">Sign in free</a> to keep it, or to add a PIN.</p>
       <div id="error-msg" class="err hidden" role="alert"></div>
       <div id="result-card" class="result" aria-live="polite" style="display:none">
         <div class="box">
@@ -110,7 +111,7 @@
             <p class="note">Save this token. You need it to update or delete the page.</p></div>
           <div class="row2 hidden" id="result-alert"><label class="alert-row"><input type="checkbox" id="result-alert-box" /> <span><b>Email me when it's opened</b><span class="note" style="display:block;margin-top:2px">Free. One email the first time someone opens it, to your account's address.</span></span></label></div>
           <div class="row2 hidden" id="result-pro" data-upgrade-prompt="web_publish"><p class="pro-t">Want to know when they open it?</p><p class="note" style="margin-top:2px">Turn on email alerts (free). See who opened it, for how long and which slides: Pro. <span id="result-pro-price"></span></p><div class="pro-a"><a class="copy-btn pro-go" id="result-pro-go" href="/go/pro?from=web_publish">Get Pro</a><button type="button" class="copy-btn" id="result-pro-x">Not now</button></div></div>
-          <div class="row2 hidden" id="result-saved"><p class="note" style="margin:0">Saved in this browser. <a href="/auth/login?return=/dashboard" style="color:var(--text-2);text-decoration:underline">Sign in</a> to keep this link and see how often it's opened.</p></div>
+          <div class="row2 hidden" id="result-saved"><p class="note" style="margin:0">Saved in this browser. It lasts 30 days, <a href="/auth/login?return=/dashboard" style="color:var(--text-2);text-decoration:underline">sign in free to keep it</a> and see how often it's opened.</p></div>
         </div>
         <button type="button" id="new-btn" class="again">Publish another</button>
       </div>
@@ -172,7 +173,7 @@
         </div></div>
       </div>
       <div class="card">
-        <div class="card-text"><h3>Password on any page</h3><p>Add a PIN and only people you tell can open it.</p></div>
+        <div class="card-text"><h3>Password on a page</h3><p>Add a PIN and only people you tell can open it. Free on 3 pages, signed in.</p></div>
         <div class="vis nofade"><div class="pin" aria-hidden="true"><div class="pin-dots"><i>•</i><i>•</i><i>•</i><i class="cur"></i></div><button type="button" tabindex="-1">Open page</button></div></div>
       </div>
       <div class="card tall">
@@ -190,7 +191,7 @@
 <pre data-code-panel="cli" hidden data-copy="npx aired report.html"><span class="p">$</span> <span class="c">npx aired report.html</span>
 <span class="ok">✓</span> https://aired.sh/p/x7k2m9
 
-<span class="p"># a folder, with a password,</span>
+<span class="p"># signed in: a folder, with a password,</span>
 <span class="p"># for one day:</span>
 <span class="p">$</span> <span class="c">npx aired ./site --pin 4821 \</span>
 <span class="c">    --ttl 24h</span>
@@ -214,7 +215,7 @@
         </div></div>
       </div>
       <div class="card">
-        <div class="card-text"><h3>Links that expire</h3><p>From an hour to forever. Seven days by default.</p></div>
+        <div class="card-text"><h3>Links that expire</h3><p>From an hour to forever. 30 days without an account.</p></div>
         <div class="vis nofade"><div class="seg" aria-hidden="true"><span>1h</span><span>1d</span><span class="on">7d</span><span>30d</span><span>∞</span></div><p class="exp-note">Expires 30 Nov · update or delete anytime</p></div>
       </div>
       <div class="card wide">
@@ -298,9 +299,9 @@
     <div class="billing"><div role="group" aria-label="Billing period"><button type="button" class="on" data-bill="y">Yearly <small>−25%</small></button><button type="button" data-bill="m">Monthly</button></div></div>
     <div class="plans">
       <div class="plan"><h3>Free</h3><p>For sending a page now.</p><div class="price">$0</div><p class="per">Free forever</p><a class="go" href="#publish" data-publish>Start free</a>
-        <ul><li class="lead">Includes</li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Unlimited views</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Password on any page</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Links that never expire</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>CLI, MCP and HTTP API</span></li></ul></div>
+        <ul><li class="lead">Includes</li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Unlimited views</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Password on 3 pages</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>25 links that never expire</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Who opened it, on 1 link per page</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>CLI, MCP and HTTP API</span></li></ul></div>
       <div class="plan pro"><h3>Pro <span>For client work</span></h3><p>Send work without the aired badge.</p><div class="price"><span data-y="$9" data-m="$12">$9</span> <small>/ month</small></div><p class="per" data-y="Billed yearly, $108" data-m="Billed monthly">Billed yearly, $108</p><a class="go" data-pro-go href="/upgrade?interval=year">Get Pro</a>
-        <ul><li class="lead">Everything in Free, plus</li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>No aired badge</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Pages up to 10 MB</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>500 publishes a day</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Views by day, country and source</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Your own domain <span class="pro-tag">Soon</span></span></li></ul></div>
+        <ul><li class="lead">Everything in Free, plus</li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>No aired badge</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Pages up to 10 MB</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>500 publishes a day</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Unlimited forever links and passwords</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Views by day, country and source</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Your own domain <span class="pro-tag">Soon</span></span></li></ul></div>
       <div class="plan"><h3>Team</h3><p>One workspace for the team.</p><div class="price"><span data-y="$12" data-m="$15">$12</span> <small>/ editor / mo</small></div><p class="per">Min 2 editors · guests free</p><span class="go soon">Coming soon</span>
         <ul><li class="lead">Everything in Pro, plus</li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Shared workspace and folders</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Roles and comments</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>Brand kit</span></li><li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg><span>5 custom domains</span></li></ul></div>
       <div class="plan"><h3>Business</h3><p>Control for larger teams.</p><div class="price"><span data-y="$20" data-m="$25">$20</span> <small>/ editor / mo</small></div><p class="per">Min 3 editors</p><span class="go soon">Coming soon</span>
@@ -319,8 +320,8 @@
     <div class="acc">
       <details open><summary>Do I need an account?<i></i></summary><p>No. Paste or drop the file and you get a link. Sign in only if you want your pages in one place.</p></details>
       <details><summary>Does the person I send it to need anything?<i></i></summary><p>Just a browser. No account, no app, no sign-in.</p></details>
-      <details><summary>How long does a link last?<i></i></summary><p>Seven days by default. You can pick 1 hour, 1 day, 30 days, or never before you publish.</p></details>
-      <details><summary>Can I keep a page private?<i></i></summary><p>Add a password before you publish. Pages without an account are hidden from search engines.</p></details>
+      <details><summary>How long does a link last?<i></i></summary><p>Without an account, 30 days. Sign in (free) to keep it. Signed in, you pick 1 hour, 1 day, 7 days, 30 days, or never before you publish.</p></details>
+      <details><summary>Can I keep a page private?<i></i></summary><p>Sign in (free) and add a password before you publish. Pages without an account are hidden from search engines.</p></details>
       <details><summary>What can I publish?<i></i></summary><p>Any single HTML page up to 2 MB: reports, dashboards, decks, games. Scripts and styles run as written.</p></details>
       <details><summary>Is aired free?<i></i></summary><p>Yes. Publishing and viewing are free, and the code is open source. Paid plans for your own domain and open tracking are coming.</p></details>
     </div>

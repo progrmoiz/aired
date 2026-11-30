@@ -1,6 +1,6 @@
 # A Tiiny Host alternative for quick HTML links
 
-**For quick HTML links, aired needs no sign-up and includes a free PIN.** Tiiny Host is the better pick if you want your own domain, PDF or zip hosting, or files over 2 MB.
+**For quick HTML links, aired needs no sign-up, and its free plan includes PINs.** Tiiny Host is the better pick if you want your own domain, PDF or zip hosting, or files over 2 MB.
 
 Source: https://aired.sh/tiiny-host-alternative
 
@@ -19,8 +19,8 @@ Source: https://aired.sh/tiiny-host-alternative
 | Free upload size | 3 MB | 2 MB per page |
 | Free visits | 5,000 a month | No platform cap |
 | Branding on free pages | Tiiny banner | Small corner badge |
-| Password protection | Solo plan: $13/mo billed yearly, $18 monthly | Free PIN |
-| How long free links last | While you log in every 3 months | 1 hour to permanent, you choose |
+| Password protection | Solo plan: $13/mo billed yearly, $18 monthly | Free PIN on 3 pages, with a free account |
+| How long free links last | While you log in every 3 months | Up to 30 days without an account; 25 permanent links with a free one |
 | Custom domain | Solo plan: $13/mo billed yearly, $18 monthly | Not yet |
 | Visitor analytics | Tiny plan: $5/mo billed yearly, $9 monthly | View count on every page |
 | Publish from AI agents | API on Solo and up; MCP connector | Free: command line, MCP server for AI apps, and HTTP API |
@@ -38,7 +38,7 @@ Tiiny Host details from tiiny.host/pricing, November 2026. Their prices may chan
 ## How to move a page from Tiiny Host to aired
 
 1. Download your HTML file from Tiiny Host, or open the original file on your computer.
-2. Drop it in the box above, choose how long the link lasts and add a PIN if you need one.
+2. Drop it in the box above, choose how long the link lasts and, signed in, add a PIN if you need one.
 3. Click **Publish** and send the new link.
 
 For a folder with separate CSS, JavaScript or images, run `npx aired ./folder`. The CLI puts everything into one page for you. See the [CLI docs](https://aired.sh/docs#cli).
@@ -51,7 +51,7 @@ Netlify Drop also works without an account, but an anonymous drop is password-pr
 
 ### Is aired a free alternative to Tiiny Host?
 
-Yes. Publishing, viewing and PIN protection are free, with no email sign-up.
+Yes. Publishing and viewing are free, with no email sign-up. PIN protection is free too, on 3 pages with a free account.
 
 ### Can I use my own domain on aired?
 
@@ -67,4 +67,4 @@ Yes. Copy the HTML from the chat and paste it in, or connect your AI tool so it 
 
 ### Do aired pages expire?
 
-Only if you want them to. The default is 7 days, and you can choose 1 hour, 1 day, 30 days or permanent.
+Without an account, yes: after 30 days at most. Sign in (free) and they last until you delete them, or pick 1 hour, 1 day or 7 days.

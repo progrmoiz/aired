@@ -121,7 +121,7 @@
             "name": "Can I see who opened it?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "With named people, yes: your dashboard lists each person who opened the page, and when. For other pages, signed-in users see a view count."
+              "text": "With named people, yes: your dashboard lists each person who opened the page, and when. For other pages, signed-in users see a view count, and can give one person their own link to see when they opened it (a link for each person is Pro)."
             }
           },
           {
@@ -201,7 +201,7 @@
   <article class="prose g2-prose">
       <h2 id="checklist">Five settings that keep a page private</h2>
       <ol class="steps">
-        <li><strong>A PIN.</strong> Type one before you publish. The page doesn't load until it's entered, and the check happens on the server. See <a href="/password-protect-html">password-protect an HTML page</a>.</li>
+        <li><strong>A PIN.</strong> Sign in (free) and type one before you publish. The page doesn't load until it's entered, and the check happens on the server. See <a href="/password-protect-html">password-protect an HTML page</a>.</li>
         <li><strong>Only these people.</strong> Signed in, list the email addresses that may open it. Each person gets a one-time code by email, so a forwarded link doesn't let anyone else in. See <a href="#named">below</a>.</li>
         <li><strong>A short life.</strong> Pick 1 hour or 1 day for something quick. The link stops working when the time is up.</li>
         <li><strong>A view limit.</strong> With the CLI or the API, add <code>--reads 5</code> or <code>"reads": 5</code> and the page is gone after five opens.</li>
@@ -269,7 +269,7 @@
         <details><summary>Do the people I share with need an aired account?<i></i></summary><p>No. With a PIN, they open the link and type it. With named people, they type their email and the 6-digit code aired sends them. No account, no password.</p></details>
         <details><summary>Can someone find my page on Google?<i></i></summary><p>Pages published without an account tell search engines not to list them, and search engines can't get past a PIN. aired doesn't list pages publicly.</p></details>
         <details><summary>How do I stop people opening a link I already sent?<i></i></summary><p>Delete the page with its update token, or from your dashboard if you published while signed in. The link stops working at once.</p></details>
-        <details><summary>Can I see who opened it?<i></i></summary><p>With named people, yes: your dashboard lists each person who opened the page, and when. For other pages, signed-in users see a view count.</p></details>
+        <details><summary>Can I see who opened it?<i></i></summary><p>With named people, yes: your dashboard lists each person who opened the page, and when. For other pages, signed-in users see a view count, and can give one person their own link to see when they opened it (a link for each person is Pro).</p></details>
         <details><summary>Can I use a PIN and named people together?<i></i></summary><p>No. A page has one or the other. Choosing named people replaces the PIN, and making the page public again opens it to anyone with the link.</p></details>
       </div>
     

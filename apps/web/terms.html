@@ -33,7 +33,7 @@
     <p class="eyebrow">Legal</p>
     <h1>Terms of service</h1>
     <p class="lede">Thanks for using aired. These terms are the deal between you and us whenever you use aired.sh: from the web form, the CLI, the MCP server or the HTTP API, or just by opening a page someone sent you. We kept them short so you can actually read them.</p>
-    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms" aria-current="page">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: November 27, 2026</span></div>
+    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms" aria-current="page">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: December 1, 2026</span></div>
   </section>
 
   <div class="doc-grid tight">
@@ -65,7 +65,7 @@
     <ul>
       <li>You own what you publish. We only host it and show it to people with the link.</li>
       <li>Don't publish phishing, malware, spam or anything illegal. We take those pages down.</li>
-      <li>Pages published without an account expire unless you make them permanent.</li>
+      <li>Pages published without an account last 30 days at most. Sign in (free) to keep them.</li>
       <li>Pro is a paid plan, sold to you through Link, Stripe's checkout. Cancel anytime. Full refund within 14 days.</li>
       <li><strong>We never delete your pages because a subscription ended.</strong></li>
       <li>People who open your links never need an account and never pay.</li>
@@ -78,8 +78,10 @@
     <h2 id="no-account">Publishing without an account</h2>
     <p>Anyone can publish a page without signing up. Here's how those pages work:</p>
     <ul>
-      <li>A page expires after 7 days unless you pick another time (from 1 hour to 30 days) or make it permanent. Once it expires, the link stops working.</li>
-      <li>Anyone with the link can open the page, unless you set a PIN or a view limit.</li>
+      <li>A page lasts 30 days, or less if you pick a shorter time (from 1 hour). It can't be permanent. Once it expires, the link stops working.</li>
+      <li>For 30 days after it expires, its update token can restore it for another 30 days. After that, we delete its files and it can't come back.</li>
+      <li>Sign in (free) and add the page to your account, and its 30-day expiry goes away. We remind you on the page's aired badge in the last 7 days.</li>
+      <li>Anyone with the link can open the page, unless you set a view limit. A PIN needs an account.</li>
       <li>We ask search engines not to index pages published without an account.</li>
       <li>When you publish, you get an update token. It's the only key to edit or delete that page. Keep it safe. We store only a scrambled version of it, so we can't send it back to you.</li>
       <li>Lost the token? Ask us to remove the page with the form on <a href="/abuse">/abuse</a>. We check the request first. <strong>We never move a page into someone else's account without its update token.</strong></li>
@@ -88,6 +90,8 @@
     <h2 id="accounts">Accounts</h2>
     <p>You can sign in with GitHub to keep your pages in a dashboard and group them into projects. Pages you publish while signed in are permanent by default, and search engines can index them.</p>
     <ul>
+      <li>The Free plan keeps 25 pages that never expire and 3 pages with a PIN. Past those, you can still publish pages that expire (up to a year), or get Pro, which has no such limits. Pages you made before 1 December 2026 keep what they had.</li>
+      <li>We email you 7 days before a page in your account expires.</li>
       <li>You're responsible for everything published from your account. That includes publishes from your CLI session, your API keys and any agent you give them to.</li>
       <li>Keep your sessions, tokens and keys secret. If you think someone else has them, sign out everywhere and tell us.</li>
       <li>You can delete your account at any time from the dashboard. Pages you published stay up, with no owner and without your name, until they expire. You can't manage them from aired after that. Delete them first, or ask later through <a href="/abuse">/abuse</a>.</li>

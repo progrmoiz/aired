@@ -54,8 +54,8 @@ For now Google only offers custom apps to people 18 or over in the US, signed in
 | --- | --- | --- |
 | Where it opens | On gemini.google.com | Any browser, as a plain web page |
 | Work or school account | Only if an admin allows public links | Works the same for everyone |
-| Private | No. Anyone with the link | Optional PIN, or only the people you name |
-| Expiry | Stays until you delete it | 1 hour to permanent, your choice |
+| Private | No. Anyone with the link | With a free account: a PIN, or only the people you name |
+| Expiry | Stays until you delete it | Up to 30 days without an account; permanent with a free one |
 | Gemini inside the app | Yes | No. Scripts run, but there is no Gemini behind it |
 | Viewer can copy and edit it with Gemini | Yes | No |
 | Price | Part of Gemini | Free |
@@ -86,7 +86,7 @@ Yes, if your account can add custom apps (18 or over, in the US, personal Google
 
 ### Can I make the link private?
 
-Yes. Add a PIN before you publish, or sign in and list the people who may open it.
+Yes. Sign in (free), then add a PIN before you publish or list the people who may open it.
 
 ### Is it free?
 

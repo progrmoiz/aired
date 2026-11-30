@@ -15,7 +15,7 @@ Source: https://aired.sh/share-chatgpt-html
 1. **Ask for one file.** Tell ChatGPT: **"Put the whole page in one HTML code block, with the CSS and JavaScript inside."**
 2. **Check it with Preview.** ChatGPT shows a Preview option on HTML code blocks. If the page looks right there, it will look right on aired.
 3. **Copy the code.** Use the copy button on the code block.
-4. **Paste it above and click Publish.** Add a PIN or change how long it lasts if you like.
+4. **Paste it above and click Publish.** Change how long it lasts if you like, or sign in to add a PIN.
 5. **Send the link.** It opens in any browser, with no sign-in.
 
 If Preview shows a React component rather than a page, ask ChatGPT to "rewrite this as plain HTML in one file" first. React code needs a build step and shows up blank on its own.
@@ -31,7 +31,7 @@ In May 2026 OpenAI removed Canvas from its current models and replaced it with w
 | Shared chat link | Anyone with the link from a personal account; only your workspace on Business and Enterprise. It shares the conversation, and OpenAI doesn't list code previews among what it includes | All | No |
 | ChatGPT Sites | Anyone, once you choose public sharing. New Sites start private | Plus, Pro, Business, Enterprise. Not Free or Go. Enterprise admins must turn public publishing on | Not offered |
 | Pages and Slides in Space | Only people you invite, signed in on a paid plan. No public links | Plus, Pro, Business, Enterprise | No |
-| aired | Anyone with the link | Any ChatGPT plan, including Free | Optional PIN, 1 hour to permanent |
+| aired | Anyone with the link | Any ChatGPT plan, including Free | 1 hour to 30 days; a PIN and permanent with a free account |
 
 ChatGPT details from OpenAI's Help Center articles on Sites, Space, Slides and shared links, and its release notes, read 25 November 2026. At launch in July 2026, public Sites weren't available in the EEA, Switzerland or the UK. ChatGPT changes often.
 
@@ -66,8 +66,8 @@ The code is probably a React component. Ask ChatGPT to rewrite it as plain HTML 
 
 ### Can I password-protect the link?
 
-Yes. Type a PIN before you publish. Visitors enter it before the page loads.
+Yes. Sign in (free), then type a PIN before you publish. Visitors enter it before the page loads.
 
 ### Is it free?
 
-Yes. Publishing and viewing are free, with no account and no view limit.
+Yes. Publishing and viewing are free, with no account and no view limit. Without an account a link lasts 30 days; a free account keeps it.

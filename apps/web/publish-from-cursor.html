@@ -121,7 +121,7 @@
             "name": "How long does the link last?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Seven days by default. Ask for 1 hour, 1 day, 30 days or permanent."
+              "text": "Without an account, 30 days. Signed in, pages are permanent unless you ask for 1 hour, 1 day or 30 days."
             }
           },
           {
@@ -216,14 +216,14 @@
       <p>A skill is an instruction file the agent reads when your request matches it. Cursor loads skills from its own folders and also from Claude Code's <code>~/.claude/skills/</code>. Install aired's five skills with the command below, and pick Cursor when it asks which agents to set up:</p>
 <pre><code>npx skills add progrmoiz/aired -g</code></pre>
       <p>With a skill, the agent publishes with aired's command-line tool, which needs Node.js 20 or later.</p>
-      <figure class="g2-shot"><div class="seen-cap"><span>What you see in Cursor</span><span class="mono">Agent chat</span></div><div class="crop" aria-label="Example of Cursor's agent publishing a page with aired"><div class="report chat"><p class="chat-you">Build the pricing page as one HTML file and publish it to aired</p><p class="chat-tool"><span>aired</span> publish_html</p><div class="chat-card"><i class="chat-shot"><b></b><b></b><b></b></i><div><b>Pricing · Northwind</b><span class="chat-url">aired.sh/p/pricing-v2</span><span>Anyone with the link · expires in 7 days</span></div></div><p class="chat-say">Published. Send that link to anyone; I&rsquo;ll update the same page when you want changes.</p></div></div></figure>
+      <figure class="g2-shot"><div class="seen-cap"><span>What you see in Cursor</span><span class="mono">Agent chat</span></div><div class="crop" aria-label="Example of Cursor's agent publishing a page with aired"><div class="report chat"><p class="chat-you">Build the pricing page as one HTML file and publish it to aired</p><p class="chat-tool"><span>aired</span> publish_html</p><div class="chat-card"><i class="chat-shot"><b></b><b></b><b></b></i><div><b>Pricing · Northwind</b><span class="chat-url">aired.sh/p/pricing-v2</span><span>Anyone with the link · expires in 30 days</span></div></div><p class="chat-say">Published. Send that link to anyone; I&rsquo;ll update the same page when you want changes.</p></div></div></figure>
 
       <h2 id="ask">What to ask</h2>
       <ul>
         <li><strong>&ldquo;Publish index.html to aired&rdquo;</strong> for a single page. CSS, scripts and images next to it are packed in.</li>
         <li><strong>&ldquo;Build the app, then publish dist/ to aired&rdquo;</strong> for an app. The built folder becomes one page. For Vite and React apps, see <a href="/share-vite-app">share a Vite app</a>.</li>
         <li><strong>&ldquo;Turn these notes into a Markdown deck and publish it to aired&rdquo;</strong> for slides with speaker notes. See <a href="/share-slides">share your slides</a>.</li>
-        <li><strong>&ldquo;Publish it with the PIN 4821&rdquo;</strong> so only people you tell can open it.</li>
+        <li><strong>&ldquo;Publish it with the PIN 4821&rdquo;</strong> so only people you tell can open it (signed in).</li>
       </ul>
       <p>In Cursor's chat, aired's answer shows as a small card with a picture of the page, its link, and who can open it.</p>
 
@@ -239,7 +239,7 @@
         <details><summary>The Add to Cursor link didn't open Cursor. What now?<i></i></summary><p>The link only works on a computer with Cursor installed. Add aired by hand instead: put the aired entry in ~/.cursor/mcp.json, as shown above.</p></details>
         <details><summary>Can the agent publish without the MCP server?<i></i></summary><p>Yes. Cursor's agent can run commands, so it can run npx aired index.html itself. It prints the link.</p></details>
         <details><summary>Does it work with Cursor's cloud agents?<i></i></summary><p>Cloud agents don't read your ~/.cursor/mcp.json. They use the servers set up at cursor.com/agents, so add aired there.</p></details>
-        <details><summary>How long does the link last?<i></i></summary><p>Seven days by default. Ask for 1 hour, 1 day, 30 days or permanent.</p></details>
+        <details><summary>How long does the link last?<i></i></summary><p>Without an account, 30 days. Signed in, pages are permanent unless you ask for 1 hour, 1 day or 30 days.</p></details>
         <details><summary>Is it free?<i></i></summary><p>Yes. Publishing and viewing are free. Pro removes the badge and takes bigger pages.</p></details>
       </div>
   </article>

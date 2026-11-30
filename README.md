@@ -25,10 +25,10 @@ npx aired ./my-project/
 # Build a Vite, React, Astro, SvelteKit or Next.js (static export) app and publish it
 npx aired ./my-app --build
 
-# With options
+# With options (a PIN needs an account: npx aired login)
 npx aired file.html --ttl 1h --pin 1234
 
-# Permanent (no expiry)
+# Permanent (no expiry; needs an account, and signed in it's the default)
 npx aired file.html --permanent
 
 # Stdin
@@ -170,9 +170,9 @@ Any MCP client that supports Streamable HTTP can connect to `https://aired.sh/mc
 - `html` — HTML string to publish
 - `file_path` — path to HTML file (STDIO only)
 - `title` — page title
-- `pin` — PIN to protect access
-- `ttl_seconds` — time to live (default: 604800 = 7 days)
-- `permanent` — if true, page never expires
+- `pin` — PIN to protect access (needs an account)
+- `ttl_seconds` — time to live (without an account: 30 days by default and at most)
+- `permanent` — if true, page never expires (needs an account; signed in, the default)
 - `update_token` — pass a previous token to update the same URL
 
 ### Web
@@ -194,9 +194,9 @@ Content-Type: application/json
 {
   "html": "<html>...</html>",
   "title": "My Page",       // optional
-  "pin": "1234",            // optional
-  "ttl": 86400,             // optional, seconds (default: 604800)
-  "permanent": false,       // optional
+  "pin": "1234",            // optional, needs an account
+  "ttl": 86400,             // optional, seconds (30 days at most without an account)
+  "permanent": false,       // optional, needs an account (signed in, the default)
   "reads": 10,              // optional, max read count
   "update_token": "at_..."  // optional, update existing page
 }
@@ -280,9 +280,11 @@ What was published: `format` (`markdown` or `html`), `source`, `kind`, a deck's 
 ## Accounts (optional)
 
 Sign in at aired.sh to manage all your pages in one place.
-Anonymous publish still works without an account.
+Anonymous publish still works without an account, but the page lasts 30 days at most and can't have a PIN. Signing in (free) keeps it: `aired login` adds the pages published from that computer. For 30 days after one expires, `aired restore <id>` brings it back for another 30 days.
 
-**Pro** ($9/month billed yearly, or $12 monthly) removes the aired badge and raises the limits to 10 MB pages and 500 publishes a day. Free stays free. See [aired.sh/pricing](https://aired.sh/pricing).
+A free account keeps 25 pages that never expire and 3 with a PIN (past that, publish with an expiry, up to a year).
+
+**Pro** ($9/month billed yearly, or $12 monthly) removes the aired badge and raises the limits to 10 MB pages, 500 publishes a day, and any number of pages that never expire or have a PIN. Free stays free. See [aired.sh/pricing](https://aired.sh/pricing).
 
 CLI:
 ```bash
@@ -344,7 +346,8 @@ npm run deploy
 |-------|-------|
 | Max page size | 2 MB (Free), 10 MB (Pro) |
 | Publishes | 20 / hour / IP anonymously, 30 / hour signed in on Free, 500 / day on Pro |
-| Default TTL | 7 days |
+| Default TTL | permanent signed in (7 days with `permanent: false`), 30 days without an account |
+| Max TTL without an account | 30 days |
 | Max PIN length | 20 chars |
 
 ---

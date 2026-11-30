@@ -113,7 +113,7 @@
             "name": "Can I password-protect a shared artifact?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Add a PIN before you publish. Visitors type it before the page loads."
+              "text": "Yes. Sign in (free) and add a PIN before you publish. Visitors type it before the page loads."
             }
           },
           {
@@ -121,7 +121,7 @@
             "name": "How long does the link last?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Seven days by default. You can choose 1 hour, 1 day, 30 days or permanent."
+              "text": "Without an account, 30 days. Sign in (free) to keep it for good. You can also choose 1 hour, 1 day or 7 days."
             }
           },
           {
@@ -241,8 +241,8 @@
             <tr><td>Viewer needs Claude</td><td>Usually not, but some content needs sign-in and an "unverified" notice can show</td><td>No</td></tr>
             <tr><td>Page can load other websites</td><td>Then it can't be shared by public link</td><td>Yes</td></tr>
             <tr><td>Works from API, Claude Code, CI</td><td>No</td><td>Yes, through the CLI, MCP or HTTP API</td></tr>
-            <tr><td>Password</td><td>No. Email invites work, but each person needs a Claude account</td><td>Optional PIN</td></tr>
-            <tr><td>Expiry</td><td>Stays until you unpublish</td><td>1 hour to permanent, your choice</td></tr>
+            <tr><td>Password</td><td>No. Email invites work, but each person needs a Claude account</td><td>Optional PIN, with a free account</td></tr>
+            <tr><td>Expiry</td><td>Stays until you unpublish</td><td>Up to 30 days without an account; permanent with a free one</td></tr>
             <tr><td>Page can call Claude</td><td>Yes, but not for people opening a public link</td><td>No. Scripts run, but there is no Claude inside</td></tr>
             <tr><td>Price</td><td>Part of your Claude plan</td><td>Free</td></tr>
           </tbody>
@@ -258,8 +258,8 @@
         <details open><summary>Can I share a Claude artifact with someone who doesn&#x27;t use Claude?<i></i></summary><p>Yes. Ask Claude for the artifact as a single HTML file, publish it on aired and send the link. It opens in any browser without a Claude account.</p></details>
         <details><summary>Why is my copied artifact a blank page?<i></i></summary><p>Interactive artifacts are often React components, which need a build step to run. Ask Claude to "rewrite this as one self-contained HTML file" and publish that instead.</p></details>
         <details><summary>Can Claude publish the artifact for me?<i></i></summary><p>Yes. In Claude Code, install the aired skill with <code>npx skills add progrmoiz/aired -g</code>. In apps that support MCP (the standard way to plug tools into AI apps), add <code>https://aired.sh/mcp</code>. Then ask Claude to publish to aired.</p></details>
-        <details><summary>Can I password-protect a shared artifact?<i></i></summary><p>Yes. Add a PIN before you publish. Visitors type it before the page loads.</p></details>
-        <details><summary>How long does the link last?<i></i></summary><p>Seven days by default. You can choose 1 hour, 1 day, 30 days or permanent.</p></details>
+        <details><summary>Can I password-protect a shared artifact?<i></i></summary><p>Yes. Sign in (free) and add a PIN before you publish. Visitors type it before the page loads.</p></details>
+        <details><summary>How long does the link last?<i></i></summary><p>Without an account, 30 days. Sign in (free) to keep it for good. You can also choose 1 hour, 1 day or 7 days.</p></details>
         <details><summary>Is it free?<i></i></summary><p>Yes. aired is free and open source.</p></details>
       </div>
     

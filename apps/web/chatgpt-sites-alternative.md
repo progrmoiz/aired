@@ -47,7 +47,7 @@ ChatGPT Sites details from OpenAI's help center article "Creating and managing C
 1. In ChatGPT or Codex, ask it to export the site's source code. OpenAI's help center says Codex can save a copy for you.
 2. If you get a folder, ask for **"one self-contained HTML file with the CSS, scripts and images inside it"**. Or publish the folder as it is with `npx aired ./folder`.
 3. Drop the HTML file in the box above, or paste the code. To check it first, open it in the [HTML viewer](https://aired.sh/html-viewer).
-4. Choose how long the link lasts (pick Never to keep it), add a PIN if you need one, and publish.
+4. Choose how long the link lasts (sign in free and pick Never to keep it; without an account it lasts 30 days), add a PIN if you need one (signed in), and publish.
 5. Send people the new link. When it works, restrict or delete the old site in ChatGPT. Deleting there is permanent, so keep your export.
 
 ## When to stay on ChatGPT Sites
@@ -79,4 +79,4 @@ Not yet. Pages live at `aired.sh/p/…`. If you need your own domain today, Chat
 
 ### Is aired free?
 
-Yes. Publishing, viewing and PINs are free with no account. Without an account you can publish 20 pages an hour.
+Yes. Publishing and viewing are free with no account, and a page published without one lasts 30 days. A free account keeps pages for good and adds PINs. Without an account you can publish 20 pages an hour.

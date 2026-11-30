@@ -58,7 +58,7 @@ It prints the link. CSS, scripts and images next to the page are packed into it,
 - **A page:** ask Claude to “build this as one HTML file and publish it to aired”. One file opens anywhere with nothing missing.
 - **A folder:** `npx aired ./site/` packs a folder into one page.
 - **A slide deck:** ask for “a Markdown slide deck with --- between slides”. `npx aired new deck` gives Claude a template to start from, and the deck gets speaker notes only you can see. See [share your slides](https://aired.sh/share-slides).
-- **A private page:** ask for a PIN (`--pin 4821`), or, signed in, let only the people you name open it. See [share HTML privately](https://aired.sh/share-html-privately).
+- **A private page:** signed in, ask for a PIN (`--pin 4821`) or let only the people you name open it. See [share HTML privately](https://aired.sh/share-html-privately).
 
 ## Pick it up again later
 
@@ -92,7 +92,7 @@ Yes. Ask for a Markdown deck with --- between slides and type: deck at the top, 
 
 ### How long does the link last?
 
-Seven days by default. Ask for 1 hour, 1 day, 30 days or permanent with --ttl or --permanent.
+Without an account, 30 days. Signed in, pages are permanent unless you ask for 1 hour, 1 day or 30 days with --ttl.
 
 ### Is it free?
 
