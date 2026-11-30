@@ -59,7 +59,7 @@
       <li>You can publish without an account. Then we know almost nothing about you.</li>
       <li>If you sign in, we keep your GitHub id, username, name and email.</li>
       <li>If you pay, Link (Stripe) handles your card. We never see the card number.</li>
-      <li>People who open your pages don't need an account. We count views, with the country they came from and the website that sent them. We don't store their IP address.</li>
+      <li>People who open your pages don't need an account. We count views, with the country they came from and the website that sent them, and record opens so you can see <a href="#opens">who opened a page</a>. We don't store their IP address.</li>
       <li>If a page saves what you type into it, the page's publisher gets what you typed. We store it for them and use it for nothing else.</li>
       <li>If someone shares a page only with named people, we email you a one-time code when you ask for one, and the publisher can see that you opened the page and when. Nobody else can.</li>
       <li>We don't put ads or trackers on your pages, and we don't sell or rent anyone's data.</li>
@@ -110,7 +110,16 @@
       <li>Record the view for the publisher's analytics: which page, the day, your country, and the website that sent you, as its name only (for example "slack.com", never the full link). If you typed the link or came from an app that doesn't say, there's no website. Publishers on Pro see totals per day, country and website, never single visits.</li>
     </ul>
     <p>To show publishers which site sent their visitors, aired may fetch the small icon (favicon) of a site that sent visitors and keep a copy, so your browser never has to ask that site for it.</p>
-    <p>We don't store your IP address, your browser or device, or the full address you came from. We don't set a cookie unless you enter a PIN or an email code, or open a page that saves what you enter (below). The analytics record is kept in Cloudflare Analytics Engine for three months, then deleted automatically.</p>
+    <p>We don't store your IP address, your browser, or the full address you came from. We don't set a cookie unless you enter a PIN or an email code, or open a page that saves what you enter (below). The analytics record is kept in Cloudflare Analytics Engine for three months, then deleted automatically.</p>
+    <h3 id="opens">When a publisher sees who opened a page</h3>
+    <p>A publisher signed in to aired can see when their page was opened, and can send each person their own link (a "recipient link", like <code>/p/abc123?r=…</code>, which they name, for example "Acme – Sarah"). On a page shared with named people, the recipient is the email you confirmed with the code. A small script on the page records an open only after the page has been on your screen for about a second and a half, and only in a real browser: link previews, bots, email scanners and the publisher's own views don't count. For each open we keep:</p>
+    <ul>
+      <li><strong>Which page, and which recipient link or confirmed email</strong> you came through, if any. Otherwise the open isn't tied to anyone.</li>
+      <li><strong>When</strong> you opened it, and <strong>how long</strong> it was on your screen (time with the tab hidden doesn't count). For a slide deck, how long each slide was on screen.</li>
+      <li><strong>Your country</strong> (from Cloudflare, as above) and <strong>the kind of device</strong>: desktop, mobile, tablet or other. Nothing else about your browser or device.</li>
+      <li><strong>A random id for that one page load</strong>, so two signals from the same open count once. It isn't stored in your browser, and it's new every time you open a page, so it can't follow you across visits or pages.</li>
+    </ul>
+    <p>We never store your IP address, your browser's full user agent, or a cookie for this. If your browser sends Do Not Track or Global Privacy Control, we still count the open (as we count views) but keep no time on page, slides, country or device for it. The publisher sees these records in their dashboard and can get an email when a page is opened; that email goes only to the publisher's own account email and carries no tracking pixels. Open records are kept 90 days, then deleted automatically, and go sooner when the page or the publisher's account is deleted.</p>
     <p>A publisher's page can contain its own scripts, including its own analytics. Those belong to the publisher, not us. We don't add ads or trackers. The only thing we add, on Free pages, is the aired badge.</p>
 
     <h3>When a page saves what you enter</h3>
@@ -201,6 +210,7 @@
       <li><strong>IP hashes for publishing limits</strong>: deleted within an hour after the limit window ends, so about two hours at most. Network hashes for limiting saves on a page: an hour.</li>
       <li><strong>View counts</strong>: as long as the page exists. The site-wide country tally holds no personal data.</li>
       <li><strong>View analytics</strong> (page, day, country, referring website): three months, then deleted automatically.</li>
+      <li><strong>Open records</strong> (page, recipient link or confirmed email, when, time on screen, slides, country, device type): 90 days, then deleted automatically, or sooner with the page or the publisher's account.</li>
       <li><strong>Guide menu counts</strong> (guide, menu item, day): three months, then deleted automatically.</li>
     </ul>
 

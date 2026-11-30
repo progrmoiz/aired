@@ -69,7 +69,10 @@ test("the privacy policy describes Pro view analytics: what's kept, no IP, three
   const p = readFileSync(new URL("../../web/privacy.html", import.meta.url), "utf8");
   assert.ok(!p.includes("aren't built yet"), "privacy policy still says analytics aren't built");
   assert.match(p, /which page, the day, your country, and the website that sent you, as its name only/);
-  assert.match(p, /We don't store your IP address, your browser or device, or the full address you came from\./);
+  assert.match(p, /We don't store your IP address, your browser, or the full address you came from\./);
+  // Who opened it (lib/opens.ts): what's kept, Do Not Track and GPC, 90 days.
+  assert.match(p, /Do Not Track or Global Privacy Control, we still count the open/);
+  assert.match(p, /<strong>Open records<\/strong> \(page, recipient link or confirmed email, when, time on screen, slides, country, device type\): 90 days/);
   assert.match(p, /kept in Cloudflare Analytics Engine for three months/);
   assert.match(p, /aired may fetch the small icon \(favicon\) of a site that sent visitors and keep a copy/);
   assert.match(p, /<strong>View analytics<\/strong> \(page, day, country, referring website\): three months/);

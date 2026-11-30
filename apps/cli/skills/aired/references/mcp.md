@@ -26,6 +26,8 @@
 | `export_page` | owner, or the `update_token`; `notes` needs the owner | Export as a file: `format` `png` (`width`, `full`, `scale`; a deck's `slide` N or `"all"` as a .zip), `pptx` (decks: `mode` `pictures` or `editable`, `notes`), `pdf`, `md` (the Markdown as published) or `html`; `download_url` (15 minutes), `filename`, `bytes`, `cached`, `editable_slides` |
 | `send_feedback` | nothing | Report a bug, friction or idea in aired itself |
 | `get_responses` | owner, signed in | What viewers saved with `aired.collect`; `limit` (up to 200), `cursor`, `format: "csv"` |
+| `create_recipient_link` | owner, signed in | A named link to the page for one person (`name`, like "Acme – Sarah"): send them `url`; opens through it are recorded under that name. Pro by default |
+| `list_recipient_links` | owner, signed in | Who opened the page: total `opens` and `visits`, then each recipient link or confirmed email with opens, visits, last open, `total_seconds` and `slides`. Last 90 days |
 | `list_comments` | owner, signed in | The comments people left on the page: each thread's `id`, `slide` or `quote`, author name and email, body and replies; `status` `open` (default), `resolved` or `all` |
 | `reply_comment` | owner, signed in | Reply to a thread by its `thread` id; viewers of the page see it, marked as the owner's |
 | `resolve_comment` | owner, signed in | Mark a thread resolved once it's dealt with; `resolved: false` reopens it |

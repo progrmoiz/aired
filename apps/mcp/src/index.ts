@@ -97,6 +97,7 @@ import {
 import { carded, cardTitle, cardToolMeta, registerCard, withCard } from "../../worker/src/lib/mcp-card.ts";
 import { CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../../worker/src/lib/mcp-templates.ts";
 import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
+import { registerOpensTools } from "../../worker/src/lib/mcp-opens.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
 import { SKILL_FILES } from "../../worker/src/lib/skill-files.ts";
 
@@ -813,6 +814,8 @@ server.registerTool(
 
 const SIGN_IN_FIRST = "Sign in first: run `aired login`, or set AIRED_API_KEY.";
 registerSourceTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
+// "See who opened it": recipient links and who opened a page.
+registerOpensTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 
 server.registerTool(
   "set_db_rules",

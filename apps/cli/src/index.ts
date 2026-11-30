@@ -20,6 +20,7 @@ import { makePdfCommand } from './commands/pdf.js'
 import { makeExportCommand } from './commands/export.js'
 import { makeEmbedCommand } from './commands/embed.js'
 import { makeCommentsCommand } from './commands/comments.js'
+import { makeLinksCommand, makeOpensCommand, makeAlertsCommand } from './commands/links.js'
 import { makeNewCommand } from './commands/new.js'
 import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
 import { makeDataCommand } from './commands/data.js'
@@ -99,6 +100,9 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeExportCommand(getGlobalOpts))
   program.addCommand(makeEmbedCommand(getGlobalOpts))
   program.addCommand(makeCommentsCommand(getGlobalOpts))
+  program.addCommand(makeLinksCommand(getGlobalOpts))
+  program.addCommand(makeOpensCommand(getGlobalOpts))
+  program.addCommand(makeAlertsCommand(getGlobalOpts))
   program.addCommand(makeFeedbackCommand(getGlobalOpts))
   program.addCommand(makeNewCommand(getGlobalOpts))
   program.addCommand(makeVersionsCommand(getGlobalOpts))

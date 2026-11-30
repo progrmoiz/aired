@@ -531,8 +531,9 @@ test("alerts are throttled per page (5 min, or an hour with the digest) and capp
   await t.add("pg", OWNER);
   await t.post("/api/pages/pg/alerts", { mode: "every" }, t.as(OWNER), "PUT");
   const { sent, sender } = sink();
-  const quiet = () => t.raw.prepare("UPDATE page_opens SET last_at = last_at - ?, opened_at = opened_at - ?").run(ALERT_QUIET_MS + 1000, ALERT_QUIET_MS + 1000);
-  const age = () => t.raw.prepare("UPDATE open_alert_queue SET queued_at = queued_at - ?").run(ALERT_QUIET_MS + 1000);
+  // Well past the quiet time, so a slow machine can't make a visit look active.
+  const quiet = () => t.raw.prepare("UPDATE page_opens SET last_at = last_at - ?, opened_at = opened_at - ?").run(ALERT_QUIET_MS * 3, ALERT_QUIET_MS * 3);
+  const age = () => t.raw.prepare("UPDATE open_alert_queue SET queued_at = queued_at - ?").run(ALERT_QUIET_MS * 3);
   for (let i = 0; i < 3; i++) await t.visit("/p/pg");
   quiet(); age();
   let now = Date.now();
