@@ -109,3 +109,53 @@ test('isZipPath', () => {
   assert.equal(isZipPath('SITE.ZIP'), true)
   assert.equal(isZipPath('site.html'), false)
 })
+
+test('secrets and project config stay out by default; source maps come in with includeMaps', async () => {
+  const dir = folder({
+    'index.html': 'x',
+    'app.js': 'x',
+    'app.js.map': '{}',
+    'package.json': '{}',
+    'pnpm-lock.yaml': 'x',
+    'server.key': 'k',
+    'cert.pem': 'p',
+    'db.sql': 'x',
+    'my-secrets.json': '{}',
+    'credentials.json': '{}',
+    'service-account-prod.json': '{}',
+    'data/users.sqlite': 'x',
+  })
+  const site = await collectSite(dir)
+  assert.deepEqual(site.files.map((f) => f.path), ['app.js', 'index.html'])
+  assert.deepEqual(site.secretLike.sort(), ['app.js.map', 'cert.pem', 'credentials.json', 'data/users.sqlite', 'db.sql', 'my-secrets.json', 'package.json', 'pnpm-lock.yaml', 'server.key', 'service-account-prod.json'])
+  const withMaps = await collectSite(dir, { includeMaps: true })
+  assert.ok(withMaps.files.some((f) => f.path === 'app.js.map'))
+})
+
+test('git ignores apply from the repository root down, with .git/info/exclude', async () => {
+  const repo = folder({
+    '.git/info/exclude': 'local-notes.html\n',
+    '.gitignore': '*.draft.html\nsite/private/\n',
+    'site/.gitignore': 'tmp/\n',
+    'site/index.html': 'x',
+    'site/plan.draft.html': 'draft',
+    'site/local-notes.html': 'notes',
+    'site/private/a.html': 'p',
+    'site/tmp/b.html': 't',
+    'site/ok/c.html': 'c',
+  })
+  const site = await collectSite(join(repo, 'site'))
+  assert.deepEqual(site.files.map((f) => f.path), ['index.html', 'ok/c.html'])
+})
+
+test('a build output git ignores as a whole is published as it is', async () => {
+  const repo = folder({
+    '.git/HEAD': 'ref',
+    '.gitignore': 'dist\n*.log\n',
+    'dist/index.html': 'x',
+    'dist/assets/app.js': 'y',
+    'dist/debug.log': 'z',
+  })
+  const site = await collectSite(join(repo, 'dist'))
+  assert.deepEqual(site.files.map((f) => f.path), ['assets/app.js', 'debug.log', 'index.html'])
+})

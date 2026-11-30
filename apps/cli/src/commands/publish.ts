@@ -20,7 +20,7 @@ import { contentLines } from '../lib/content-lines.js'
 import { outputWarnings, resolveFolder, type FolderSource } from '../lib/build-flow.js'
 import { isZipPath, zipFolder, type ZippedSite } from '../core/site-zip.js'
 import { publishSite, type SiteInfo } from '../core/client.js'
-import { siteLines, siteSummary } from '../lib/site-format.js'
+import { confirmSite, siteLines, siteSummary } from '../lib/site-format.js'
 
 async function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -55,6 +55,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
     .option('--build', 'For a project folder (package.json with a build script): build it and publish the output, without asking')
     .option('--no-build', "For a project folder: don't build; publish the last build output, or the folder as it is")
     .option('--bundle', 'For a folder: inline its CSS, scripts and images into one HTML page instead of publishing every file')
+    .option('--include-maps', 'For a folder: include source maps (.map files), which are left out by default')
+    .option('-y, --yes', "For a folder: don't ask before publishing its files")
     .action(async (file, cmdOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
@@ -82,7 +84,9 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
               if (folder.build !== null && folder.dir !== resolved) warnings = await outputWarnings(folder.dir)
             } else {
               // Every file, as a multi-file site (core/site-zip.ts).
-              site = await withSpinner('Zipping folder...', () => zipFolder(folder.dir), opts)
+              site = await withSpinner('Zipping folder...', () => zipFolder(folder.dir, { includeMaps: cmdOpts.includeMaps === true }), opts)
+              // A folder that isn't a build output: show what will be public, in a terminal, unless --yes.
+              if (folder.build === null && cmdOpts.yes !== true && !shouldOutputJson(opts) && !(await confirmSite(site, folder.dir))) process.exit(0)
             }
           } catch (err) {
             outputError({ code: 'VALIDATION', message: (err as Error).message }, opts)
@@ -224,7 +228,7 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
             process.stdout.write(pc.dim('Built:   ') + `${source!.build!.frameworkName}, ${build.output}/${build.built ? '' : ' (existing build)'}\n`)
           }
           for (const line of contentLines(result)) process.stdout.write(line + '\n')
-          for (const line of siteLines(result as { site?: SiteInfo }, site?.symlinks ?? [])) process.stdout.write(line + "\n")
+          for (const line of siteLines(result as { site?: SiteInfo }, site?.symlinks ?? [], site?.secretLike ?? [])) process.stdout.write(line + "\n")
           for (const w of warnings) process.stderr.write(pc.yellow(`Warning: ${w}`) + '\n')
           process.stdout.write('\n')
           if (site !== null && build === null) {

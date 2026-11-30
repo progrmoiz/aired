@@ -1,14 +1,18 @@
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { existsSync, readFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 
 /**
  * A folder as a multi-file site: every file under it, zipped in memory for
  * POST /api/sites. Left out: dotfiles and dot-folders (.git, .env,
- * .DS_Store), node_modules, symlinks, and whatever the folder's .gitignore
- * files ignore. The server checks the rest (types, sizes, index.html), but
- * the folder needs an index.html at its top to be a site at all.
+ * .DS_Store), node_modules, symlinks, what git ignores (every .gitignore
+ * from the repository's root down, and .git/info/exclude), and files that
+ * look like secrets or project config (SECRET_LIKE: keys, credentials,
+ * lockfiles, package.json, database dumps; source maps unless asked for).
+ * A folder git ignores as a whole (dist/, a build output) is published as
+ * it is, minus the .gitignore files inside it. The server checks the rest
+ * (types, sizes, index.html), but the folder needs an index.html at its top.
  */
 
 export interface SiteFile {
@@ -22,6 +26,24 @@ export interface SiteFolder {
   files: SiteFile[]
   /** Paths left out because they're symlinks. */
   symlinks: string[]
+  /** Paths left out because they look like secrets or project config. */
+  secretLike: string[]
+}
+
+/**
+ * Names that never go into a site unless they're renamed: keys and
+ * certificates, credentials, project config and lockfiles, database dumps.
+ * A static site doesn't need them, and a public link to one is a leak.
+ */
+export function secretLike(path: string, includeMaps = false): boolean {
+  const name = (path.split('/').pop() ?? '').toLowerCase()
+  if (!includeMaps && name.endsWith('.map')) return true
+  if (/^(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|composer\.(json|lock)|gemfile(\.lock)?|cargo\.lock|poetry\.lock|pipfile(\.lock)?)$/.test(name)) return true
+  if (/\.(pem|key|p12|pfx|crt|cer|der|jks|keystore|kdbx|sql|sqlite|sqlite3|db|dump|bak)$/.test(name)) return true
+  if (/^(id_rsa|id_dsa|id_ecdsa|id_ed25519)/.test(name)) return true
+  if (/secret|credential|password|passwd|private[-_]?key/.test(name)) return true
+  if (/^service[-_]?account.*\.json$/.test(name)) return true
+  return false
 }
 
 type Rule = { re: RegExp; negate: boolean; dirOnly: boolean }
@@ -113,14 +135,59 @@ function readRules(dir: string, base: string): Rule[] {
 /** Most files a folder walk looks at before giving up: well past any plan's limit. */
 const MAX_WALK = 20_000
 
+/** The repository a folder is in: the nearest folder above (or at) it with a .git. */
+function gitRootOf(dir: string): string | null {
+  let d = dir
+  for (let i = 0; i < 100; i++) {
+    if (existsSync(join(d, '.git'))) return d
+    const up = dirname(d)
+    if (up === d) return null
+    d = up
+  }
+  return null
+}
+
+/** .git/info/exclude, as rules from the repository's root. */
+function excludeRules(gitRoot: string): Rule[] {
+  const file = join(gitRoot, '.git', 'info', 'exclude')
+  if (!existsSync(file)) return []
+  try {
+    return readFileSync(file, 'utf-8').split('\n').map((l) => gitignoreRule(l, '')).filter((r): r is Rule => r !== null)
+  } catch {
+    return []
+  }
+}
+
+const toPosix = (p: string) => p.split(sep).join('/')
+
 /** Every file of a folder that would go into its site, in a stable order. */
-export async function collectSite(root: string): Promise<SiteFolder> {
+export async function collectSite(root: string, opts: { includeMaps?: boolean } = {}): Promise<SiteFolder> {
   const files: SiteFile[] = []
   const symlinks: string[] = []
+  const secrets: string[] = []
   let seen = 0
+  // Paths are matched as git sees them: from the repository's root.
+  const gitRoot = gitRootOf(root)
+  const prefix = gitRoot === null ? '' : toPosix(relative(gitRoot, root))
+  let inherited: Rule[] = []
+  if (gitRoot !== null && prefix !== '' && !prefix.startsWith('..')) {
+    inherited = excludeRules(gitRoot)
+    const parts = prefix.split('/')
+    let ignoredRoot = false
+    for (let i = 0; i < parts.length; i++) {
+      const dirRel = parts.slice(0, i).join('/')
+      inherited = [...inherited, ...readRules(join(gitRoot, ...parts.slice(0, i)), dirRel)]
+      if (ignoredBy(inherited, parts.slice(0, i + 1).join('/'), true)) ignoredRoot = true
+    }
+    // A build output git ignores as a whole is what's being published: its ancestors' rules don't apply inside it.
+    if (ignoredRoot) inherited = []
+  } else if (gitRoot !== null) {
+    inherited = excludeRules(gitRoot)
+  }
+  const at = (rel: string) => (prefix === '' || prefix.startsWith('..') ? rel : `${prefix}/${rel}`)
   const walk = async (dir: string, rules: Rule[]): Promise<void> => {
-    const base = relative(root, dir).split(sep).join('/')
-    const here = [...rules, ...readRules(dir, base)]
+    const base = toPosix(relative(root, dir))
+    const here = [...rules, ...readRules(dir, at(base === '' ? '' : base).replace(/\/$/, ''))]
     const entries = (await readdir(dir)).sort()
     for (const name of entries) {
       if (++seen > MAX_WALK) throw new Error(`This folder has more than ${MAX_WALK} files. Publish the folder with just the site in it (often dist/ or build/).`)
@@ -133,16 +200,20 @@ export async function collectSite(root: string): Promise<SiteFolder> {
         continue
       }
       if (st.isDirectory()) {
-        if (ignoredBy(here, rel, true)) continue
+        if (ignoredBy(here, at(rel), true)) continue
         await walk(abs, here)
       } else if (st.isFile()) {
-        if (ignoredBy(here, rel, false)) continue
+        if (ignoredBy(here, at(rel), false)) continue
+        if (secretLike(rel, opts.includeMaps)) {
+          secrets.push(rel)
+          continue
+        }
         files.push({ path: rel, abs, size: st.size })
       }
     }
   }
-  await walk(root, [])
-  return { files, symlinks }
+  await walk(root, inherited)
+  return { files, symlinks, secretLike: secrets }
 }
 
 let CRC_TABLE: Uint32Array | null = null
@@ -225,11 +296,15 @@ export interface ZippedSite {
   files: number
   bytes: number
   symlinks: string[]
+  /** Left out because they look like secrets or project config. */
+  secretLike?: string[]
+  /** The paths that went in. */
+  paths?: string[]
 }
 
 /** A folder zipped as a site. Throws when it has no index.html at its top. */
-export async function zipFolder(dir: string): Promise<ZippedSite> {
-  const site = await collectSite(dir)
+export async function zipFolder(dir: string, opts: { includeMaps?: boolean } = {}): Promise<ZippedSite> {
+  const site = await collectSite(dir, opts)
   if (!site.files.some((f) => f.path === 'index.html')) {
     throw new Error(`There's no index.html at the top of ${dir}. A site needs one: it's the page the link opens.`)
   }
@@ -240,7 +315,7 @@ export async function zipFolder(dir: string): Promise<ZippedSite> {
     bytes += data.length
     files.push({ path: f.path, data })
   }
-  return { zip: zipFiles(files), files: files.length, bytes, symlinks: site.symlinks }
+  return { zip: zipFiles(files), files: files.length, bytes, symlinks: site.symlinks, secretLike: site.secretLike, paths: files.map((f) => f.path) }
 }
 
 /** Whether a path names a .zip file. */

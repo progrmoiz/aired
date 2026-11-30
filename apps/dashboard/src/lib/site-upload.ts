@@ -15,7 +15,23 @@ export type SiteUpload = {
 
 type Picked = { path: string; file: File }
 
-const skipped = (path: string) => path.split('/').some((p) => p.startsWith('.') || p === 'node_modules' || p === '__MACOSX')
+/**
+ * Names that never go into a site from a folder: keys and certificates,
+ * credentials, project config and lockfiles, database dumps and source maps
+ * (the same list as the CLI's, apps/cli/src/core/site-zip.ts).
+ */
+export function secretLike(path: string): boolean {
+  const name = (path.split('/').pop() ?? '').toLowerCase()
+  if (name.endsWith('.map')) return true
+  if (/^(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|composer\.(json|lock)|gemfile(\.lock)?|cargo\.lock|poetry\.lock|pipfile(\.lock)?)$/.test(name)) return true
+  if (/\.(pem|key|p12|pfx|crt|cer|der|jks|keystore|kdbx|sql|sqlite|sqlite3|db|dump|bak)$/.test(name)) return true
+  if (/^(id_rsa|id_dsa|id_ecdsa|id_ed25519)/.test(name)) return true
+  if (/secret|credential|password|passwd|private[-_]?key/.test(name)) return true
+  if (/^service[-_]?account.*\.json$/.test(name)) return true
+  return false
+}
+
+const skipped = (path: string) => path.split('/').some((p) => p.startsWith('.') || p === 'node_modules' || p === '__MACOSX') || secretLike(path)
 
 export const isZipFile = (f: File) => /\.zip$/i.test(f.name) || f.type === 'application/zip' || f.type === 'application/x-zip-compressed'
 

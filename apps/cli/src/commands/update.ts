@@ -34,6 +34,7 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
     .option('--brand [slug]', 'Apply a design system (aired brand list): --brand for your default, --brand <slug> for another. Markdown comes out in its theme colours, type, logo and footer; HTML gets its CSS variables')
     .option('--markdown', 'Treat the file as Markdown (automatic for .md files)')
     .option('-m, --message <note>', "A short note kept with this version in the page's history")
+    .option('--include-maps', 'For a folder: include source maps (.map files), which are left out by default')
     .action(async (id, file, cmdOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
@@ -56,7 +57,7 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
       const markdown = cmdOpts.markdown === true || isMarkdownPath(file)
       try {
         // A folder or .zip replaces the page's files with a multi-file site (core/site-zip.ts).
-        if (await isDirectory(resolve(file))) site = await zipFolder(resolve(file))
+        if (await isDirectory(resolve(file))) site = await zipFolder(resolve(file), { includeMaps: cmdOpts.includeMaps === true })
         else if (isZipPath(file)) {
           const zip = new Uint8Array(await readFile(resolve(file)))
           site = { zip, files: 0, bytes: zip.length, symlinks: [] }
@@ -107,7 +108,7 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
             process.stdout.write(pc.dim('Version: ') + `${result.version} ` + pc.dim(`(the previous one is kept: aired versions ${id})`) + '\n')
           }
           for (const line of contentLines(result)) process.stdout.write(line + '\n')
-          for (const line of siteLines(result as { site?: SiteInfo }, site?.symlinks ?? [])) process.stdout.write(line + '\n')
+          for (const line of siteLines(result as { site?: SiteInfo }, site?.symlinks ?? [], site?.secretLike ?? [])) process.stdout.write(line + '\n')
         }
       } catch (err) {
         const error = err as NodeJS.ErrnoException & Error
