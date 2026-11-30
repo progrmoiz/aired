@@ -7,6 +7,16 @@ import { SHOT_CONTENT_TYPE, ogCacheControl, shotAllowed, shotKey, versionFromEta
 
 const og = new Hono<AppBindings>();
 
+/** The card's expiry line: days, else hours, else minutes; "Expired" only once it has. */
+export function expiresInText(msLeft: number): string {
+  if (!Number.isFinite(msLeft) || msLeft <= 0) return "Expired";
+  const days = Math.floor(msLeft / 86_400_000);
+  if (days >= 1) return `Expires in ${days}d`;
+  const hours = Math.floor(msLeft / 3_600_000);
+  if (hours >= 1) return `Expires in ${hours}h`;
+  return `Expires in ${Math.max(1, Math.floor(msLeft / 60_000))}m`;
+}
+
 // GET /og/:id — the page's link-preview image: its screenshot when there is
 // one (lib/og-shot.ts), else a title card drawn as SVG.
 og.get("/og/:id", async (c) => {
@@ -51,14 +61,7 @@ og.get("/og/:id", async (c) => {
     if (metadata.permanent) {
       expiryText = "Permanent";
     } else if (metadata.expiresAt) {
-      const remaining = Math.max(
-        0,
-        Math.floor(
-          (new Date(metadata.expiresAt).getTime() - Date.now()) / 86400000,
-        ),
-      );
-      expiryText =
-        remaining > 0 ? `Expires in ${remaining}d` : "Expired";
+      expiryText = expiresInText(new Date(metadata.expiresAt).getTime() - Date.now());
     }
   }
 

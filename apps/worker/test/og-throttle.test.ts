@@ -72,3 +72,15 @@ test("the cron takes due renders, clears due_at, and skips gone pages", async ()
   assert.equal(row(d, "gone")?.due_at, null);
   assert.equal(row(d, "later")?.due_at, now + 30_000);
 });
+
+test("the card's expiry line says hours or minutes under a day, Expired only after", async () => {
+  const { expiresInText } = await import("../src/routes/og.ts");
+  assert.equal(expiresInText(6 * 86_400_000 + 5), "Expires in 6d");
+  assert.equal(expiresInText(86_400_000), "Expires in 1d");
+  assert.equal(expiresInText(23.5 * 3_600_000), "Expires in 23h");
+  assert.equal(expiresInText(59 * 60_000), "Expires in 59m");
+  assert.equal(expiresInText(10_000), "Expires in 1m");
+  assert.equal(expiresInText(0), "Expired");
+  assert.equal(expiresInText(-5), "Expired");
+  assert.equal(expiresInText(NaN), "Expired");
+});
