@@ -703,6 +703,36 @@
         .catch(function () {}); // keep "Get Pro"
     }
 
+    // ── Founding Pro: an explicit choice, so a POST with the CSRF header (the
+    // server holds a place only for this, never for a /upgrade link). Signed
+    // out: sign in, then come back and press it again.
+    document.querySelectorAll("[data-founding-go]").forEach(function (btn) {
+      var box = btn.closest("[data-founding]");
+      var msg = box ? box.querySelector(".founding-msg") : null;
+      btn.addEventListener("click", function () {
+        btn.disabled = true;
+        if (msg) msg.textContent = "Opening checkout…";
+        fetch("/api/billing/checkout", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+          body: JSON.stringify({ interval: "year", founding: true }),
+        })
+          .then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body }; }); })
+          .then(function (r) {
+            if (r.status === 200 && typeof r.body.url === "string" && /^https:\/\//.test(r.body.url)) { location.assign(r.body.url); return; }
+            if (r.status === 401 || r.status === 403) { location.href = "/auth/login?return=" + encodeURIComponent("/pricing"); return; }
+            var err = r.body && r.body.error;
+            var code = (err && err.code) || r.body.code;
+            if (code === "already_pro") { location.href = "/dashboard"; return; }
+            var text = typeof err === "string" ? err : err && typeof err.message === "string" ? err.message : null;
+            if (msg) msg.textContent = text || "Couldn't open checkout. Try again.";
+            btn.disabled = false;
+          })
+          .catch(function () { if (msg) msg.textContent = "Couldn't open checkout. Try again."; btn.disabled = false; });
+      });
+    });
+
     // ── Team waitlist (/pricing): POST /api/billing/team-waitlist ──
     document.querySelectorAll("form[data-waitlist]").forEach(function (form) {
       var input = form.querySelector('input[name="email"]');

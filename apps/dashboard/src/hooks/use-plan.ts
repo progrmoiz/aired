@@ -64,6 +64,9 @@ export function usePlan() {
   const [view, setView] = useState<PlanView>({ loaded: false, ...describe(null), state: 'idle', error: '' })
   const modeRef = useRef<Mode>(null)
   modeRef.current = view.mode
+  // Founding Pro is an explicit choice: ask for it only while its line is shown.
+  const foundingRef = useRef(false)
+  foundingRef.current = view.founding !== null
 
   const render = useCallback((status: BillingStatus | null, detail?: string, forcePortal = false) => {
     const d = describe(status, detail)
@@ -146,7 +149,8 @@ export function usePlan() {
     const action = ACTIONS[mode]
     setView((v) => ({ ...v, state: 'pending', error: '' }))
     try {
-      const res = await mutate('POST', '/api/billing/' + mode, mode === 'checkout' ? { interval: 'year' } : undefined)
+      const body = mode === 'checkout' ? { interval: 'year', ...(foundingRef.current ? { founding: true } : {}) } : undefined
+      const res = await mutate('POST', '/api/billing/' + mode, body)
       const data = await readJson(res)
       if (res.ok && isNavigableUrl(data.url)) {
         window.location.assign(data.url) // stay pending while the browser leaves for Stripe
@@ -175,6 +179,7 @@ export function usePlan() {
     }
   }, [render])
 
-  const buttonLabel = view.mode ? (view.state === 'pending' ? ACTIONS[view.mode].pending : view.state === 'error' ? 'Try again' : ACTIONS[view.mode].label) : ''
+  const idleLabel = view.mode === 'checkout' && view.founding ? 'Get Pro for $' + view.founding.price : view.mode ? ACTIONS[view.mode].label : ''
+  const buttonLabel = view.mode ? (view.state === 'pending' ? ACTIONS[view.mode].pending : view.state === 'error' ? 'Try again' : idleLabel) : ''
   return { plan: view, runPlanAction: run, planButtonLabel: buttonLabel }
 }

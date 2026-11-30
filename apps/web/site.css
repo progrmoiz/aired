@@ -341,7 +341,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .plan .go.soon { color: var(--text-3); border-style: dashed; cursor: default; }
 .plan .founding { margin-top: 8px; font-size: 12.5px; line-height: 1.45; color: var(--text-2); border: 1px solid var(--aired-hairline-strong); border-radius: 8px; padding: 7px 10px; }
 .plan .founding b { color: var(--text-1); font-weight: 500; }
-.plan .founding a { color: inherit; text-decoration: underline; text-decoration-color: var(--border-2); text-underline-offset: 3px; }
+.plan .founding button { margin-top: 6px; width: 100%; font: inherit; font-size: 13px; font-weight: 500; color: var(--text-1); background: transparent; border: 1px solid var(--border-2); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+.plan .founding button:hover { border-color: var(--text-3); }
+.plan .founding button[disabled] { cursor: progress; color: var(--text-3); }
+.plan .founding .founding-msg { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+.plan .founding .founding-msg:empty { display: none; }
 .plan .founding[hidden] { display: none; }
 .plan .wait { margin-top: 16px; display: grid; gap: 8px; }
 .plan .wait input[type="email"] { width: 100%; min-width: 0; font: inherit; font-size: 14px; color: var(--text-1); background: var(--bg); border: 1px solid var(--border-2); border-radius: 8px; padding: 8px 10px; }
