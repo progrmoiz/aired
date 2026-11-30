@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { hashToHex } from "@aired/core";
-import { addressKey, keyedHash, networkKey } from "../src/lib/visitor-key.ts";
+import { addressKey, FALLBACK_KEY, keyedHash, networkKey } from "../src/lib/visitor-key.ts";
 import { keyedHash as opensKeyedHash } from "../src/lib/opens.ts";
 import { visitorNetwork } from "../src/lib/pin-guess.ts";
 import { fakeD1 } from "./helpers/d1.ts";
@@ -34,13 +34,29 @@ test("IPv6 stays grouped by /64; the exact-address key doesn't group", async () 
   assert.notEqual(await addressKey(SECRET, "203.0.113.7"), await networkKey(SECRET, "203.0.113.7"));
 });
 
-test("without a usable secret, keys are still keyed (a random per-isolate key) and stable", async () => {
-  for (const secret of [undefined, "", "short"]) {
-    const k = await networkKey(secret, "203.0.113.7");
-    assert.match(k, /^[0-9a-f]{16}$/);
-    assert.equal(k, await networkKey(secret, "203.0.113.7"));
-    assert.notEqual(k, await hashToHex("203.0.113.7", 16));
+test("without a usable secret, keys use one fixed key (limits stay global, never fail open) and an error is logged once", async () => {
+  const { setLogSink } = await import("../src/lib/log.ts");
+  const errors: Array<Record<string, unknown>> = [];
+  const prev = setLogSink({ log() {}, warn() {}, error: (e: Record<string, unknown>) => errors.push(e) } as never);
+  try {
+    const keys = new Set<string>();
+    for (const secret of [undefined, "", "short"]) {
+      const k = await networkKey(secret, "203.0.113.7");
+      assert.match(k, /^[0-9a-f]{16}$/);
+      keys.add(k);
+    }
+    // The same key whatever was missing, and the same one any isolate makes: a fixed constant, not a random one.
+    assert.equal(keys.size, 1);
+    assert.equal([...keys][0], await keyedHash(FALLBACK_KEY, "net", "203.0.113.7"));
+    assert.equal(await addressKey(undefined, "203.0.113.7"), await keyedHash(FALLBACK_KEY, "ip", "203.0.113.7"));
+    assert.equal(errors.filter((e) => e.event === "visitor_key_fallback").length, 1, "logged once, not on every request");
+    // A real secret never uses it.
+    assert.notEqual(await networkKey(SECRET, "203.0.113.7"), [...keys][0]);
+  } finally {
+    setLogSink(prev);
   }
+  const src = readFileSync(new URL("../src/lib/visitor-key.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /getRandomValues/, "no per-isolate random key");
   // keyedHash itself still refuses a missing secret (the opens routes rely on that).
   await assert.rejects(keyedHash("short", "net", "x"));
 });
