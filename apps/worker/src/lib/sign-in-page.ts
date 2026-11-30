@@ -169,7 +169,8 @@ export function signInPage(o: SignInPageOptions): string {
   const continueAs = o.signedInAs
     ? `<div class="si-box">
       <p class="si-as">You’re signed in on this browser as <b>${escapeHtml(o.signedInAs.label)}</b>.</p>
-      <form method="post" action="/auth/cli/continue"><input type="hidden" name="t" value="${escapeHtml(o.signedInAs.formToken)}" /><button class="si-btn primary" type="submit">Continue as ${escapeHtml(o.signedInAs.label)}</button></form>
+      <form id="continue-form" data-t="${escapeHtml(o.signedInAs.formToken)}"><button class="si-btn primary" id="continue" type="submit">Continue as ${escapeHtml(o.signedInAs.label)}</button></form>
+      <p class="si-msg" id="continue-msg" role="alert" aria-live="polite"></p>
       <button class="si-link" type="button" id="other">Use a different account</button>
     </div>`
     : '';
@@ -178,8 +179,12 @@ export function signInPage(o: SignInPageOptions): string {
       ${email}
       ${o.workos ? keep : ''}
     </div>`;
+  // "Continue as": the same JSON + X-Aired-Request call as the email steps.
   const otherScript = o.signedInAs
-    ? `document.getElementById("other").addEventListener("click",function(){document.getElementById("choices").classList.remove("hidden");this.parentNode.classList.add("hidden")});`
+    ? `document.getElementById("other").addEventListener("click",function(){document.getElementById("choices").classList.remove("hidden");this.parentNode.classList.add("hidden")});
+document.getElementById("continue-form").addEventListener("submit",async function(e){e.preventDefault();var b=document.getElementById("continue"),m=document.getElementById("continue-msg");b.disabled=true;m.textContent="";
+try{var r=await fetch("/auth/cli/continue",{method:"POST",headers:{"Content-Type":"application/json","X-Aired-Request":"1"},body:JSON.stringify({t:this.getAttribute("data-t")}),credentials:"same-origin"});var j={};try{j=await r.json()}catch(x){}
+if(r.ok&&typeof j.redirect==="string"){location.assign(j.redirect);return}m.textContent=j.error||"That didn’t work. Reload the page and try again.";}catch(x){m.textContent="Couldn’t reach aired. Check your connection and try again."}b.disabled=false});`
     : '';
   return `<!DOCTYPE html>
 <html lang="en">
@@ -216,8 +221,8 @@ export function signInPage(o: SignInPageOptions): string {
 export function signInHeaders(nonce: string): Headers {
   return new Headers({
     'Content-Type': 'text/html; charset=utf-8',
-    // form-action allows the CLI's localhost callback: "Continue as" posts here and is redirected there.
-    'Content-Security-Policy': `default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self' http://localhost:*; base-uri 'none'; frame-ancestors 'none'`,
+    // No form posts: every step is a same-origin fetch from the nonce'd script.
+    'Content-Security-Policy': `default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`,
     'Cache-Control': 'private, no-store',
     'X-Robots-Tag': 'noindex, nofollow',
     'X-Frame-Options': 'DENY',

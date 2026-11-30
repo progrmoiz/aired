@@ -48,7 +48,7 @@ import {
  *   GET  /auth/workos/callback      the provider comes back here (state cookie + PKCE)
  *   POST /auth/email/send           { email }: a 6-digit code (WorkOS Magic Auth)
  *   POST /auth/email/verify         { email, code, remember }: { redirect }
- *   POST /auth/cli/continue         CLI sign-in with the website session already here
+ *   POST /auth/cli/continue         { t }: CLI sign-in with the website session already here
  *
  * What the sign-in is for travels in the intent cookie (lib/signin-intent.ts),
  * never in a URL a provider or the person can edit.
@@ -353,24 +353,28 @@ authWorkos.post('/email/verify', async (c) => {
   return c.json({ ok: true, redirect: done.location });
 });
 
-// POST /auth/cli/continue — "Continue as …": the CLI gets a token for the
-// account already signed in on this browser. A form post from the page
-// (SameSite=Lax cookies aren't sent cross-site), with a token tied to this
-// browser's intent and this account.
+// POST /auth/cli/continue { t } — "Continue as …": the CLI gets a token for
+// the account already signed in on this browser, then { redirect } to its
+// localhost port. JSON with X-Aired-Request from aired's own page only, and
+// a token tied to this browser's intent and this account.
+const EXPIRED = 'This sign-in expired. Run aired login again.';
 authWorkos.post('/cli/continue', rateLimit(TIERS.signin_start), async (c) => {
+  const refused = sameSiteJson(c);
+  if (refused) return refused;
   const user = webUser(c);
   const found = await readIntent(c);
-  if (user === null || found === null || typeof found.intent.port !== 'number') return failed(c, 'expired');
-  const form = await c.req.formData().catch(() => null);
-  const given = String(form?.get('t') ?? '');
+  if (user === null || found === null || typeof found.intent.port !== 'number') return c.json({ error: EXPIRED }, 400);
+  const body = await jsonObject(c);
+  const given = typeof body?.t === 'string' ? body.t : '';
   const want = await cliContinueToken(c.env.SESSION_SECRET, found.id, user.id);
-  if (!constantTimeEqual(given, want)) return failed(c, 'state');
+  if (!constantTimeEqual(given, want)) return c.json({ error: EXPIRED }, 400);
   const record = await loadUserRecord(c.env.PAGES_KV, user.id);
-  if (record === null) return failed(c);
+  if (record === null) return c.json({ error: EXPIRED }, 400);
   const done = await completeSignIn(c, record, found.intent, { keepWebSession: true });
-  if (!done.ok) return failed(c);
+  if (!done.ok) return c.json({ error: 'Something went wrong signing in. Try again.' }, 500);
   await clearIntent(c, found.id);
-  return c.redirect(done.location, 302);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ ok: true, redirect: done.location });
 });
 
 export { authWorkos };

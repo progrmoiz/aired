@@ -10,6 +10,7 @@ import { fakeD1 } from "./helpers/d1.ts";
  */
 const { Hono } = await import("hono");
 const { authMiddleware } = await import("../src/middleware/auth.ts");
+const { requireCsrfHeader } = await import("../src/middleware/csrf.ts");
 const { authWorkos } = await import("../src/routes/auth-workos.ts");
 const { auth } = await import("../src/routes/auth.ts");
 const { signSession, verifySession, shouldReissue } = await import("../src/lib/jwt.ts");
@@ -92,6 +93,8 @@ function setup(envExtra: Record<string, unknown> = {}) {
   const app = new Hono();
   app.use("*", async (c, next) => { (c.set as (k: string, v: unknown) => void)("requestId", "test"); await next(); });
   app.use("*", authMiddleware as never);
+  // As index.ts mounts it (middleware/api-contract.ts): signed-in browser writes under /auth need the header.
+  app.use("/auth/*", requireCsrfHeader as never);
   app.route("/auth", authWorkos as never);
   app.route("/auth", auth as never);
   const jar = new Map<string, string>();
@@ -342,19 +345,22 @@ test("the CLI with a website session already here: one click, bound to this brow
   s.jar.set("aired_session", web);
   const html = await (await s.get("/auth/cli?port=50124&state=st")).text();
   assert.match(html, /Continue as kim@example\.com/);
-  const token = /name="t" value="([0-9a-f]+)"/.exec(html)![1]!;
-  // A wrong token (another browser's page, a forged form) is refused.
-  assert.equal((await s.postForm("/auth/cli/continue", { t: "0".repeat(64) })).headers.get("Location"), "/auth/login?error=state");
-  const ok = await s.postForm("/auth/cli/continue", { t: token });
-  const to = new URL(ok.headers.get("Location")!);
+  const token = /data-t="([0-9a-f]+)"/.exec(html)![1]!;
+  // A plain cross-site form post (no header, not JSON) is refused before anything else.
+  assert.equal((await s.postForm("/auth/cli/continue", { t: token })).status, 403);
+  // A wrong token (another browser's page) is refused.
+  assert.equal((await s.postJson("/auth/cli/continue", { t: "0".repeat(64) })).status, 400);
+  const ok = await s.postJson("/auth/cli/continue", { t: token });
+  assert.equal(ok.status, 200);
+  const to = new URL(((await ok.json()) as { redirect: string }).redirect);
   assert.equal(to.origin, "http://localhost:50124");
   assert.equal(s.jar.get("aired_session"), web, "the website session is kept as it was");
-  // Used up: the same form can't send a second CLI token.
-  assert.equal((await s.postForm("/auth/cli/continue", { t: token })).headers.get("Location"), "/auth/login?error=expired");
+  // Used up: the same token can't send a second CLI token.
+  assert.equal((await s.postJson("/auth/cli/continue", { t: token })).status, 400);
   // Without the website session, no shortcut.
   s.jar.delete("aired_session");
   await s.get("/auth/cli?port=50125&state=st");
-  assert.equal((await s.postForm("/auth/cli/continue", { t: token })).headers.get("Location"), "/auth/login?error=expired");
+  assert.equal((await s.postJson("/auth/cli/continue", { t: token })).status, 400);
 });
 
 test("email codes: every address gets the same answer, and WorkOS is asked only after answering", async () => {
