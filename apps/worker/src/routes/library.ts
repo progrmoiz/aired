@@ -6,7 +6,11 @@ import { requireCsrfHeader } from "../middleware/csrf.js";
 import { TIERS } from "../lib/rate-limit-tiers.js";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
-import { createFromPublish, pageFor, prepareContent, readJson } from "../lib/pages-service.ts";
+import { createFromPublish, pageFor, prepareContent, readJson, type PreparedContent } from "../lib/pages-service.ts";
+import { copySet, dropSets, readListing, setOf } from "../lib/site-store.ts";
+import { billingEnabled, getEntitlements, upgradeUrl, PRO_MAX_BYTES } from "../lib/entitlements.ts";
+import { SITE_LIMITS, type SiteLimits } from "../lib/site-limits.ts";
+import { generateId as newPageId } from "@aired/core";
 import { readSidecar, type DocSidecar } from "../lib/page-content.ts";
 import { TITLE_MAX, parseProject } from "../lib/page-options.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
@@ -100,19 +104,59 @@ library.post("/pages/:id/duplicate", requireCsrfHeader, signedIn, publishRateLim
   const pinHash = storedPin === null ? null : isPinHash(storedPin) ? storedPin : await hashPin(storedPin);
   const [obj, sidecar] = await Promise.all([c.env.PAGES_BUCKET.get(`pages/${id}/index.html`), readSidecar(c.env.PAGES_BUCKET, id).catch(() => null)]);
   if (obj === null) return notFound(c);
+  const sourceHtml = await obj.text();
   const data = {
-    ...duplicateContent(await obj.text(), sidecar),
+    ...duplicateContent(sourceHtml, sidecar),
     title: copyTitle(page.row.title),
     permanent: true,
     ...(page.row.project !== null ? { project: page.row.project } : {}),
     message: `Duplicate of ${id}`,
   } as PublishBody;
-  const prepared = await prepareContent(c, data);
+  // A multi-file site: its files are copied to the new page first (lib/site-store.ts),
+  // and its index.html goes up as it is (a site's relative links are what make it one).
+  const sourceSet = setOf(obj);
+  let prepared: PreparedContent | Response;
+  let siteId: string | undefined;
+  if (sourceSet !== null) {
+    // The copy is a new publish by this caller: it has to fit their plan's sites and page size.
+    let found;
+    try {
+      found = await readListing(c.env.PAGES_BUCKET, id);
+    } catch (err) {
+      console.error("site listing read failed on duplicate", { id, err: String(err) });
+      found = null;
+    }
+    if (found === null) return apiError(c, 503, "unavailable", "Could not read this site's files. Please try again.");
+    const ent = await getEntitlements(c.env, user.id);
+    const htmlBytes = new TextEncoder().encode(sourceHtml).byteLength;
+    const fits = (l: SiteLimits, maxBytes: number) =>
+      found.listing.files.length <= l.files && found.listing.bytes <= l.bytes && found.listing.files.every((f) => f.size <= l.fileBytes) && htmlBytes <= maxBytes;
+    if (!fits(ent.sites, ent.maxBytes)) {
+      if (ent.plan === "free" && billingEnabled(c.env) && fits(SITE_LIMITS.pro, PRO_MAX_BYTES)) {
+        return c.json({ error: "This needs Pro", code: "plan_limit", limit: "site_size", upgrade_url: upgradeUrl(siteOrigin(c.env), "site") }, 402);
+      }
+      return apiError(c, 413, "site_too_large", "This site is bigger than your plan's sites can be, so it can't be copied.");
+    }
+    siteId = newPageId();
+    let set: string;
+    try {
+      set = await copySet(c.env.PAGES_BUCKET, id, sourceSet, siteId, Date.now());
+    } catch (err) {
+      console.error("site copy failed on duplicate", { id, err: String(err) });
+      return apiError(c, 503, "unavailable", "Could not copy this site's files. Please try again.");
+    }
+    prepared = { content: { html: sourceHtml, title: null, kind: "page", sidecar: null }, html: sourceHtml, title: data.title ?? null, ent: null, site: { set } };
+  } else {
+    prepared = await prepareContent(c, data);
+  }
   if (prepared instanceof Response) return prepared;
   // A people page is made "only these people" from the start, so it opens
   // for nobody but its owner until the list is in: never public, even briefly.
-  const res = await createFromPublish(c, data, prepared, "api_duplicate", { pinHash, access: people ? "people" : null });
-  if (res.status !== 200) return res;
+  const res = await createFromPublish(c, data, prepared, "api_duplicate", { pinHash, access: people ? "people" : null, ...(siteId !== undefined ? { id: siteId } : {}) });
+  if (res.status !== 200) {
+    if (siteId !== undefined) await dropSets(c.env.PAGES_BUCKET, siteId, null).catch(() => {});
+    return res;
+  }
   const body = (await res.json()) as { id: string } & Record<string, unknown>;
   let listCopied = true;
   if (people && entries.length > 0) {

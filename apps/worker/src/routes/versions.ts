@@ -284,7 +284,9 @@ versions.post("/pages/:id/versions/:n/restore", requireCsrfHeader, rateLimit(TIE
     console.error("restore logo copy failed", { id, n, err: String(err) });
     return historyUnavailable(c);
   }
-  const { metadata, expiresAt, htmlEtag, version } = await updatePage(c.env, page, html, v.title, Date.now(), content.sidecar, author);
+  // A multi-file site keeps its files: the version brings back its index.html, pointing at whatever
+  // set is live when it's written (lib/page-write.ts), so a site update that lands meanwhile isn't undone.
+  const { metadata, expiresAt, htmlEtag, version } = await updatePage(c.env, page, html, v.title, Date.now(), content.sidecar, author, "live");
   c.executionCtx.waitUntil(refreshShot(c.env, id, metadata, html, htmlEtag, { replacing: true }));
   const origin = siteOrigin(c.env);
   return c.json({

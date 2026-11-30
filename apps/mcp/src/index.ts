@@ -101,6 +101,7 @@ import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING
 import { registerBrandTools } from "../../worker/src/lib/mcp-brand.ts";
 import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
 import { registerOpensTools } from "../../worker/src/lib/mcp-opens.ts";
+import { registerSiteTool } from "../../worker/src/lib/mcp-site.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
 import { SKILL_FILES } from "../../worker/src/lib/skill-files.ts";
 
@@ -241,9 +242,9 @@ async function apiGet(path: string): Promise<{ status: number; body: unknown }> 
 }
 
 /** One aired API call: status and parsed JSON, never throwing on a non-2xx answer (data sources). */
-async function apiCall(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
+async function apiCall(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
   try {
-    const headers: Record<string, string> = { "User-Agent": USER_AGENT, ...authHeaders() };
+    const headers: Record<string, string> = { "User-Agent": USER_AGENT, ...authHeaders(), ...extra };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const resp = await fetch(`${apiBase()}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     return { status: resp.status, body: await resp.json().catch(() => null) };
@@ -894,6 +895,8 @@ server.registerTool(
 );
 
 const SIGN_IN_FIRST = "Sign in first: run `aired login`, or set AIRED_API_KEY.";
+// Multi-file sites: publish_site, a files map as one link (lib/mcp-site.ts).
+registerSiteTool(server, { call: apiCall, login: () => (signedIn() ? "" : null) });
 registerSourceTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // "See who opened it": recipient links and who opened a page.
 registerOpensTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });

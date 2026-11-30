@@ -34,6 +34,7 @@ import { pushToRoom } from "./room-push.ts";
 import { deletePageLibraryData, setPageForm } from "./library-store.ts";
 import { usesDataLayer } from "./collect-runtime.ts";
 import { deletePageComments } from "./comments-store.ts";
+import { dropSets, entryPutOptions, setOf } from "./site-store.ts";
 
 /**
  * The one way every route creates, updates, deletes or looks up a page in
@@ -105,6 +106,8 @@ export async function createPage(
   author: VersionAuthor = UNKNOWN_AUTHOR,
   /** The Free plan's caps the owner must stay under, held in the insert itself; null for none. */
   caps: PlanCaps | null = null,
+  /** A multi-file site's live file set, written beside index.html first (lib/site-store.ts). */
+  site: { set: string } | null = null,
 ): Promise<R2Object | null> {
   const row = rowFromMetadata(page, null, now);
   let inserted: "ok" | "taken" | "limit";
@@ -117,7 +120,7 @@ export async function createPage(
   if (inserted === "taken") throw new Error(`page id ${page.id} is already taken`);
   let htmlObj: R2Object | null;
   try {
-    htmlObj = await env.PAGES_BUCKET.put(`pages/${page.id}/index.html`, html, HTML_TYPE);
+    htmlObj = await env.PAGES_BUCKET.put(`pages/${page.id}/index.html`, html, site !== null ? entryPutOptions(site) : HTML_TYPE);
     if (sidecar !== null) await writeSidecar(env.PAGES_BUCKET, page.id, sidecar);
   } catch (err) {
     await Promise.all([
@@ -176,6 +179,11 @@ export async function updatePage(
   sidecar: DocSidecar | null = null,
   /** Who is updating, for the page's history. */
   author: VersionAuthor = UNKNOWN_AUTHOR,
+  /**
+   * A multi-file site's new file set: this write makes it live (lib/site-store.ts).
+   * "live": keep whatever set is live right when index.html is written (a restore).
+   */
+  site: { set: string } | "live" | null = null,
 ): Promise<{ metadata: PageMetadata; expiresAt: string | null; htmlEtag: string | null; version: number | null }> {
   const { row, kv } = page;
   // Permanent stays permanent; else 7 days from now, as always, but a page
@@ -201,7 +209,10 @@ export async function updatePage(
   } catch (err) {
     console.error({ event: "version_save_failed", id: row.id, error: String(err) });
   }
-  const htmlObj = await env.PAGES_BUCKET.put(`pages/${row.id}/index.html`, html, HTML_TYPE);
+  // Read as late as it can be, so a site update that landed meanwhile keeps its new set.
+  const keep = site === "live" ? setOf(await env.PAGES_BUCKET.head(`pages/${row.id}/index.html`)) : null;
+  const entrySite = site === "live" ? (keep !== null ? { set: keep } : null) : site;
+  const htmlObj = await env.PAGES_BUCKET.put(`pages/${row.id}/index.html`, html, entrySite !== null ? entryPutOptions(entrySite) : HTML_TYPE);
   await writeSidecar(env.PAGES_BUCKET, row.id, sidecar);
   const metadata = cacheRecord(updated, kv);
   await env.PAGES_KV.put(kvKeys.page(row.id), serializeMetadata(metadata), kvOptions(expiresAt, now));
@@ -333,6 +344,12 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
         .then(() => removeContent(env, row.id))
         .catch((e) => console.error({ event: "page_delete_cleanup_failed", id: row.id, error: String(e) })),
     );
+  }
+  // A multi-file site's files (lib/site-store.ts). The expired-page sweep catches a failure here.
+  try {
+    await dropSets(env.PAGES_BUCKET, row.id, null);
+  } catch (err) {
+    console.error("site files cleanup failed on delete", { id: row.id, err });
   }
   try {
     await forgetShots(env, row.id);

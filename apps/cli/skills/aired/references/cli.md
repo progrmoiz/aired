@@ -6,14 +6,14 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 
 | Command | What it does |
 |---|---|
-| `aired [file]` | Publish an HTML or Markdown file, a folder with `index.html`, or stdin (the default command). A project folder (package.json with a build script) is built first: see below |
+| `aired [file]` | Publish an HTML or Markdown file, a folder or `.zip` with `index.html` (every file under one link, a multi-file site: `--bundle` inlines a folder into one page instead), or stdin (the default command). A project folder (package.json with a build script) is built first: see below |
 | `aired setup` | Add aired to the AI tools on this computer (Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex CLI, Gemini CLI) and the skills to Claude Code. `--dry-run` shows the changes |
 | `aired new [template]` | Write a starter to fill in: `deck`, `deck-html`, `report`, `one-pager`, `dashboard-live` (no name lists them); `--brand [slug]` sets it to use your default design system, or the one named |
 | `aired brand` | Your design systems, signed in: `aired brand list`, `aired brand show [slug]`, `aired brand create <name>` (`--slug`, `--default`), `aired brand set [slug] [file.json]` (`--name`, `--primary`, `--accent`, `--background`, `--text`, `--chart`, `--font`, `--heading-font`, `--body-font`, `--footer`, `--radius`, `--density`, `--logo`, `--logo-dark`, `--theme <id>`, `--readme README.md`), `aired brand use <slug>` (make it the default), `aired brand default [slug\|none]`, `aired brand duplicate <slug>`, `aired brand rename <slug> <new-slug>`, `aired brand delete <slug> --yes`, `aired brand import <file\|url>` (tokens.css or CSS, DESIGN.md, tokens.json, or a website), `aired brand export [slug] -o brand.zip`, `aired brand css [slug]`, `aired brand book [slug]` (the brand book link), `aired brand share <slug> on\|off`, `aired brand fonts` |
-| `aired update <id> <file>` | Replace a page's content at the same link (`-m "note"` labels the version). Open tabs reload by themselves |
+| `aired update <id> <file>` | Replace a page's content at the same link (`-m "note"` labels the version); a folder or `.zip` replaces every file of a site at once. Open tabs reload by themselves |
 | `aired list` | Your pages: id, title, link, last update, views (`--project`, `--limit`, `--json`; signed out: pages you have tokens for) |
 | `aired pull <id>` | Download a page's current source to edit: `<id>.md` for Markdown pages, else `<id>.html` (`-o file`, `-o -` prints it) |
-| `aired watch <path>` | Publish a file or folder, then update the page on every save (`--id` to update an existing page). A project folder is rebuilt on each save |
+| `aired watch <path>` | Publish a file or folder (as a site; `--bundle` for one page), then update it on every save (`--id` to update an existing page). A project folder is rebuilt on each save |
 | `aired versions <id>` | A page's history: every version kept, newest first. `--name <n> "…"` names one; `--diff [a] [b]` shows what changed (`--source` for the HTML) |
 | `aired restore <id> <version>` | Put an earlier version back (it goes live as a new version) |
 | `aired restore <id>` | No version: bring back an expired page published without an account, for another 30 days. Works for 30 days after it expired, with the stored update token (`--token <token>` otherwise) |
@@ -70,7 +70,7 @@ npx aired watch ./my-app        # rebuilds and updates the page on every save
 - A folder with a `package.json` that has a `build` script is a project. The package manager comes from the lockfile (npm, pnpm, yarn, bun). Dependencies must be installed.
 - Without `--build`, it asks in a terminal. With no terminal (an agent), it publishes the last build, or fails and says to add `--build` when there's none. Pass `--build` from an agent.
 - Works for Vite, Create React App, Next.js with `output: 'export'`, Astro static and SvelteKit with `adapter-static`. Server builds fail with what to change.
-- The page lives at `/p/<id>`: only `index.html` is published, a router needs hash routing, and chunks loaded later with `import()` can't come along. The CLI warns about extra pages and lazy chunks; for those apps build one file instead (`references/bundling.md`).
+- The output folder is published as a site: every file, so other pages and chunks loaded later with `import()` come along. The site lives at `/p/<id>/`, so a router needs hash routing, and lazy chunks need a relative base (Vite `base: './'`). See `references/bundling.md`.
 - `--json` adds `build: { framework, built, output, warnings }`.
 
 ## aired setup
@@ -96,7 +96,7 @@ aired update abc123 abc123.md      # a deck: add --deck
 
 Anyone who has the page open sees the update without reloading (within about 5 seconds if they opened it in the last 2 minutes, then within 15 seconds, then within a minute): a deck stays on its slide and a long page keeps its scroll position. If they've typed into the page, they get a "Reload" button instead, so nothing they typed is lost.
 
-`aired watch page.html` publishes once and then updates the page every time you save (a folder is bundled again each time). Each save is kept as a version, so Free's last 5 turn over quickly. With `--json` it prints one line per publish or update.
+`aired watch page.html` publishes once and then updates the page every time you save (a folder is sent again as a site each time, only when a file changed). Each save is kept as a version, so Free's last 5 turn over quickly. With `--json` it prints one line per publish or update.
 
 ## aired set
 

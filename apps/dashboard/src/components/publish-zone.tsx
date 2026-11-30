@@ -1,10 +1,11 @@
 // The working publish area for the dashboard: drop or choose an .html file,
 // or paste code, pick how long it lasts and an optional PIN, then publish
-// with the same POST /api/publish the homepage uses. Signed in, the page
-// lands in this account.
+// with the same POST /api/publish the homepage uses. A folder or .zip is a
+// multi-file site (lib/site-upload.ts), sent to POST /api/sites. Signed in,
+// the page lands in this account.
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { toast } from 'sonner'
-import { BellIcon, CheckIcon, ExternalLinkIcon, FileCodeIcon } from 'lucide-react'
+import { BellIcon, CheckIcon, ExternalLinkIcon, FileCodeIcon, FolderIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -18,6 +19,7 @@ import { promptEvent } from '@/hooks/use-upgrade-prompts'
 import { PASTE_EVENT } from '@/components/onboarding'
 import { copyText, mutate, readJson } from '@/lib/api'
 import { sizeWords } from '@/lib/format'
+import { isZipFile, sendSite, siteError, siteFromDrop, siteFromFolderInput, type SiteUpload } from '@/lib/site-upload'
 
 const LASTS = [
   { label: 'Never', body: { permanent: true } },
@@ -33,6 +35,8 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
   size?: 'compact' | 'hero'; title: string; description: string; onPublished: () => void
 }) {
   const input = useRef<HTMLInputElement>(null)
+  const folderInput = useRef<HTMLInputElement>(null)
+  const [site, setSite] = useState<SiteUpload | null>(null)
   const [dragging, setDragging] = useState(false)
   const [open, setOpen] = useState(false)
   const [html, setHtml] = useState('')
@@ -47,8 +51,8 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
   /** The page just published: the dialog shows its link, the open alert and (Free) the Pro prompt. */
   const [done, setDone] = useState<{ id: string; url: string } | null>(null)
 
-  const start = (code: string, from: { name: string; size: number } | null) => {
-    setHtml(code); setFile(from); setPin(''); setError(''); setNeedsPro(false); setLasts('Never'); setDone(null); setOpen(true)
+  const start = (code: string, from: { name: string; size: number } | null, asSite: SiteUpload | null = null) => {
+    setSite(asSite); setHtml(code); setFile(from); setPin(''); setError(''); setNeedsPro(false); setLasts('Never'); setDone(null); setOpen(true)
   }
 
   // The first-run step's "I'll paste the HTML myself" opens the paste dialog.
@@ -69,23 +73,44 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
 
   const takeFile = async (f: File | undefined) => {
     if (!f) return
-    if (!isHtmlFile(f)) { toast.error('That isn’t an .html file. Choose the page your AI made, or paste its code.'); return }
+    if (isZipFile(f)) { start('', null, { name: f.name, files: 0, bytes: f.size, zip: f }); return }
+    if (!isHtmlFile(f)) { toast.error('That isn’t an .html file, a .zip or a folder. Choose the page your AI made, or paste its code.'); return }
     start(await f.text(), { name: f.name, size: f.size })
+  }
+
+  const takeSite = async (get: () => Promise<SiteUpload | { file: File } | null>) => {
+    try {
+      const got = await get()
+      if (got === null) return
+      if ('file' in got) { await takeFile(got.file); return }
+      start('', null, got)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not read that folder.')
+    }
   }
 
   const drop = {
     onDragOver: (e: DragEvent) => { e.preventDefault(); setDragging(true) },
     onDragLeave: (e: DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false) },
-    onDrop: (e: DragEvent) => { e.preventDefault(); setDragging(false); void takeFile(e.dataTransfer.files[0]) },
+    // A folder or .zip becomes a multi-file site; an .html file a page.
+    onDrop: (e: DragEvent) => { e.preventDefault(); setDragging(false); const dt = e.dataTransfer; void takeSite(() => siteFromDrop(dt)) },
   }
 
   const publish = async () => {
-    if (!html.trim()) { setError('Paste the page’s HTML first.'); return }
+    if (!site && !html.trim()) { setError('Paste the page’s HTML first.'); return }
     setBusy(true); setError(''); setNeedsPro(false)
     try {
       const choice = LASTS.find((l) => l.label === lasts) ?? LASTS[0]
-      const res = await mutate('POST', '/api/publish', { html, ...choice.body, ...(pin ? { pin } : {}) })
+      const res = site
+        ? await sendSite(site, { ...choice.body, ...(pin ? { pin } : {}) })
+        : await mutate('POST', '/api/publish', { html, ...choice.body, ...(pin ? { pin } : {}) })
       const data = await readJson(res)
+      if (!res.ok && site) {
+        const problem = siteError(data, res.status)
+        setNeedsPro(problem.needsPro)
+        setError(problem.message)
+        return
+      }
       if (!res.ok) {
         if (data.code === 'plan_limit') {
           setNeedsPro(true)
@@ -126,19 +151,27 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
   return (
     <>
       <DropZone size={size} title={title} description={description} dragging={dragging} drop={drop} aiHref="#connect"
-        onChoose={() => input.current?.click()} onPaste={() => start('', null)} />
-      <input ref={input} type="file" accept=".html,.htm,text/html" className="sr-only" tabIndex={-1} aria-hidden="true"
+        onChoose={() => input.current?.click()} onChooseFolder={() => folderInput.current?.click()} onPaste={() => start('', null)} />
+      <input ref={input} type="file" accept=".html,.htm,text/html,.zip,application/zip" className="sr-only" tabIndex={-1} aria-hidden="true"
         onChange={(e) => { void takeFile(e.target.files?.[0]); e.target.value = '' }} />
+      <input ref={folderInput} type="file" className="sr-only" tabIndex={-1} aria-hidden="true"
+        {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+        onChange={(e) => { const list = e.target.files; if (list) void takeSite(() => siteFromFolderInput(list)); e.target.value = '' }} />
 
       <Dialog open={open} onOpenChange={(o) => { if (!busy) close(o) }}>
         <DialogContent className="gap-5 rounded-2xl p-6 shadow-pop sm:max-w-[560px]">
           {done ? <Published page={done} onClose={() => close(false)} /> : <>
           <DialogHeader>
-            <DialogTitle className="text-lg font-medium tracking-tight">Publish a page</DialogTitle>
-            <DialogDescription>You get a link anyone can open, on any phone or laptop.</DialogDescription>
+            <DialogTitle className="text-lg font-medium tracking-tight">{site ? 'Publish a site' : 'Publish a page'}</DialogTitle>
+            <DialogDescription>{site ? 'Every file under one link: it opens index.html, and its pages, styles and images load beside it.' : 'You get a link anyone can open, on any phone or laptop.'}</DialogDescription>
           </DialogHeader>
 
-          {file ? (
+          {site ? (
+            <div className="flex items-center gap-3 rounded-xl border border-hairline bg-tint px-3 py-2.5">
+              <FolderIcon className="size-5 text-muted-foreground" />
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{site.name}</span><span className="text-xs text-subtle">{site.files > 0 ? `${site.files} file${site.files === 1 ? '' : 's'}, ` : ''}{sizeWords(site.bytes)}</span></span>
+            </div>
+          ) : file ? (
             <div className="flex items-center gap-3 rounded-xl border border-hairline bg-tint px-3 py-2.5">
               <FileCodeIcon className="size-5 text-muted-foreground" />
               <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{file.name}</span><span className="text-xs text-subtle">{sizeWords(file.size)}</span></span>

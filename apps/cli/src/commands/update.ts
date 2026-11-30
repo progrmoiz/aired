@@ -13,6 +13,10 @@ import { getSession } from '../core/session.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { inlineLocalImages, isMarkdownPath, type PageContent } from '../core/markdown.js'
 import { contentLines } from '../lib/content-lines.js'
+import { updateSite, type SiteInfo } from '../core/client.js'
+import { isDirectory } from '../core/bundler.js'
+import { isZipPath, zipFolder, type ZippedSite } from '../core/site-zip.js'
+import { filesLine, guardSite, siteLines, siteSummary, uploadedFiles } from '../lib/site-format.js'
 
 function formatExpiry(expiresAt: string | null): string {
   if (expiresAt === null) return 'Never (permanent)'
@@ -24,12 +28,14 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('update')
     .description('Update an existing page using the stored token')
     .argument('<id>', 'Page ID')
-    .argument('<file>', 'Path to the new HTML or Markdown (.md) file')
+    .argument('<file>', 'Path to the new HTML or Markdown (.md) file, or a folder or .zip (a multi-file site)')
     .option('-t, --title <title>', 'New title')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
     .option('--brand [slug]', 'Apply a design system (aired brand list): --brand for your default, --brand <slug> for another. Markdown comes out in its theme colours, type, logo and footer; HTML gets its CSS variables')
     .option('--markdown', 'Treat the file as Markdown (automatic for .md files)')
     .option('-m, --message <note>', "A short note kept with this version in the page's history")
+    .option('--include-maps', 'For a folder: include source maps (.map files), which are left out by default')
+    .option('-y, --yes', "For a folder that isn't a build output: publish files nothing in index.html links to without asking")
     .action(async (id, file, cmdOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
@@ -47,18 +53,33 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
       const effectiveToken = token ?? ''
       const jwt = session?.jwt
 
-      let html: string
+      let html = ''
+      let site: ZippedSite | null = null
       const markdown = cmdOpts.markdown === true || isMarkdownPath(file)
       try {
-        html = await readFile(resolve(file), 'utf-8')
-        if (markdown) html = inlineLocalImages(html, resolve(file))
+        // A folder or .zip replaces the page's files with a multi-file site (core/site-zip.ts).
+        if (await isDirectory(resolve(file))) {
+          site = await zipFolder(resolve(file), { includeMaps: cmdOpts.includeMaps === true })
+          if (!(await guardSite(site, file, { build: false, yes: cmdOpts.yes === true, json: shouldOutputJson(opts) }))) process.exit(0)
+        }
+        else if (isZipPath(file)) {
+          const zip = new Uint8Array(await readFile(resolve(file)))
+          site = { zip, files: 0, bytes: zip.length, symlinks: [] }
+        } else {
+          html = await readFile(resolve(file), 'utf-8')
+          if (markdown) html = inlineLocalImages(html, resolve(file))
+        }
       } catch (err) {
         outputError({ code: 'VALIDATION', message: `Cannot read file '${file}': ${(err as Error).message}` }, opts)
         process.exit(ExitCode.VALIDATION_ERROR)
       }
 
       try {
-        const result = await withSpinner(
+        const result = site !== null ? await withSpinner(
+          `Updating with ${siteSummary(site)}...`,
+          () => updateSite(baseUrl, id, site!.zip, effectiveToken, { title: cmdOpts.title, message: cmdOpts.message }, jwt),
+          opts,
+        ) : await withSpinner(
           'Updating...',
           () => {
             const deck = cmdOpts.deck === true
@@ -83,7 +104,8 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
           // Leave the token out: it's already stored, and --json output tends
           // to end up in agent transcripts.
           const { update_token: _token, ...shown } = result
-          process.stdout.write(JSON.stringify(shown, null, 2) + '\n')
+          const uploaded = uploadedFiles(site)
+          process.stdout.write(JSON.stringify(uploaded !== undefined ? { ...shown, uploaded } : shown, null, 2) + '\n')
         } else {
           process.stdout.write(pc.green('Updated!') + ' ' + pc.bold(result.url) + '\n')
           process.stdout.write(pc.dim('Expires: ') + formatExpiry(result.expiresAt) + '\n')
@@ -91,6 +113,9 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
             process.stdout.write(pc.dim('Version: ') + `${result.version} ` + pc.dim(`(the previous one is kept: aired versions ${id})`) + '\n')
           }
           for (const line of contentLines(result)) process.stdout.write(line + '\n')
+          for (const line of siteLines(result as { site?: SiteInfo }, site?.symlinks ?? [], site?.secretLike ?? [])) process.stdout.write(line + '\n')
+          const files = filesLine(site)
+          if (files !== null) process.stdout.write(files + '\n')
         }
       } catch (err) {
         const error = err as NodeJS.ErrnoException & Error

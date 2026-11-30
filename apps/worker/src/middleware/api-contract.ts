@@ -6,6 +6,7 @@ import { requireCsrfHeader } from "./csrf.js";
 import { apiError } from "../lib/errors.ts";
 import { BODY_LIMIT_BYTES, PAGE_BODY_LIMIT_BYTES } from "../lib/input-limits.ts";
 import { THUMB_LIMITS } from "../lib/thumbnail.ts";
+import { SITE_BODY_LIMIT_BYTES } from "../lib/site-limits.ts";
 
 /** Paths whose bodies carry page HTML. */
 const PAGE_BODY = /^\/(api\/publish|api\/pages\/[^/]+(?:\/data)?|mcp(\/account)?)$/;
@@ -14,6 +15,9 @@ const PAGE_BODY = /^\/(api\/publish|api\/pages\/[^/]+(?:\/data)?|mcp(\/account)?
 const THUMB_BODY = /^\/api\/pages\/[^/]+\/thumbnail$/;
 const THUMB_BODY_LIMIT_BYTES = Math.ceil((THUMB_LIMITS.maxBytes * 4) / 3) + 64 * 1024;
 
+/** A multi-file site upload (routes/sites.ts): a zip up to Pro's site limit. */
+const SITE_BODY = /^\/api\/(?:sites|pages\/[^/]+\/site)$/;
+
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const tooLarge = (max: number) => (c: Context) =>
@@ -21,6 +25,7 @@ const tooLarge = (max: number) => (c: Context) =>
 const pageBodyLimit = bodyLimit({ maxSize: PAGE_BODY_LIMIT_BYTES, onError: tooLarge(PAGE_BODY_LIMIT_BYTES) });
 const smallBodyLimit = bodyLimit({ maxSize: BODY_LIMIT_BYTES, onError: tooLarge(BODY_LIMIT_BYTES) });
 const thumbBodyLimit = bodyLimit({ maxSize: THUMB_BODY_LIMIT_BYTES, onError: tooLarge(THUMB_BODY_LIMIT_BYTES) });
+const siteBodyLimit = bodyLimit({ maxSize: SITE_BODY_LIMIT_BYTES, onError: tooLarge(SITE_BODY_LIMIT_BYTES) });
 
 /**
  * The rules every API request follows, whatever route answers it, with the
@@ -53,6 +58,7 @@ export function applyApiContract(app: Hono<AppBindings>, auth: MiddlewareHandler
     const path = new URL(c.req.url).pathname;
     if (PAGE_BODY.test(path)) return pageBodyLimit(c, next);
     if (THUMB_BODY.test(path)) return thumbBodyLimit(c, next);
+    if (SITE_BODY.test(path)) return siteBodyLimit(c, next);
     if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/oauth/") || !READS.has(c.req.method)) {
       return smallBodyLimit(c, next);
     }

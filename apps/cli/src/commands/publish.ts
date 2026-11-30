@@ -18,6 +18,9 @@ import { parseTtl } from '../lib/duration.js'
 import { inlineLocalImages, isMarkdownPath, type PageContent } from '../core/markdown.js'
 import { contentLines } from '../lib/content-lines.js'
 import { outputWarnings, resolveFolder, type FolderSource } from '../lib/build-flow.js'
+import { isZipPath, zipFolder, type ZippedSite } from '../core/site-zip.js'
+import { publishSite, type SiteInfo } from '../core/client.js'
+import { filesLine, guardSite, siteLines, siteSummary, uploadedFiles } from '../lib/site-format.js'
 
 async function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -37,8 +40,8 @@ function formatExpiry(expiresAt: string | null): string {
 export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('publish')
     .alias('p')
-    .description('Publish an HTML or Markdown file, or a directory (or pipe via stdin)')
-    .argument('[file]', 'Path to an HTML or .md file, or a directory (omit to read stdin)')
+    .description('Publish an HTML or Markdown file, a folder or a .zip as a multi-file site (or pipe via stdin)')
+    .argument('[file]', 'Path to an HTML or .md file, a folder or a .zip (omit to read stdin)')
     .option('-t, --title <title>', 'Custom title')
     .option('-p, --pin <pin>', 'PIN-protect the page (needs an account: aired login)')
     .option('--ttl <duration>', 'Expiry duration: 1h, 24h, 7d, 30d (without an account: 30d at most)')
@@ -51,11 +54,15 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
     .option('--markdown', 'Treat the input as Markdown (automatic for .md files)')
     .option('--build', 'For a project folder (package.json with a build script): build it and publish the output, without asking')
     .option('--no-build', "For a project folder: don't build; publish the last build output, or the folder as it is")
+    .option('--bundle', 'For a folder: inline its CSS, scripts and images into one HTML page instead of publishing every file')
+    .option('--include-maps', 'For a folder: include source maps (.map files), which are left out by default')
+    .option('-y, --yes', "For a folder: don't ask before publishing its files")
     .action(async (file, cmdOpts) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
 
-      let html: string
+      let html = ''
+      let site: ZippedSite | null = null
       let source: FolderSource | null = null
       let warnings: string[] = []
       let markdown = cmdOpts.markdown === true
@@ -72,10 +79,25 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
             // A project folder (package.json with a build script) is built first; see resolveFolder.
             const folder = await resolveFolder(resolved, cmdOpts.build as boolean | undefined, opts)
             source = folder
-            html = await withSpinner('Bundling directory...', () => bundleDirectory(folder.dir), opts)
-            if (folder.build !== null && folder.dir !== resolved) warnings = await outputWarnings(folder.dir)
+            if (cmdOpts.bundle === true) {
+              html = await withSpinner('Bundling directory...', () => bundleDirectory(folder.dir), opts)
+              if (folder.build !== null && folder.dir !== resolved) warnings = await outputWarnings(folder.dir)
+            } else {
+              // Every file, as a multi-file site (core/site-zip.ts).
+              site = await withSpinner('Zipping folder...', () => zipFolder(folder.dir, { includeMaps: cmdOpts.includeMaps === true }), opts)
+              // A folder that isn't a build output: show what will be public, or refuse loose files without --yes.
+              if (!(await guardSite(site, folder.dir, { build: folder.build !== null, yes: cmdOpts.yes === true, json: shouldOutputJson(opts) }))) process.exit(0)
+            }
           } catch (err) {
             outputError({ code: 'VALIDATION', message: (err as Error).message }, opts)
+            process.exit(ExitCode.VALIDATION_ERROR)
+          }
+        } else if (isZipPath(resolved)) {
+          try {
+            const zip = new Uint8Array(await readFile(resolved))
+            site = { zip, files: 0, bytes: zip.length, symlinks: [] }
+          } catch (err) {
+            outputError({ code: 'VALIDATION', message: `Cannot read file '${file}': ${(err as Error).message}` }, opts)
             process.exit(ExitCode.VALIDATION_ERROR)
           }
         } else {
@@ -94,7 +116,7 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
       // Warn if bundled HTML is large
       const sizeBytes = new TextEncoder().encode(html).byteLength
       const sizeMB = sizeBytes / (1024 * 1024)
-      if (sizeMB > 2) {
+      if (sizeMB > 2 && site === null) {
         if (!shouldOutputJson(opts)) {
           process.stderr.write(pc.yellow(`Warning: the ${markdown ? 'Markdown' : 'bundled HTML'} is ${sizeMB.toFixed(1)} MB (limit: 2 MB). Upload may fail.\n`))
         }
@@ -169,7 +191,9 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
         const deck = cmdOpts.deck === true
         const brand = brandOption(cmdOpts.brand)
         const content: PageContent = { ...(markdown ? { markdown: html, ...(deck ? { deck } : {}) } : deck ? { html, deck } : { html }), ...brand }
-        const result = await withSpinner('Publishing...', () => publishHTML(baseUrl, content, publishOpts, jwt), opts)
+        const result = site !== null
+          ? await withSpinner(`Publishing ${siteSummary(site)}...`, () => publishSite(baseUrl, site!.zip, publishOpts, jwt), opts)
+          : await withSpinner('Publishing...', () => publishHTML(baseUrl, content, publishOpts, jwt), opts)
 
         saveToken(result.id, result.update_token, {
           title: cmdOpts.title ?? null,
@@ -186,7 +210,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
               }
             : null
         if (shouldOutputJson(opts)) {
-          process.stdout.write(JSON.stringify(build !== null ? { ...result, build } : result, null, 2) + '\n')
+          const uploaded = uploadedFiles(site)
+          process.stdout.write(JSON.stringify({ ...result, ...(build !== null ? { build } : {}), ...(uploaded !== undefined ? { uploaded } : {}) }, null, 2) + '\n')
         } else {
           process.stdout.write('\n')
           const asLogin = usingKey ? ' (via AIRED_API_KEY)' : jwt !== undefined && session !== null ? ` as @${session.user.login}` : ''
@@ -205,9 +230,15 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
             process.stdout.write(pc.dim('Built:   ') + `${source!.build!.frameworkName}, ${build.output}/${build.built ? '' : ' (existing build)'}\n`)
           }
           for (const line of contentLines(result)) process.stdout.write(line + '\n')
+          for (const line of siteLines(result as { site?: SiteInfo }, site?.symlinks ?? [], site?.secretLike ?? [])) process.stdout.write(line + "\n")
+          const files = filesLine(site)
+          if (files !== null) process.stdout.write(files + '\n')
           for (const w of warnings) process.stderr.write(pc.yellow(`Warning: ${w}`) + '\n')
           process.stdout.write('\n')
-          if (build !== null) {
+          if (site !== null && build === null) {
+            process.stdout.write(pc.dim('Update:  ') + `npx aired update ${result.id} ${file}\n`)
+            process.stdout.write(pc.dim('Live:    ') + `npx aired watch ${file} --id ${result.id}` + pc.dim('  (folders: updates on every save)') + '\n')
+          } else if (build !== null) {
             process.stdout.write(pc.dim('Rebuild on save: ') + `npx aired watch ${file} --id ${result.id}\n`)
           } else {
             process.stdout.write(pc.dim('Update:  ') + `npx aired update ${result.id} ${markdown ? 'new-file.md' : 'new-file.html'}\n`)

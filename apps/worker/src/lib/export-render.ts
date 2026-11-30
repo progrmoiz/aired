@@ -1,4 +1,6 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { siteFilesFor, type SiteFiles } from "./site-store.ts";
+import { contentTypeOf } from "./site-files.ts";
 import type { Browser } from "@cloudflare/puppeteer";
 import { siteOrigin } from "./origin.ts";
 import { blockAfterError, renderOrigin, setBlocked, BUDGET_ROW } from "./og-shot.ts";
@@ -61,8 +63,8 @@ async function withBrowser<T>(env: PdfEnv, id: string, caller: Caller, timeoutMs
   }
 }
 
-async function open(page: BrowserPage, origin: string, id: string, html: string, extraHosts: string[]): Promise<void> {
-  const url = await serveStoredPage(page, origin, id, html, undefined, extraHosts);
+async function open(page: BrowserPage, origin: string, id: string, html: string, extraHosts: string[], files: SiteFiles | null = null): Promise<void> {
+  const url = await serveStoredPage(page, origin, id, html, undefined, extraHosts, files);
   // A page that asks for less motion is drawn without it.
   await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]).catch(() => {});
   // A slow image or font shouldn't cost the image: draw what loaded.
@@ -75,12 +77,14 @@ export type PagePngOptions = { width: Width; full: boolean; scale: Scale };
 
 /** A PNG of a page: its first screen, or the whole page up to maxFullHeightCss. */
 export async function renderPagePng(env: PdfEnv, id: string, html: string, opts: PagePngOptions, caller: Caller, timeoutMs: number): Promise<Uint8Array> {
+  // A multi-file site's files load beside its page (lib/site-store.ts).
+  const files = await siteFilesFor(env.PAGES_BUCKET, id, contentTypeOf).catch(() => null);
   return withBrowser(env, id, caller, timeoutMs, async (browser, origin, extraHosts) => {
     const page = await browser.newPage();
     try {
       const vp = VIEWPORTS[opts.width];
       await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: opts.scale, isMobile: vp.isMobile, hasTouch: vp.hasTouch });
-      await open(page, origin, id, html, extraHosts);
+      await open(page, origin, id, html, extraHosts, files);
       if (!opts.full) return (await page.screenshot({ type: "png" })) as Uint8Array;
       const tall = Number(await page.evaluate("Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)").catch(() => vp.height));
       const height = Math.max(vp.height, Math.min(Number.isFinite(tall) ? Math.ceil(tall) : vp.height, maxFullHeightCss(vp.width, opts.scale)));
@@ -153,6 +157,7 @@ export type DeckRun = {
  * parseSlideLayout on every read.
  */
 export async function renderDeck(env: PdfEnv, id: string, html: string, run: DeckRun, caller: Caller, timeoutMs: number): Promise<unknown[]> {
+  const files = await siteFilesFor(env.PAGES_BUCKET, id, contentTypeOf).catch(() => null);
   return withBrowser(env, id, caller, timeoutMs, async (browser, origin, extraHosts) => {
     const page = await browser.newPage();
     const raw: unknown[] = Array.from({ length: run.total }, () => null);
@@ -162,7 +167,7 @@ export async function renderDeck(env: PdfEnv, id: string, html: string, run: Dec
     let layoutBytes = 2 + run.total * 5;
     try {
       await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: run.scale });
-      await open(page, origin, id, html, extraHosts);
+      await open(page, origin, id, html, extraHosts, files);
       const world = run.layout ? await isolatedWorld(page) : null;
       for (let n = 1; n <= run.total; n++) {
         const wantShot = run.shoot.has(n);

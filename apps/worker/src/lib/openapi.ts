@@ -85,7 +85,7 @@ const ERROR_TEXT: Record<number, string> = {
   405: "method_not_allowed: the path exists with other methods (see Allow).",
   409: "A conflict, with a code: idempotency_in_progress, already_current, key_limit, already_pro, comments_full, not_expired, not_restorable.",
   410: "The page or version is gone (view limit reached, version_gone, restore_window_over), or a transfer offer is closed (offer_closed).",
-  413: "payload_too_large: the body is over 21 MB (publish, PUT), about 4 MB (a thumbnail) or 1 MB (everything else). too_large or too_many_slides: a page or deck too big to export.",
+  413: "payload_too_large: the body is over 21 MB (publish, PUT), 52 MB (a site), about 4 MB (a thumbnail) or 1 MB (everything else). site_too_large or too_many_files: a site over the plan's limits. too_large or too_many_slides: a page or deck too big to export.",
   422: "spam_rejected, idempotency_key_reused (the same Idempotency-Key with a different body), not_a_deck (per-slide numbers or PowerPoint for a page that isn't a deck), or not_markdown (Markdown export of a page published as HTML).",
   429: "rate_limited, check_budget, pdf_budget or export_budget. See Retry-After when present.",
   502: "bad_gateway, check_failed, pdf_failed or export_failed: something upstream failed. Retry.",
@@ -648,6 +648,57 @@ const TRANSFER = obj(
 );
 const CODE_BODY = obj({ code: str("The offer code from the email (tr_ and 43 characters).") }, ["code"]);
 
+// Multi-file sites (routes/sites.ts): a folder or .zip published as one link.
+const SITE_BODY_DOC =
+  "A .zip as the raw body (Content-Type: application/zip, publish options as base64url JSON in X-Aired-Options), " +
+  "a form (multipart/form-data: site = the zip, options = JSON), or JSON {files: {path: text or {base64}}, title, pin, ttl, reads, permanent, project, message}. " +
+  "The site needs an index.html at its top (or inside the one folder everything is in). Static files only: pages, CSS, JS, JSON, images, fonts, audio, video, PDF, WebAssembly; " +
+  "programs and server code refuse the upload, other types and hidden files are left out (site.skipped). Free: 20 files, 5 MB; Pro: 500 files, 50 MB, 25 MB a file. " +
+  "Root-relative links in pages and stylesheets (/assets/app.css) are made relative so they work under the link.";
+const SITE_INFO = obj(
+  {
+    files: int("Files stored."),
+    bytes: int("Their total size."),
+    skipped: arr(obj({ path: str(), reason: str() }, ["path", "reason"])),
+  },
+  ["files", "bytes"],
+);
+const SITE_ANSWER = obj({ ...((PUBLISH_ANSWER as { properties: Record<string, Schema> }).properties), site: SITE_INFO });
+
+const SITE_OPERATIONS: Record<string, Op> = {
+  "POST /api/sites": {
+    summary: "Publish a multi-file site",
+    description: `${SITE_BODY_DOC} The link (url, ending in /) serves index.html; /p/<id>/assets/app.css serves that file. Every page feature works: PIN, view limit, expiry, people-only, opens, recipient links.`,
+    tags: ["Pages"],
+    auth: ["none", "apiKey", "cliSession", "session"],
+    headers: [{ name: "X-Aired-Options", schema: { type: "string" }, description: "With a raw zip body: base64url of a JSON object of publish options." }],
+    body: { type: "string", format: "binary", description: "The zip (or the form, or JSON with files)." },
+    ok: { description: "The site.", schema: SITE_ANSWER },
+    errors: [400, 401, 402, 413, 415, 422, 429, 503],
+  },
+  "PUT /api/pages/:id/site": {
+    summary: "Replace a page's files with a site",
+    description: `${SITE_BODY_DOC} The whole set is replaced at once: viewers see the old files until the new ones are all stored. By update token (X-Update-Token or Bearer, checked before the body is read) or as the signed-in owner. History keeps the previous index.html, not the previous files.`,
+    tags: ["Pages"],
+    auth: ["updateToken", "apiKey", "cliSession", "session"],
+    headers: [{ name: "X-Aired-Options", schema: { type: "string" }, description: "With a raw zip body: base64url of a JSON object of publish options." }],
+    body: { type: "string", format: "binary", description: "The zip (or the form, or JSON with files)." },
+    ok: { description: "The site.", schema: SITE_ANSWER },
+    errors: [400, 401, 402, 403, 404, 413, 415, 422, 429, 503],
+  },
+  "GET /api/pages/:id/files": {
+    summary: "A site's files",
+    description: "The live file list of a multi-file site: path, size and type of each file. site: false for a single-file page. Owner (signed in) or update token.",
+    tags: ["Pages"],
+    auth: ["updateToken", "apiKey", "cliSession", "session"],
+    ok: {
+      description: "The files.",
+      schema: obj({ id: str(), site: bool(), files: arr(obj({ path: str(), size: int(), type: str() }, ["path", "size", "type"])), bytes: int(), count: int() }, ["id", "site", "files"]),
+    },
+    errors: [401, 403, 404, 429, 503],
+  },
+};
+
 const THUMB_TRANSFER_OPERATIONS: Record<string, Op> = {
   "GET /api/pages/:id/thumbnail": {
     summary: "A page's thumbnail",
@@ -748,6 +799,7 @@ const OPERATIONS: Record<string, Op> = {
   ...COMMENT_OPERATIONS,
   ...OPENS_OPERATIONS,
   ...THUMB_TRANSFER_OPERATIONS,
+  ...SITE_OPERATIONS,
   ...BRAND_OPERATIONS,
   "POST /api/publish": {
     summary: "Publish a page",

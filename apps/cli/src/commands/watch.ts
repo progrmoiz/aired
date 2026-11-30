@@ -16,6 +16,10 @@ import { inlineLocalImages, isMarkdownPath, type PageContent } from '../core/mar
 import { buildProject, outputWarnings, resolveFolder } from '../lib/build-flow.js'
 import type { ProjectBuild } from '../core/build.js'
 import { ignoredPath, ignoredProjectPath } from '../core/watch-paths.js'
+import { createHash } from 'node:crypto'
+import { publishSite, updateSite } from '../core/client.js'
+import { zipFolder } from '../core/site-zip.js'
+import { guardSite } from '../lib/site-format.js'
 
 /** How long a file has to stay unchanged before it's sent: editors write in bursts. */
 const SETTLE_MS = 400
@@ -34,7 +38,9 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
     .option('--brand [slug]', 'Apply a design system on every save: your default, or the one named')
     .option('--markdown', 'Treat the file as Markdown (automatic for .md files)')
     .option('--no-build', "For a project folder: don't build; watch its last build output instead (run your own build --watch)")
-    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; brand?: boolean | string; markdown?: boolean; build?: boolean }) => {
+    .option('--bundle', 'For a folder: inline everything into one HTML page instead of publishing every file as a site')
+    .option('-y, --yes', "For a folder that isn't a build output: publish files nothing in index.html links to without asking")
+    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; brand?: boolean | string; markdown?: boolean; build?: boolean; bundle?: boolean; yes?: boolean }) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
       let path = resolve(target)
@@ -70,6 +76,36 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
 
       let firstBuild = project !== null
       const brand = brandOption(cmdOpts.brand)
+      // A folder is a multi-file site (every file, core/site-zip.ts) unless --bundle.
+      const siteMode = dir && cmdOpts.bundle !== true
+      let guarded = false
+      const readZip = async (): Promise<Uint8Array> => {
+        if (project !== null) {
+          if (firstBuild) firstBuild = false
+          else await buildProject(project, false)
+        }
+        const site = await zipFolder(outDir)
+        // Checked once, before the first upload; later saves send what the person already agreed to.
+        if (!guarded) {
+          guarded = true
+          if (!(await guardSite(site, outDir, { build: project !== null, yes: cmdOpts.yes === true, json: quiet }))) process.exit(0)
+        }
+        say(pc.dim(`Files: ${site.files} (${(site.paths ?? []).slice(0, 8).join(', ')}${site.files > 8 ? ', …' : ''})`))
+        return site.zip
+      }
+      type Payload = { kind: 'page'; content: PageContent; key: string } | { kind: 'site'; zip: Uint8Array; key: string }
+      const readPayload = async (): Promise<Payload> => {
+        if (siteMode) {
+          const zip = await readZip()
+          return { kind: 'site', zip, key: createHash('sha256').update(zip).digest('hex') }
+        }
+        const content = await read()
+        return { kind: 'page', content, key: JSON.stringify(content) }
+      }
+      const sendUpdate = (pageId: string, p: Payload, extra: { title?: string }) =>
+        p.kind === 'site'
+          ? updateSite(baseUrl, pageId, p.zip, getToken(pageId) ?? '', extra, jwt)
+          : updatePage(baseUrl, pageId, p.content, getToken(pageId) ?? '', extra, jwt)
       const read = async (): Promise<PageContent> => ({ ...(await readContent()), ...brand })
       const readContent = async (): Promise<PageContent> => {
         if (project !== null) {
@@ -92,11 +128,12 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
       let id = cmdOpts.id
       let last: string
       try {
-        const content = await read()
-        last = JSON.stringify(content)
+        const payload = await readPayload()
+        last = payload.key
         if (id === undefined) {
           const project = detectProject(process.cwd())
-          const result = await publishHTML(baseUrl, content, { ...(cmdOpts.title !== undefined ? { title: cmdOpts.title } : {}), ...(project !== null ? { project } : {}) }, jwt)
+          const publishOpts = { ...(cmdOpts.title !== undefined ? { title: cmdOpts.title } : {}), ...(project !== null ? { project } : {}) }
+          const result = payload.kind === 'site' ? await publishSite(baseUrl, payload.zip, publishOpts, jwt) : await publishHTML(baseUrl, payload.content, publishOpts, jwt)
           saveToken(result.id, result.update_token, { title: cmdOpts.title ?? null, url: result.url })
           id = result.id
           say(pc.green('Published ') + pc.bold(result.url))
@@ -106,7 +143,7 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
             outputError({ code: 'VALIDATION', message: `No token found for page '${id}'. Sign in with 'aired login', or watch without --id to publish a new page.` }, opts)
             process.exit(ExitCode.VALIDATION_ERROR)
           }
-          const result = await updatePage(baseUrl, id, content, getToken(id) ?? '', { ...(cmdOpts.title !== undefined ? { title: cmdOpts.title } : {}) }, jwt)
+          const result = await sendUpdate(id, payload, { ...(cmdOpts.title !== undefined ? { title: cmdOpts.title } : {}) })
           say(pc.green('Updated ') + pc.bold(result.url) + (result.version !== undefined ? pc.dim(` v${result.version}`) : ''))
           event({ event: 'updated', id, url: result.url, version: result.version ?? null })
         }
@@ -135,11 +172,10 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
         }
         sending = true
         try {
-          const content = await read()
-          const now = JSON.stringify(content)
-          if (now === last) return
-          const result = await updatePage(baseUrl, pageId, content, getToken(pageId) ?? '', {}, jwt)
-          last = now
+          const payload = await readPayload()
+          if (payload.key === last) return
+          const result = await sendUpdate(pageId, payload, {})
+          last = payload.key
           say(pc.dim(stamp()) + ' ' + pc.green('Updated') + (result.version !== undefined ? pc.dim(` v${result.version}`) : ''))
           event({ event: 'updated', id: pageId, url: result.url, version: result.version ?? null })
         } catch (err) {

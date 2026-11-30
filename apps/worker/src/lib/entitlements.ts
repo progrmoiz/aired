@@ -3,6 +3,7 @@ import { ACCESS_LIMITS, type AccessLimits } from './access-limits.ts';
 import { DB_LIMITS, type DbLimits } from './db-limits.ts';
 import { OPEN_LIMITS, type OpenLimits } from './open-limits.ts';
 import { DESIGN_SYSTEM_LIMITS, type DesignSystemLimits } from './design-limits.ts';
+import { SITE_LIMITS, type SiteLimits } from './site-limits.ts';
 
 export type Plan = 'free' | 'pro';
 
@@ -30,6 +31,8 @@ export type Entitlements = {
   livePages: number | null;
   /** Live pages with a PIN the account can keep; null: no limit. */
   protectedPages: number | null;
+  /** Multi-file sites: files and sizes (lib/site-limits.ts). */
+  sites: SiteLimits;
 };
 
 /** Free accounts: pages that never expire, and pages with a PIN (pricing study v2, 1 Dec 2026). */
@@ -55,8 +58,8 @@ export function upgradeUrl(origin: string, ref: string): string {
 
 const PAID_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
-const FREE: Entitlements = { plan: 'free', badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: FREE_LIVE_PAGES, protectedPages: FREE_PROTECTED_PAGES };
-const PRO: Entitlements = { plan: 'pro', badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null };
+const FREE: Entitlements = { plan: 'free', badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: FREE_LIVE_PAGES, protectedPages: FREE_PROTECTED_PAGES, sites: SITE_LIMITS.free };
+const PRO: Entitlements = { plan: 'pro', badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro };
 
 export function isEntitled(state: SubscriptionState | null, now: Date): boolean {
   if (!state || !PAID_STATUSES.has(state.status) || !state.currentPeriodEnd) return false;

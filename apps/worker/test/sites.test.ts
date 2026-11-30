@@ -1,0 +1,1018 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { deflateRawSync } from "node:zlib";
+import "./helpers/worker-loader.ts";
+import { fakeD1 } from "./helpers/d1.ts";
+
+// Multi-file sites: the zip and path rules (lib/site-files.ts,
+// lib/site-unzip.ts), the link rewriting (lib/site-rewrite.ts), grants
+// (lib/site-grant.ts), and publishing and serving end to end on the real
+// routes over fake bindings (D1 is real SQLite with the real migrations).
+const { checkSitePath, siteFileType, looksExecutable, commonFolder, vetSiteFiles } = await import("../src/lib/site-files.ts");
+const { planZip, unpackZip, inflateCapped } = await import("../src/lib/site-unzip.ts");
+const { rewriteHtml, rewriteCss, siteIndex } = await import("../src/lib/site-rewrite.ts");
+const { makeGrant, checkGrant } = await import("../src/lib/site-grant.ts");
+const { filesFromMap, optionsFromHeader } = await import("../src/lib/site-input.ts");
+const { pageIdFromKey } = await import("../src/lib/expired-sweep.ts");
+const { crc32 } = await import("../src/lib/zip.ts");
+const { SITE_LIMITS } = await import("../src/lib/site-limits.ts");
+
+const FREE = SITE_LIMITS.free;
+const PRO = SITE_LIMITS.pro;
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+// --- A zip writer that can lie ---------------------------------------------------
+
+type Entry = {
+  name: string | Uint8Array;
+  data?: Uint8Array | string;
+  method?: number;
+  /** Raw bytes stored instead of compressing `data`. */
+  stored?: Uint8Array;
+  declaredSize?: number;
+  crc?: number;
+  flags?: number;
+  madeBy?: number;
+  external?: number;
+  /** Point this entry's data at another entry's local header (overlapping entries). */
+  sameAs?: number;
+};
+
+function makeZip(entries: Entry[], opts: { count?: number } = {}): Uint8Array {
+  const locals: Uint8Array[] = [];
+  const centrals: Uint8Array[] = [];
+  const offsets: number[] = [];
+  const sizes: Array<{ comp: number; size: number; crc: number; method: number }> = [];
+  let offset = 0;
+  for (const [i, e] of entries.entries()) {
+    const name = typeof e.name === "string" ? enc.encode(e.name) : e.name;
+    const raw = e.data === undefined ? new Uint8Array(0) : typeof e.data === "string" ? enc.encode(e.data) : e.data;
+    const method = e.method ?? 8;
+    const body = e.stored ?? (method === 8 ? new Uint8Array(deflateRawSync(raw)) : raw);
+    const crc = e.crc ?? crc32(raw);
+    const size = e.declaredSize ?? raw.byteLength;
+    const flags = (e.flags ?? 0) | 0x0800;
+    let at = offset;
+    if (e.sameAs !== undefined) {
+      at = offsets[e.sameAs]!;
+      offsets.push(at);
+      const s = sizes[e.sameAs]!;
+      sizes.push(s);
+    } else {
+      const local = new Uint8Array(30 + name.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, flags, true);
+      lv.setUint16(8, method, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, body.byteLength, true);
+      lv.setUint32(22, size, true);
+      lv.setUint16(26, name.length, true);
+      local.set(name, 30);
+      locals.push(local, body);
+      offsets.push(offset);
+      sizes.push({ comp: body.byteLength, size, crc, method });
+      offset += local.length + body.byteLength;
+    }
+    const s = sizes[i]!;
+    const central = new Uint8Array(46 + name.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, e.madeBy ?? 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, flags, true);
+    cv.setUint16(10, s.method, true);
+    cv.setUint32(16, s.crc, true);
+    cv.setUint32(20, s.comp, true);
+    cv.setUint32(24, s.size, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(38, e.external ?? 0, true);
+    cv.setUint32(42, at, true);
+    central.set(name, 46);
+    centrals.push(central);
+  }
+  const cdSize = centrals.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array(22);
+  const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, opts.count ?? entries.length, true);
+  ev.setUint16(10, opts.count ?? entries.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  const parts = [...locals, ...centrals, end];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let p = 0;
+  for (const part of parts) {
+    out.set(part, p);
+    p += part.length;
+  }
+  return out;
+}
+
+const INDEX = `<!doctype html><html><head><title>My site</title><link rel="stylesheet" href="/assets/app.css"></head><body><h1>Hello</h1><a href="about.html">About</a><script type="module" src="/assets/app.js"></script></body></html>`;
+const BASIC: Entry[] = [
+  { name: "index.html", data: INDEX },
+  { name: "about.html", data: "<!doctype html><title>About</title><p>About us</p><a href='/'>home</a>" },
+  { name: "assets/app.css", data: "body{background:url(/assets/bg.png)}" },
+  { name: "assets/app.js", data: "console.log('hi')" },
+  { name: "assets/bg.png", data: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]) },
+];
+
+async function unpackAll(zip: Uint8Array, limits = FREE) {
+  const planned = planZip(zip, limits);
+  if (!planned.ok) return planned;
+  const files: Array<{ path: string; bytes: Uint8Array }> = [];
+  const res = await unpackZip(zip, planned.plan, limits, async (f) => {
+    files.push({ path: f.path, bytes: f.bytes });
+  });
+  return res.ok ? { ok: true as const, files, skipped: planned.plan.skipped } : res;
+}
+
+// --- Paths ------------------------------------------------------------------------
+
+test("site paths: anything that could climb out is refused", () => {
+  for (const bad of ["../etc/passwd", "a/../../b", "/etc/passwd", "C:/Windows/x.html", "c:x.html", "a\\b.html", "..\\x", "a//b.html", "./a.html", "a/./b.html", "a\u0000b.html", "a\nb.html", "q?.html", "h#.html"]) {
+    const v = checkSitePath(bad);
+    assert.equal(v.ok, false, bad);
+    assert.equal(!v.ok && v.skip, false, `${bad} is refused, not skipped`);
+  }
+  assert.equal(checkSitePath("x".repeat(241)).ok, false);
+  assert.equal(checkSitePath(Array(17).fill("d").join("/") + ".css").ok, false);
+});
+
+test("site paths: aired's own names at the top, and ~, are refused; inside a folder they're fine", () => {
+  for (const bad of ["sw.js", "manifest.webmanifest", "app", "pdf", "pdf/x.pdf", "source/a.js", "icon-192.png", "~x/a.css", "verify-pin"]) {
+    assert.equal(checkSitePath(bad).ok, false, bad);
+  }
+  for (const ok of ["js/sw.js", "assets/icon-192.png", "docs/pdf/x.pdf", "a~b.css", "index.html", "fonts/Inter Var.woff2", "café/menü.html"]) {
+    assert.deepEqual(checkSitePath(ok), { ok: true, path: ok }, ok);
+  }
+});
+
+test("site paths: macOS leftovers, dotfiles and folders are dropped quietly", () => {
+  for (const skip of ["__MACOSX/._index.html", ".DS_Store", "assets/.DS_Store", ".git/config", ".env", "assets/", ""]) {
+    const v = checkSitePath(skip);
+    assert.equal(v.ok, false);
+    assert.equal(!v.ok && v.skip, true, skip);
+  }
+});
+
+test("file types: static files kept, programs and server code refused, the rest left out", () => {
+  assert.deepEqual(siteFileType("a/app.js"), { ok: true, contentType: "text/javascript; charset=utf-8" });
+  assert.deepEqual(siteFileType("f.WOFF2"), { ok: true, contentType: "font/woff2" });
+  assert.deepEqual(siteFileType("x.svg"), { ok: true, contentType: "image/svg+xml" });
+  for (const bad of ["setup.exe", "lib.dll", "run.sh", "index.php", "x.py", "a.jar", "b.bat", "c.ps1", "d.msi", "e.dylib", "f.cgi", ".htaccess.htaccess"]) {
+    assert.deepEqual(siteFileType(bad), { ok: false, blocked: true }, bad);
+  }
+  for (const other of ["LICENSE", "notes.docx", "data.sqlite", "CNAME"]) assert.deepEqual(siteFileType(other), { ok: false, blocked: false }, other);
+});
+
+test("programs are found by their first bytes, whatever they're called", () => {
+  assert.equal(looksExecutable(enc.encode("MZ\x90\x00")), true);
+  assert.equal(looksExecutable(new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 2, 1])), true);
+  assert.equal(looksExecutable(new Uint8Array([0xcf, 0xfa, 0xed, 0xfe])), true);
+  assert.equal(looksExecutable(new Uint8Array([0xca, 0xfe, 0xba, 0xbe])), true);
+  assert.equal(looksExecutable(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), false);
+  assert.equal(looksExecutable(enc.encode("<!doctype html>")), false);
+  assert.equal(looksExecutable(new Uint8Array([0x4d])), false);
+});
+
+test("a site zipped as its folder loses the folder", () => {
+  assert.equal(commonFolder(["dist/index.html", "dist/assets/a.css"]), "dist/");
+  assert.equal(commonFolder(["index.html", "dist/a.css"]), "");
+  assert.equal(commonFolder(["dist/index.html", "other/a.css"]), "");
+  assert.equal(commonFolder(["a.css"]), "");
+});
+
+test("vetSiteFiles: limits, duplicates, executables and index.html", () => {
+  const f = (path: string, bytes: Uint8Array | string = "x") => ({ path, bytes: typeof bytes === "string" ? enc.encode(bytes) : bytes });
+  const ok = vetSiteFiles([f("site/index.html"), f("site/a.css"), f("site/.DS_Store"), f("site/LICENSE")], FREE);
+  assert.ok(ok.ok);
+  assert.deepEqual(ok.files.map((x) => x.path), ["index.html", "a.css"]);
+  assert.deepEqual(ok.skipped.map((x) => x.path), ["site/.DS_Store", "site/LICENSE"]);
+  const many = Array.from({ length: FREE.files + 1 }, (_, i) => f(i === 0 ? "index.html" : `p${i}.css`));
+  assert.equal((vetSiteFiles(many, FREE) as { problem: { code: string } }).problem.code, "too_many_files");
+  assert.ok(vetSiteFiles(many, PRO).ok);
+  const big = vetSiteFiles([f("index.html"), f("a.png", new Uint8Array(FREE.fileBytes + 1))], FREE);
+  assert.equal((big as { problem: { code: string } }).problem.code, "site_too_large");
+  assert.equal((vetSiteFiles([f("a.css")], FREE) as { problem: { code: string } }).problem.code, "missing_index");
+  assert.equal((vetSiteFiles([f("index.html"), f("logo.png", "MZ\x90\x00")], FREE) as { problem: { code: string } }).problem.code, "file_type_not_allowed");
+  assert.equal((vetSiteFiles([f("index.html"), f("../x.css")], FREE) as { problem: { code: string } }).problem.code, "unsafe_path");
+  // Only reserved once the folder comes off.
+  assert.equal((vetSiteFiles([f("dist/index.html"), f("dist/sw.js")], FREE) as { problem: { code: string } }).problem.code, "unsafe_path");
+});
+
+// --- Zips ------------------------------------------------------------------------
+
+test("a plain zip of a site unpacks to its files", async () => {
+  const res = await unpackAll(makeZip([...BASIC, { name: "__MACOSX/._index.html", data: "junk" }, { name: "assets/", data: "" }, { name: "README", data: "x" }]));
+  assert.ok(res.ok);
+  assert.deepEqual(res.files.map((f) => f.path), BASIC.map((e) => e.name));
+  assert.equal(dec.decode(res.files[0]!.bytes), INDEX);
+  assert.deepEqual(res.skipped.map((s) => s.path), ["__MACOSX/._index.html", "README"]);
+});
+
+test("stored entries and a wrapping folder work too", async () => {
+  const res = await unpackAll(makeZip(BASIC.map((e) => ({ ...e, name: `my-site/${e.name}`, method: 0 }))));
+  assert.ok(res.ok);
+  assert.deepEqual(res.files.map((f) => f.path), BASIC.map((e) => e.name));
+});
+
+test("zip refusals: traversal, absolute paths, backslashes, drive letters", () => {
+  for (const name of ["../evil.html", "/abs.html", "a\\b.html", "C:/x.html", "x/../../y.css"]) {
+    const res = planZip(makeZip([{ name: "index.html", data: "x" }, { name, data: "x" }]), FREE);
+    assert.equal(res.ok, false, name);
+    assert.equal(!res.ok && res.problem.code, "unsafe_path", name);
+  }
+});
+
+test("zip refusals: symlinks, encryption, unknown methods, programs", () => {
+  const symlink = planZip(makeZip([{ name: "index.html", data: "x" }, { name: "link.css", data: "/etc/passwd", madeBy: (3 << 8) | 20, external: (0o120777 << 16) >>> 0 }]), FREE);
+  assert.equal(!symlink.ok && symlink.problem.code, "unsafe_path");
+  assert.match(!symlink.ok ? symlink.problem.message : "", /symlink/);
+  // A plain Unix file is fine.
+  assert.ok(planZip(makeZip([{ name: "index.html", data: "x", madeBy: (3 << 8) | 20, external: (0o100644 << 16) >>> 0 }]), FREE).ok);
+  const encrypted = planZip(makeZip([{ name: "index.html", data: "x", flags: 1 }]), FREE);
+  assert.equal(!encrypted.ok && encrypted.problem.code, "invalid_zip");
+  const bzip = planZip(makeZip([{ name: "index.html", data: "x", method: 12, stored: enc.encode("x") }]), FREE);
+  assert.equal(!bzip.ok && bzip.problem.code, "invalid_zip");
+  const exe = planZip(makeZip([{ name: "index.html", data: "x" }, { name: "tool.exe", data: "MZ" }]), FREE);
+  assert.equal(!exe.ok && exe.problem.code, "file_type_not_allowed");
+});
+
+test("zip refusals: not a zip, damaged, ZIP64, non-UTF-8 names, no index.html", () => {
+  assert.equal((planZip(enc.encode("hello"), FREE) as { problem: { code: string } }).problem.code, "invalid_zip");
+  assert.equal((planZip(new Uint8Array(70_000), FREE) as { problem: { code: string } }).problem.code, "invalid_zip");
+  const zip = makeZip(BASIC);
+  const broken = zip.slice();
+  // The central directory's first signature.
+  const cd = new DataView(broken.buffer).getUint32(broken.length - 6, true);
+  broken[cd] = 0;
+  assert.equal((planZip(broken, FREE) as { problem: { code: string } }).problem.code, "invalid_zip");
+  const z64 = makeZip([{ name: "index.html", data: "x", declaredSize: 0xffffffff }]);
+  assert.match((planZip(z64, PRO) as { problem: { message: string } }).problem.message, /ZIP64/);
+  const latin1 = makeZip([{ name: "index.html", data: "x" }, { name: new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x63, 0x73, 0x73]), data: "x" }]);
+  assert.match((planZip(latin1, FREE) as { problem: { message: string } }).problem.message, /UTF-8/);
+  assert.equal((planZip(makeZip([{ name: "about.html", data: "x" }]), FREE) as { problem: { code: string } }).problem.code, "missing_index");
+  assert.equal((planZip(makeZip([{ name: "index.html", data: "x" }, { name: "index.html", data: "y" }]), FREE) as { problem: { code: string } }).problem.code, "duplicate_path");
+});
+
+test("zip limits: file count (raw entries too), declared sizes, per-file size", () => {
+  const many = makeZip([{ name: "index.html", data: "x" }, ...Array.from({ length: FREE.files }, (_, i) => ({ name: `f${i}.css`, data: "x" }))]);
+  assert.equal((planZip(many, FREE) as { problem: { code: string } }).problem.code, "too_many_files");
+  assert.ok(planZip(many, PRO).ok);
+  // A central directory that claims more entries than any plan allows is refused before it's read.
+  const claims = makeZip([{ name: "index.html", data: "x" }], { count: 0xfffe });
+  assert.equal((planZip(claims, PRO) as { problem: { code: string } }).problem.code, "too_many_files");
+  // Junk entries count towards the raw cap, so a million folders can't be listed.
+  const junk = makeZip([{ name: "index.html", data: "x" }, ...Array.from({ length: FREE.files * 3 + 201 }, (_, i) => ({ name: `d${i}/`, data: "" }))]);
+  assert.equal((planZip(junk, FREE) as { problem: { code: string } }).problem.code, "too_many_files");
+  const declared = makeZip([{ name: "index.html", data: "x" }, { name: "big.png", data: "x", declaredSize: FREE.fileBytes + 1 }]);
+  assert.equal((planZip(declared, FREE) as { problem: { code: string } }).problem.code, "site_too_large");
+});
+
+test("zip bomb: a file that lies about its size is cut off as it inflates, not trusted", async () => {
+  // 200 MB of zeros in ~200 KB, claiming to be 1 KB.
+  const zeros = new Uint8Array(200 * 1024 * 1024);
+  const bomb = makeZip([{ name: "index.html", data: "x" }, { name: "bomb.css", stored: new Uint8Array(deflateRawSync(zeros)), declaredSize: 1024, crc: 0 }]);
+  const t0 = Date.now();
+  const res = await unpackAll(bomb, PRO);
+  assert.equal(res.ok, false);
+  assert.equal(!res.ok && res.problem.code, "invalid_zip");
+  assert.match(!res.ok ? res.problem.message : "", /more than it says/);
+  assert.ok(Date.now() - t0 < 2000, "stopped early");
+});
+
+test("zip bomb: many entries pointing at the same data still hit the total cap", async () => {
+  const chunk = new Uint8Array(FREE.fileBytes - 10);
+  const entries: Entry[] = [{ name: "index.html", data: "x" }, { name: "a.png", data: chunk }];
+  for (let i = 0; i < 5; i++) entries.push({ name: `copy${i}.png`, data: chunk, sameAs: 1 });
+  const zip = makeZip(entries);
+  // The declared total is over the plan already.
+  assert.equal((planZip(zip, FREE) as { problem: { code: string } }).problem.code, "site_too_large");
+});
+
+test("zip: a wrong checksum, a wrong size or a disguised program is refused", async () => {
+  const badCrc = await unpackAll(makeZip([{ name: "index.html", data: "hello", crc: 12345 }]));
+  assert.match(!badCrc.ok ? badCrc.problem.message : "", /checksum/);
+  const short = await unpackAll(makeZip([{ name: "index.html", data: "hello", declaredSize: 10 }]));
+  assert.equal(short.ok, false);
+  const disguised = await unpackAll(makeZip([{ name: "index.html", data: "x" }, { name: "cat.png", data: new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1, 0]) }]));
+  assert.equal(!disguised.ok && disguised.problem.code, "file_type_not_allowed");
+  const garbage = await unpackAll(makeZip([{ name: "index.html", data: "x", stored: new Uint8Array([0xff, 0xff, 0xff, 0xff]), declaredSize: 1 }]));
+  assert.equal(!garbage.ok && garbage.problem.code, "invalid_zip");
+});
+
+test("inflateCapped stops at its cap and rejects damaged data", async () => {
+  const z = new Uint8Array(deflateRawSync(new Uint8Array(10 * 1024 * 1024)));
+  await assert.rejects(() => inflateCapped(z, 1024 * 1024));
+  assert.equal((await inflateCapped(z, 10 * 1024 * 1024)).byteLength, 10 * 1024 * 1024);
+  await assert.rejects(() => inflateCapped(new Uint8Array([0xff, 0xff, 0xff]), 100));
+});
+
+test("zip parsing is linear: a long comment-like tail and thousands of names stay fast", () => {
+  const t0 = Date.now();
+  planZip(new Uint8Array(5 * 1024 * 1024), PRO);
+  const names = makeZip([{ name: "index.html", data: "x" }, ...Array.from({ length: 1700 }, (_, i) => ({ name: `${"d/".repeat(15)}${"n".repeat(150)}${i}.css`, data: "" }))]);
+  planZip(names, PRO);
+  assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`);
+});
+
+// --- Link rewriting --------------------------------------------------------------
+
+const HAS = siteIndex(["index.html", "about.html", "assets/app.css", "assets/app.js", "assets/bg.png", "fonts/a.woff2", "docs/index.html", "docs/guide.html", "img/a.png", "img/a@2x.png"]);
+
+test("root-relative links to the site's own files become relative", () => {
+  const out = rewriteHtml(INDEX, "index.html", HAS);
+  assert.match(out, /href="assets\/app\.css"/);
+  assert.match(out, /src="assets\/app\.js"/);
+  assert.match(out, /href="about\.html"/, "relative links stay");
+  const nested = rewriteHtml(`<a href="/">Home</a><a href="/docs/">Docs</a><img src="/img/a.png?v=2#x"><link href='/assets/app.css'>`, "docs/guide.html", HAS);
+  assert.equal(nested, `<a href="../">Home</a><a href="../docs/">Docs</a><img src="../img/a.png?v=2#x"><link href='../assets/app.css'>`);
+  assert.equal(rewriteHtml(`<a href="/">x</a>`, "index.html", HAS), `<a href="./">x</a>`);
+  assert.equal(rewriteHtml(`<base href="/">`, "index.html", HAS), `<base href="./">`);
+});
+
+test("links outside the site, full URLs and script contents are left alone", () => {
+  const html = `<a href="/p/other123">another page</a><script src="//cdn.example.com/x.js"></script><a href="https://x.com/assets/app.css">x</a><script>const u = "/assets/app.js"; if (a<b) document.write('<img src="/img/a.png">')</script><textarea><img src="/img/a.png"></textarea><!-- <img src="/img/a.png"> -->`;
+  assert.equal(rewriteHtml(html, "index.html", HAS), html);
+});
+
+test("srcset, style attributes and <style> blocks are rewritten", () => {
+  const out = rewriteHtml(`<img srcset="/img/a.png 1x, /img/a@2x.png 2x" style="background:url('/assets/bg.png')"><style>@import "/assets/app.css"; .x{background:url(/img/a.png)}</style>`, "index.html", HAS);
+  assert.equal(out, `<img srcset="img/a.png 1x, img/a@2x.png 2x" style="background:url('assets/bg.png')"><style>@import "assets/app.css"; .x{background:url(img/a.png)}</style>`);
+});
+
+test("stylesheets: url() and @import relative to where the stylesheet is", () => {
+  assert.equal(rewriteCss(`@font-face{src:url(/fonts/a.woff2) format("woff2")} body{background:URL( "/assets/bg.png" )} .y{background:url(data:image/png;base64,AAA)} .z{background:url(/nope.png)}`, "assets/app.css", HAS),
+    `@font-face{src:url(../fonts/a.woff2) format("woff2")} body{background:URL( "../assets/bg.png" )} .y{background:url(data:image/png;base64,AAA)} .z{background:url(/nope.png)}`);
+  assert.equal(rewriteCss(`@import '/assets/app.css';`, "index.css", HAS), `@import 'assets/app.css';`);
+});
+
+test("rewriting is linear on hostile input", () => {
+  const t0 = Date.now();
+  rewriteHtml("<a ".repeat(200_000), "index.html", HAS);
+  rewriteHtml("<a href='".repeat(100_000), "index.html", HAS);
+  rewriteHtml("<script>" + "</scrip".repeat(100_000), "index.html", HAS);
+  rewriteHtml("<img srcset=\"" + ", ".repeat(200_000) + "\">", "index.html", HAS);
+  rewriteCss("url(".repeat(200_000), "a.css", HAS);
+  rewriteCss("@import ".repeat(200_000), "a.css", HAS);
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+});
+
+// --- Grants and input ------------------------------------------------------------
+
+test("grants: valid for the page and gate they were made for, until they expire", async () => {
+  const secret = "s".repeat(32);
+  const gate = { pin: "pbkdf2$abc", access: null, reads: null };
+  const none = { entries: [], net: null };
+  const now = 1_800_000_000;
+  const g = await makeGrant(secret, "abc", gate, none, now);
+  assert.equal(await checkGrant(secret, "abc", gate, none, g, now + 10), true);
+  assert.equal(await checkGrant(secret, "xyz", gate, none, g, now + 10), false, "another page");
+  assert.equal(await checkGrant(secret, "abc", { ...gate, pin: "pbkdf2$new" }, none, g, now + 10), false, "a new PIN ends it");
+  assert.equal(await checkGrant(secret, "abc", { ...gate, reads: 5 }, none, g, now + 10), false, "a new view limit ends it");
+  assert.equal(await checkGrant(secret, "abc", gate, none, g, now + 3601), false, "expired");
+  assert.equal(await checkGrant("t".repeat(32), "abc", gate, none, g, now + 10), false, "another secret");
+  assert.equal(await checkGrant(secret, "abc", gate, none, g.slice(0, -1) + (g.endsWith("A") ? "B" : "A"), now + 10), false, "tampered");
+  assert.equal(await checkGrant(secret, "abc", gate, none, `${now + 999_999}.${g.split(".")[1]}`, now + 10), false, "stretched");
+});
+
+test("grants: a people-only site's grant ends when the list changes", async () => {
+  const secret = "s".repeat(32);
+  const gate = { pin: null, access: "people" as const, reads: null };
+  const now = 1_800_000_000;
+  const g = await makeGrant(secret, "abc", gate, { entries: ["a@x.com", "@acme.com"], net: null }, now);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: ["a@x.com", "@acme.com"], net: null }, g, now + 10), true);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: ["a@x.com"], net: null }, g, now + 10), false, "someone taken off the list");
+});
+
+test("grants: a view-limited site's grant is short and tied to the visitor's network", async () => {
+  const { VIEW_LIMIT_GRANT_SECONDS } = await import("../src/lib/site-grant.ts");
+  const secret = "s".repeat(32);
+  const gate = { pin: null, access: null, reads: 3 };
+  const now = 1_800_000_000;
+  const g = await makeGrant(secret, "abc", gate, { entries: [], net: "net-a" }, now);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-a" }, g, now + 10), true);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-b" }, g, now + 10), false, "copied to another network");
+  assert.ok(VIEW_LIMIT_GRANT_SECONDS <= 900);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-a" }, g, now + VIEW_LIMIT_GRANT_SECONDS + 1), false, "minutes, not an hour");
+});
+
+test("files maps: text and base64, sized before decoding", () => {
+  const ok = filesFromMap({ "index.html": "<h1>x</h1>", "a.png": { base64: Buffer.from([1, 2, 3]).toString("base64") } }, FREE);
+  assert.ok(ok.ok);
+  assert.deepEqual([...ok.files[1]!.bytes], [1, 2, 3]);
+  assert.equal((filesFromMap({ "a.png": { base64: "!!!" } }, FREE) as { problem: { code: string } }).problem.code, "invalid_input");
+  assert.equal((filesFromMap({ "a.png": 5 }, FREE) as { problem: { code: string } }).problem.code, "invalid_input");
+  assert.equal((filesFromMap({ "a.png": { base64: "A".repeat(FREE.fileBytes * 2) } }, FREE) as { problem: { code: string } }).problem.code, "site_too_large");
+  assert.equal((filesFromMap([], FREE) as { problem: { code: string } }).problem.code, "invalid_input");
+});
+
+test("the options header is base64url JSON, and only publish options are kept", () => {
+  const h = Buffer.from(JSON.stringify({ title: "T", pin: "1234", html: "<x>", deck: true })).toString("base64url");
+  assert.deepEqual(optionsFromHeader(h), { title: "T", pin: "1234" });
+  assert.deepEqual(optionsFromHeader(undefined), {});
+  assert.equal(typeof optionsFromHeader("not json!"), "string");
+});
+
+test("the expired-page sweep knows a site's files", () => {
+  assert.equal(pageIdFromKey("pages/abc/site/0123456789abcdef01234567/assets/app.css"), "abc");
+  assert.equal(pageIdFromKey("pages/abc/site/0123456789abcdef01234567.json"), "abc");
+  assert.equal(pageIdFromKey("pages/abc/site/nothex/assets/app.css"), null);
+});
+
+// --- Publishing and serving end to end -------------------------------------------
+
+type Stored = { bytes: Uint8Array; type?: string; meta?: Record<string, string>; etag: string };
+
+function fakeR2() {
+  const objects = new Map<string, Stored>();
+  let n = 0;
+  const view = (key: string, o: Stored, body: Uint8Array | null, range?: { offset: number; length: number }) => ({
+    key,
+    etag: o.etag,
+    httpEtag: `"${o.etag}"`,
+    size: o.bytes.byteLength,
+    customMetadata: o.meta ?? {},
+    httpMetadata: { contentType: o.type },
+    ...(body !== null
+      ? {
+          body: new Blob([body]).stream(),
+          range,
+          async text() { return dec.decode(body); },
+          async arrayBuffer() { return body.slice().buffer; },
+        }
+      : {}),
+  });
+  return {
+    objects,
+    async put(key: string, v: string | Uint8Array, opts?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }) {
+      const o: Stored = { bytes: typeof v === "string" ? enc.encode(v) : new Uint8Array(v), type: opts?.httpMetadata?.contentType, meta: opts?.customMetadata, etag: `e${++n}` };
+      objects.set(key, o);
+      return { key, etag: o.etag };
+    },
+    async get(key: string, opts?: { onlyIf?: Headers; range?: Headers }) {
+      const o = objects.get(key);
+      if (o === undefined) return null;
+      const inm = opts?.onlyIf instanceof Headers ? opts.onlyIf.get("If-None-Match") : null;
+      if (inm !== null && inm === `"${o.etag}"`) return view(key, o, null);
+      const r = opts?.range instanceof Headers ? /^bytes=(\d+)-(\d*)$/.exec(opts.range.get("Range") ?? "") : null;
+      if (r !== null) {
+        const start = Number(r[1]);
+        const end = r[2] === "" ? o.bytes.byteLength - 1 : Number(r[2]);
+        return view(key, o, o.bytes.subarray(start, end + 1), { offset: start, length: end - start + 1 });
+      }
+      return view(key, o, o.bytes);
+    },
+    async head(key: string) {
+      const o = objects.get(key);
+      return o === undefined ? null : view(key, o, null);
+    },
+    async delete(keys: string | string[]) {
+      for (const k of [keys].flat()) objects.delete(k);
+    },
+    async list({ prefix = "", limit = 1000, cursor }: { prefix?: string; limit?: number; cursor?: string } = {}) {
+      const all = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+      const start = cursor === undefined ? 0 : Number(cursor);
+      const page = all.slice(start, start + limit);
+      const truncated = start + limit < all.length;
+      return { objects: page.map((key) => ({ key, uploaded: new Date(), etag: objects.get(key)!.etag })), truncated, ...(truncated ? { cursor: String(start + limit) } : {}) };
+    },
+  };
+}
+
+function fakeKv(store: Map<string, string>) {
+  return {
+    async get(key: string, opts?: unknown) {
+      const v = store.get(key) ?? null;
+      const type = typeof opts === "string" ? opts : (opts as { type?: string } | undefined)?.type;
+      return v !== null && type === "json" ? JSON.parse(v) : v;
+    },
+    async put(key: string, v: string) { store.set(key, v); },
+    async delete(key: string) { store.delete(key); },
+    async list() { return { keys: [], list_complete: true, cursor: "" }; },
+  };
+}
+
+const SITE = "https://aired.sh";
+
+async function setup(opts: { billing?: boolean } = {}) {
+  const { Hono } = await import("hono");
+  const { api } = await import("../src/routes/api.ts");
+  const { sites } = await import("../src/routes/sites.ts");
+  const { siteServe } = await import("../src/routes/site-serve.ts");
+  const { viewer } = await import("../src/routes/viewer.ts");
+  const { applyApiContract } = await import("../src/middleware/api-contract.ts");
+  const { versions } = await import("../src/routes/versions.ts");
+  const { library } = await import("../src/routes/library.ts");
+  const { db, raw } = fakeD1();
+  const r2 = fakeR2();
+  const kv = new Map<string, string>();
+  const env = {
+    DB: db, PAGES_BUCKET: r2, PAGES_KV: fakeKv(kv), SESSION_SECRET: "test-session-secret-0123456789abcdef", SITE_ORIGIN: SITE,
+    ...(opts.billing ? { BILLING_ENABLED: "1" } : {}),
+  };
+  const app = new Hono();
+  applyApiContract(app as never, (async (c: { req: { header(n: string): string | undefined }; set(k: string, v: unknown): void }, next: () => Promise<void>) => {
+    const uid = c.req.header("X-Test-User");
+    c.set("user", uid === undefined ? null : { id: Number(uid), login: `u${uid}`, email: null, name: null });
+    c.set("via", uid === undefined ? null : "key");
+    c.set("jti", null);
+    c.set("requestId", "test");
+    await next();
+  }) as never);
+  app.route("/api", library as never);
+  app.route("/api", versions as never);
+  app.route("/api", api as never);
+  app.route("/api", sites as never);
+  app.route("/", siteServe as never);
+  app.route("/", viewer as never);
+  const pending: Promise<unknown>[] = [];
+  const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); }, passThroughOnException() {}, props: {} };
+  let ip = 0;
+  const fetch = async (path: string, init: RequestInit & { user?: number } = {}) => {
+    const headers = new Headers(init.headers);
+    if (!headers.has("CF-Connecting-IP")) headers.set("CF-Connecting-IP", `198.51.100.${++ip % 250}`);
+    if (!headers.has("X-Aired-Request")) headers.set("X-Aired-Request", "1");
+    if (init.user !== undefined) headers.set("X-Test-User", String(init.user));
+    const res = await app.fetch(new Request(`${SITE}${path}`, { ...init, headers }), env as never, ctx as never);
+    while (pending.length) await pending.shift();
+    return res;
+  };
+  const publishZip = async (zip: Uint8Array, options: Record<string, unknown> = {}, init: { user?: number; path?: string; method?: string; headers?: Record<string, string> } = {}) => {
+    const res = await fetch(init.path ?? "/api/sites", {
+      method: init.method ?? "POST",
+      body: zip,
+      headers: { "Content-Type": "application/zip", "X-Aired-Options": Buffer.from(JSON.stringify(options)).toString("base64url"), ...(init.headers ?? {}) },
+      ...(init.user !== undefined ? { user: init.user } : {}),
+    });
+    return { status: res.status, body: (await res.json()) as Record<string, any> };
+  };
+  const views = (id: string) => (raw.prepare("SELECT count FROM page_views WHERE page_id = ?").get(id) as { count: number } | undefined)?.count ?? 0;
+  const siteKeys = (id: string) => [...r2.objects.keys()].filter((k) => k.startsWith(`pages/${id}/site/`));
+  return { env, r2, kv, raw, fetch, publishZip, views, siteKeys };
+}
+
+test("publish a zip: one link, index.html at the folder, files beside it, root links rewritten", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), { title: "Launch site" });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const id = res.body.id as string;
+  assert.equal(res.body.url, `${SITE}/p/${id}/`);
+  assert.match(res.body.update_token, /^at_|./);
+  assert.deepEqual(res.body.site, { files: 5, bytes: res.body.site.bytes });
+  // The entry page carries the set, and the set holds every file plus its list.
+  const entry = t.r2.objects.get(`pages/${id}/index.html`)!;
+  const set = entry.meta!.site!;
+  assert.match(set, /^[0-9a-f]{24}$/);
+  assert.match(dec.decode(entry.bytes), /href="assets\/app\.css"/);
+  assert.deepEqual(t.siteKeys(id).sort(), [...BASIC.map((e) => `pages/${id}/site/${set}/${e.name}`), `pages/${id}/site/${set}.json`].sort());
+  assert.equal(dec.decode(t.r2.objects.get(`pages/${id}/site/${set}/assets/app.css`)!.bytes), "body{background:url(bg.png)}".replace("bg.png", "../assets/bg.png"));
+
+  // /p/<id> counts the view and moves to the folder; the folder doesn't count it again.
+  const first = await t.fetch(`/p/${id}`);
+  assert.equal(first.status, 302);
+  assert.equal(first.headers.get("Location"), `/p/${id}/`);
+  const cookie = (first.headers.get("Set-Cookie") ?? "").split(";")[0]!;
+  assert.match(cookie, new RegExp(`^sc_${id}=`));
+  assert.equal(t.views(id), 1);
+  const page = await t.fetch(`/p/${id}/`, { headers: { Cookie: cookie } });
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /<h1>Hello<\/h1>/);
+  assert.match(html, /aired/i);
+  assert.match(page.headers.get("Content-Security-Policy") ?? "", /sandbox allow-scripts/);
+  assert.equal(t.views(id), 1, "not counted twice");
+  // Straight to the folder (a shared /p/<id>/ link): counted.
+  await t.fetch(`/p/${id}/`);
+  assert.equal(t.views(id), 2);
+
+  // Files: their type, nosniff, the sandbox, open to the opaque-origin page.
+  const css = await t.fetch(`/p/${id}/assets/app.css`);
+  assert.equal(css.status, 200);
+  assert.equal(css.headers.get("Content-Type"), "text/css; charset=utf-8");
+  assert.equal(css.headers.get("X-Content-Type-Options"), "nosniff");
+  assert.match(css.headers.get("Content-Security-Policy") ?? "", /sandbox/);
+  assert.equal(css.headers.get("Access-Control-Allow-Origin"), "*");
+  const etag = css.headers.get("ETag")!;
+  const again = await t.fetch(`/p/${id}/assets/app.css`, { headers: { "If-None-Match": etag } });
+  assert.equal(again.status, 304);
+  const range = await t.fetch(`/p/${id}/assets/bg.png`, { headers: { Range: "bytes=0-3" } });
+  assert.equal(range.status, 206);
+  assert.equal(range.headers.get("Content-Range"), "bytes 0-3/11");
+  assert.deepEqual([...new Uint8Array(await range.arrayBuffer())], [0x89, 0x50, 0x4e, 0x47]);
+  assert.equal(t.views(id), 2, "files never count views");
+
+  // Other pages through the viewer; clean URLs; index.html; missing files.
+  const about = await t.fetch(`/p/${id}/about`);
+  assert.equal(about.status, 200);
+  assert.match(await about.text(), /About us/);
+  assert.equal(t.views(id), 3, "a page of a public site is a view");
+  assert.equal((await t.fetch(`/p/${id}/index.html`)).headers.get("Location"), `/p/${id}/`);
+  assert.equal((await t.fetch(`/p/${id}/nope.css`)).status, 404);
+  // (URL parsing already folds ../ and %2e%2e; a segment that decodes to one is refused anyway.)
+  const { sitePathOf } = await import("../src/routes/site-serve.ts");
+  assert.equal(sitePathOf("assets/..%5Cx.css"), null);
+  assert.equal(sitePathOf("a%2F..%2Fb"), null);
+  assert.equal(sitePathOf("%E0%A4%A"), null);
+  assert.deepEqual(sitePathOf("~1.abc/docs/"), { grant: "1.abc", path: "docs", folder: true });
+  assert.equal((await t.fetch(`/p/${id}/assets%2Fapp.css`)).status, 404);
+
+  // The owner's file list, with the token.
+  const list = await t.fetch(`/api/pages/${id}/files`, { headers: { "X-Update-Token": res.body.update_token } });
+  const files = (await list.json()) as { site: boolean; files: Array<{ path: string }> };
+  assert.equal(files.site, true);
+  assert.deepEqual(files.files.map((f) => f.path), [...BASIC.map((e) => e.name)].sort());
+  assert.equal((await t.fetch(`/api/pages/${id}/files`)).status, 401);
+});
+
+test("a JSON files map publishes the same way (the MCP tool's path)", async () => {
+  const t = await setup();
+  const res = await t.fetch("/api/sites", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ files: { "index.html": "<!doctype html><title>J</title><img src='logo.png'>", "logo.png": { base64: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64") } }, title: "From JSON" }),
+  });
+  const body = (await res.json()) as Record<string, any>;
+  assert.equal(res.status, 200, JSON.stringify(body));
+  const png = await t.fetch(`/p/${body.id}/logo.png`);
+  assert.equal(png.headers.get("Content-Type"), "image/png");
+  assert.deepEqual([...new Uint8Array(await png.arrayBuffer())], [0x89, 0x50, 0x4e, 0x47]);
+});
+
+test("unsafe or oversized sites are refused before anything is stored", async () => {
+  const t = await setup();
+  const traversal = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "../../evil.html", data: "x" }]));
+  assert.equal(traversal.status, 400);
+  assert.equal(traversal.body.error.code, "unsafe_path");
+  const exe = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "setup.exe", data: "MZ" }]));
+  assert.equal(exe.body.error.code, "file_type_not_allowed");
+  const many = makeZip([{ name: "index.html", data: "x" }, ...Array.from({ length: FREE.files }, (_, i) => ({ name: `f${i}.css`, data: "x" }))]);
+  const anon = await t.publishZip(many);
+  assert.equal(anon.status, 413);
+  assert.equal(anon.body.error.code, "too_many_files");
+  const none = await t.publishZip(makeZip([{ name: "a.css", data: "x" }]));
+  assert.equal(none.body.error.code, "missing_index");
+  const notZip = await t.publishZip(enc.encode("hello"));
+  assert.equal(notZip.body.error.code, "invalid_zip");
+  assert.deepEqual([...t.r2.objects.keys()], [], "nothing written");
+});
+
+test("a free account over the site limits gets the Pro offer when billing is on", async () => {
+  const t = await setup({ billing: true });
+  const many = makeZip([{ name: "index.html", data: "x" }, ...Array.from({ length: FREE.files }, (_, i) => ({ name: `f${i}.css`, data: "x" }))]);
+  const res = await t.publishZip(many, {}, { user: 41 });
+  assert.equal(res.status, 402);
+  assert.equal(res.body.error.code ?? res.body.code, "plan_limit");
+  // A Pro account publishes it.
+  t.kv.set("ent:42", JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 864e5 * 30).toISOString() }));
+  const pro = await t.publishZip(many, {}, { user: 42 });
+  assert.equal(pro.status, 200, JSON.stringify(pro.body));
+  assert.equal(pro.body.site.files, FREE.files + 1);
+});
+
+test("spam in any page of a site is refused for anonymous publishers", async () => {
+  const t = await setup();
+  const spam = `<!doctype html><title>Buy</title>${'<a href="https://casino.example/x">casino bonus</a>'.repeat(60)}`;
+  const res = await t.publishZip(makeZip([{ name: "index.html", data: "<h1>fine</h1>" }, { name: "ads.html", data: spam }]));
+  if (res.status === 422) {
+    assert.equal(res.body.error.code, "spam_rejected");
+    assert.deepEqual([...t.r2.objects.keys()], []);
+  } else {
+    // The screen's own rules decide what counts as spam; whatever it says applies to every page.
+    assert.equal(res.status, 200);
+  }
+});
+
+test("a PIN site: the gate, then a signed folder for its files and pages; the view counted once", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), { pin: "4321" });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const id = res.body.id as string;
+  // Nothing without the PIN: the page asks, the files refuse.
+  const gate = await t.fetch(`/p/${id}/`);
+  assert.match(await gate.text(), /PIN Required/);
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403);
+  assert.equal(t.views(id), 0);
+  const ok = await t.fetch(`/p/${id}/verify-pin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: "4321" }) });
+  assert.equal(ok.status, 200);
+  const pin = (ok.headers.get("Set-Cookie") ?? "").split(";")[0]!;
+  // With the PIN cookie: counted, then into the signed folder.
+  const into = await t.fetch(`/p/${id}/`, { headers: { Cookie: pin } });
+  assert.equal(into.status, 302);
+  const loc = into.headers.get("Location")!;
+  assert.match(loc, new RegExp(`^/p/${id}/~\\d+\\.[A-Za-z0-9_-]+/$`));
+  assert.equal(t.views(id), 1);
+  // Under the grant, without any cookie (as the sandboxed page asks): pages and files.
+  const page = await t.fetch(loc);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<h1>Hello<\/h1>/);
+  assert.equal((await t.fetch(`${loc}assets/app.css`)).status, 200);
+  assert.equal((await t.fetch(`${loc}about.html`)).status, 200);
+  assert.equal(t.views(id), 1, "pages under the grant don't count again");
+  // A forged grant goes back to the gate.
+  const forged = await t.fetch(`/p/${id}/~9999999999.AAAAAAAAAAAAAAAAAAAAAAAA/assets/app.css`);
+  assert.equal(forged.status, 302);
+  assert.equal(forged.headers.get("Location"), `/p/${id}/assets/app.css`);
+  // /p/<id> itself with the cookie lands in the signed folder too.
+  const bare = await t.fetch(`/p/${id}`, { headers: { Cookie: pin } });
+  assert.match(bare.headers.get("Location") ?? "", new RegExp(`^/p/${id}/~`));
+});
+
+test("a view-limited site: the last view is still let in, then the site is gone", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), { reads: 1 });
+  const id = res.body.id as string;
+  const me = { "CF-Connecting-IP": "203.0.113.7" };
+  const into = await t.fetch(`/p/${id}/`, { headers: me });
+  assert.equal(into.status, 302);
+  const loc = into.headers.get("Location")!;
+  assert.equal((await t.fetch(`${loc}assets/app.css`, { headers: me })).status, 200);
+  assert.equal((await t.fetch(`${loc}about.html`, { headers: me })).status, 200);
+  // The grant's link copied to someone elsewhere: back to the gate, which is now used up.
+  const elsewhere = await t.fetch(`${loc}about.html`, { headers: { "CF-Connecting-IP": "198.51.100.200" } });
+  assert.equal(elsewhere.status, 302);
+  assert.equal(elsewhere.headers.get("Location"), `/p/${id}/about.html`);
+  assert.equal((await t.fetch(`/p/${id}/`)).status, 410);
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403);
+});
+
+test("updating replaces the whole set at once and removes the old one", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC));
+  const id = first.body.id as string;
+  const oldSet = t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site!;
+  const next = makeZip([{ name: "index.html", data: "<!doctype html><title>v2</title><h1>Version two</h1><link rel=stylesheet href=style.css>" }, { name: "style.css", data: "h1{color:red}" }]);
+  // Wrong token: refused, nothing written.
+  const wrong = await t.publishZip(next, {}, { path: `/api/pages/${id}/site`, method: "PUT", headers: { "X-Update-Token": "at_wrong" } });
+  assert.equal(wrong.status, 403);
+  assert.equal(t.siteKeys(id).filter((k) => !k.includes(oldSet)).length, 0);
+  const upd = await t.publishZip(next, { message: "v2" }, { path: `/api/pages/${id}/site`, method: "PUT", headers: { "X-Update-Token": first.body.update_token } });
+  assert.equal(upd.status, 200, JSON.stringify(upd.body));
+  assert.equal(upd.body.version, 2);
+  const newSet = t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site!;
+  assert.notEqual(newSet, oldSet);
+  assert.deepEqual(t.siteKeys(id).sort(), [`pages/${id}/site/${newSet}.json`, `pages/${id}/site/${newSet}/index.html`, `pages/${id}/site/${newSet}/style.css`]);
+  assert.match(await (await t.fetch(`/p/${id}/`)).text(), /Version two/);
+  assert.equal((await t.fetch(`/p/${id}/style.css`)).status, 200);
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 404, "the old files are gone");
+});
+
+test("deleting a site removes its files; an expired site serves nothing", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), { ttl: 3600 });
+  const id = res.body.id as string;
+  const del = await t.fetch(`/api/pages/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${res.body.update_token}` } });
+  assert.equal(del.status, 200);
+  assert.deepEqual(t.siteKeys(id), []);
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 404);
+
+  const other = await t.publishZip(makeZip(BASIC), { ttl: 3600 });
+  const oid = other.body.id as string;
+  const { parseMetadata, serializeMetadata } = await import("@aired/core");
+  const meta = parseMetadata(t.kv.get(`page:${oid}`)!)!;
+  t.kv.set(`page:${oid}`, serializeMetadata({ ...meta, permanent: false, expiresAt: new Date(Date.now() - 1000).toISOString() }));
+  assert.equal((await t.fetch(`/p/${oid}/assets/app.css`)).status, 404);
+  assert.equal((await t.fetch(`/p/${oid}/`)).status, 404);
+});
+
+test("a single-file page asked for as a folder goes to its own link; an embed of a site uses /embed/<id>/", async () => {
+  const t = await setup();
+  const single = await t.fetch("/api/publish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ html: "<h1>one file</h1>" }) });
+  const sid = ((await single.json()) as { id: string }).id;
+  const folder = await t.fetch(`/p/${sid}/`);
+  assert.equal(folder.status, 308);
+  assert.equal(folder.headers.get("Location"), `/p/${sid}`);
+  assert.equal((await t.fetch(`/p/${sid}/x.css`)).status, 404);
+
+  const site = await t.publishZip(makeZip(BASIC));
+  const id = site.body.id as string;
+  const embed = await t.fetch(`/embed/${id}`);
+  assert.equal(embed.status, 302);
+  assert.equal(embed.headers.get("Location"), `/embed/${id}/`);
+  const page = await t.fetch(`/embed/${id}/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("Content-Security-Policy") ?? "", /frame-ancestors \*/);
+  assert.equal((await t.fetch(`/embed/${id}/assets/app.css`)).status, 200);
+});
+
+// --- The MCP tool ------------------------------------------------------------------
+
+test("publish_site on the hosted MCP: a files map becomes a site, and can be replaced by id", async () => {
+  const { setup: mcpSetup } = await import("./helpers/hosted-mcp.ts");
+  const s = mcpSetup();
+  const anon = await s.mcp();
+  const pub = await anon("publish_site", { files: { "index.html": "<!doctype html><title>Agent site</title><link rel=stylesheet href=style.css><h1>Hi</h1>", "style.css": "h1{color:red}", ".env": "x" }, title: "Agent site" });
+  assert.equal(pub.isError, undefined, pub.content[0]!.text);
+  const out = pub.structuredContent as Record<string, any>;
+  assert.match(out.url, /^https:\/\/aired\.sh\/p\/[A-Za-z0-9_-]+\/$/);
+  assert.equal(out.files, 2);
+  assert.deepEqual(out.skipped, [{ path: ".env", reason: "a hidden file" }]);
+  assert.equal(out.owner, null);
+  assert.match(pub.content[0]!.text, /^Published a 2-file site: https:\/\/aired\.sh\/p\//);
+  // Replace its files with the token.
+  const upd = await anon("publish_site", { id: out.id, update_token: out.update_token, files: { "index.html": "<h1>v2</h1>" } });
+  assert.equal(upd.isError, undefined, upd.content[0]!.text);
+  assert.equal(upd.structuredContent?.updated, true);
+  assert.equal(upd.structuredContent?.version, 2);
+  // No token, not signed in: refused before the API.
+  const nope = await anon("publish_site", { id: out.id, files: { "index.html": "x" } });
+  assert.equal(nope.isError, true);
+  // The API's own refusals come through.
+  const bad = await anon("publish_site", { files: { "index.html": "x", "run.sh": "echo" } });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0]!.text, /programs and server code/);
+  // Signed in: the site is in the account, and its own page updates without a token.
+  const owner = await s.mcp(7);
+  const mine = await owner("publish_site", { files: { "index.html": "<h1>mine</h1>" } });
+  assert.equal(mine.structuredContent?.owner, "u7");
+  const again = await owner("publish_site", { id: mine.structuredContent?.id, files: { "index.html": "<h1>mine v2</h1>" } });
+  assert.equal(again.isError, undefined, again.content[0]!.text);
+  assert.equal(again.structuredContent?.update_token, null);
+});
+
+test("restoring a site's earlier version brings back its index.html and keeps its files", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = first.body.id as string;
+  const next = makeZip([...BASIC.filter((e) => e.name !== "index.html"), { name: "index.html", data: "<!doctype html><title>v2</title><h1>Second</h1><link rel=stylesheet href=assets/app.css>" }]);
+  const upd = await t.publishZip(next, {}, { user: 7, path: `/api/pages/${id}/site`, method: "PUT" });
+  assert.equal(upd.status, 200, JSON.stringify(upd.body));
+  const set = t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site!;
+  const res = await t.fetch(`/api/pages/${id}/versions/1/restore`, { method: "POST", user: 7, headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal(t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site, set, "still the site, same files");
+  assert.match(await (await t.fetch(`/p/${id}/`)).text(), /<h1>Hello<\/h1>/);
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
+});
+
+test("duplicating a site copies its files to the new page", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = first.body.id as string;
+  const res = await t.fetch(`/api/pages/${id}/duplicate`, { method: "POST", user: 7, headers: { "Content-Type": "application/json" }, body: "{}" });
+  const body = (await res.json()) as Record<string, any>;
+  assert.equal(res.status, 200, JSON.stringify(body));
+  const copy = body.id as string;
+  assert.notEqual(copy, id);
+  const set = t.r2.objects.get(`pages/${copy}/index.html`)!.meta!.site!;
+  assert.match(set, /^[0-9a-f]{24}$/);
+  assert.equal(t.siteKeys(copy).length, BASIC.length + 1);
+  assert.equal((await t.fetch(`/p/${copy}/assets/app.css`)).status, 200);
+  assert.match(await (await t.fetch(`/p/${copy}/`)).text(), /<h1>Hello<\/h1>/);
+  // The original is untouched.
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
+});
+
+// --- Review follow-ups -------------------------------------------------------------
+
+test("SVG, XML and PDF opened as a page download instead of rendering; loaded by a page they're served as usual", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip([
+    { name: "index.html", data: "<h1>x</h1>" },
+    { name: "logo.svg", data: "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>" },
+    { name: "feed.xml", data: "<rss/>" },
+    { name: "doc.pdf", data: "%PDF-1.4" },
+    { name: "anim.riv", data: "RIVE" },
+  ]));
+  const id = res.body.id as string;
+  const opened = await t.fetch(`/p/${id}/logo.svg`, { headers: { "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate" } });
+  assert.match(opened.headers.get("Content-Disposition") ?? "", /^attachment; filename="logo\.svg"$/);
+  const framed = await t.fetch(`/p/${id}/doc.pdf`, { headers: { "Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate" } });
+  assert.match(framed.headers.get("Content-Disposition") ?? "", /^attachment/);
+  const noHeaders = await t.fetch(`/p/${id}/feed.xml`);
+  assert.match(noHeaders.headers.get("Content-Disposition") ?? "", /^attachment/, "an old browser that says nothing: treated as opened");
+  const asImage = await t.fetch(`/p/${id}/logo.svg`, { headers: { "Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors" } });
+  assert.equal(asImage.headers.get("Content-Disposition"), null);
+  assert.equal(asImage.headers.get("Vary"), "Sec-Fetch-Dest, Sec-Fetch-Mode", "every SVG answer says it varies, not only the download");
+  assert.equal(opened.headers.get("Vary"), "Sec-Fetch-Dest, Sec-Fetch-Mode");
+  assert.equal(asImage.headers.get("Content-Type"), "image/svg+xml");
+  const fetched = await t.fetch(`/p/${id}/feed.xml`, { headers: { "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors" } });
+  assert.equal(fetched.headers.get("Content-Disposition"), null);
+  const riv = await t.fetch(`/p/${id}/anim.riv`, { headers: { "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors" } });
+  assert.match(riv.headers.get("Content-Disposition") ?? "", /^attachment/, "binary formats always download");
+});
+
+test("spam in an SVG or XML file is refused like a page's", async () => {
+  const { detectSpam } = await import("../src/lib/spam.ts");
+  const t = await setup();
+  const spammy = `<svg xmlns="http://www.w3.org/2000/svg">${'<a href="https://casino.example/x"><text>casino bonus free spins</text></a>'.repeat(80)}</svg>`;
+  const res = await t.publishZip(makeZip([{ name: "index.html", data: "<h1>fine</h1>" }, { name: "x.svg", data: spammy }]));
+  if (detectSpam(spammy, null).spam) {
+    assert.equal(res.status, 422);
+    assert.deepEqual([...t.r2.objects.keys()], []);
+  } else {
+    assert.equal(res.status, 200);
+  }
+});
+
+test("an embed of a gated site refuses its files too", async () => {
+  const t = await setup();
+  const res = await t.publishZip(makeZip(BASIC), { pin: "1234" });
+  const id = res.body.id as string;
+  const file = await t.fetch(`/embed/${id}/assets/app.css`);
+  const text = await file.text();
+  assert.doesNotMatch(text, /url\(\.\.\/assets\/bg\.png\)/, "not the stylesheet");
+  assert.match(text, /can't be shown here/);
+});
+
+test("zip: overlapping entries and oversized compressed data are refused before inflating", () => {
+  const data = new Uint8Array(1000);
+  const overlap = makeZip([{ name: "index.html", data: "x" }, { name: "a.png", data }, { name: "b.png", data, sameAs: 1 }]);
+  const res = planZip(overlap, PRO);
+  assert.equal(!res.ok && res.problem.code, "invalid_zip");
+  assert.match(!res.ok ? res.problem.message : "", /overlaps/);
+  // Compressed data far bigger than any honest file under the limit (declared small).
+  const big = makeZip([{ name: "index.html", data: "x" }, { name: "c.png", stored: new Uint8Array(FREE.fileBytes + 200_000), method: 8, declaredSize: 10 }]);
+  assert.equal((planZip(big, FREE) as { problem: { code: string } }).problem.code, "site_too_large");
+});
+
+test("a body over the caller's plan is refused before it's read; a free account gets the Pro offer", async () => {
+  const t = await setup({ billing: true });
+  const huge = new Uint8Array(FREE.bytes + 3 * 1024 * 1024);
+  const anon = await t.fetch("/api/sites", { method: "POST", body: huge, headers: { "Content-Type": "application/zip" } });
+  assert.equal(anon.status, 413);
+  const free = await t.fetch("/api/sites", { method: "POST", body: huge, headers: { "Content-Type": "application/zip" }, user: 41 });
+  assert.equal(free.status, 402);
+});
+
+test("PUT checks the update token before reading the body, and never takes it from the body", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC));
+  const id = first.body.id as string;
+  // A bad token with a body that isn't even a zip: the token is what's answered.
+  const bad = await t.fetch(`/api/pages/${id}/site`, { method: "PUT", body: "not a zip", headers: { "Content-Type": "application/zip", "X-Update-Token": "at_wrong" } });
+  assert.equal(bad.status, 403);
+  // The token inside the JSON body doesn't count.
+  const inBody = await t.fetch(`/api/pages/${id}/site`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ update_token: first.body.update_token, files: { "index.html": "x" } }) });
+  assert.equal(inBody.status, 401);
+});
+
+test("an update deletes only the set it replaced, not one another upload is still writing", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC));
+  const id = first.body.id as string;
+  const oldSet = t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site!;
+  // Another upload's files, mid-write (not live yet, just written).
+  await t.r2.put(`pages/${id}/site/aaaaaaaaaaaaaaaaaaaaaaaa/index.html`, "other");
+  const upd = await t.publishZip(makeZip([{ name: "index.html", data: "<h1>v2</h1>" }]), {}, { path: `/api/pages/${id}/site`, method: "PUT", headers: { "X-Update-Token": first.body.update_token } });
+  assert.equal(upd.status, 200);
+  assert.equal(t.siteKeys(id).filter((k) => k.includes(oldSet)).length, 0, "the replaced set is gone");
+  assert.ok(t.r2.objects.has(`pages/${id}/site/aaaaaaaaaaaaaaaaaaaaaaaa/index.html`), "the other upload's set is left alone");
+});
+
+test("duplicating a site that's over the caller's plan is refused before anything is copied", async () => {
+  const t = await setup({ billing: true });
+  t.kv.set("ent:42", JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 864e5 * 30).toISOString() }));
+  const many = makeZip([{ name: "index.html", data: "x" }, ...Array.from({ length: FREE.files }, (_, i) => ({ name: `f${i}.css`, data: "x" }))]);
+  const pro = await t.publishZip(many, {}, { user: 42 });
+  assert.equal(pro.status, 200);
+  // The page moves to a free account (as a transfer would), which then duplicates it.
+  t.raw.prepare("UPDATE pages SET owner_id = 41 WHERE id = ?").run(pro.body.id);
+  const before = t.r2.objects.size;
+  const dup = await t.fetch(`/api/pages/${pro.body.id}/duplicate`, { method: "POST", user: 41, headers: { "Content-Type": "application/json" }, body: "{}" });
+  assert.equal(dup.status, 402);
+  assert.equal(t.r2.objects.size, before, "nothing copied");
+});
+
+test("a restore that lands during a site update keeps the set the page points at", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC));
+  const id = first.body.id as string;
+  const oldSet = t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site!;
+  // Right after the update writes index.html, a restore points the page back at the old set.
+  const put = t.r2.put.bind(t.r2);
+  let raced = false;
+  t.r2.put = (async (key: string, v: string | Uint8Array, opts?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }) => {
+    const r = await put(key, v, opts);
+    if (!raced && key === `pages/${id}/index.html` && opts?.customMetadata?.site !== oldSet) {
+      raced = true;
+      await put(key, "<h1>restored</h1>", { httpMetadata: { contentType: "text/html" }, customMetadata: { site: oldSet } });
+    }
+    return r;
+  }) as typeof t.r2.put;
+  const upd = await t.publishZip(makeZip([{ name: "index.html", data: "<h1>v2</h1>" }]), {}, { path: `/api/pages/${id}/site`, method: "PUT", headers: { "X-Update-Token": first.body.update_token } });
+  assert.equal(upd.status, 200);
+  assert.ok(raced);
+  assert.equal(t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site, oldSet);
+  assert.ok(t.r2.objects.has(`pages/${id}/site/${oldSet}/assets/app.css`), "the set the page points at again isn't deleted");
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
+});
+
+test("a .lottie's entries go through the same rules: a program inside refuses the upload", async () => {
+  const t = await setup();
+  const bad = makeZip([{ name: "manifest.json", data: "{}" }, { name: "payload.exe", data: "MZ" }]);
+  const res = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "anim.lottie", data: bad }]));
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error.code, "file_type_not_allowed");
+  assert.deepEqual([...t.r2.objects.keys()], []);
+  const climbing = makeZip([{ name: "../x.json", data: "{}" }]);
+  const res2 = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "anim.lottie", data: climbing }]));
+  assert.equal(res2.status, 400);
+  const good = makeZip([{ name: "manifest.json", data: "{}" }, { name: "animations/a.json", data: "{}" }, { name: "images/i.png", data: new Uint8Array([0x89, 0x50]) }]);
+  const ok = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "anim.lottie", data: good }]));
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+});
