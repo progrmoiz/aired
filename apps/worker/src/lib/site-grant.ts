@@ -27,19 +27,25 @@
  *
  * A site locked to data rooms (lib/room-lock.ts) always needs a grant, and
  * its grant also says how the visitor came in: through one room
- * (`r<room><d|v>`, minted from a valid ?rk= item link) or as the page's
- * owner (`o<user id>`). That goes in the segment, `<exp>.<via>.<sig>`, and
- * the signature also covers the page's room lock material
- * (rooms-store.ts roomLockMaterial): a room's PIN, list or expiry changing,
- * the room going, or the page leaving it ends every grant minted through
- * any of its rooms. An owner grant opens files only; the owner's pages
- * still check the session (as people-only pages check their cookie), so a
- * copied owner link shows no page to anyone else.
+ * (`r<room><d|v><room gate>`, minted from a valid ?rk= item link) or as
+ * the page's owner (`o<user id>`). That goes in the segment,
+ * `<exp>.<via>.<sig>`, and the signature also covers the page's room lock
+ * material (rooms-store.ts roomLockMaterial): a room's PIN, list or expiry
+ * changing, the room going, or the page leaving it ends every grant minted
+ * through any of its rooms. A room grant is tied to the visitor's network,
+ * like a view limit's, so a forwarded link stops off that network; in-room
+ * navigation stays on it. An owner grant opens files only and lasts
+ * VIEW_LIMIT_GRANT_SECONDS; the owner's pages still check the session (as
+ * people-only pages check their cookie), so a copied owner link shows no
+ * page to anyone else.
  *
  * A site in a room but not locked to it gets a room grant too when it's
  * opened through the room, so its pages keep the room's frame and download
- * rule past the first page. That one is signed over the room's own gate
- * (`room:<gate>`) and checked against the room on every page.
+ * rule past the first page. Its signature covers the room's gate carried in
+ * the via, and its pages check the room still holds the page with that gate.
+ *
+ * A grant minted on a custom domain (routes/custom-host.ts) is bound to
+ * that host, and one minted on aired's own hosts works only there.
  *
  * No imports, so tests load it directly.
  */
@@ -58,45 +64,61 @@ function b64url(bytes: Uint8Array): string {
 
 export type GrantGate = { pin: string | null; access?: "people" | null | undefined; reads: number | null };
 
-/** What else a grant is tied to: the people list as it is now, and (view-limited sites) the visitor's network key. */
-export type GrantBinding = { entries: readonly string[]; net: string | null };
+/**
+ * What else a grant is tied to: the people list as it is now, the visitor's
+ * network key (view-limited sites and room grants: grantNeedsNetwork), and
+ * the custom domain it was minted on (null on aired's own hosts).
+ */
+export type GrantBinding = { entries: readonly string[]; net: string | null; host?: string | null };
 
-/** How a visitor came into a room-locked site: through one room (downloads on or off), or as its owner. */
-export type GrantVia = { kind: "room"; roomId: string; download: boolean } | { kind: "owner"; ownerId: number };
+/** How a visitor came into a room site: through one room (downloads on or off, its gate then), or as its owner. */
+export type GrantVia = { kind: "room"; roomId: string; download: boolean; gate: string } | { kind: "owner"; ownerId: number };
 
-/** A room-locked site's grant: the page's room lock material as it is now, and how the visitor came in. */
-export type GrantRoom = { lock: string; via: GrantVia };
+/**
+ * A room grant's context: how the visitor came in, and for a site locked to
+ * rooms its room lock material now (null for a site that isn't locked,
+ * whose grant stands on the room gate in the via).
+ */
+export type GrantRoom = { lock: string | null; via: GrantVia };
 
 const ROOM_ID = /^[A-Za-z0-9]{12}$/;
+const ROOM_GATE = /^[A-Za-z0-9_-]{11}$/;
 
 function viaText(via: GrantVia): string {
-  return via.kind === "room" ? `r${via.roomId}${via.download ? "d" : "v"}` : `o${via.ownerId}`;
+  return via.kind === "room" ? `r${via.roomId}${via.download ? "d" : "v"}${via.gate}` : `o${via.ownerId}`;
 }
 
 /** The via part of a segment, or null when it isn't one. Fixed shapes, no backtracking. */
 function parseVia(s: string): GrantVia | null {
-  if (s.length === 14 && s[0] === "r") {
+  if (s.length === 25 && s[0] === "r") {
     const roomId = s.slice(1, 13);
     const mode = s[13];
-    if (!ROOM_ID.test(roomId) || (mode !== "d" && mode !== "v")) return null;
-    return { kind: "room", roomId, download: mode === "d" };
+    const gate = s.slice(14);
+    if (!ROOM_ID.test(roomId) || (mode !== "d" && mode !== "v") || !ROOM_GATE.test(gate)) return null;
+    return { kind: "room", roomId, download: mode === "d", gate };
   }
   if (s.length >= 2 && s.length <= 16 && s[0] === "o" && /^[1-9]\d{0,14}$/.test(s.slice(1))) return { kind: "owner", ownerId: Number(s.slice(1)) };
   return null;
 }
 
-/** How long a grant for this gate lasts. */
-export function grantSeconds(gate: GrantGate): number {
-  return gate.reads !== null ? VIEW_LIMIT_GRANT_SECONDS : GRANT_SECONDS;
+/** How long a grant for this gate (and via) lasts: minutes for a view limit or an owner's grant, else an hour. */
+export function grantSeconds(gate: GrantGate, via: GrantVia | null = null): number {
+  return gate.reads !== null || via?.kind === "owner" ? VIEW_LIMIT_GRANT_SECONDS : GRANT_SECONDS;
+}
+
+/** Whether a grant is tied to the visitor's network: a view limit's, and a room's. */
+export function grantNeedsNetwork(gate: GrantGate, via: GrantVia | null): boolean {
+  return gate.reads !== null || via?.kind === "room";
 }
 
 async function mac(secret: string, id: string, exp: number, gate: GrantGate, bind: GrantBinding, room: GrantRoom | null): Promise<string> {
   const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const people = gate.access === "people" ? `people:${bind.entries.join(",")}` : "";
-  const net = gate.reads !== null ? (bind.net ?? "") : "";
-  // A room-locked site's grant: a different message, so a plain grant never passes for one.
-  const rooms = room === null ? "" : `\nrooms\n${viaText(room.via)}\n${room.lock}`;
-  const msg = `aired-site-grant\n${id}\n${exp}\n${gate.pin ?? ""}\n${people}\n${gate.reads ?? ""}\n${net}${rooms}`;
+  const net = grantNeedsNetwork(gate, room?.via ?? null) ? (bind.net ?? "") : "";
+  // A room grant: a different message, so a plain grant never passes for one, nor a locked site's for an unlocked one's.
+  const rooms = room === null ? "" : room.lock === null ? `\nroom-visit\n${viaText(room.via)}` : `\nrooms\n${viaText(room.via)}\n${room.lock}`;
+  const host = bind.host ? `\nhost\n${bind.host}` : "";
+  const msg = `aired-site-grant\n${id}\n${exp}\n${gate.pin ?? ""}\n${people}\n${gate.reads ?? ""}\n${net}${rooms}${host}`;
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(msg)));
   return b64url(sig.subarray(0, 18));
 }
@@ -111,7 +133,7 @@ export function siteNeedsGrant(meta: GrantGate, roomLocked = false): boolean {
 
 /** A grant segment (without the ~), good for grantSeconds(gate). `room` for a site locked to rooms. */
 export async function makeGrant(secret: string, id: string, gate: GrantGate, bind: GrantBinding, nowSec: number, room: GrantRoom | null = null): Promise<string> {
-  const exp = nowSec + grantSeconds(gate);
+  const exp = nowSec + grantSeconds(gate, room?.via ?? null);
   const sig = await mac(secret, id, exp, gate, bind, room);
   return room === null ? `${exp}.${sig}` : `${exp}.${viaText(room.via)}.${sig}`;
 }
@@ -133,6 +155,11 @@ export function parseGrant(grant: string): GrantParts | null {
   return { exp: Number(parts[0]), via, sig: parts[parts.length - 1]! };
 }
 
+/** Whether a parsed grant's expiry is in its window now: the first check, before anything is read for it. */
+export function grantInWindow(g: GrantParts, gate: GrantGate, nowSec: number): boolean {
+  return g.exp > nowSec && g.exp <= nowSec + grantSeconds(gate, g.via) + 60;
+}
+
 /**
  * Whether a parsed grant is valid for this page, gate and binding now.
  * `room` is what a grant that names a via must have been signed over: the
@@ -143,7 +170,7 @@ export function parseGrant(grant: string): GrantParts | null {
 export async function verifyGrant(secret: string, id: string, gate: GrantGate, bind: GrantBinding, g: GrantParts, nowSec: number, room: GrantRoom | null): Promise<boolean> {
   if (!secret) return false;
   if ((g.via === null) !== (room === null)) return false;
-  if (g.exp <= nowSec || g.exp > nowSec + grantSeconds(gate) + 60) return false;
+  if (!grantInWindow(g, gate, nowSec)) return false;
   const want = await mac(secret, id, g.exp, gate, bind, room);
   if (g.sig.length !== want.length) return false;
   let diff = 0;

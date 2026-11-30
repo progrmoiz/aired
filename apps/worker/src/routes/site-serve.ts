@@ -7,7 +7,7 @@ import { viewWrite } from "../lib/view-write.js";
 import { EMBED_CSP, PAGE_CSP } from "../middleware/security.js";
 import { contentTypeOf, extensionOf, isHtmlPath } from "../lib/site-files.ts";
 import { setOf, siteFileKey } from "../lib/site-store.ts";
-import { checkCountedMark, parseGrant, siteNeedsGrant, verifyGrant, type GrantRoom, type GrantVia } from "../lib/site-grant.ts";
+import { checkCountedMark, grantInWindow, parseGrant, siteNeedsGrant, verifyGrant, type GrantRoom, type GrantVia } from "../lib/site-grant.ts";
 import { countedCookie, encodeSitePath, grantNetwork, siteFolder } from "../lib/site-links.ts";
 import { plainNotFound, servePage } from "./viewer.js";
 import { embedCard, embedRefusal } from "../lib/embed.ts";
@@ -141,17 +141,16 @@ export async function serveSiteAt(c: C, m: SiteMount, rest: string): Promise<Res
   const gated = siteNeedsGrant(meta, lock !== null);
   let granted = false;
   let via: GrantVia | null = null;
-  // The room a room grant names, checked now; undefined until it's needed.
-  let roomVisit: RoomVisit | null | undefined;
-  const parts = parsed.grant === null ? null : parseGrant(parsed.grant);
-  // A grant through a room on a site that isn't locked (lib/site-grant.ts): checked against that room's gate now.
-  if (parts !== null && lock === null && parts.via?.kind === "room") {
-    const v = await grantRoomVisit(c, id, meta.ownerId, parts.via);
-    if (v instanceof Response) return v;
-    roomVisit = v;
-  }
-  if (parts !== null && (gated || roomVisit != null)) {
-    // The grant is tied to the people list as it is now and, for a view limit, to the visitor's network.
+  // Cheap checks first, nothing read for them: the segment's shape and its expiry window.
+  const parts0 = parsed.grant === null ? null : parseGrant(parsed.grant);
+  const parts = parts0 !== null && grantInWindow(parts0, meta, nowSec) ? parts0 : null;
+  // A locked site takes only grants with a via (an owner's for its owner now); an unlocked one plain grants
+  // when it's gated, and room grants from a room that opened it (lib/site-grant.ts).
+  const fits = parts !== null && (lock !== null
+    ? parts.via !== null && (parts.via.kind === "room" || parts.via.ownerId === meta.ownerId)
+    : parts.via === null ? gated : parts.via.kind === "room");
+  if (parts !== null && fits) {
+    // The grant is tied to the people list as it is now and, for a view limit or a room, to the visitor's network.
     let entries: string[] = [];
     try {
       if (meta.access === "people") entries = await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env));
@@ -159,24 +158,26 @@ export async function serveSiteAt(c: C, m: SiteMount, rest: string): Promise<Res
       console.error("access list read failed for a site grant", { id, err: String(err) });
       return plain(503, "This page can't be opened right now. Try again in a minute.");
     }
-    const net = await grantNetwork(c.env.SESSION_SECRET, meta, c.req.raw.headers);
-    // What a grant that names a via was signed over: a locked page's rooms, or the one room that opened an unlocked page.
-    let room: GrantRoom | null = null;
-    if (parts.via !== null) {
-      if (lock !== null) room = { lock, via: parts.via };
-      else if (roomVisit != null) room = { lock: `room:${roomVisit.gate}`, via: parts.via };
-    }
-    // A locked page takes only grants with a via; an owner's grant is for the page's owner now.
-    const fits = lock === null ? parts.via === null || room !== null : parts.via !== null && (parts.via.kind === "room" || parts.via.ownerId === meta.ownerId);
-    granted = fits && (await verifyGrant(c.env.SESSION_SECRET, id, meta, { entries, net }, parts, nowSec, room));
+    const net = await grantNetwork(c.env.SESSION_SECRET, meta, c.req.raw.headers, parts.via);
+    // A grant with a via was signed over a locked site's rooms now, or (unlocked) the room gate it carries.
+    const room: GrantRoom | null = parts.via === null ? null : { lock, via: parts.via };
+    granted = await verifyGrant(c.env.SESSION_SECRET, id, meta, { entries, net, host: m.customHost }, parts, nowSec, room);
     if (granted) via = parts.via;
   }
+  const goBack = () => new Response(null, {
+    status: 302,
+    headers: { Location: `${folderUrl}${encodeSitePath(parsed.path)}${parsed.folder && parsed.path !== "" ? "/" : ""}${url.search}`, "Cache-Control": "private, no-store" },
+  });
+  // A page under a room grant: that room, checked now. On a site that isn't locked, a room that no longer
+  // opens it (or whose gate changed) ends the grant: back to the plain path. A locked one the viewer refuses.
+  const pageVisit = async (): Promise<RoomVisit | null | Response> => {
+    const visit = await grantRoomVisit(c, id, meta.ownerId, via);
+    if (visit === null && via?.kind === "room" && lock === null) return goBack();
+    return visit;
+  };
   if (parsed.grant !== null) {
     // An old or wrong grant (or a site no longer gated): the same path without it, where the gate is.
-    if (!granted) {
-      const back = `${folderUrl}${encodeSitePath(parsed.path)}${parsed.folder && parsed.path !== "" ? "/" : ""}${url.search}`;
-      return new Response(null, { status: 302, headers: { Location: back, "Cache-Control": "private, no-store" } });
-    }
+    if (!granted) return goBack();
   }
   const base = granted ? `${folderUrl}~${parsed.grant}/` : folderUrl;
 
@@ -185,7 +186,7 @@ export async function serveSiteAt(c: C, m: SiteMount, rest: string): Promise<Res
   if (parsed.folder && path !== "") path = `${path}/index.html`;
   if (path === "" || path === "index.html") {
     if (path === "index.html") return c.redirect(`${base}${url.search}`, 301);
-    const visit = roomVisit !== undefined ? roomVisit : await grantRoomVisit(c, id, meta.ownerId, via);
+    const visit = await pageVisit();
     if (visit instanceof Response) return visit;
     return entryPage(c, m, granted, head.etag, granted ? visit : null);
   }
@@ -205,7 +206,7 @@ export async function serveSiteAt(c: C, m: SiteMount, rest: string): Promise<Res
   if (isHtmlPath(path)) {
     // A page of the site: checked it's there before the viewer counts a view for it.
     if ((await c.env.PAGES_BUCKET.head(key)) === null) return missing();
-    const visit = roomVisit !== undefined ? roomVisit : await grantRoomVisit(c, id, meta.ownerId, via);
+    const visit = await pageVisit();
     if (visit instanceof Response) return visit;
     return servePage(c, embed, id, m.customHost, { key, entryEtag: head.etag, granted, counted: false, path, roomVisit: granted ? visit : null, folder: folderUrl });
   }
@@ -224,7 +225,9 @@ export async function serveSiteAt(c: C, m: SiteMount, rest: string): Promise<Res
 async function grantRoomVisit(c: C, id: string, ownerId: number | null, via: GrantVia | null): Promise<RoomVisit | null | Response> {
   if (via === null || via.kind !== "room") return null;
   try {
-    return await roomVisitThrough(c, via.roomId, id, ownerId, via.download);
+    const visit = await roomVisitThrough(c, via.roomId, id, ownerId, via.download);
+    // The room's gate as the grant was minted under it: a new PIN, list or mode ends it.
+    return visit !== null && visit.gate === via.gate ? visit : null;
   } catch (err) {
     console.error("room check failed for a site page", { id, err: String(err) });
     return plain(503, "This page can't be opened right now. Try again in a minute.");

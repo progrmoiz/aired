@@ -401,6 +401,32 @@ test("grants: a view-limited site's grant is short and tied to the visitor's net
   assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-a" }, g, now + VIEW_LIMIT_GRANT_SECONDS + 1), false, "minutes, not an hour");
 });
 
+test("grants: an owner's grant lasts minutes; a room grant is tied to the visitor's network; any grant to the host it was minted on", async () => {
+  const { VIEW_LIMIT_GRANT_SECONDS, GRANT_SECONDS } = await import("../src/lib/site-grant.ts");
+  const secret = "s".repeat(32);
+  const gate = { pin: null, access: null, reads: null };
+  const now = 1_800_000_000;
+  const owner = { lock: "r1:1:pin:h", via: { kind: "owner" as const, ownerId: 7 } };
+  const og = await makeGrant(secret, "abc", gate, { entries: [], net: null }, now, owner);
+  assert.equal(Number(og.split(".")[0]), now + VIEW_LIMIT_GRANT_SECONDS, "an owner's grant: minutes");
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: null }, og, now + VIEW_LIMIT_GRANT_SECONDS - 1, owner), true);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: null }, og, now + VIEW_LIMIT_GRANT_SECONDS + 1, owner), false);
+  const room = { lock: "r1:1:pin:h", via: { kind: "room" as const, roomId: "AAAAAAAAAAAA", download: false, gate: "abcdefghijk" } };
+  const rg = await makeGrant(secret, "abc", gate, { entries: [], net: "net-a" }, now, room);
+  assert.equal(Number(rg.split(".")[0]), now + GRANT_SECONDS);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-a" }, rg, now + 10, room), true);
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-b" }, rg, now + 10, room), false, "forwarded off the network");
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-a" }, rg, now + 10, { ...room, lock: "r1:2:pin:h" }), false, "the room changed");
+  assert.equal(await checkGrant(secret, "abc", gate, { entries: [], net: "net-a" }, rg, now + 10, { ...room, lock: null }), false, "a locked site's grant isn't an unlocked one's");
+  const pin = { pin: "pbkdf2$abc", access: null, reads: null };
+  const here = await makeGrant(secret, "abc", pin, { entries: [], net: null, host: "share.acme.com" }, now);
+  assert.equal(await checkGrant(secret, "abc", pin, { entries: [], net: null, host: "share.acme.com" }, here, now + 10), true);
+  assert.equal(await checkGrant(secret, "abc", pin, { entries: [], net: null, host: null }, here, now + 10), false, "not on aired.sh");
+  assert.equal(await checkGrant(secret, "abc", pin, { entries: [], net: null, host: "other.example.com" }, here, now + 10), false, "not on another domain");
+  const aired = await makeGrant(secret, "abc", pin, { entries: [], net: null }, now);
+  assert.equal(await checkGrant(secret, "abc", pin, { entries: [], net: null, host: "share.acme.com" }, aired, now + 10), false, "an aired.sh grant on a custom domain");
+});
+
 test("files maps: text and base64, sized before decoding", () => {
   const ok = filesFromMap({ "index.html": "<h1>x</h1>", "a.png": { base64: Buffer.from([1, 2, 3]).toString("base64") } }, FREE);
   assert.ok(ok.ok);
@@ -499,7 +525,7 @@ function fakeKv(store: Map<string, string>) {
 
 const SITE = "https://aired.sh";
 
-async function setup(opts: { billing?: boolean } = {}) {
+async function setup(opts: { billing?: boolean; ip?: string } = {}) {
   const { Hono } = await import("hono");
   const { api } = await import("../src/routes/api.ts");
   const { sites } = await import("../src/routes/sites.ts");
@@ -538,7 +564,8 @@ async function setup(opts: { billing?: boolean } = {}) {
   let ip = 0;
   const fetch = async (path: string, init: RequestInit & { user?: number } = {}) => {
     const headers = new Headers(init.headers);
-    if (!headers.has("CF-Connecting-IP")) headers.set("CF-Connecting-IP", `198.51.100.${++ip % 250}`);
+    // Each request from its own network, unless the test is one visitor on one network (room grants are tied to it).
+    if (!headers.has("CF-Connecting-IP")) headers.set("CF-Connecting-IP", opts.ip ?? `198.51.100.${++ip % 250}`);
     if (!headers.has("X-Aired-Request")) headers.set("X-Aired-Request", "1");
     if (init.user !== undefined) headers.set("X-Test-User", String(init.user));
     const res = await app.fetch(new Request(`${SITE}${path}`, { ...init, headers }), env as never, ctx as never);
@@ -1057,7 +1084,7 @@ async function enterSite(t: Awaited<ReturnType<typeof setup>>, link: string) {
 }
 
 test("a site locked to a room: no file or page outside the room; inside it, every page and file under a room grant", async () => {
-  const t = await setup();
+  const t = await setup({ ip: "203.0.113.5" });
   const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const id = res.body.id as string;
@@ -1074,7 +1101,7 @@ test("a site locked to a room: no file or page outside the room; inside it, ever
   assert.equal((await t.fetch(`/p/${id}/~${plainGrant}/assets/app.css`)).status, 302);
   // Through the room: into a room grant, and the site's relative links work from there.
   const { loc, base } = await enterSite(t, links.get(id)!);
-  assert.match(base, new RegExp(`~\\d+\\.r${room.id}v\\.`), "the grant names the room");
+  assert.match(base, new RegExp(`~\\d+\\.r${room.id}v[A-Za-z0-9_-]{11}\\.`), "the grant names the room and its gate");
   const entry = await t.fetch(loc);
   assert.equal(entry.status, 200);
   assert.match(await entry.text(), /<h1>Hello<\/h1>/);
@@ -1090,7 +1117,7 @@ test("a site locked to a room: no file or page outside the room; inside it, ever
 });
 
 test("a room-locked site's grants end when the room changes: a new PIN, an expiry, the page leaving, the room going", async () => {
-  const t = await setup();
+  const t = await setup({ ip: "203.0.113.5" });
   const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
   const id = res.body.id as string;
   const css = async (base: string) => (await t.fetch(`${base}assets/app.css`)).status;
@@ -1135,7 +1162,7 @@ test("a room-locked site's grants end when the room changes: a new PIN, an expir
 });
 
 test("a room-locked site's owner gets an owner grant: files load, but a copied link shows nobody else a page", async () => {
-  const t = await setup();
+  const t = await setup({ ip: "203.0.113.5" });
   const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
   const id = res.body.id as string;
   await siteRoom(t, [id]);
@@ -1155,14 +1182,14 @@ test("a room-locked site's owner gets an owner grant: files load, but a copied l
 });
 
 test("a site in a room it isn't locked to keeps the room's frame on its other pages", async () => {
-  const t = await setup();
+  const t = await setup({ ip: "203.0.113.5" });
   const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
   const id = res.body.id as string;
   const { room, links } = await siteRoom(t, [id], { access: "public" });
   // Not locked: the plain link still works for anyone.
   assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
   const { base } = await enterSite(t, links.get(id)!);
-  assert.match(base, new RegExp(`\\.r${room.id}v\\.`));
+  assert.match(base, new RegExp(`\\.r${room.id}v[A-Za-z0-9_-]{11}\\.`));
   const about = await t.fetch(`${base}about.html`);
   assert.equal(about.status, 200);
   assert.match(about.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'self'/);
@@ -1234,7 +1261,7 @@ test("a site on a custom domain is served in its own folder there, with the same
 // --- With PAGES_ORIGIN on (lib/pages-origin.ts) ----------------------------------------------
 
 test("pages origin on: rooms frame their items from it, items there allow aired.sh as their frame, and a locked page points its owner to their rooms", async () => {
-  const t = await setup();
+  const t = await setup({ ip: "203.0.113.5" });
   (t.env as Record<string, unknown>).PAGES_ORIGIN = "https://aired.page";
   const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
   const id = res.body.id as string;
@@ -1267,4 +1294,102 @@ test("pages origin on: rooms frame their items from it, items there allow aired.
   assert.equal(off.headers.get("X-Frame-Options"), "SAMEORIGIN");
   assert.match(off.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'self'$/);
   assert.doesNotMatch(await off.text(), /dashboard#rooms/);
+});
+
+// --- Grant review follow-ups -------------------------------------------------------------
+
+test("a room grant forwarded to another network stops; a junk room grant is refused before any room is looked up", async () => {
+  const t = await setup({ ip: "203.0.113.5" });
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = res.body.id as string;
+  const { room, links } = await siteRoom(t, [id], { access: "public" });
+  const { base } = await enterSite(t, links.get(id)!);
+  assert.equal((await t.fetch(`${base}about.html`)).status, 200, "in-room navigation on the visitor's network");
+  const fwd = await t.fetch(`${base}about.html`, { headers: { "CF-Connecting-IP": "198.51.100.77" } });
+  assert.equal(fwd.status, 302, "the same link on another network");
+  assert.equal(fwd.headers.get("Location"), `/p/${id}/about.html`);
+  // Count room lookups (rooms-store.ts itemOpensThrough) while junk grants are tried.
+  let lookups = 0;
+  const prepare = t.env.DB.prepare.bind(t.env.DB);
+  (t.env.DB as { prepare: unknown }).prepare = (sql: string) => {
+    if (sql.includes("SELECT r.* FROM rooms r JOIN room_items i")) lookups++;
+    return prepare(sql);
+  };
+  const via = `r${room.id}v${"A".repeat(11)}`;
+  const now = Math.floor(Date.now() / 1000);
+  for (const junk of [`${now - 10}.${via}.${"A".repeat(24)}`, `${now + 999_999}.${via}.${"A".repeat(24)}`, `${now + 60}.${via}.${"A".repeat(24)}`]) {
+    const r = await t.fetch(`/p/${id}/~${junk}/about.html`);
+    assert.equal(r.status, 302, junk);
+  }
+  assert.equal(lookups, 0, "expired, stretched and forged grants never reach D1's rooms");
+  assert.equal((await t.fetch(`${base}about.html`)).status, 200);
+  assert.ok(lookups > 0, "a real one is checked against its room");
+});
+
+test("a room-A grant ends when the page leaves room A, even though it stays in room B; room B's link still opens it", async () => {
+  const t = await setup({ ip: "203.0.113.5" });
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = res.body.id as string;
+  // Pro keeps more than one room.
+  (t.env as Record<string, unknown>).BILLING_ENABLED = "1";
+  t.kv.set("ent:7", JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString() }));
+  const a = await siteRoom(t, [id], { access: "pin", pin: "2468" });
+  const b = await siteRoom(t, [id], { access: "pin", pin: "1357" });
+  const inA = await enterSite(t, a.links.get(id)!);
+  assert.match(inA.base, new RegExp(`\\.r${a.room.id}`));
+  assert.equal((await t.fetch(`${inA.base}about.html`)).status, 200);
+  assert.equal((await t.fetch(`/api/rooms/${a.room.id}/items/${id}`, { method: "DELETE", user: 7 })).status, 200);
+  assert.equal((await t.fetch(`${inA.base}assets/app.css`)).status, 302, "room A's grant is dead for files");
+  assert.equal((await t.fetch(`${inA.base}about.html`)).status, 302, "and pages");
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403, "still locked outside its rooms");
+  // Room B still holds it: its (unchanged) item link opens it under a new grant.
+  const inB = await enterSite(t, b.links.get(id)!);
+  assert.match(inB.base, new RegExp(`\\.r${b.room.id}`));
+  assert.equal((await t.fetch(`${inB.base}about.html`)).status, 200);
+  assert.equal((await t.fetch(`${inB.base}assets/app.css`)).status, 200);
+});
+
+test("grants are bound to the host they were minted on: aired.sh's don't open a custom domain's /<page-id>/~grant/, nor loosen its framing", async () => {
+  const t = await setup({ ip: "203.0.113.5" });
+  const viewLimited = await t.publishZip(makeZip(BASIC), { reads: 50 }, { user: 7 });
+  assert.equal(viewLimited.status, 200, JSON.stringify(viewLimited.body));
+  const vid = viewLimited.body.id as string;
+  const roomed = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const rid = roomed.body.id as string;
+  (t.env as Record<string, unknown>).BILLING_ENABLED = "1";
+  t.kv.set("ent:7", JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString() }));
+  t.raw.prepare("INSERT INTO custom_domains (id, user_id, hostname, verify_token, cf_id, status, status_at, created_at, verified_at) VALUES ('dom_h', 7, 'share.acme.com', 't', 'ch', 'active', 1, 1, 1)").run();
+  const { serveCustomHost } = await import("../src/routes/custom-host.ts");
+  const pending: Promise<unknown>[] = [];
+  const ctx = { waitUntil(p: Promise<unknown>) { pending.push(p); }, passThroughOnException() {}, props: {} };
+  const custom = async (path: string) => {
+    const r = await serveCustomHost(new Request(`https://share.acme.com${path}`, { headers: { "CF-Connecting-IP": "203.0.113.5" } }), t.env as never, ctx as never);
+    while (pending.length) await pending.shift();
+    return r;
+  };
+  // A view-limited site's grant from aired.sh, on the custom domain: back to the plain path.
+  const into = await t.fetch(`/p/${vid}`);
+  const airedLoc = into.headers.get("Location")!;
+  const grant = /~([^/]+)\//.exec(airedLoc)![1]!;
+  assert.equal((await t.fetch(`${airedLoc}assets/app.css`)).status, 200, "it works where it was minted");
+  const there = await custom(`/${vid}/~${grant}/assets/app.css`);
+  assert.equal(there.status, 302);
+  assert.equal(there.headers.get("Location"), `/${vid}/assets/app.css`);
+  // One minted on the custom domain works there, and not on aired.sh.
+  const entry = await custom(`/${vid}/`);
+  assert.equal(entry.status, 302);
+  const customLoc = entry.headers.get("Location")!;
+  assert.match(customLoc, new RegExp(`^/${vid}/~[^/]+/$`));
+  assert.equal((await custom(`${customLoc}assets/app.css`)).status, 200);
+  const customGrant = /~([^/]+)\//.exec(customLoc)![1]!;
+  assert.equal((await t.fetch(`/p/${vid}/~${customGrant}/assets/app.css`)).status, 302);
+  // A room grant from aired.sh (an unlocked site in a public room): no room on the custom domain, no 'self' framing.
+  const { links } = await siteRoom(t, [rid], { access: "public" });
+  const inRoom = await enterSite(t, links.get(rid)!);
+  const roomGrant = /~([^/]+)\//.exec(inRoom.base)![1]!;
+  const page = await custom(`/${rid}/~${roomGrant}/about.html`);
+  assert.equal(page.status, 302, "refused there");
+  const plainPage = await custom(`/${rid}/about.html`);
+  assert.equal(plainPage.status, 200);
+  assert.match(plainPage.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
 });

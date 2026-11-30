@@ -8,16 +8,16 @@
  * Only .ts imports, so tests load it directly.
  */
 
-import { countedMark, makeGrant, siteNeedsGrant, type GrantGate, type GrantRoom } from "./site-grant.ts";
+import { countedMark, grantNeedsNetwork, makeGrant, siteNeedsGrant, type GrantGate, type GrantRoom, type GrantVia } from "./site-grant.ts";
 import { networkKey } from "./visitor-key.ts";
 
 /**
- * The network a view-limited site's grant is tied to: a keyed hash of the
- * visitor's address (lib/visitor-key.ts), never the address itself, and
- * only for those grants. Null for every other site.
+ * The network a view-limited site's grant, or a room grant, is tied to: a
+ * keyed hash of the visitor's address (lib/visitor-key.ts), never the
+ * address itself, and only for those grants. Null for every other grant.
  */
-export async function grantNetwork(secret: string, gate: GrantGate, headers: Headers): Promise<string | null> {
-  return gate.reads !== null ? await networkKey(secret, headers.get("CF-Connecting-IP") ?? "unknown") : null;
+export async function grantNetwork(secret: string, gate: GrantGate, headers: Headers, via: GrantVia | null = null): Promise<string | null> {
+  return grantNeedsNetwork(gate, via) ? await networkKey(secret, headers.get("CF-Connecting-IP") ?? "unknown") : null;
 }
 
 /** The name of a public site's "already counted" cookie. */
@@ -49,6 +49,8 @@ export async function siteRedirect(input: {
   room?: GrantRoom | null;
   /** The site's folder when it isn't siteFolder(id, embed): a custom domain's /<path>/. */
   folder?: string;
+  /** The custom domain the grant is minted on (null on aired's own hosts): it works only there. */
+  host?: string | null;
   path: string;
   search: string;
   nowSec: number;
@@ -57,7 +59,7 @@ export async function siteRedirect(input: {
   const headers = new Headers({ "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" });
   const room = input.room ?? null;
   if (siteNeedsGrant(input.gate, room !== null)) {
-    const grant = await makeGrant(input.secret, input.id, input.gate, { entries: input.entries, net: await grantNetwork(input.secret, input.gate, input.headers) }, input.nowSec, room);
+    const grant = await makeGrant(input.secret, input.id, input.gate, { entries: input.entries, net: await grantNetwork(input.secret, input.gate, input.headers, room?.via ?? null), host: input.host ?? null }, input.nowSec, room);
     headers.set("Location", `${folder}~${grant}/${encodeSitePath(input.path)}${input.search}`);
     return new Response(null, { status: 302, headers });
   }

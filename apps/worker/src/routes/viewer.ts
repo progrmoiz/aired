@@ -280,9 +280,10 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   // that let them in (its ?rk= link doesn't survive the site's relative links), or as the owner.
   // A site opened through a room it isn't locked to gets one too, signed over that room's gate,
   // so its other pages stay in the room's frame (lib/site-grant.ts).
+  const roomVia = roomVisit === null ? null : { kind: "room" as const, roomId: roomVisit.roomId, download: roomVisit.download, gate: roomVisit.gate };
   const siteRoom: GrantRoom | null = roomLock !== null
-    ? { lock: roomLock, via: roomVisit !== null ? { kind: "room", roomId: roomVisit.roomId, download: roomVisit.download } : { kind: "owner", ownerId: metadata.ownerId! } }
-    : roomVisit !== null ? { lock: `room:${roomVisit.gate}`, via: { kind: "room", roomId: roomVisit.roomId, download: roomVisit.download } } : null;
+    ? { lock: roomLock, via: roomVia ?? { kind: "owner", ownerId: metadata.ownerId! } }
+    : roomVia !== null ? { lock: null, via: roomVia } : null;
   if ((site === undefined && setOf(obj) !== null) || (site !== undefined && !site.granted && siteNeedsGrant(metadata, siteRoom !== null))) {
     return siteRedirect({
       secret: c.env.SESSION_SECRET, id, embed, gate: metadata, path: site?.path ?? "", search: new URL(c.req.url).search, nowSec: Math.floor(Date.now() / 1000),
@@ -291,6 +292,8 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
       room: siteRoom,
       // On a custom domain the site lives under the path it was opened at, or its id (routes/custom-host.ts).
       folder: site?.folder ?? (custom ? `/${id}/` : undefined),
+      // A grant minted on a custom domain works only there (lib/site-grant.ts).
+      host: customHost,
     });
   }
   const etag = site?.entryEtag ?? obj.etag;
@@ -349,13 +352,16 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   if (restricted) headers.set("Cache-Control", "private, no-store");
   // Inside a data room the page sits in the room's frame on aired's own origin, which
   // is another origin when pages are served from PAGES_ORIGIN (lib/pages-origin.ts).
+  // Never loosened on a custom domain: rooms frame items from aired's own hosts only.
   if (roomVisit !== null) {
-    const onPagesOrigin = !custom && pagesOriginConfig(c.env) !== null;
-    headers.set("Content-Security-Policy", (headers.get("Content-Security-Policy") ?? "").replace("frame-ancestors 'none'", onPagesOrigin ? `frame-ancestors 'self' ${origin}` : "frame-ancestors 'self'"));
-    // X-Frame-Options can't name another origin: there, frame-ancestors alone decides.
-    if (onPagesOrigin) headers.delete("X-Frame-Options");
-    else headers.set("X-Frame-Options", "SAMEORIGIN");
     headers.set("Cache-Control", "private, no-store");
+    if (!custom) {
+      const onPagesOrigin = pagesOriginConfig(c.env) !== null;
+      headers.set("Content-Security-Policy", (headers.get("Content-Security-Policy") ?? "").replace("frame-ancestors 'none'", onPagesOrigin ? `frame-ancestors 'self' ${origin}` : "frame-ancestors 'self'"));
+      // X-Frame-Options can't name another origin: there, frame-ancestors alone decides.
+      if (onPagesOrigin) headers.delete("X-Frame-Options");
+      else headers.set("X-Frame-Options", "SAMEORIGIN");
+    }
   }
 
   // Extract title from HTML for OG tags (linear: a crafted page can't make this slow).
