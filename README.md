@@ -299,7 +299,7 @@ POST /api/rooms   { "name": "Acme – Series A", "access": "email", "items": ["<
 GET  /api/rooms/:id/activity
 ```
 
-One link (`/r/<id>`) for a set of your pages and PDFs, with one rule: `public`, `pin`, `email` (any confirmed email) or `people` (listed emails and domains). A room never opens a page outside it, and a page keeps its own PIN or list inside it. Free: 1 room of 3 items; Pro: 100 rooms of 200. See [Data rooms](https://aired.sh/docs#rooms).
+One link (`/r/<id>`) for a set of your pages and PDFs, with one rule: `public`, `pin`, `email` (any confirmed email) or `people` (listed emails and domains). Pages added to a room that isn't public are locked to rooms by default (`room_only`: their plain `/p/<id>` link opens only for you), a room never opens a page outside it, and a page keeps its own PIN or list inside it. Free: 1 room of 3 items; Pro: 100 rooms of 200. See [Data rooms](https://aired.sh/docs#rooms).
 
 ---
 

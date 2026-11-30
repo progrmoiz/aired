@@ -55,7 +55,7 @@ aired room create "Acme – Series A" --email --add <id>,<id>   # several pages 
 aired room <room id> activity             # who looked at what, and for how long
 ```
 
-Over MCP it's `publish_document` with `pdf_base64` (or `file_path` on the local server), then `create_room`, `update_room` and `get_room_activity`. PowerPoint and Keynote files aren't taken: ask the user to export a PDF first. A page keeps its own PIN inside a room, and a room never opens a page that isn't in it.
+Over MCP it's `publish_document` with `pdf_base64` (or `file_path` on the local server), then `create_room`, `update_room` and `get_room_activity`. PowerPoint and Keynote files aren't taken: ask the user to export a PDF first. A PDF is public to anyone with the link unless it has a PIN or sits in a room that isn't public (those lock it to the room). A page keeps its own PIN inside a room, and a room never opens a page that isn't in it.
 
 ## Send it as an image, PowerPoint or Markdown
 

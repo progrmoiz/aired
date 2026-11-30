@@ -150,7 +150,7 @@ aired room Xk3pQ9aB2cDe set --people "sarah@acme.com, @acme.com"   # only these 
 aired room Xk3pQ9aB2cDe activity          # each person: visits, time, time on each item
 ```
 
-A room is one link (`/r/<id>`) for a set of your pages and PDFs. Visitors see an index beside the item they picked. A page keeps its own PIN or list inside a room, and downloads are on only where the page allows them. Free keeps 1 room of 3 items; Pro 100 rooms of 200.
+A room is one link (`/r/<id>`) for a set of your pages and PDFs. Visitors see an index beside the item they picked. Pages added to a room that isn't public are locked to rooms (their plain link opens only for you): `aired room <id> unlock <page>` lets a page's own link work again, `lock` locks one. A page keeps its own PIN or list inside a room, and downloads are on only where the page allows them. Free keeps 1 room of 3 items; Pro 100 rooms of 200.
 
 ## aired thumbnail, aired transfer
 
