@@ -607,7 +607,7 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
               const req = new Set(t?.input_schema?.required ?? [])
               return (
                 <Field id={id('args')} label="Arguments" optional hint={props.length > 0
-                  ? <>It takes {props.map(([k, v], i) => <span key={k}>{i > 0 && ', '}<code className="font-mono">{k}</code>{req.has(k) ? ' (required)' : ''}{v?.description ? ` — ${v.description.slice(0, 80)}` : ''}</span>)}.</>
+                  ? <>It takes {props.map(([k, v], i) => <span key={k}>{i > 0 && ', '}<code className="font-mono">{k}</code>{req.has(k) ? ' (required)' : ''}{v?.description ? ` — ${v.description.slice(0, 80).replace(/\.$/, '')}` : ''}</span>)}.</>
                   : 'JSON, sent to the tool on every refresh.'}>
                   <Textarea id={id('args')} value={d.args} onChange={(e) => set('args', e.target.value)} className="font-mono text-[13px] md:text-[13px]" rows={3} spellCheck={false}
                     placeholder={'{ "team": "ENG", "limit": 50 }'} aria-invalid={bad('config.arguments')} />
