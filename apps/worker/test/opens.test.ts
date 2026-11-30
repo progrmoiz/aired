@@ -12,7 +12,7 @@ const { deleteAccountRows } = await import("../src/lib/billing/forget.ts");
 const O = await import("../src/lib/opens.ts");
 const { pruneOpens } = await import("../src/lib/opens-store.ts");
 const { runOpenAlerts } = await import("../src/lib/open-alerts.ts");
-const { OPEN_LIMITS, ALERT_QUIET_MS, ALERT_PAGE_GAP_SECONDS, VISIT_GAP_MS } = await import("../src/lib/open-limits.ts");
+const { OPEN_LIMITS, ALERT_QUIET_MS, ALERT_PAGE_GAP_SECONDS, VISIT_GAP_MS, OPENS_PER_NETWORK_DAY, OPENS_PER_PAGE_DAY, OPEN_UPDATES_PER_LOAD } = await import("../src/lib/open-limits.ts");
 const { pageGate } = await import("../src/lib/collect-token.ts");
 
 const OWNER = 7;
@@ -321,7 +321,7 @@ test("an open counts only after ~1.5 s on screen, once per load; pings add visib
   assert.ok(t.rows()[0]!.ms < 20_000, "clamped to the time since the open");
   // Nothing about the viewer: no IP, user agent or cookie column exists.
   const cols = (t.raw.prepare("PRAGMA table_info(page_opens)").all() as Json[]).map((c) => c.name);
-  assert.deepEqual(cols, ["page_id", "load_id", "owner_id", "recipient", "opened_at", "last_at", "ms", "slides", "country", "device", "limited"]);
+  assert.deepEqual(cols, ["page_id", "load_id", "owner_id", "recipient", "opened_at", "last_at", "ms", "slides", "country", "device", "limited", "updates"]);
 });
 
 test("beacons from bots, other pages, forged or stale tokens are not counted", async () => {
@@ -607,6 +607,58 @@ test("a Free alert says the page was opened, not by whom; a page that changed ha
 function ALERT_MAX_WAIT_MS_PLUS() {
   return 31 * 60_000;
 }
+
+// --- Abuse limits (security review) -------------------------------------------------------------
+
+test("a flood of anonymous opens from one network stops at its share, and never uses up recipients' budget", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.add("pg", OWNER);
+  const l = await t.link("pg", "Acme – Sarah");
+  const flood = { "CF-Connecting-IP": "198.51.100.7" };
+  for (let i = 0; i < OPENS_PER_NETWORK_DAY; i++) await t.visit("/p/pg", flood);
+  await t.visit("/p/pg", flood);
+  assert.equal(t.rows().length, OPENS_PER_NETWORK_DAY, "one network's share is used up");
+  // Another network still counts.
+  await t.visit("/p/pg", { "CF-Connecting-IP": "203.0.113.50" });
+  assert.equal(t.rows().length, OPENS_PER_NETWORK_DAY + 1);
+  // The page's whole anonymous budget used up (many networks): a recipient's open still counts.
+  t.raw.prepare("INSERT OR REPLACE INTO rate_limits (bucket, window_start, count, expires_at) VALUES (?, ?, ?, ?)").run("opens:p:pg", Date.now(), OPENS_PER_PAGE_DAY, Date.now() + 86_400_000);
+  await t.visit("/p/pg", { "CF-Connecting-IP": "192.0.2.1" });
+  assert.equal(t.rows().filter((r) => r.recipient === "").length, OPENS_PER_NETWORK_DAY + 1, "anonymous opens stopped");
+  await t.visit(`/p/pg?r=${l.id}`, flood);
+  assert.equal(t.rows().filter((r) => r.recipient === `l:${l.id}`).length, 1, "Sarah's open still counted");
+});
+
+test("one page load can't write forever: pings stop after OPEN_UPDATES_PER_LOAD", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  const token = await t.visit("/p/pg");
+  await t.beacon("pg", { token, phase: "ping", ms: 4000 });
+  assert.equal(t.rows()[0]!.updates, 1);
+  t.raw.prepare("UPDATE page_opens SET updates = ?, opened_at = opened_at - 600000").run(OPEN_UPDATES_PER_LOAD);
+  assert.equal((await t.beacon("pg", { token, phase: "ping", ms: 90_000 })).status, 204);
+  assert.equal(t.rows()[0]!.ms, 4000, "nothing written past the cap");
+});
+
+test("an alert queued after a page changed hands goes to its new owner, never the previous one", async () => {
+  const t = await setup({ pro: [OWNER, OTHER] });
+  await t.add("pg", OWNER);
+  await t.post("/api/pages/pg/alerts", { mode: "every" }, t.as(OWNER), "PUT");
+  await t.visit("/p/pg"); // queued under the first owner
+  // The page moves to OTHER, who turns on alerts; a visit is queued under them.
+  t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = 'pg'").run(OTHER);
+  const meta = JSON.parse((await t.env.PAGES_KV.get("page:pg"))!);
+  await t.env.PAGES_KV.put("page:pg", JSON.stringify({ ...meta, ownerId: OTHER }));
+  await t.post("/api/pages/pg/alerts", { mode: "every" }, t.as(OTHER), "PUT");
+  await t.visit("/p/pg");
+  // The old owner's queued entry comes first.
+  t.raw.prepare("UPDATE open_alert_queue SET queued_at = queued_at - 100000 WHERE owner_id = ?").run(OWNER);
+  t.raw.prepare("UPDATE page_opens SET last_at = last_at - ?").run(ALERT_QUIET_MS * 3);
+  const { sent, sender } = sink();
+  await runOpenAlerts(t.env as never, Date.now() + ALERT_QUIET_MS * 2, sender);
+  assert.deepEqual(sent.map((m) => m.to), [`owner${OTHER}@example.com`]);
+  assert.equal(t.queue().length, 0);
+});
 
 // --- Cleanup -------------------------------------------------------------------------------------
 

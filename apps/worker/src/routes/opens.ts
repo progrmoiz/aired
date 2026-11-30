@@ -15,7 +15,7 @@ import { gateMaterial } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { isEmail, normalizeEmail } from "../lib/access-list.ts";
 import { bearerToken } from "../lib/page-token.ts";
-import { OPEN_MIN_MS, OPENS_KEEP_DAYS, OPENS_PER_PAGE_DAY } from "../lib/open-limits.ts";
+import { OPEN_MIN_MS, OPENS_KEEP_DAYS, OPENS_PER_NETWORK_DAY, OPENS_PER_PAGE_DAY } from "../lib/open-limits.ts";
 import {
   LINK_TOKEN, buildReport, cleanLinkName, countryOf, deviceOf, isBotAgent, linkUrl, parseOpenBeacon, privacySignal, verifyOpenToken, type LinkInfo,
 } from "../lib/opens.ts";
@@ -119,12 +119,19 @@ openBeacon.post("/c/:id/open", async (c) => {
     }
     // The browser said it was visible long enough; a beacon that says less isn't an open.
     if (b.ms < OPEN_MIN_MS && !b.limited) return beaconProblem(c, 422, "invalid_input", `An open needs at least ${OPEN_MIN_MS} ms on screen.`);
-    if (!(await takeDurableSlot(c.env.DB, `opens:p:${id}`, { limit: OPENS_PER_PAGE_DAY, windowSeconds: 86_400 }, now))) {
-      return c.body(null, 204);
-    }
     // A recipient link turned off (or made by a previous owner) since the page was served counts as nobody.
     let recipient = check.recipient;
     if (recipient.startsWith("l:") && !(await liveLink(c.env.DB, id, ownerId, recipient.slice(2)))) recipient = "";
+    // Anyone can load a public page and send opens, so anonymous opens have their own daily
+    // budget, and one network only a small share of it: a flood of fake opens can't use up
+    // the budget of opens through recipient links or confirmed emails (their tokens can't be faked).
+    const day = { windowSeconds: 86_400 };
+    const caps: Array<[string, number]> = recipient === ""
+      ? [[`opens:n:${id}:${network}`, OPENS_PER_NETWORK_DAY], [`opens:p:${id}`, OPENS_PER_PAGE_DAY]]
+      : [[`opens:r:${id}`, OPENS_PER_PAGE_DAY]];
+    for (const [bucket, limit] of caps) {
+      if (!(await takeDurableSlot(c.env.DB, bucket, { limit, ...day }, now))) return c.body(null, 204);
+    }
     const fresh = await insertOpen(c.env.DB, {
       pageId: id, loadId: check.loadId, ownerId, recipient, now, ms: b.ms, slides: b.slides,
       country: countryOf(c.req.raw.headers), device: deviceOf(ua), limited,

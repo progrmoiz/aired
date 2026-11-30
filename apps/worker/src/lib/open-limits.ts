@@ -29,7 +29,7 @@ export type OpenLimits = {
 
 export const OPEN_LIMITS: { free: OpenLimits; pro: OpenLimits } = {
   free: { linksPerPage: 0, perRecipient: false, timeOnPage: false, slides: false, everyVisitAlerts: false, recipientAlerts: false, alertsPerDay: 20 },
-  pro: { linksPerPage: 200, perRecipient: true, timeOnPage: true, slides: true, everyVisitAlerts: true, recipientAlerts: true, alertsPerDay: 200 },
+  pro: { linksPerPage: 200, perRecipient: true, timeOnPage: true, slides: true, everyVisitAlerts: true, recipientAlerts: true, alertsPerDay: 100 },
 };
 
 /** A page load counts as an open once it has been visible this long in a real browser. */
@@ -38,8 +38,15 @@ export const OPEN_MIN_MS = 1500;
 export const VISIT_GAP_MS = 30 * 60 * 1000;
 /** How long opens are kept, and how far back the report reads. */
 export const OPENS_KEEP_DAYS = 90;
-/** New opens one page records in 24 hours; past it, opens aren't recorded until the window ends. */
+/**
+ * New opens one page records in 24 hours, counted apart for anonymous opens and for opens
+ * through a recipient link or confirmed email; past it, opens aren't recorded until the window ends.
+ */
 export const OPENS_PER_PAGE_DAY = 5000;
+/** Anonymous opens of one page one network can record in 24 hours. */
+export const OPENS_PER_NETWORK_DAY = 50;
+/** Beacons after the open that one page load can record (about 4 hours of minute pings). */
+export const OPEN_UPDATES_PER_LOAD = 300;
 /** Visible time one page load can add up to: a tab left open isn't a day-long read. */
 export const OPEN_MAX_MS = 4 * 60 * 60 * 1000;
 

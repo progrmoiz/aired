@@ -29,6 +29,7 @@ CREATE INDEX recipient_links_owner ON recipient_links (owner_id);
 --   country    CF-IPCountry; device desktop|mobile|tablet|other
 --   limited    1 when the browser sent Do Not Track or Global Privacy Control:
 --              the open counts, but no time, slides, country or device are kept
+--   updates    beacons after the open, capped per load (OPEN_UPDATES_PER_LOAD)
 -- Never the IP address, the user agent or a cookie. Kept 90 days.
 CREATE TABLE page_opens (
   page_id TEXT NOT NULL,
@@ -42,6 +43,7 @@ CREATE TABLE page_opens (
   country TEXT NOT NULL DEFAULT '',
   device TEXT NOT NULL DEFAULT '',
   limited INTEGER NOT NULL DEFAULT 0,
+  updates INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (page_id, load_id)
 ) WITHOUT ROWID;
 CREATE INDEX page_opens_page ON page_opens (page_id, opened_at);

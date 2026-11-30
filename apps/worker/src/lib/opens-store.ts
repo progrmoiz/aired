@@ -8,7 +8,7 @@
  */
 
 import { newLinkToken, parseSlides, type LinkInfo, type OpenRow } from "./opens.ts";
-import { OPENS_KEEP_DAYS, VISIT_GAP_MS } from "./open-limits.ts";
+import { OPEN_UPDATES_PER_LOAD, OPENS_KEEP_DAYS, VISIT_GAP_MS } from "./open-limits.ts";
 
 // --- Recipient links -----------------------------------------------------------
 
@@ -116,7 +116,8 @@ export async function insertOpen(
  * Later beacons from the same load: its visible time and slide times so far.
  * Time never goes down, and can't run ahead of the clock since the open
  * (plus the threshold that came before it). A load that was never counted,
- * or that sent Do Not Track / GPC, keeps nothing new.
+ * that sent Do Not Track / GPC, or that has sent OPEN_UPDATES_PER_LOAD
+ * already (a forged client looping) keeps nothing new and writes nothing.
  */
 export async function updateOpen(db: D1Database, pageId: string, loadId: string, ownerId: number, ms: number, slides: Record<string, number> | null, now: number): Promise<boolean> {
   const res = await db
@@ -124,10 +125,11 @@ export async function updateOpen(db: D1Database, pageId: string, loadId: string,
       `UPDATE page_opens SET
          last_at = MAX(last_at, ?),
          ms = MAX(ms, MIN(?, ? - opened_at + 10000)),
-         slides = COALESCE(?, slides)
-       WHERE page_id = ? AND load_id = ? AND owner_id = ? AND limited = 0`,
+         slides = COALESCE(?, slides),
+         updates = updates + 1
+       WHERE page_id = ? AND load_id = ? AND owner_id = ? AND limited = 0 AND updates < ?`,
     )
-    .bind(now, ms, now, slides === null ? null : JSON.stringify(slides), pageId, loadId, ownerId)
+    .bind(now, ms, now, slides === null ? null : JSON.stringify(slides), pageId, loadId, ownerId, OPEN_UPDATES_PER_LOAD)
     .run();
   return (res.meta?.changes ?? 0) > 0;
 }

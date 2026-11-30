@@ -53,7 +53,6 @@ async function sendForPage(env: OpenAlertsEnv, pageId: string, now: number, send
   const queued = await queuedFor(env.DB, pageId);
   if (queued.length === 0) return;
   const page = await env.DB.prepare("SELECT title, owner_id, deleted_at FROM pages WHERE id = ?").bind(pageId).first<{ title: string | null; owner_id: number | null; deleted_at: number | null }>();
-  const ownerId = queued[0]!.ownerId;
   // Gone, or someone else's now: the old owner's alerts never go to anyone.
   const stale = queued.filter((q) => page === null || page.deleted_at !== null || page.owner_id !== q.ownerId || now - q.queuedAt > ALERT_DROP_MS);
   if (stale.length > 0) {
@@ -61,7 +60,9 @@ async function sendForPage(env: OpenAlertsEnv, pageId: string, now: number, send
     result.dropped += stale.length;
   }
   const live = queued.filter((q) => !stale.includes(q));
-  if (live.length === 0 || page === null) return;
+  if (live.length === 0 || page === null || page.owner_id === null) return;
+  // The page's owner now, from its row: never a queued entry's, which may be a previous owner's.
+  const ownerId = page.owner_id;
 
   // Which visits are over (or have waited long enough).
   type Ready = { loadId: string; item: AlertItem; key: string };
