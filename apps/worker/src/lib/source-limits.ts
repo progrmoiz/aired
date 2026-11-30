@@ -89,6 +89,31 @@ export const MAX_API_PAGES = 20;
  */
 export const INPUT_MAX_ROWS = 50_000;
 
+// --- MCP sources (lib/source-mcp.ts, lib/source-oauth.ts) --------------------
+/**
+ * Requests one MCP run (or tool listing) makes to the MCP server: initialize,
+ * its notification, tools/list pages, tools/call, a retry after a 401, and
+ * closing the session. An OAuth sign-in adds at most two requests to its
+ * token endpoint (before the run, and after a 401), inside the run's deadline.
+ */
+export const MCP_MAX_REQUESTS = 10;
+/** Pages of tools/list read while looking for the tool (100 tools a page is typical). */
+export const MCP_TOOL_PAGES = 5;
+/** An MCP session lives at most this long, inside the run's own deadline. */
+export const MCP_SESSION_MS = 20_000;
+/** A tool's arguments, as JSON. */
+export const MCP_ARGS_MAX_BYTES = 4 * 1024;
+/** Tools a listing answers with. */
+export const MCP_TOOLS_LISTED = 200;
+/** Bytes a listing (or a sign-in step: metadata, registration, tokens) may read. */
+export const MCP_META_MAX_BYTES = 1024 * 1024;
+/** How long a started sign-in (OAuth) waits for the owner's consent. */
+export const MCP_OAUTH_FLOW_SECONDS = 15 * 60;
+/** Refresh an OAuth access token this long before it expires. */
+export const MCP_REFRESH_EARLY_MS = 5 * 60_000;
+/** Connections (signed-in MCP servers) per account. */
+export const MCP_CONNECTIONS_PER_ACCOUNT = 20;
+
 // --- The cron (index.ts runDataSources, lib/source-runner.ts) ---------------
 /** Due sources a cron run takes. */
 export const CRON_BATCH = 30;

@@ -20,7 +20,10 @@ const DEVICE_RETURN = /^\/device\?code=[A-Z0-9-]{1,16}$/;
 /** /authorize?… (an MCP client's OAuth request, resumed after signing in). Same path, URL-safe query. */
 const AUTHORIZE_RETURN = /^\/authorize\?[A-Za-z0-9\-._~%!$&'()*+,;=:@/?]{1,4000}$/;
 
+/** /connect/mcp/finish?t=… (an MCP server's sign-in, finished once the owner is signed in to aired; routes/source-connect.ts). */
+const CONNECT_FINISH_RETURN = /^\/connect\/mcp\/finish\?t=[A-Za-z0-9_-]{43}$/;
+
 export function isAllowedReturn(path: string): boolean {
-  return ALLOWED_RETURN_PATHS.includes(path) || path.startsWith(ALLOWED_RETURN_PREFIX) || DEVICE_RETURN.test(path) || AUTHORIZE_RETURN.test(path);
+  return ALLOWED_RETURN_PATHS.includes(path) || path.startsWith(ALLOWED_RETURN_PREFIX) || DEVICE_RETURN.test(path) || AUTHORIZE_RETURN.test(path) || CONNECT_FINISH_RETURN.test(path);
 }
 

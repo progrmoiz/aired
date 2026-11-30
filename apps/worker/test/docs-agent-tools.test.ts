@@ -12,7 +12,7 @@ const toolsIn = (code: string) => [...code.matchAll(/registerTool\(\s*"(\w+)"/g)
 test("the docs name every MCP tool both servers register", () => {
   // get_template and the data source tools are registered from files both servers share.
   const shared = [...toolsIn(read("apps/worker/src/lib/mcp-templates.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-sources.ts"))];
-  assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ["add_source", "list_sources", "refresh_source", "remove_source", "get_source_runs"]);
+  assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ["add_source", "list_sources", "refresh_source", "remove_source", "list_source_tools", "connect_source_server", "get_source_runs"]);
   const hosted = [...toolsIn(read("apps/worker/src/routes/mcp.ts")), ...shared];
   const stdio = [...toolsIn(read("apps/mcp/src/index.ts")), ...shared];
   assert.ok(hosted.length >= 8 && stdio.length >= 4);

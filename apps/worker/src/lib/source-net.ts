@@ -25,16 +25,25 @@
 
 import { MAX_REDIRECTS } from "./source-limits.ts";
 
-export type FetchErrorCode = "blocked_url" | "timeout" | "too_large" | "http_error" | "network" | "dns";
+/**
+ * Why a fetch failed. The last four are MCP sources' (lib/source-mcp.ts):
+ * the tool isn't read-only (the run pauses the source), the server needs
+ * sign-in and has none, its sign-in must be redone, or the tool answered
+ * with an error.
+ */
+export type FetchErrorCode = "blocked_url" | "timeout" | "too_large" | "http_error" | "network" | "dns" | "not_read_only" | "auth_required" | "reconnect" | "tool_error";
 
 export class SourceFetchError extends Error {
   code: FetchErrorCode;
   status: number | undefined;
-  constructor(code: FetchErrorCode, message: string, status?: number) {
+  /** A 401's WWW-Authenticate header (an MCP server's sign-in challenge); never a secret. */
+  challenge: string | undefined;
+  constructor(code: FetchErrorCode, message: string, status?: number, challenge?: string) {
     super(message);
     this.name = "SourceFetchError";
     this.code = code;
     this.status = status;
+    this.challenge = challenge;
   }
 }
 
@@ -108,6 +117,14 @@ export function publicIpv6(host: string): boolean {
   if ((g[0]! & 0xff00) === 0xff00) return false; // multicast
   return true;
 }
+
+/**
+ * Text from a remote server made safe to store and show: control characters
+ * (C0, DEL and C1, so ESC sequences too) become spaces, so an error or a
+ * description can't move a terminal's cursor or rewrite its screen.
+ */
+// eslint-disable-next-line no-control-regex
+export const plainText = (s: string): string => s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ");
 
 export type UrlCheck = { ok: true; url: URL; ip: boolean } | { ok: false; error: string };
 
@@ -186,6 +203,13 @@ export type SafeFetchOptions = {
   ownHosts: readonly string[];
   resolve: Resolver;
   fetcher?: typeof fetch;
+  /**
+   * Stop reading once this says the answer is complete (an MCP server's
+   * event stream, which may stay open after its reply). Gets each new chunk
+   * of text once, so it can keep its own state in linear time; the byte cap
+   * and deadline still apply. It may throw to fail the read.
+   */
+  stopWhen?: (chunk: string) => boolean;
 };
 
 /**
@@ -205,11 +229,47 @@ function redirectHeaders(headers: HeadersInit | undefined): Record<string, strin
 
 export type SafeResponse = { status: number; headers: Headers; text: string; bytes: number; url: string };
 
-async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; bytes: number }> {
+async function readCapped(res: Response, maxBytes: number, stopWhen?: (chunk: string) => boolean): Promise<{ text: string; bytes: number }> {
   const declared = Number(res.headers.get("Content-Length") ?? "NaN");
   if (Number.isFinite(declared) && declared > maxBytes) throw new SourceFetchError("too_large", `The answer is over ${Math.round(maxBytes / 1024)} KB.`);
   if (res.body === null) return { text: "", bytes: 0 };
   const reader = res.body.getReader();
+  if (stopWhen !== undefined) {
+    // Decoded as it comes, so the check sees each chunk once.
+    const decoder = new TextDecoder();
+    let text = "";
+    let bytes = 0;
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (err) {
+        const name = (err as { name?: string })?.name;
+        if (name === "TimeoutError" || name === "AbortError") throw new SourceFetchError("timeout", "The source took too long to answer.");
+        throw new SourceFetchError("network", "The answer was cut off.");
+      }
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new SourceFetchError("too_large", `The answer is over ${Math.round(maxBytes / 1024)} KB.`);
+      }
+      const piece = decoder.decode(chunk.value, { stream: true });
+      text += piece;
+      let done: boolean;
+      try {
+        done = stopWhen(piece);
+      } catch (err) {
+        await reader.cancel().catch(() => {});
+        throw err;
+      }
+      if (done) {
+        await reader.cancel().catch(() => {});
+        return { text, bytes };
+      }
+    }
+    return { text: text + decoder.decode(), bytes };
+  }
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   for (;;) {
@@ -266,9 +326,10 @@ export async function safeFetch(rawUrl: string, init: RequestInit, opts: SafeFet
     }
     if (res.status < 200 || res.status >= 300) {
       await res.body?.cancel().catch(() => {});
-      throw new SourceFetchError("http_error", `The source answered ${res.status}${res.statusText ? ` ${res.statusText}` : ""}.`, res.status);
+      const challenge = res.status === 401 ? (res.headers.get("WWW-Authenticate") ?? undefined)?.slice(0, 2000) : undefined;
+      throw new SourceFetchError("http_error", `The source answered ${res.status}${res.statusText ? ` ${res.statusText}` : ""}.`, res.status, challenge);
     }
-    const body = await readCapped(res, opts.maxBytes);
+    const body = await readCapped(res, opts.maxBytes, opts.stopWhen);
     return { status: res.status, headers: res.headers, text: body.text, bytes: body.bytes, url: check.url.toString() };
   }
 }

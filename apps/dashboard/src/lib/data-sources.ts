@@ -2,11 +2,11 @@
 // the rows to the page, which reads them with aired.data.get(name). This is
 // the dashboard's side of /api/pages/:id/sources (apps/worker/src/routes/sources.ts).
 // Not lib/sources.ts: that one is where a view came from.
-import { mutate, readJson } from './api'
+import { getJson, mutate, readJson } from './api'
 import { plural } from './format'
 
-export type SourceKind = 'url' | 'google_sheet' | 'airtable' | 'notion' | 'github' | 'postgres_http'
-export type SourceStatus = 'ok' | 'error' | 'never' | 'running' | 'paused'
+export type SourceKind = 'url' | 'google_sheet' | 'airtable' | 'notion' | 'github' | 'postgres_http' | 'mcp'
+export type SourceStatus = 'ok' | 'error' | 'never' | 'running' | 'paused' | 'reconnect'
 export type ScheduleKind = 'manual' | '5m' | '15m' | 'hourly' | 'daily' | 'weekly'
 export type DataPanel = 'everyone' | 'owner' | 'hidden'
 
@@ -38,6 +38,55 @@ export type Source = {
   runs_today: number
   created_at: string | null
   updated_at: string | null
+  /** mcp sources: the server and tool, how it signs in, and why aired trusts it only reads. */
+  mcp?: {
+    server: string
+    tool: string
+    auth: 'none' | 'token' | 'oauth'
+    read_only: { basis: 'server_annotation' | 'owner_confirmed'; confirmed_at?: string | null }
+    connection?: { id: string | null; status: string; last_error?: string | null }
+  }
+}
+
+/** A remote MCP server's tool, from POST /api/sources/mcp/tools. */
+export type McpTool = {
+  name: string
+  title: string | null
+  description: string
+  input_schema: { properties?: Record<string, { description?: string; type?: string }>; required?: string[] } | null
+  read_only: 'yes' | 'no' | 'unknown'
+}
+
+export type McpConnection = { id: string; server: string; host: string; status: 'pending' | 'ok' | 'reconnect'; waiting: boolean; last_error: string | null }
+
+/**
+ * Sign in to an MCP server with OAuth: start it, open the server's consent
+ * page in a new tab, and wait (polling) until it comes back. The new tab
+ * finishes on aired's own callback, in this browser's session.
+ */
+export async function connectMcp(server: string, opts: { connection?: string; scope?: string; onWaiting?: () => void } = {}): Promise<{ ok: true; connection: McpConnection } | { ok: false; error: ApiFailure }> {
+  // Open the tab first, from the click, so the browser doesn't block it.
+  const tab = window.open('about:blank', '_blank')
+  const res = await send<{ connection: McpConnection; authorize_url: string; expires_at: string }>('POST', '/api/sources/connections', { server, ...(opts.connection ? { connection: opts.connection } : {}), ...(opts.scope ? { scope: opts.scope } : {}) })
+  if (!res.ok) { tab?.close(); return res }
+  if (!/^https:\/\//.test(res.data.authorize_url)) { tab?.close(); return { ok: false, error: { message: 'The server’s sign-in page isn’t an https address.', status: 0 } } }
+  if (tab) { tab.opener = null; tab.location.href = res.data.authorize_url }
+  else window.open(res.data.authorize_url, '_blank', 'noopener')
+  opts.onWaiting?.()
+  const until = Date.parse(res.data.expires_at)
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000))
+    if (Date.now() > until) return { ok: false, error: { message: 'The sign-in link expired. Connect again.', status: 0 } }
+    try {
+      const c = await getJson<{ connection: McpConnection }>(`/api/sources/connections/${encodeURIComponent(res.data.connection.id)}`)
+      if (!c.connection.waiting) {
+        if (c.connection.status === 'ok' && c.connection.last_error === null) return { ok: true, connection: c.connection }
+        return { ok: false, error: { message: c.connection.last_error ?? 'The sign-in didn’t finish.', status: 0 } }
+      }
+    } catch {
+      // keep waiting; a blip shouldn't end it
+    }
+  }
 }
 
 export type DataSettings = { data_panel: DataPanel; allow_table_download: boolean }
@@ -66,7 +115,7 @@ export type Run = { id: number; trigger: string; started_at: string; duration_ms
 export type TestResult = { ok: true; summary: string; columns: string[]; row_count: number; rows: Record<string, unknown>[]; bytes: number; duration_ms: number; note?: string }
 
 /** A failed call, flat: the message to show and, when the API names one, the field. */
-export type ApiFailure = { message: string; field?: string; code?: string; status: number }
+export type ApiFailure = { message: string; field?: string; code?: string; status: number; scopes_offered?: string }
 
 export const sourcesPath = (pageId: string, rest = '') => `/api/pages/${encodeURIComponent(pageId)}/sources${rest}`
 
@@ -83,6 +132,7 @@ export async function send<T>(method: string, path: string, body?: unknown): Pro
           field: typeof data.field === 'string' ? data.field : undefined,
           code: typeof data.code === 'string' ? data.code : undefined,
           status: res.status,
+          ...(typeof data.scopes_offered === 'string' ? { scopes_offered: data.scopes_offered } : {}),
         },
       }
     }
@@ -99,6 +149,7 @@ export const KINDS: { key: SourceKind; label: string; detail: string }[] = [
   { key: 'github', label: 'GitHub', detail: 'Stats, issues or releases' },
   { key: 'postgres_http', label: 'Postgres', detail: 'Neon or Supabase' },
   { key: 'url', label: 'Web address', detail: 'Any JSON or CSV link' },
+  { key: 'mcp', label: 'MCP server', detail: 'A read-only tool, like Linear' },
 ]
 
 export const kindLabel = (k: string) => KINDS.find((x) => x.key === k)?.label ?? k

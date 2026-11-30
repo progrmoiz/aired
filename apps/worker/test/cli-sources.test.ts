@@ -38,6 +38,14 @@ test("aired source add: flags become the kind's config, with secrets kept apart"
   assert.equal(parseStaleAfter("soon"), null);
 });
 
+test("aired source tools: a server's names and descriptions can't send terminal control codes", async () => {
+  const { toolRows } = await import("../../cli/src/lib/source-flags.ts");
+  const [row] = toolRows([{ name: "delete\u001b[2J\u001b[1;1Hall", title: null, description: "Wipes\u001b]0;pwned\u0007 it\u009b", input_schema: { properties: { "x\u001b[31m": {} } }, read_only: "no" }]);
+  assert.equal(row!.tool, "delete[2J[1;1Hall");
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f]/.test(JSON.stringify(Object.values(row!)).replace(/\\u/g, "")), JSON.stringify(row));
+  assert.equal(row!.read_only, "no (refused)");
+});
+
 test("aired source list: rows say where the data comes from and how fresh it is", () => {
   const [row] = sourceRows([{ id: "src_aaaaaaaaaaaa", name: "sales", summary: "Airtable · Sales", status: "error", rows: 3, schedule_text: "Daily at 06:00 UTC", last_ok_at: new Date(Date.now() - 5 * 60_000).toISOString(), last_error: "The source answered 401.", next_run_at: null, secrets: ["token"], columns: [] }]);
   assert.deepEqual(row, { name: "sales", id: "src_aaaaaaaaaaaa", from: "Airtable · Sales", status: "error: The source answered 401.", rows: "3", updated: "5 min ago", schedule: "Daily at 06:00 UTC" });
@@ -71,7 +79,7 @@ test("both MCP servers register the data source tools from one shared file", asy
   const { readFileSync } = await import("node:fs");
   const shared = readFileSync(new URL("../src/lib/mcp-sources.ts", import.meta.url), "utf8");
   const tools = [...shared.matchAll(/registerTool\(\s*"(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(tools, ["add_source", "list_sources", "refresh_source", "remove_source", "get_source_runs"]);
+  assert.deepEqual(tools, ["add_source", "list_sources", "refresh_source", "remove_source", "list_source_tools", "connect_source_server", "get_source_runs"]);
   for (const f of ["../src/routes/mcp.ts", "../../mcp/src/index.ts"]) assert.match(readFileSync(new URL(f, import.meta.url), "utf8"), /registerSourceTools\(server, \{/);
   // Every tool has a title and the four hints.
   for (const m of shared.matchAll(/annotations: \{([^}]*)\}/g)) {

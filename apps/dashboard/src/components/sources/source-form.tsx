@@ -5,7 +5,7 @@
 // back: when editing, a set secret shows as "Set" and stays unless replaced.
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { ChevronDownIcon, DatabaseIcon, FlaskConicalIcon, GitBranchIcon, LinkIcon, NotebookIcon, PlusIcon, SheetIcon, TableIcon, XIcon } from 'lucide-react'
+import { ChevronDownIcon, DatabaseIcon, FlaskConicalIcon, GitBranchIcon, LinkIcon, ListIcon, NotebookIcon, PlugIcon, PlusIcon, SheetIcon, TableIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -14,13 +14,19 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Field, NativeSelect, RowsTable } from '@/components/sources/fields'
 import { sizeWords, plural } from '@/lib/format'
 import {
-  KINDS, NAME_RE, SCHEDULES, STALE, WEEKDAYS, durationWords, joinSchedule, localTimeOf, send, sourcesPath, splitSchedule,
-  type ApiFailure, type RunResult, type ScheduleKind, type Source, type SourceKind, type SourceLimits, type TestResult,
+  KINDS, NAME_RE, SCHEDULES, STALE, WEEKDAYS, connectMcp, durationWords, joinSchedule, localTimeOf, send, sourcesPath, splitSchedule,
+  type ApiFailure, type McpTool, type RunResult, type ScheduleKind, type Source, type SourceKind, type SourceLimits, type TestResult,
 } from '@/lib/data-sources'
 import { cn } from '@/lib/utils'
 
 const KIND_ICON: Record<SourceKind, typeof LinkIcon> = {
-  google_sheet: SheetIcon, airtable: TableIcon, notion: NotebookIcon, github: GitBranchIcon, postgres_http: DatabaseIcon, url: LinkIcon,
+  google_sheet: SheetIcon, airtable: TableIcon, notion: NotebookIcon, github: GitBranchIcon, postgres_http: DatabaseIcon, url: LinkIcon, mcp: PlugIcon,
+}
+
+const READ_ONLY: Record<McpTool['read_only'], { label: string; className: string }> = {
+  yes: { label: 'Read-only', className: 'text-ok' },
+  unknown: { label: 'Not marked', className: 'text-warn' },
+  no: { label: 'Writes: can’t be used', className: 'text-destructive' },
 }
 
 type Param = { id: number; type: 'header' | 'query'; name: string; value: string; existing: boolean }
@@ -54,6 +60,13 @@ type Draft = {
   day: number
   stale: number | null
   transform: string
+  // mcp
+  server: string
+  tool: string
+  args: string
+  result: 'auto' | 'structured' | 'json' | 'csv'
+  mcpAuth: 'none' | 'token' | 'oauth'
+  confirm: boolean
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
@@ -92,6 +105,12 @@ function draftOf(source: Source | undefined, limits: SourceLimits): Draft {
     day: sched.day,
     stale: source?.stale_after ?? null,
     transform: source?.transform ? JSON.stringify(source.transform, null, 2) : '',
+    server: str(c.server),
+    tool: str(c.tool),
+    args: c.arguments && typeof c.arguments === 'object' && Object.keys(c.arguments).length > 0 ? JSON.stringify(c.arguments, null, 2) : '',
+    result: (['auto', 'structured', 'json', 'csv'].includes(str(c.result)) ? c.result : 'auto') as Draft['result'],
+    mcpAuth: c.auth === 'token' || c.auth === 'oauth' ? c.auth : 'none',
+    confirm: c.confirm_read_only === true,
   }
 }
 
@@ -136,6 +155,23 @@ function buildConfig(d: Draft, saved?: Record<string, unknown>): Built {
         // The host comes from the connection string; keep the saved one when that isn't replaced.
         ? { ok: true, value: { provider: 'neon', sql: d.sql.trim(), ...(typeof saved?.host === 'string' && !d.connection_string.trim() ? { host: saved.host } : {}) } }
         : { ok: true, value: { provider: 'supabase', url: d.url.trim(), table: d.table.trim(), select: d.select.trim() || '*', ...(d.query.trim() ? { query: d.query.trim() } : {}) } }
+    case 'mcp': {
+      if (!/^https:\/\//i.test(d.server.trim())) return fail('Write the server’s address with https://, like https://mcp.linear.app/mcp.', 'config.server')
+      if (!d.tool.trim()) return fail('Choose a tool. List the server’s tools to see them.', 'config.tool')
+      const args = parseJson(d.args, 'config.arguments', 'The arguments')
+      if (args && !args.ok) return args
+      const server = d.server.trim()
+      const same = saved?.server === server && saved?.tool === d.tool.trim()
+      return {
+        ok: true,
+        value: {
+          server, tool: d.tool.trim(), arguments: args ? args.value : {}, result: d.result, auth: d.mcpAuth,
+          // Keep what the server stored when nothing it depends on changed, so an unchanged source isn't "changed".
+          ...(d.mcpAuth === 'oauth' && typeof saved?.connection === 'string' && saved?.server === server ? { connection: saved.connection } : {}),
+          ...(d.confirm ? { confirm_read_only: true, ...(same && typeof saved?.confirmed_at === 'string' ? { confirmed_at: saved.confirmed_at } : {}) } : {}),
+        },
+      }
+    }
   }
 }
 
@@ -146,7 +182,8 @@ function buildSecrets(d: Draft): Record<string, string | null> {
   if (d.kind === 'airtable' || d.kind === 'notion' || d.kind === 'github') { if (d.token.trim()) out.token = d.token.trim() }
   if (d.kind === 'postgres_http' && d.provider === 'neon' && d.connection_string.trim()) out.connection_string = d.connection_string.trim()
   if (d.kind === 'postgres_http' && d.provider === 'supabase' && d.key.trim()) out.key = d.key.trim()
-  if (d.kind === 'url') {
+  if (d.kind === 'mcp' && d.mcpAuth === 'token' && d.token.trim()) out.token = d.token.trim()
+  if (d.kind === 'url' || (d.kind === 'mcp' && d.mcpAuth === 'token')) {
     for (const p of d.params) {
       const name = p.name.trim()
       if (name && p.value.trim()) out[`${p.type}:${name}`] = p.value.trim()
@@ -157,6 +194,13 @@ function buildSecrets(d: Draft): Record<string, string | null> {
 
 type Test = { status: 'idle' } | { status: 'testing' } | { status: 'done'; result: TestResult } | { status: 'error'; message: string }
 
+type Tools =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'done'; tools: McpTool[]; server: string | null }
+  | { status: 'error'; message: string; signIn: boolean; scopes?: string }
+  | { status: 'connecting' }
+
 export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
   pageId: string; limits: SourceLimits; source?: Source; onSaved: (s: Source, run: RunResult | null) => void; onCancel?: () => void
 }) {
@@ -166,6 +210,10 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<ApiFailure | null>(null)
   const [advanced, setAdvanced] = useState(() => Boolean(source?.transform))
+  const [tools, setTools] = useState<Tools>({ status: 'idle' })
+  const [scope, setScope] = useState('')
+  // The owner's "this tool only reads" is for one server, tool and arguments: changing any of them asks again.
+  const setMcp = <K extends 'server' | 'tool' | 'args'>(k: K, v: Draft[K]) => { set(k, v); set('confirm', false) }
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => { setD((cur) => ({ ...cur, [k]: v })); setError(null) }
   const bad = (field: string) => (error?.field === field ? true : undefined)
   const isSet = (name: string) => editing && source.secrets.includes(name) && !d.removed.includes(name)
@@ -180,6 +228,30 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
     return { config: config.value, secrets: buildSecrets(d), transform: transform ? transform.value : null }
   }
 
+  async function listTools(auth = d.mcpAuth) {
+    if (!/^https:\/\//i.test(d.server.trim())) { setError({ message: 'Write the server’s address with https://, like https://mcp.linear.app/mcp.', field: 'config.server', status: 0 }); return }
+    setTools({ status: 'loading' })
+    const secrets = auth === 'token' ? buildSecrets({ ...d, mcpAuth: 'token' }) : {}
+    const body = { server: d.server.trim(), auth, ...(Object.keys(secrets).length ? { secrets } : {}), ...(editing ? { page_id: pageId, source_id: source.id } : {}) }
+    const res = await send<{ server: { name: string | null }; tools: McpTool[] }>('POST', '/api/sources/mcp/tools', body)
+    if (res.ok) setTools({ status: 'done', tools: res.data.tools, server: res.data.server.name })
+    else setTools({ status: 'error', message: res.error.message, signIn: res.error.code === 'auth_required' || res.error.code === 'reconnect' || res.error.code === 'connect_required' })
+  }
+
+  async function connect() {
+    setTools({ status: 'connecting' })
+    const res = await connectMcp(d.server.trim(), { ...(typeof source?.mcp?.connection?.id === 'string' ? { connection: source.mcp.connection.id } : {}), ...(scope.trim() ? { scope: scope.trim() } : {}) })
+    if (!res.ok) {
+      if (res.error.code === 'no_auth_needed') { set('mcpAuth', 'none'); await listTools('none'); return }
+      if (res.error.code === 'scope_required') { setScope(''); setTools({ status: 'error', message: res.error.message, signIn: true, scopes: res.error.scopes_offered ?? '' }); return }
+      setTools({ status: 'error', message: res.error.message, signIn: true })
+      return
+    }
+    toast.success(`Connected ${res.connection.host}`)
+    set('mcpAuth', 'oauth')
+    await listTools('oauth')
+  }
+
   async function runTest() {
     const got = collect()
     if (!got) return
@@ -187,7 +259,7 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
     const body: Record<string, unknown> = { kind: d.kind, config: got.config, ...(Object.keys(got.secrets).length ? { secrets: got.secrets } : {}), transform: got.transform, ...(editing ? { source_id: source.id } : {}) }
     const res = await send<TestResult>('POST', sourcesPath(pageId, '/test'), body)
     if (res.ok) setTest({ status: 'done', result: res.data })
-    else if (res.error.code === 'source_failed') setTest({ status: 'error', message: res.error.message })
+    else if (res.error.code === 'source_failed' || res.error.code === 'not_read_only' || res.error.code === 'reconnect' || res.error.code === 'auth_required') setTest({ status: 'error', message: res.error.message })
     else { setTest({ status: 'idle' }); setError(res.error) }
   }
 
@@ -436,6 +508,135 @@ export function SourceForm({ pageId, limits, source, onSaved, onCancel }: {
                 <p className="text-xs text-subtle">Stored encrypted. Never shown again, here or on the page.</p>
               </div>
             </div>
+          </>
+        )}
+
+        {d.kind === 'mcp' && (
+          <>
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+              <Field id={id('server')} label="Server address" hint="Its Streamable HTTP address, often ending in /mcp. aired calls it as you, on its server: viewers never sign in to it.">
+                <Input id={id('server')} value={d.server} onChange={(e) => { setMcp('server', e.target.value); setTools({ status: 'idle' }) }} placeholder="https://mcp.linear.app/mcp" spellCheck={false} aria-invalid={bad('config.server')} />
+              </Field>
+              <Button type="button" variant="outline" onClick={() => listTools()} disabled={tools.status === 'loading' || tools.status === 'connecting'} aria-busy={tools.status === 'loading' || undefined} className="sm:mb-[1.375rem]">
+                <ListIcon />{tools.status === 'loading' ? 'Listing…' : 'List tools'}
+              </Button>
+            </div>
+            <div className="grid gap-1.5">
+              <span className="text-sm font-medium" id={id('auth')}>Sign in</span>
+              <ToggleGroup aria-labelledby={id('auth')} variant="segment" spacing={1} value={[d.mcpAuth]} onValueChange={(v: unknown[]) => { if (v.length) { set('mcpAuth', v[0] as Draft['mcpAuth']); setTools({ status: 'idle' }) } }} className="w-full max-w-96 rounded-xl bg-tint p-1">
+                <ToggleGroupItem value="none">None</ToggleGroupItem>
+                <ToggleGroupItem value="oauth">OAuth</ToggleGroupItem>
+                <ToggleGroupItem value="token">Token</ToggleGroupItem>
+              </ToggleGroup>
+            </div>
+            {d.mcpAuth === 'token' && tokenField('Token', 'Sent as Authorization: Bearer, only to this server. Or use a header below. Stored encrypted.', d.params.length > 0)}
+            {d.mcpAuth === 'token' && (
+              <div className="grid gap-2">
+                {d.params.filter((p) => p.type === 'header').map((p) => {
+                  const full = `header:${p.name}`
+                  const gone = p.existing && d.removed.includes(full)
+                  return (
+                    <div key={p.id} className={cn('grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto] gap-2', gone && 'opacity-50')}>
+                      <Input aria-label="Header name" value={p.name} disabled={p.existing} placeholder="X-Api-Key" spellCheck={false} className="font-mono text-[13px] md:text-[13px]"
+                        onChange={(e) => set('params', d.params.map((x) => (x.id === p.id ? { ...x, name: e.target.value } : x)))} />
+                      <Input aria-label="Header value" type="password" autoComplete="new-password" spellCheck={false} value={p.value} disabled={gone} placeholder={p.existing ? 'Set — leave blank to keep' : 'value'}
+                        onChange={(e) => set('params', d.params.map((x) => (x.id === p.id ? { ...x, value: e.target.value } : x)))} />
+                      <Button type="button" variant="ghost" size="icon" aria-label={gone ? `Keep ${p.name}` : `Remove ${p.name || 'this header'}`}
+                        onClick={() => { if (p.existing) { if (gone) keepSecret(full); else removeSecret(full) } else set('params', d.params.filter((x) => x.id !== p.id)) }}>
+                        {gone ? <PlusIcon /> : <XIcon />}
+                      </Button>
+                    </div>
+                  )
+                })}
+                <div><Button type="button" variant="outline" size="sm" onClick={() => set('params', [...d.params, { id: ++paramId, type: 'header', name: '', value: '', existing: false }])}><PlusIcon />Add a header</Button></div>
+              </div>
+            )}
+            {d.mcpAuth === 'oauth' && (
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="button" variant="outline" size="sm" onClick={connect} disabled={tools.status === 'connecting' || !d.server.trim()} aria-busy={tools.status === 'connecting' || undefined}>
+                  <PlugIcon />{tools.status === 'connecting' ? 'Waiting for you to approve…' : source?.status === 'reconnect' ? 'Reconnect' : 'Connect'}
+                </Button>
+                <p className="text-xs text-subtle">
+                  {source?.mcp?.connection?.status === 'ok' ? 'Connected. ' : ''}Opens the server’s sign-in in a new tab. aired keeps the sign-in encrypted and refreshes it.
+                </p>
+              </div>
+            )}
+
+            {tools.status === 'error' && (
+              <div className="grid gap-2" role="alert">
+                <p className="text-[13px] break-words text-destructive">{tools.message}</p>
+                {tools.signIn && d.mcpAuth !== 'token' && tools.scopes !== undefined && (
+                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                    <Field id={id('scope')} label="Scopes to allow" hint="Space-separated. Give aired the least it needs to read.">
+                      <Input id={id('scope')} value={scope} onChange={(e) => setScope(e.target.value)} placeholder={tools.scopes || 'read'} spellCheck={false} className="font-mono text-[13px] md:text-[13px]" />
+                    </Field>
+                    <Button type="button" size="sm" onClick={connect} disabled={!scope.trim()} className="sm:mb-[1.375rem]"><PlugIcon />Connect with these scopes</Button>
+                  </div>
+                )}
+                {tools.signIn && d.mcpAuth !== 'token' && tools.scopes === undefined && (
+                  <div><Button type="button" size="sm" onClick={connect}><PlugIcon />Connect with OAuth</Button></div>
+                )}
+              </div>
+            )}
+            {tools.status === 'done' && (
+              <div className="grid gap-1.5">
+                <p className="text-sm font-medium" id={id('tools')}>{tools.server ? `${tools.server}’s tools` : 'Tools'} <span className="font-normal text-subtle">· aired only calls tools that read</span></p>
+                {tools.tools.length === 0 && <p className="text-sm text-muted-foreground">This server lists no tools.</p>}
+                <div role="radiogroup" aria-labelledby={id('tools')} className="grid max-h-72 gap-1 overflow-y-auto rounded-lg border border-input p-1">
+                  {tools.tools.map((t) => {
+                    const on = d.tool === t.name
+                    const usable = t.read_only !== 'no'
+                    const r = READ_ONLY[t.read_only]
+                    return (
+                      <button key={t.name} type="button" role="radio" aria-checked={on} disabled={!usable}
+                        onClick={() => { if (t.name !== d.tool) setMcp('tool', t.name) }}
+                        className={cn('grid gap-0.5 rounded-md px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', on ? 'bg-tint' : 'hover:bg-tint/60', !usable && 'cursor-not-allowed opacity-60')}>
+                        <span className="flex flex-wrap items-center gap-2"><span className="font-mono text-[13px]">{t.name}</span><span className={cn('text-xs', r.className)}>{r.label}</span></span>
+                        {t.description && <span className="line-clamp-2 text-xs text-subtle">{t.description}</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem]">
+              <Field id={id('tool')} label="Tool">
+                <Input id={id('tool')} value={d.tool} onChange={(e) => setMcp('tool', e.target.value)} placeholder="list_issues" spellCheck={false} className="font-mono text-[13px] md:text-[13px]" aria-invalid={bad('config.tool')} />
+              </Field>
+              <Field id={id('result')} label="Rows from">
+                <NativeSelect id={id('result')} value={d.result} onChange={(e) => set('result', e.target.value as Draft['result'])} aria-invalid={bad('config.result')}>
+                  <option value="auto">Detect</option>
+                  <option value="structured">Structured</option>
+                  <option value="json">Text as JSON</option>
+                  <option value="csv">Text as CSV</option>
+                </NativeSelect>
+              </Field>
+            </div>
+            {(() => {
+              const t = tools.status === 'done' ? tools.tools.find((x) => x.name === d.tool) : undefined
+              const props = Object.entries(t?.input_schema?.properties ?? {})
+              const req = new Set(t?.input_schema?.required ?? [])
+              return (
+                <Field id={id('args')} label="Arguments" optional hint={props.length > 0
+                  ? <>It takes {props.map(([k, v], i) => <span key={k}>{i > 0 && ', '}<code className="font-mono">{k}</code>{req.has(k) ? ' (required)' : ''}{v?.description ? ` — ${v.description.slice(0, 80).replace(/\.$/, '')}` : ''}</span>)}.</>
+                  : 'JSON, sent to the tool on every refresh.'}>
+                  <Textarea id={id('args')} value={d.args} onChange={(e) => setMcp('args', e.target.value)} className="font-mono text-[13px] md:text-[13px]" rows={3} spellCheck={false}
+                    placeholder={'{ "team": "ENG", "limit": 50 }'} aria-invalid={bad('config.arguments')} />
+                </Field>
+              )
+            })()}
+            {(() => {
+              const t = tools.status === 'done' ? tools.tools.find((x) => x.name === d.tool) : undefined
+              const unknown = t ? t.read_only === 'unknown' : d.confirm || source?.mcp?.read_only.basis === 'owner_confirmed'
+              if (!unknown) return null
+              return (
+                <label className="flex items-start gap-2.5 rounded-lg border border-warn/40 bg-warn/5 px-3 py-2.5 text-sm">
+                  <input type="checkbox" className="mt-0.5 size-4 accent-current" checked={d.confirm} onChange={(e) => set('confirm', e.target.checked)} aria-invalid={bad('config.confirm_read_only')} />
+                  <span><b className="font-medium">This tool only reads.</b> <span className="text-muted-foreground">The server doesn’t say. aired calls it on a schedule only if you confirm, and the page’s Data panel shows that you did.</span></span>
+                </label>
+              )
+            })()}
           </>
         )}
       </div>

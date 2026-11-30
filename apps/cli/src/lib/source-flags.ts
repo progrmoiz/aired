@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { clean } from './terminal-text.js'
 
 /**
  * aired source's flags as the API's body (routes/sources.ts), and its list
- * as table rows. No imports beyond node:fs, so tests load it directly.
+ * as table rows. No imports beyond node:fs and terminal-text (itself import-free), so tests load it directly.
  */
 
 export type SourceView = {
@@ -17,9 +18,10 @@ export type SourceView = {
   next_run_at: string | null
   secrets: string[]
   columns: string[]
+  mcp?: { warnings?: string[] }
 }
 
-export const KINDS = ['url', 'google_sheet', 'airtable', 'notion', 'github', 'postgres_http'] as const
+export const KINDS = ['url', 'google_sheet', 'airtable', 'notion', 'github', 'postgres_http', 'mcp'] as const
 
 export interface SourceFlags {
   name?: string
@@ -52,6 +54,16 @@ export interface SourceFlags {
   staleAfter?: string
   run?: boolean
   test?: boolean
+  // mcp
+  server?: string
+  tool?: string
+  args?: string
+  argsFile?: string
+  result?: string
+  oauth?: boolean
+  connection?: string
+  confirmReadOnly?: boolean
+  listTools?: boolean
 }
 
 export const collect = (v: string, prev: string[] = []) => [...prev, v]
@@ -78,6 +90,37 @@ function json(v: string, what: string): unknown {
   } catch {
     throw new Error(`${what} isn't valid JSON`)
   }
+}
+
+/** The body for POST /api/sources/mcp/tools: the server and how to sign in to it. */
+export function toolsBody(server: string | undefined, f: SourceFlags, env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
+  if (!server) throw new Error('Give the MCP server\'s https address (--server)')
+  const b = sourceBody({ ...f, kind: 'mcp', server, tool: f.tool ?? 'list' }, env)
+  const config = b.config as Record<string, unknown>
+  const body: Record<string, unknown> = { server, auth: config.auth }
+  if (config.connection) body.connection = config.connection
+  if (b.secrets) body.secrets = b.secrets
+  return body
+}
+
+export type ToolView = { name: string; title: string | null; description: string; input_schema: { properties?: Record<string, unknown>; required?: string[] } | null; read_only: 'yes' | 'no' | 'unknown' }
+
+/** One table row per tool: read-only first, then what it takes. */
+export function toolRows(tools: ToolView[]): Record<string, string>[] {
+  const order = { yes: 0, unknown: 1, no: 2 }
+  return [...tools]
+    .sort((a, b) => order[a.read_only] - order[b.read_only])
+    .map((t) => {
+      const props = Object.keys(t.input_schema?.properties ?? {})
+      const req = new Set(t.input_schema?.required ?? [])
+      // Names and descriptions are the remote server's text: no control characters reach the terminal.
+      return {
+        tool: clean(t.name),
+        read_only: t.read_only === 'yes' ? 'yes' : t.read_only === 'no' ? 'no (refused)' : 'unknown (--confirm-read-only)',
+        args: clean(props.map((p) => (req.has(p) ? `${p}*` : p)).join(', ')).slice(0, 50),
+        description: clean((t.description || t.title || '').replace(/\s+/g, ' ')).slice(0, 70),
+      }
+    })
 }
 
 /** The API body for add (or test) from the flags: the kind's config and secrets kept apart. */
@@ -127,6 +170,22 @@ export function sourceBody(f: SourceFlags, env: NodeJS.ProcessEnv = process.env)
       Object.assign(config, { repo: f.repo, resource: f.resource ?? 'stats', ...(f.state ? { state: f.state } : {}) })
       if (token) secrets.token = token
       break
+    case 'mcp': {
+      config.server = f.server ?? f.url
+      config.tool = f.tool
+      if (f.argsFile !== undefined) config.arguments = json(readFileSync(f.argsFile, 'utf8'), '--args-file')
+      else if (f.args !== undefined) config.arguments = json(f.args, '--args')
+      if (f.result) config.result = f.result
+      if (token) secrets.token = token
+      const tokenAuth = Object.keys(secrets).some((k) => k === 'token' || k.startsWith('header:'))
+      if ((f.oauth || f.connection) && tokenAuth) throw new Error('Use --oauth (a connection) or a token/--header, not both')
+      if (f.oauth || f.connection) {
+        config.auth = 'oauth'
+        if (f.connection) config.connection = f.connection
+      } else config.auth = tokenAuth ? 'token' : 'none'
+      if (f.confirmReadOnly) config.confirm_read_only = true
+      break
+    }
     case 'postgres_http':
       config.provider = f.provider
       if (f.provider === 'supabase') {
@@ -170,8 +229,8 @@ export function sourceRows(list: SourceView[]): Record<string, string>[] {
   return list.map((s) => ({
     name: s.name,
     id: s.id,
-    from: s.summary,
-    status: s.status === 'error' ? `error: ${(s.last_error ?? '').slice(0, 60)}` : s.status,
+    from: clean(s.summary),
+    status: s.status === 'error' ? `error: ${clean(s.last_error ?? '').slice(0, 60)}` : s.status,
     rows: s.rows === null ? '' : String(s.rows),
     updated: ago(s.last_ok_at),
     schedule: s.schedule_text,
