@@ -81,6 +81,8 @@ export type Env = {
    * Unset: WorkOS sends it, as it does by default.
    */
   MAGIC_AUTH_EMAIL?: string;
+  /** Sign-in code emails the whole service sends a day (lib/email-signin.ts). Default 3000. */
+  SIGNIN_CODES_PER_DAY?: string;
   /** Browser Rendering (wrangler.toml [browser]), for link-preview screenshots. Unset: cards only. */
   BROWSER?: Fetcher;
   /** Daily browser time for all browser work (screenshots, checks, PDFs), in seconds (lib/og-shot.ts). Default 2400; "0" turns it all off. */

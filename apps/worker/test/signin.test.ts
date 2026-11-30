@@ -14,7 +14,7 @@ const { requireCsrfHeader } = await import("../src/middleware/csrf.ts");
 const { authWorkos } = await import("../src/routes/auth-workos.ts");
 const { auth } = await import("../src/routes/auth.ts");
 const { signSession, verifySession, shouldReissue } = await import("../src/lib/jwt.ts");
-const { SIGNIN_LIMITS, BAD_CODE_MESSAGE, SENT_MESSAGE } = await import("../src/lib/email-signin.ts");
+const { SIGNIN_LIMITS, BAD_CODE_MESSAGE, SENT_MESSAGE, NEW_CODE_MESSAGE, CODE_WRONG_TRIES, codesPerDay, signInNetwork, redactEmails, signInEmailKey } = await import("../src/lib/email-signin.ts");
 const { WEB_SESSION_SECONDS, SHORT_WEB_SESSION_SECONDS } = await import("../src/lib/session-lifetime.ts");
 const { cleanIntent } = await import("../src/lib/signin-intent.ts");
 const { purposeFor, signInPage, COPY } = await import("../src/lib/sign-in-page.ts");
@@ -97,6 +97,8 @@ function setup(envExtra: Record<string, unknown> = {}) {
   app.use("/auth/*", requireCsrfHeader as never);
   app.route("/auth", authWorkos as never);
   app.route("/auth", auth as never);
+  /** A browser: its own cookie jar, the same server. */
+  const browser = () => {
   const jar = new Map<string, string>();
   const keep = (res: Response) => {
     for (const sc of res.headers.getSetCookie()) {
@@ -119,8 +121,11 @@ function setup(envExtra: Record<string, unknown> = {}) {
     }, env as never, ctx));
   const postForm = async (path: string, form: Record<string, string>) =>
     keep(await app.request(path, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookieHeader() }, body: new URLSearchParams(form).toString() }, env as never, ctx));
+  return { jar, get, postJson, postForm };
+  };
   const settle = async () => { await Promise.all(pending.splice(0)); };
-  return { env, app, jar, get, postJson, postForm, settle, d1 };
+  const first = browser();
+  return { env, app, ...first, browser, settle, d1 };
 }
 
 const sha256b64url = async (s: string) =>
@@ -389,29 +394,51 @@ test("email codes: every address gets the same answer, and WorkOS is asked only 
   }
 });
 
-test("email codes: limits per address and per network, counted before anything is looked up", async () => {
+test("email codes: send limits per network (IPv6 by /48) and per address on that network; the owner elsewhere still gets codes", async () => {
   const w = fakeWorkos();
   try {
     const s = setup();
     for (let i = 0; i < SIGNIN_LIMITS.sendEmail.limit; i++) assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" })).status, 200);
     assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" })).status, 429);
-    // That network can't keep the address locked out for everyone: Kim, elsewhere, still gets codes.
-    assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": "198.51.100.1" })).status, 200);
-    // But the address has a daily cap across every network.
-    let day = SIGNIN_LIMITS.sendEmail.limit + 1;
-    for (let n = 2; day < SIGNIN_LIMITS.sendDay.limit; n++) {
-      for (let i = 0; i < SIGNIN_LIMITS.sendEmail.limit && day < SIGNIN_LIMITS.sendDay.limit; i++, day++) {
-        assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": `198.51.100.${n}` })).status, 200);
-      }
+    // That network can't keep the address locked out: Kim, elsewhere, still gets codes, as often as she likes within her own limits.
+    const kim = s.browser();
+    for (let i = 0; i < 3; i++) assert.equal((await kim.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": "198.51.100.1" })).status, 200);
+    // One /48 can't spray addresses by rotating /64s.
+    for (let i = 0; i < SIGNIN_LIMITS.sendNet.limit; i++) {
+      assert.equal((await s.postJson("/auth/email/send", { email: `p${i}@example.com` }, { "CF-Connecting-IP": `2001:db8:1:${i.toString(16)}::1` })).status, 200);
     }
-    assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": "192.0.2.200" })).status, 429);
-    // One network can't spray addresses.
-    const net = { "CF-Connecting-IP": "2001:db8::1" };
-    for (let i = 0; i < SIGNIN_LIMITS.sendNet.limit; i++) assert.equal((await s.postJson("/auth/email/send", { email: `p${i}@example.com` }, net)).status, 200);
-    assert.equal((await s.postJson("/auth/email/send", { email: "fresh@example.com" }, { "CF-Connecting-IP": "2001:db8::2" })).status, 429, "same /64");
+    assert.equal((await s.postJson("/auth/email/send", { email: "fresh@example.com" }, { "CF-Connecting-IP": "2001:db8:1:ffff::9" })).status, 429, "same /48");
+    assert.equal((await s.postJson("/auth/email/send", { email: "fresh@example.com" }, { "CF-Connecting-IP": "2001:db8:2::9" })).status, 200, "another /48");
   } finally {
     w.restore();
   }
+});
+
+test("email codes: a service-wide daily cap on code emails, with the same answer past it", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setup({ SIGNIN_CODES_PER_DAY: "2" });
+    for (let i = 0; i < 3; i++) {
+      const res = await s.postJson("/auth/email/send", { email: `p${i}@example.com` }, { "CF-Connecting-IP": `198.51.100.${i}` });
+      assert.equal(res.status, 200);
+      assert.deepEqual(await res.json(), { ok: true, message: SENT_MESSAGE });
+    }
+    await s.settle();
+    assert.equal(w.calls.filter((c) => c.path === "/user_management/magic_auth").length, 2, "nothing asked of WorkOS past the cap");
+    assert.equal(codesPerDay(undefined), SIGNIN_LIMITS.sendGlobal.limit);
+    assert.equal(codesPerDay("junk"), SIGNIN_LIMITS.sendGlobal.limit);
+  } finally {
+    w.restore();
+  }
+});
+
+test("networks and logs: IPv6 groups by /48; email addresses are taken out of error text", () => {
+  assert.equal(signInNetwork("203.0.113.9"), "203.0.113.9");
+  assert.equal(signInNetwork("2001:db8:1:2::1"), "2001:db8:1::/48");
+  assert.equal(signInNetwork("2001:0db8:0001:ffff:aaaa::1"), "2001:db8:1::/48");
+  assert.equal(signInNetwork("::1"), "0:0:0::/48");
+  assert.equal(redactEmails("Error: WorkOS identity for kim@example.com is linked to another account"), "Error: WorkOS identity for <email> is linked to another account");
+  assert.equal(redactEmails('{"email":"a.b+c@x.co"}'), '{"email":"<email>"}');
 });
 
 test("email codes: other sites can't post to the email steps", async () => {
@@ -428,7 +455,7 @@ test("email codes: other sites can't post to the email steps", async () => {
   }
 });
 
-test("email codes: a right code signs in; wrong codes and unknown addresses get one answer; tries are capped", async () => {
+test("email codes: a right code signs in; wrong codes and unknown addresses get one answer", async () => {
   const w = fakeWorkos();
   try {
     const s = setup();
@@ -448,26 +475,104 @@ test("email codes: a right code signs in; wrong codes and unknown addresses get 
     assert.ok(s.jar.has("aired_session"));
     const magic = w.calls.find((c) => c.body.grant_type === "urn:workos:oauth:grant-type:magic-auth:code")!;
     assert.equal(magic.body.ip_address, "203.0.113.9");
+  } finally {
+    w.restore();
+  }
+});
 
-    // The cap: every try counts, so the right code is refused once it's reached.
-    const t = setup();
-    await t.postJson("/auth/email/send", { email: "lee@example.com" });
-    await t.settle();
+test("email codes: only the browser that asked for a code can enter it", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setup();
+    await s.postJson("/auth/email/send", { email: "kim@example.com" });
+    await s.settle();
+    const code = w.codes.get("kim@example.com")!;
+    const other = s.browser();
+    const before = w.calls.length;
+    const res = await other.postJson("/auth/email/verify", { email: "kim@example.com", code });
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { error: BAD_CODE_MESSAGE });
+    assert.equal(w.calls.length, before, "WorkOS isn't even asked");
+    assert.ok(!other.jar.has("aired_session"));
+    assert.equal((await s.postJson("/auth/email/verify", { email: "kim@example.com", code })).status, 200, "the asking browser can");
+  } finally {
+    w.restore();
+  }
+});
+
+test("email codes: six wrong answers use the code up; a new code starts the count again", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setup();
+    await s.postJson("/auth/email/send", { email: "lee@example.com" });
+    await s.settle();
     const right = w.codes.get("lee@example.com")!;
     const wrongCode = right === "999999" ? "999998" : "999999";
-    for (let i = 0; i < SIGNIN_LIMITS.verifyEmail.limit; i++) {
-      assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: wrongCode }, { "CF-Connecting-IP": "198.51.100.7" })).status, 400);
-    }
-    assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: right }, { "CF-Connecting-IP": "198.51.100.7" })).status, 429, "that network is done guessing");
-    // Guessing from many networks still hits the address's daily cap.
-    let tries = SIGNIN_LIMITS.verifyEmail.limit;
-    for (let n = 0; tries < SIGNIN_LIMITS.verifyDay.limit; n++) {
-      for (let i = 0; i < SIGNIN_LIMITS.verifyEmail.limit && tries < SIGNIN_LIMITS.verifyDay.limit; i++, tries++) {
-        assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: wrongCode }, { "CF-Connecting-IP": `2001:db8:${n}::1` })).status, 400);
+    for (let i = 0; i < CODE_WRONG_TRIES; i++) assert.equal((await s.postJson("/auth/email/verify", { email: "lee@example.com", code: wrongCode })).status, 400);
+    const used = await s.postJson("/auth/email/verify", { email: "lee@example.com", code: right });
+    assert.equal(used.status, 400, "even the right code, once six wrong ones were tried");
+    assert.deepEqual(await used.json(), { error: NEW_CODE_MESSAGE });
+    await s.postJson("/auth/email/send", { email: "lee@example.com" });
+    await s.settle();
+    assert.equal((await s.postJson("/auth/email/verify", { email: "lee@example.com", code: w.codes.get("lee@example.com")! })).status, 200);
+  } finally {
+    w.restore();
+  }
+});
+
+test("email codes: 60 wrong tries from one network at someone else's address leave its owner able to sign in", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setup();
+    const attacker = s.browser();
+    const net = { "CF-Connecting-IP": "203.0.113.66" };
+    let wrongAnswers = 0;
+    let refused = 0;
+    await attacker.postJson("/auth/email/send", { email: "victim@example.com" }, net);
+    for (let i = 0; i < 60; i++) {
+      const res = await attacker.postJson("/auth/email/verify", { email: "victim@example.com", code: String(900000 + i) }, net);
+      const { error } = (await res.json()) as { error: string };
+      if (res.status === 429) refused++;
+      else {
+        assert.equal(res.status, 400);
+        wrongAnswers++;
+        if (error === NEW_CODE_MESSAGE) await attacker.postJson("/auth/email/send", { email: "victim@example.com" }, net);
       }
     }
-    assert.equal((await t.postJson("/auth/email/verify", { email: "lee@example.com", code: right }, { "CF-Connecting-IP": "192.0.2.77" })).status, 429, "even the right code, once the day's cap is used");
-    assert.ok(!t.jar.has("aired_session"));
+    assert.ok(!attacker.jar.has("aired_session"));
+    assert.ok(wrongAnswers <= SIGNIN_LIMITS.wrongNet.limit + CODE_WRONG_TRIES, `that network got ${wrongAnswers} wrong answers in`);
+    assert.ok(refused > 0, "and was stopped");
+    // The owner, from home, signs in as usual.
+    const owner = s.browser();
+    const home = { "CF-Connecting-IP": "198.51.100.20" };
+    assert.equal((await owner.postJson("/auth/email/send", { email: "victim@example.com" }, home)).status, 200);
+    await s.settle();
+    const ok = await owner.postJson("/auth/email/verify", { email: "victim@example.com", code: w.codes.get("victim@example.com")! }, home);
+    assert.equal(ok.status, 200);
+    assert.ok(owner.jar.has("aired_session"));
+  } finally {
+    w.restore();
+  }
+});
+
+test("email codes: wrong answers from many networks hit the address's daily cap; right answers don't count", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setup();
+    // Right answers never fill it: sign in a few times.
+    for (let i = 0; i < 3; i++) {
+      const b = s.browser();
+      await b.postJson("/auth/email/send", { email: "lee@example.com" }, { "CF-Connecting-IP": `198.51.100.${i}` });
+      await s.settle();
+      assert.equal((await b.postJson("/auth/email/verify", { email: "lee@example.com", code: w.codes.get("lee@example.com")! }, { "CF-Connecting-IP": `198.51.100.${i}` })).status, 200);
+    }
+    // Fill the daily wrong-answer cap directly, as many networks would.
+    const key = await signInEmailKey(SECRET, "lee@example.com");
+    s.d1.raw.prepare("INSERT INTO rate_limits (bucket, window_start, count, expires_at) VALUES (?, ?, ?, ?)").run(`si:wd:${key}`, Date.now(), SIGNIN_LIMITS.wrongDay.limit, Date.now() + 86_400_000);
+    const b = s.browser();
+    await b.postJson("/auth/email/send", { email: "lee@example.com" }, { "CF-Connecting-IP": "192.0.2.5" });
+    await s.settle();
+    assert.equal((await b.postJson("/auth/email/verify", { email: "lee@example.com", code: w.codes.get("lee@example.com")! }, { "CF-Connecting-IP": "192.0.2.5" })).status, 429);
   } finally {
     w.restore();
   }

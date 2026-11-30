@@ -20,23 +20,28 @@ import {
 import { NoExistingAccountError, resolveWorkosUser } from '../lib/resolve-user.js';
 import { isGithubId } from '../lib/user-link.js';
 import { completeSignIn, constantTimeEqual, finishSignIn, isAllowedReturn, type AuthState } from '../lib/sign-in.js';
-import { clearIntent, createIntent, readIntent, type SignInIntent } from '../lib/signin-intent.js';
+import { clearIntent, createIntent, readIntent, updateIntent, type SignInIntent } from '../lib/signin-intent.js';
 import { purposeFor, signInHeaders, signInPage } from '../lib/sign-in-page.ts';
 import { newNonce } from '../lib/access-page.ts';
 import { loadUserRecord } from '../lib/user-record.js';
 import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
 import { takeDurableSlot } from '../lib/durable-limit.ts';
-import { visitorNetwork } from '../lib/pin-guess.js';
+import { durableUsed } from '../lib/access-store.ts';
 import { siteOrigin } from '../lib/origin.ts';
 import { emailSenderFor } from '../lib/email-sender.ts';
 import {
   BAD_CODE_MESSAGE,
+  CODE_WRONG_TRIES,
+  NEW_CODE_MESSAGE,
   SENT_MESSAGE,
   SIGNIN_LIMITS,
   SLOW_DOWN_MESSAGE,
   cleanEmail,
   cleanSignInCode,
+  codesPerDay,
+  redactEmails,
   signInCodeEmail,
+  signInNetwork,
   signInEmailKey,
 } from '../lib/email-signin.ts';
 
@@ -209,7 +214,7 @@ authWorkos.get('/workos/callback', rateLimit(TIERS.oauth_init), async (c) => {
     user = await accountFor(c, auth.result);
   } catch (err) {
     if (err instanceof NoExistingAccountError) return failed(c, 'github_unavailable');
-    console.error('Failed to resolve WorkOS user:', err);
+    console.error({ event: 'signin_resolve_user_failed', via: 'provider', error: errText(err) });
     return failed(c);
   }
   const intent: AuthState = { port: authState.port, client_state: authState.client_state, return: authState.return, remember: authState.remember };
@@ -256,8 +261,9 @@ async function jsonObject(c: Context<AppBindings>): Promise<Record<string, unkno
   }
 }
 
+/** The requester's network (IPv4 address, IPv6 /48), hashed: only ever a rate-limit key. */
 async function networkKey(c: Context<AppBindings>): Promise<string> {
-  return hashToHex(visitorNetwork(c.req.header('CF-Connecting-IP') ?? 'unknown'), 16);
+  return hashToHex(signInNetwork(c.req.header('CF-Connecting-IP') ?? 'unknown'), 16);
 }
 
 /** Count against each bucket; false when any is used up. Throws on a D1 error. */
@@ -268,7 +274,11 @@ async function underLimits(db: D1Database, buckets: Array<[string, { limit: numb
   return true;
 }
 
+const errText = (err: unknown) => redactEmails(err instanceof Error ? `${err.name}: ${err.message}` : String(err));
+
 // POST /auth/email/send — ask for a code. The same answer for every address.
+// The code is tied to this browser: its intent records the address, and
+// only this browser can enter the code (/auth/email/verify).
 authWorkos.post('/email/send', async (c) => {
   if (!workosEnabled(c.env)) return c.json({ error: 'Not found' }, 404);
   const refused = sameSiteJson(c);
@@ -281,27 +291,38 @@ authWorkos.post('/email/send', async (c) => {
   const key = await signInEmailKey(c.env.SESSION_SECRET, email);
   try {
     // Network first, so a network that's used up can't spend an address's
-    // allowance; the tight per-address limit is per network too, so one
-    // network can't keep someone else's address locked out.
+    // allowance. The per-address limit is per network too: a stranger can't
+    // use up what the address's owner gets elsewhere.
     const net = await networkKey(c);
     const ok = await underLimits(c.env.DB, [
       [`si:sn:${net}`, SIGNIN_LIMITS.sendNet],
       [`si:se:${key}:${net}`, SIGNIN_LIMITS.sendEmail],
-      [`si:sd:${key}`, SIGNIN_LIMITS.sendDay],
     ], now);
     if (!ok) return c.json({ error: SLOW_DOWN_MESSAGE }, 429);
   } catch (err) {
-    console.error('sign-in send limit check failed', err);
+    console.error({ event: 'signin_send_limit_failed', error: errText(err) });
     return c.json({ error: 'Codes can’t be sent right now. Try again in a minute.' }, 503);
   }
 
+  // This browser holds the code from now on, with a fresh count of wrong answers.
+  const found = await readIntent(c);
+  const intent: SignInIntent = { ...(found?.intent ?? { return: '/dashboard' }), pending: { key, wrong: 0 } };
+  const stored = found !== null ? await updateIntent(c, found.id, intent) : (await createIntent(c, intent)) !== null;
+  if (!stored) return c.json({ error: 'Codes can’t be sent right now. Try again in a minute.' }, 503);
+
   // WorkOS is asked after the answer, so the time taken says nothing either.
-  c.executionCtx.waitUntil(sendCode(c, email).catch((err) => console.error({ event: 'signin_code_send_failed', error: String(err) })));
+  c.executionCtx.waitUntil(sendCode(c, email, now).catch((err) => console.error({ event: 'signin_code_send_failed', error: errText(err) })));
   c.header('Cache-Control', 'no-store');
   return c.json({ ok: true, message: SENT_MESSAGE });
 });
 
-async function sendCode(c: Context<AppBindings>, email: string): Promise<void> {
+async function sendCode(c: Context<AppBindings>, email: string, now: number): Promise<void> {
+  // The whole service's daily cap: past it the answer was the same, but no email goes out.
+  const global = { ...SIGNIN_LIMITS.sendGlobal, limit: codesPerDay(c.env.SIGNIN_CODES_PER_DAY) };
+  if (!(await takeDurableSlot(c.env.DB, 'si:global', global, now))) {
+    console.error({ event: 'signin_code_global_cap', limit: global.limit });
+    return;
+  }
   const made = await createMagicAuth(c.env, email);
   if (!made.ok) {
     console.warn({ event: 'signin_code_not_created', reason: made.reason });
@@ -328,17 +349,29 @@ authWorkos.post('/email/verify', async (c) => {
 
   const now = Date.now();
   const key = await signInEmailKey(c.env.SESSION_SECRET, email);
+  const net = await networkKey(c);
+  const wrongNet = `si:wn:${key}:${net}`;
+  const wrongDay = `si:wd:${key}`;
   try {
-    // Every try counts, right or wrong: the code can't be guessed at.
-    const net = await networkKey(c);
-    const ok = await underLimits(c.env.DB, [
-      [`si:vn:${net}`, SIGNIN_LIMITS.verifyNet],
-      [`si:ve:${key}:${net}`, SIGNIN_LIMITS.verifyEmail],
-      [`si:vd:${key}`, SIGNIN_LIMITS.verifyDay],
-    ], now);
-    if (!ok) return c.json({ error: SLOW_DOWN_MESSAGE }, 429);
+    // A flood guard on every try from this network.
+    if (!(await takeDurableSlot(c.env.DB, `si:vn:${net}`, SIGNIN_LIMITS.verifyNet, now))) return c.json({ error: SLOW_DOWN_MESSAGE }, 429);
   } catch (err) {
-    console.error('sign-in verify limit check failed', err);
+    console.error({ event: 'signin_verify_limit_failed', error: errText(err) });
+    return c.json({ error: 'Codes can’t be checked right now. Try again in a minute.' }, 503);
+  }
+
+  // Only the browser that asked for the code can enter it.
+  const found = await readIntent(c);
+  const pending = found?.intent.pending;
+  if (found === null || pending === undefined || pending.key !== key) return c.json({ error: BAD_CODE_MESSAGE }, 400);
+  if (pending.wrong >= CODE_WRONG_TRIES) return c.json({ error: NEW_CODE_MESSAGE }, 400);
+  try {
+    // Wrong answers only: per address from this network, and per address overall.
+    if ((await durableUsed(c.env.DB, wrongNet, now)) >= SIGNIN_LIMITS.wrongNet.limit || (await durableUsed(c.env.DB, wrongDay, now)) >= SIGNIN_LIMITS.wrongDay.limit) {
+      return c.json({ error: SLOW_DOWN_MESSAGE }, 429);
+    }
+  } catch (err) {
+    console.error({ event: 'signin_verify_limit_failed', error: errText(err) });
     return c.json({ error: 'Codes can’t be checked right now. Try again in a minute.' }, 503);
   }
 
@@ -347,23 +380,29 @@ authWorkos.post('/email/verify', async (c) => {
     userAgent: c.req.header('User-Agent') ?? null,
   });
   if (!auth.ok) {
-    return auth.reason === 'unavailable'
-      ? c.json({ error: 'Sign-in is having trouble right now. Try again in a minute.' }, 503)
-      : c.json({ error: BAD_CODE_MESSAGE }, 400);
+    if (auth.reason === 'unavailable') return c.json({ error: 'Sign-in is having trouble right now. Try again in a minute.' }, 503);
+    await updateIntent(c, found.id, { ...found.intent, pending: { key, wrong: pending.wrong + 1 } });
+    try {
+      await takeDurableSlot(c.env.DB, wrongNet, SIGNIN_LIMITS.wrongNet, now);
+      await takeDurableSlot(c.env.DB, wrongDay, SIGNIN_LIMITS.wrongDay, now);
+    } catch (err) {
+      console.error({ event: 'signin_wrong_count_failed', error: errText(err) });
+    }
+    return c.json({ error: pending.wrong + 1 >= CODE_WRONG_TRIES ? NEW_CODE_MESSAGE : BAD_CODE_MESSAGE }, 400);
   }
 
   let user;
   try {
     user = await accountFor(c, auth.result);
   } catch (err) {
-    console.error('Failed to resolve WorkOS user (email code):', err);
+    console.error({ event: 'signin_resolve_user_failed', via: 'email', error: errText(err) });
     return c.json({ error: 'Something went wrong signing in. Try again.' }, 500);
   }
-  const found = await readIntent(c);
-  const intent: AuthState = { ...(found?.intent ?? { return: '/dashboard' }), remember: body?.remember !== false };
+  const { pending: _used, ...rest } = found.intent;
+  const intent: AuthState = { ...rest, remember: body?.remember !== false };
   const done = await completeSignIn(c, user, intent);
   if (!done.ok) return c.json({ error: 'Something went wrong signing in. Try again.' }, 500);
-  await clearIntent(c, found?.id);
+  await clearIntent(c, found.id);
   c.header('Cache-Control', 'no-store');
   return c.json({ ok: true, redirect: done.location });
 });

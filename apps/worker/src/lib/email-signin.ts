@@ -10,32 +10,67 @@
  */
 
 /**
- * Durable limits (D1 rate_limits), on top of WorkOS's own (3 codes a minute
- * per address, 10 sign-in tries a minute per address). Network = the IP,
- * IPv6 by /64. The tight per-address windows are per address and network,
- * so a stranger's network can't keep someone else locked out; the daily
- * per-address caps are the bound on guessing from many networks.
+ * Limits, on top of WorkOS's own (3 codes a minute per address, 10 sign-in
+ * tries a minute per address). None of them lets a stranger lock the real
+ * owner of an address out: wrong answers are counted per code, per browser
+ * and per network, and the address-wide cap is far beyond what one network
+ * can reach.
  *
- *   sendNet     codes asked for from one network, any address
- *   sendEmail   codes asked for one address from one network
- *   sendDay     codes asked for one address, from anywhere, per day
- *   verifyNet   tries from one network, any address
- *   verifyEmail tries at one address's code from one network, right or wrong
- *   verifyDay   tries at one address's code from anywhere, per day: at most
- *               60 guesses a day at 1 in 1,000,000 each
+ * Durable (D1 rate_limits):
+ *   sendNet       codes asked for from one network (IPv4 address, IPv6 /48), any address
+ *   sendEmail     codes asked for one address from one network
+ *   sendGlobal    codes sent by the whole service a day (SIGNIN_CODES_PER_DAY
+ *                 overrides): past it, the same "sent" answer and no email
+ *   verifyNet     tries from one network, any address (a flood guard)
+ *   wrongNet      wrong answers for one address from one network, a day
+ *   wrongDay      wrong answers for one address from anywhere, a day: at most
+ *                 300 guesses at 1 in 1,000,000 each, needing 25+ networks
+ *
+ * Per code, in the browser's sign-in intent (lib/signin-intent.ts):
+ *   CODE_WRONG_TRIES wrong answers, then a new code has to be sent. Sending
+ *   one starts the count again.
  */
 export const SIGNIN_LIMITS = {
   sendNet: { limit: 20, windowSeconds: 60 * 60 },
   sendEmail: { limit: 5, windowSeconds: 15 * 60 },
-  sendDay: { limit: 30, windowSeconds: 24 * 60 * 60 },
+  sendGlobal: { limit: 3000, windowSeconds: 24 * 60 * 60 },
   verifyNet: { limit: 30, windowSeconds: 15 * 60 },
-  verifyEmail: { limit: 6, windowSeconds: 15 * 60 },
-  verifyDay: { limit: 60, windowSeconds: 24 * 60 * 60 },
+  wrongNet: { limit: 12, windowSeconds: 24 * 60 * 60 },
+  wrongDay: { limit: 300, windowSeconds: 24 * 60 * 60 },
 } as const;
+
+export const CODE_WRONG_TRIES = 6;
+
+/** The service's daily cap on code emails: SIGNIN_CODES_PER_DAY when it's a positive whole number. */
+export function codesPerDay(raw: string | undefined): number {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : SIGNIN_LIMITS.sendGlobal.limit;
+}
+
+/**
+ * The network a sign-in request comes from: the IPv4 address, or the IPv6
+ * /48 (one customer usually holds a whole /48, and could otherwise rotate
+ * through /64s to get fresh limits).
+ */
+export function signInNetwork(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const [head, tail = ''] = ip.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const missing = ip.includes('::') ? Math.max(0, 8 - left.length - right.length) : 0;
+  const groups = [...left, ...Array(missing).fill('0'), ...right];
+  return groups.slice(0, 3).map((g) => g.replace(/^0+(?=.)/, '')).join(':') + '::/48';
+}
+
+/** Error text for logs with any email address taken out. */
+export function redactEmails(text: string): string {
+  return text.replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+/g, '<email>');
+}
 
 export const SENT_MESSAGE = 'Check your email for a 6-digit code.';
 export const BAD_CODE_MESSAGE = 'That code isn’t right or has expired. Check the email, or send a new code.';
 export const SLOW_DOWN_MESSAGE = 'Too many tries. Wait a few minutes and try again.';
+export const NEW_CODE_MESSAGE = 'Too many wrong codes. Send a new code and try again.';
 
 const enc = new TextEncoder();
 
