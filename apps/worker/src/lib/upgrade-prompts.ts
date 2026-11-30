@@ -11,7 +11,8 @@
  * - Each place shows its prompt at most once a UTC day, and not at all for a
  *   week after it's dismissed.
  * - What's stored: the account id, place, event and day (upgrade_prompt_marks,
- *   30 days), and anonymous totals (upgrade_prompt_counts). Nothing else.
+ *   30 days; the day only, no time), and anonymous totals (upgrade_prompt_counts).
+ *   Nothing else.
  *
  * Plans and prices aren't decided here: the copy follows lib/open-limits.ts
  * (Free: first-open email alerts and total opens; Pro: recipient links,
@@ -32,8 +33,18 @@ export type FunnelPlace = PromptPlace | typeof DIRECT;
 /** Events the dashboard and home page send. `alert_on`: turned on "email me when it's opened" from a prompt. */
 export const CLIENT_EVENTS = ['shown', 'dismissed', 'clicked', 'alert_on'] as const;
 export type ClientEvent = (typeof CLIENT_EVENTS)[number];
-/** Events the server records itself: a checkout started, a subscription started (the Stripe webhook). */
-export type PromptEvent = ClientEvent | 'checkout' | 'paid';
+/**
+ * Events the server records itself: a checkout started, a subscription started (the Stripe
+ * webhook), and clicked_anon, a real click on /go/pro from a browser that isn't signed in
+ * (kept apart from `clicked`, so it never mixes into the signed-in shown → clicked rate).
+ */
+export type PromptEvent = ClientEvent | 'checkout' | 'paid' | 'clicked_anon';
+
+/**
+ * When an account clicked more than one prompt on its last day with a click, the one
+ * credited for a checkout: the closest to the paid feature first. Marks keep the day only.
+ */
+const ATTRIBUTION_ORDER: readonly PromptPlace[] = ['recipient_link', 'opens', 'publish', 'web_publish', 'cli'];
 
 /** A dismissed prompt stays away this long at that place. */
 export const DISMISS_DAYS = 7;
@@ -52,6 +63,24 @@ export const PRO_PRICE_LINE = '$9 a month billed yearly, or $12 monthly';
 /** The CLI's one line after `aired publish`. Plain ASCII, so a terminal shows it as written. */
 export function cliPromptText(): string {
   return `Pro shows who opened it, for how long and which slides (${PRO_PRICE_LINE}).`;
+}
+
+/**
+ * Whether a GET of /go/pro is a person's click worth counting, from the Fetch Metadata
+ * headers browsers send. Never a prefetch or prerender (Sec-Purpose / Purpose). A signed-in
+ * click counts only when it didn't come from another site (Sec-Fetch-Site same-origin or
+ * none: a link in the dashboard, or one opened from the terminal), so another site can't
+ * click for the account. An anonymous click needs Sec-Fetch-User: ?1 (a user activation),
+ * which scripts, link scanners and unfurlers don't send.
+ */
+export function countableClick(h: (name: string) => string | undefined, signedIn: boolean): boolean {
+  const purpose = `${h('Sec-Purpose') ?? ''} ${h('Purpose') ?? ''} ${h('X-Purpose') ?? ''}`.toLowerCase();
+  if (/prefetch|prerender|preview/.test(purpose)) return false;
+  if (signedIn) {
+    const site = (h('Sec-Fetch-Site') ?? '').toLowerCase();
+    return site === 'same-origin' || site === 'none';
+  }
+  return h('Sec-Fetch-User') === '?1';
 }
 
 /** Where a CLI or home-page "Get Pro" goes: counts the click, then the pricing page. */
@@ -120,24 +149,28 @@ async function bump(db: D1Database, day: string, place: string, event: string): 
 export async function recordMark(db: D1Database, uid: number, place: FunnelPlace, event: PromptEvent, nowMs: number): Promise<boolean> {
   const day = utcDay(nowMs);
   const res = await db
-    .prepare('INSERT OR IGNORE INTO upgrade_prompt_marks (user_id, place, event, day, at) VALUES (?, ?, ?, ?, ?)')
-    .bind(uid, place, event, day, nowMs)
+    .prepare('INSERT OR IGNORE INTO upgrade_prompt_marks (user_id, place, event, day) VALUES (?, ?, ?, ?)')
+    .bind(uid, place, event, day)
     .run();
   if ((res.meta?.changes ?? 0) === 0) return false;
   await bump(db, day, place, event);
   return true;
 }
 
-/** A click on /go/pro from a browser that isn't signed in: counted, with nothing about who. */
+/** A real click on /go/pro from a browser that isn't signed in: counted as clicked_anon, with nothing about who. */
 export async function recordAnonymousClick(db: D1Database, place: PromptPlace, nowMs: number): Promise<void> {
-  await bump(db, utcDay(nowMs), place, 'clicked');
+  await bump(db, utcDay(nowMs), place, 'clicked_anon');
 }
 
-/** The place of the last prompt this account clicked in the last ATTRIBUTION_DAYS days, or 'direct'. */
+/**
+ * The place of the last prompt this account clicked in the last ATTRIBUTION_DAYS days, or
+ * 'direct'. The latest day wins; within a day, ATTRIBUTION_ORDER.
+ */
 export async function attributedPlace(db: D1Database, uid: number, nowMs: number): Promise<FunnelPlace> {
+  const rank = `CASE place ${ATTRIBUTION_ORDER.map((p, i) => `WHEN '${p}' THEN ${i}`).join(' ')} ELSE ${ATTRIBUTION_ORDER.length} END`;
   const row = await db
     .prepare(`SELECT place FROM upgrade_prompt_marks WHERE user_id = ? AND event = 'clicked' AND day >= ?
-              ORDER BY at DESC LIMIT 1`)
+              ORDER BY day DESC, ${rank} LIMIT 1`)
     .bind(uid, daysBack(nowMs, ATTRIBUTION_DAYS))
     .first<{ place: string }>();
   return row !== null && isPromptPlace(row.place) ? row.place : DIRECT;
@@ -166,10 +199,12 @@ export type FunnelRow = {
   shown: number;
   dismissed: number;
   clicked: number;
+  /** Real clicks on /go/pro (CLI line, home page) from browsers that aren't signed in. Not in click_rate. */
+  clicked_anon: number;
   alert_on: number;
   checkout: number;
   paid: number;
-  /** clicked / shown, 0 to 1, or null with nothing shown. */
+  /** clicked / shown (signed-in accounts only), 0 to 1, or null with nothing shown. */
   click_rate: number | null;
 };
 
@@ -185,9 +220,9 @@ export type Funnel = {
   signed_in_publishes: number;
 };
 
-const EVENT_KEYS = ['shown', 'dismissed', 'clicked', 'alert_on', 'checkout', 'paid'] as const;
+const EVENT_KEYS = ['shown', 'dismissed', 'clicked', 'clicked_anon', 'alert_on', 'checkout', 'paid'] as const;
 type Counts = Record<(typeof EVENT_KEYS)[number], number>;
-const zero = (): Counts => ({ shown: 0, dismissed: 0, clicked: 0, alert_on: 0, checkout: 0, paid: 0 });
+const zero = (): Counts => ({ shown: 0, dismissed: 0, clicked: 0, clicked_anon: 0, alert_on: 0, checkout: 0, paid: 0 });
 const rate = (c: Counts) => (c.shown > 0 ? Math.round((c.clicked / c.shown) * 1000) / 1000 : null);
 
 export function parseFunnelDays(raw: string | undefined): number | null {

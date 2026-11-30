@@ -3,8 +3,8 @@
 -- upgrade_prompt_marks: one row per account, place, event and UTC day. It caps
 -- each prompt at once a day per place, keeps a dismissed prompt quiet for a
 -- week, and attributes a checkout or payment to the last prompt clicked within
--- 14 days. Only the account id: no email, IP, user agent or page. Kept 30 days,
--- and deleted with the account.
+-- 14 days. Only the account id and the day (no time of day): no email, IP,
+-- user agent or page. Kept 30 days, and deleted with the account.
 CREATE TABLE upgrade_prompt_marks (
   user_id INTEGER NOT NULL,
   -- publish, web_publish, opens, recipient_link, cli, direct
@@ -13,16 +13,15 @@ CREATE TABLE upgrade_prompt_marks (
   event TEXT NOT NULL,
   -- YYYY-MM-DD, UTC
   day TEXT NOT NULL,
-  -- Unix milliseconds of the first time that day
-  at INTEGER NOT NULL,
   PRIMARY KEY (user_id, place, event, day)
 ) WITHOUT ROWID;
 
 CREATE INDEX upgrade_prompt_marks_day ON upgrade_prompt_marks (day);
 
 -- upgrade_prompt_counts: the anonymous totals GET /api/admin/upgrade-funnel
--- reads. A signed-in account counts once per place, event and day; a click on
--- /go/pro from a browser that isn't signed in counts each time. No account id.
+-- reads. A signed-in account counts once per place, event and day; a real click
+-- on /go/pro from a browser that isn't signed in counts each time, as its own
+-- event (clicked_anon). No account id.
 CREATE TABLE upgrade_prompt_counts (
   day TEXT NOT NULL,
   place TEXT NOT NULL,
