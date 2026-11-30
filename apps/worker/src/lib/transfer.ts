@@ -26,7 +26,9 @@
  *   - On accept, in one D1 batch: the pages, their versions (keyed by page),
  *     analytics, recipient links and opens, comments, responses and live
  *     data, aired.db rows and datasets, "only these people" lists, alerts and
- *     data sources all become the new owner's. The update token is replaced
+ *     data sources all become the new owner's. They leave the old owner's
+ *     data rooms (a lock to rooms is the page's and stays) and the gallery
+ *     (the new owner switches it back on). The update token is replaced
  *     with one nobody holds, so the old owner's copy (in their CLI or an
  *     agent) stops working; the new owner works through their account.
  *   - Secrets stay with the account that made them. A data source with a
@@ -468,6 +470,14 @@ export function acceptStatements(
     // And their places on the old owner's custom domains (lib/custom-domains.ts).
     db.prepare(`DELETE FROM custom_domain_paths WHERE page_id IN (${moved})`).bind(...movedArgs),
     db.prepare(`UPDATE custom_domains SET default_page_id = NULL WHERE default_page_id IN (${moved})`).bind(...movedArgs),
+    // Their places in the old owner's data rooms: a room holds only its owner's pages. A lock to
+    // rooms is the page's (page_room_only), so it stays: the page opens for nobody but its new
+    // owner until they unlock it or put it in a room of theirs (lib/room-lock.ts).
+    db.prepare(`DELETE FROM room_items WHERE page_id IN (${moved})`).bind(...movedArgs),
+    db.prepare(`UPDATE page_room_only SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, ...movedArgs),
+    // Its gallery listing is switched off: it's listed again only if the new owner turns it on, which
+    // starts a new run (lib/gallery.ts setGallery). An operator's hide stays.
+    db.prepare(`UPDATE gallery_pages SET off_at = COALESCE(off_at, ?), listed_at = NULL, reviewed_at = NULL WHERE page_id IN (${moved})`).bind(now, ...movedArgs),
     // Who the old owner shared them with (page_shares): the new owner starts from their own choices.
     db.prepare(`DELETE FROM page_shares WHERE page_id IN (${moved})`).bind(...movedArgs),
     // Pages from before D1 pages still have a claims row: it follows.

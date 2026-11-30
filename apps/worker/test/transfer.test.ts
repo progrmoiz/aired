@@ -818,3 +818,36 @@ test("leftover 1: any query string or long word-less path part sends a url or mc
   assert.equal(one("SELECT error FROM source_runs WHERE source_id = 'src_ok'")!.error, "answered 500", "other sources' history is untouched");
   assert.equal(one("SELECT paused FROM page_sources WHERE id = 'src_ok'")!.paused, 0);
 });
+
+test("accept: the page leaves the old owner's rooms and the gallery; a lock to rooms stays with the page; the new owner re-lists it", async () => {
+  const { api, env, add, offer, lastCode, one, all, as } = await setup();
+  await add("roomed", OWNER);
+  await add("stays1", OWNER);
+  const r = (sql: string, ...a: unknown[]) => api.raw.prepare(sql).run(...(a as never[]));
+  r("INSERT INTO rooms (id, owner_id, name, access, gate_v, created_at, updated_at) VALUES ('room00000001', ?, 'Deal', 'pin', 1, 1, 1)", OWNER);
+  r("INSERT INTO room_items (room_id, page_id, position, added_at) VALUES ('room00000001', 'roomed', 0, 1), ('room00000001', 'stays1', 1, 1)");
+  r("INSERT INTO page_room_only (page_id, owner_id, created_at) VALUES ('roomed', ?, 1)", OWNER);
+  // Listed in the gallery, with hearts and a review.
+  r("INSERT INTO gallery_pages (page_id, owner_id, on_at, listed_at, reviewed_at, hearts, created_at) VALUES ('roomed', ?, 1, 2, 3, 5, 1), ('stays1', ?, 1, 2, NULL, 1, 1)", OWNER, OWNER);
+  await offer(["roomed"], "client@acme.com");
+  const res = await api.post("/api/transfers/accept", { code: lastCode() }, as(RECIPIENT, "cookie"));
+  assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+
+  assert.deepEqual(all("SELECT page_id FROM room_items ORDER BY page_id").map((x) => x.page_id), ["stays1"], "out of the old owner's room; the other page stays in it");
+  assert.equal(one("SELECT owner_id FROM page_room_only WHERE page_id = 'roomed'")!.owner_id, RECIPIENT, "still locked, now the new owner's lock");
+  const g = one("SELECT off_at, listed_at, reviewed_at, hearts FROM gallery_pages WHERE page_id = 'roomed'")!;
+  assert.ok(g.off_at !== null, "switched off");
+  assert.equal(g.listed_at, null);
+  assert.equal(g.reviewed_at, null);
+  assert.equal(one("SELECT off_at FROM gallery_pages WHERE page_id = 'stays1'")!.off_at, null, "the page that stays keeps its listing");
+  // The new owner's gallery switch shows it off.
+  const view = await json(await api.call("/api/pages/roomed/gallery", { headers: { "X-Test-User": String(RECIPIENT) } }));
+  assert.equal(view.gallery.on, false);
+  const { galleryState, setGallery } = await import("../src/lib/gallery.ts");
+  assert.equal((await galleryState(env.DB, "roomed", Date.now())).listed, false, "not listed for the new owner until they turn it on");
+  // Turning it on starts a new run under the new owner (it has to earn its place again).
+  const entry = await setGallery(env.DB, "roomed", RECIPIENT, true, Date.now());
+  assert.equal(entry.ownerId, RECIPIENT);
+  assert.equal(entry.offAt, null);
+  assert.equal(entry.listedAt, null);
+});
