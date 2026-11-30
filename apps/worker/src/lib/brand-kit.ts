@@ -476,7 +476,7 @@ export function checkLogo(bytes: Uint8Array): LogoCheck {
   }
   if (type === "image/svg+xml") {
     const svg = sanitizeLogoSvg(new TextDecoder().decode(bytes));
-    if (svg === null) return { ok: false, error: "That SVG couldn't be used as a logo: it needs an <svg> root and no DOCTYPE or entities." };
+    if (svg === null) return { ok: false, error: "That SVG couldn't be used as a logo: it needs an <svg> root, no DOCTYPE or entities, and no CSS that loads other files (@import, url() to another file)." };
     const out = new TextEncoder().encode(svg);
     if (out.length > BRAND_LIMITS.logoMaxBytes) return { ok: false, error: `The logo is over ${BRAND_LIMITS.logoMaxBytes / 1024} KB.` };
     return { ok: true, type, bytes: out, width: null, height: null };
