@@ -838,6 +838,8 @@ sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_in
   const origin = new URL(server).origin;
   if (body.client_id !== undefined && (typeof body.client_id !== "string" || body.client_id === "" || body.client_id.length > 500)) return apiError(c, 400, "invalid_input", "client_id is the client id you registered with the server's authorization server", { field: "client_id" });
   if (body.client_secret !== undefined && body.client_secret !== null && (typeof body.client_secret !== "string" || body.client_secret.length > 1000 || /[\r\n]/.test(body.client_secret))) return apiError(c, 400, "invalid_input", "client_secret is a single-line string", { field: "client_secret" });
+  // aired asks only for the read scopes the server offers; the owner can ask for others.
+  if (body.scope !== undefined && (typeof body.scope !== "string" || body.scope.length > 500 || !/^[\x21\x23-\x5b\x5d-\x7e]+( [\x21\x23-\x5b\x5d-\x7e]+)*$/.test(body.scope))) return apiError(c, 400, "invalid_input", "scope is space-separated OAuth scopes", { field: "scope" });
   // Signing in again reuses the connection (and its registered client).
   let existing: ConnectionRow | null = null;
   if (body.connection !== undefined) {
@@ -870,7 +872,7 @@ sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_in
       if (!(err instanceof SourceFetchError) || err.status !== 401) throw err;
       challenge = err.challenge;
     }
-    const as = await discoverOAuth(server, challenge, opts);
+    const as = await discoverOAuth(server, challenge, opts, typeof body.scope === "string" ? body.scope : undefined);
     const authCheck = checkSourceUrl(as.authorization_endpoint, ownHosts(c.env));
     if (!authCheck.ok) return apiError(c, 422, "source_failed", `The server's sign-in page can't be used: ${authCheck.error}`);
     let client: OAuthClient | null = null;
@@ -896,6 +898,8 @@ sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_in
         connection: row ? connectionView(row) : null,
         authorize_url: authorizeUrl(as, client, { redirectUri, state, challenge: await pkceChallenge(verifier) }),
         expires_at: new Date(expiresAt).toISOString(),
+        scope: as.scope,
+        scopes_offered: as.scopes_offered,
         next: "Open authorize_url in a browser signed in to aired as you, and approve. Then poll GET /api/sources/connections/:id until waiting is false.",
       },
       201,

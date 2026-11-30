@@ -203,9 +203,10 @@ export async function completeConnection(db: D1Database, id: string, sealed: str
   // The owner's mcp sources on it run at their next cron instead of waiting out a backoff.
   await db
     .prepare(
-      `UPDATE page_sources SET next_run_at = ? WHERE kind = 'mcp' AND json_extract(config, '$.connection') = ? AND paused = 0 AND next_run_at IS NOT NULL AND next_run_at > ?`,
+      `UPDATE page_sources SET next_run_at = ? WHERE kind = 'mcp' AND json_extract(config, '$.connection') = ? AND owner_id = (SELECT owner_id FROM source_connections WHERE id = ?)
+         AND paused = 0 AND next_run_at IS NOT NULL AND next_run_at > ?`,
     )
-    .bind(now, id, now)
+    .bind(now, id, id, now)
     .run();
 }
 

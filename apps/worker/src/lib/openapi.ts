@@ -697,8 +697,8 @@ const OPERATIONS: Record<string, Op> = {
     description: "Finds the server's authorization server (protected resource metadata), registers aired as a client (or uses client_id and client_secret), and answers authorize_url with PKCE (S256) and a one-use state good for 15 minutes. Open it in a browser signed in to aired as you and approve; then poll GET /api/sources/connections/:cid until waiting is false. Signing in again to a server reuses its connection.",
     tags: ["Sources"],
     auth: ["apiKey", "cliSession", "session"],
-    body: obj({ server: str(), connection: str("Sign in again on this connection."), client_id: str(), client_secret: str() }, ["server"]),
-    ok: { status: 201, description: "The link to open.", schema: obj({ connection: ref("SourceConnection"), authorize_url: str(), expires_at: str() }) },
+    body: obj({ server: str(), connection: str("Sign in again on this connection."), client_id: str(), client_secret: str(), scope: str("Scopes to ask for. Default: only the read scopes the server offers (none of them: the server's default).") }, ["server"]),
+    ok: { status: 201, description: "The link to open.", schema: obj({ connection: ref("SourceConnection"), authorize_url: str(), expires_at: str(), scope: nullable(str()), scopes_offered: nullable(str()) }) },
     errors: [400, 401, 404, 409, 422, 429, 503],
   },
   "GET /api/sources/connections": {

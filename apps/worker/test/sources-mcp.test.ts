@@ -500,6 +500,15 @@ test("oauth helpers: challenge parameters, resource matching, metadata addresses
   const meta = await discoverOAuth(SERVER, `Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"`, opts);
   assert.equal(meta.issuer, "https://auth.example.com");
   assert.equal(meta.scope, "read");
+  // Only the read scopes the server offers: aired only calls tools that read.
+  const { readScopes } = await import("../src/lib/source-oauth.ts");
+  assert.equal(readScopes("read write"), "read");
+  assert.equal(readScopes("org:read project:write team:write event:write alerts:write"), "org:read");
+  assert.equal(readScopes("issues.read issues.write user:email"), "issues.read");
+  assert.equal(readScopes("mcp"), null, "nothing that reads: the server's default");
+  assert.equal(readScopes(null), null);
+  assert.equal((await discoverOAuth(SERVER, `Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="read write admin"`, opts)).scope, "read");
+  assert.equal((await discoverOAuth(SERVER, undefined, opts, "read write")).scope, "read write", "the owner can ask for more");
   as.prmResource = "https://evil.example.com/mcp";
   await assert.rejects(discoverOAuth(SERVER, undefined, opts), /another address/);
   resetAs();

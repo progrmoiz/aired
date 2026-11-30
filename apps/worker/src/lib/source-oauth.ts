@@ -38,8 +38,10 @@ export type OAuthServer = {
   authorization_endpoint: string;
   token_endpoint: string;
   registration_endpoint: string | null;
-  /** The scopes to ask for (space separated), or null for the server's default. */
+  /** The scopes to ask for (space separated): the read ones offered (readScopes), or null for the server's default. */
   scope: string | null;
+  /** Every scope the server offered, for the owner to choose from. */
+  scopes_offered: string | null;
   /** The server sends iss back on the redirect (RFC 9207): it must match. */
   iss_param: boolean;
   token_auth_methods: string[];
@@ -81,6 +83,20 @@ export function bearerParams(header: string | undefined | null): Record<string, 
   const re = /([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]+))/g;
   for (let p = re.exec(m[1]!); p !== null; p = re.exec(m[1]!)) out[p[1]!.toLowerCase()] = (p[2] ?? p[3] ?? "").replace(/\\(.)/g, "$1");
   return out;
+}
+
+/**
+ * The scopes to ask for, least first: only the read ones ("read",
+ * "org:read", "issues.read"…) of what the server offers, since aired only
+ * ever calls read-only tools. None of them reads: ask for nothing and get
+ * the server's default. The owner can ask for more (POST
+ * /api/sources/connections scope, aired source connect --scope).
+ */
+export function readScopes(offered: string | null): string | null {
+  if (offered === null) return null;
+  const list = offered.split(/\s+/).filter((x) => /^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/.test(x));
+  const reads = list.filter((x) => /(^|[:._\/-])read(only)?($|[:._\/-])/i.test(x) || /^read/i.test(x));
+  return reads.length > 0 ? reads.slice(0, 20).join(" ") : null;
 }
 
 /**
@@ -134,7 +150,7 @@ export function metadataUrls(issuer: string): string[] {
  * Find how a server signs in. `challenge` is the 401's WWW-Authenticate
  * header, when there was one.
  */
-export async function discoverOAuth(server: string, challenge: string | undefined, opts: Fetch): Promise<OAuthServer> {
+export async function discoverOAuth(server: string, challenge: string | undefined, opts: Fetch, wantScope?: string): Promise<OAuthServer> {
   const s = new URL(server);
   const params = bearerParams(challenge);
   const candidates: string[] = [];
@@ -186,7 +202,8 @@ export async function discoverOAuth(server: string, challenge: string | undefine
     authorization_endpoint: endpoint(meta.authorization_endpoint, "authorization endpoint", opts.ownHosts),
     token_endpoint: endpoint(meta.token_endpoint, "token endpoint", opts.ownHosts),
     registration_endpoint: meta.registration_endpoint === undefined ? null : endpoint(meta.registration_endpoint, "registration endpoint", opts.ownHosts),
-    scope: scopes,
+    scope: wantScope !== undefined ? wantScope : readScopes(scopes),
+    scopes_offered: scopes,
     iss_param: meta.authorization_response_iss_parameter_supported === true,
     token_auth_methods: authMethods,
   };

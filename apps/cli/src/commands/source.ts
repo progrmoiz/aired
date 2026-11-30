@@ -256,14 +256,16 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
     .argument('<server>', "The MCP server's https address")
     .option('--client-id <id>', "A client id you registered, when the server doesn't let apps register themselves")
     .option('--client-secret-env <VAR>', 'That client\'s secret, from an environment variable')
+    .option('--scope <scopes>', 'OAuth scopes to ask for (default: only the read scopes the server offers)')
     .option('--no-open', "Don't open the browser, just print the link")
     .option('--no-wait', "Don't wait for the sign-in to finish")
-    .action(async (server: string, f: { clientId?: string; clientSecretEnv?: string; open?: boolean; wait?: boolean }) => {
+    .action(async (server: string, f: { clientId?: string; clientSecretEnv?: string; scope?: string; open?: boolean; wait?: boolean }) => {
       const opts = globalOpts()
       const jwt = signedIn(opts)
       const baseUrl = resolveApiUrl(opts)
       const body: Record<string, unknown> = { server }
       if (f.clientId) body.client_id = f.clientId
+      if (f.scope) body.scope = f.scope
       if (f.clientSecretEnv) {
         const v = process.env[f.clientSecretEnv]
         if (!v) {
