@@ -4,7 +4,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 /**
  * Data sources on both aired MCP servers (the hosted one, routes/mcp.ts,
  * and the stdio one, apps/mcp): add_source, list_sources, refresh_source,
- * remove_source and get_source_runs. Each calls the HTTP API
+ * remove_source, get_source_runs, and for mcp sources list_source_tools
+ * and connect_source_server. Each calls the HTTP API
  * (routes/sources.ts) through `call`, so ownership, plan limits and rate
  * limits are the API's. Secrets go in and are never echoed: the API
  * answers name which secrets are set, never their values, and run errors
@@ -12,6 +13,10 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
  */
 
 export type SourceCall = (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown) => Promise<{ status: number; body: unknown }>;
+
+const toolShape = z
+  .object({ name: z.string(), title: z.string().nullable(), description: z.string(), input_schema: z.unknown(), read_only: z.enum(["yes", "no", "unknown"]).describe("yes: the server marks it read-only. no: aired refuses it. unknown: only with confirm_read_only") })
+  .passthrough();
 
 export type SourceToolDeps = {
   call: SourceCall;
@@ -78,6 +83,12 @@ export const sourceOutputShapes = {
   },
   refresh_source: { results: z.array(z.object({ id: z.string(), name: z.string(), run: runShape }).passthrough()) },
   remove_source: { id: z.string(), name: z.string(), removed: z.boolean(), data_removed: z.boolean() },
+  list_source_tools: { server: z.object({ url: z.string(), host: z.string(), name: z.string().nullable() }).passthrough(), tools: z.array(toolShape), more: z.boolean() },
+  connect_source_server: {
+    connection: z.object({ id: z.string(), host: z.string(), status: z.string(), waiting: z.boolean() }).passthrough().nullable(),
+    authorize_url: z.string(),
+    expires_at: z.string(),
+  },
   get_source_runs: {
     id: z.string(),
     name: z.string(),
@@ -94,7 +105,9 @@ export const ADD_SOURCE_DESCRIPTION =
   "and gets a Data button showing each dataset's source, freshness, rows and CSV/XLSX downloads. " +
   "Kinds and config: url { url, format: auto|json|csv } with secrets 'header:<Name>' and 'query:<name>'; google_sheet { url } (shared or published); " +
   "airtable { base: 'app…', table, view } with secrets.token; notion { database_id, filter } with secrets.token; github { repo: 'owner/name', resource: stats|issues|releases, state } with optional secrets.token; " +
-  "postgres_http { provider: 'neon', sql } with secrets.connection_string (read-only SELECT only), or { provider: 'supabase', url, table, select, query } with secrets.key. " +
+  "postgres_http { provider: 'neon', sql } with secrets.connection_string (read-only SELECT only), or { provider: 'supabase', url, table, select, query } with secrets.key; " +
+  "mcp { server: 'https://…/mcp', tool, arguments, result: auto|structured|json|csv, auth: none|token|oauth, confirm_read_only } (like { server: 'https://mcp.linear.app/mcp', tool: 'list_issues', auth: 'oauth' }) calls one read-only tool on a remote MCP server as you (list them first with list_source_tools; auth token takes secrets.token or 'header:<Name>'; auth oauth needs connect_source_server first). " +
+  "A tool the server marks destructive or not read-only is refused; one it doesn't mark needs confirm_read_only: true, and only if you know it only reads. " +
   "Secrets are stored encrypted and never returned. transform (optional, declarative, no code): { root, filter: [{field, op, value}], group: {by, aggregates: [{op: sum|count|avg|min|max, field, as}]}, fields, rename, sort, limit }. " +
   "schedule: manual, daily, weekly (with at 'HH:MM' UTC and day), and on Pro 5m, 15m, hourly. stale_after: seconds; opening the page refreshes data older than that. Runs once now.";
 
@@ -127,7 +140,7 @@ export function registerSourceTools(server: McpServer, deps: SourceToolDeps): vo
       inputSchema: {
         id: pageId,
         name: z.string().describe("The dataset's name, what the page reads: a-z, 0-9, _ (like sales or open_issues)"),
-        kind: z.enum(["url", "google_sheet", "airtable", "notion", "github", "postgres_http"]),
+        kind: z.enum(["url", "google_sheet", "airtable", "notion", "github", "postgres_http", "mcp"]),
         description: z.string().optional().describe("What the numbers are, shown in the page's Data panel"),
         config: z.record(z.unknown()).describe("The kind's settings (see the description). Nothing secret here"),
         secrets: z.record(z.string()).optional().describe("Tokens and keys, stored encrypted, never returned or shown"),
@@ -226,6 +239,57 @@ export function registerSourceTools(server: McpServer, deps: SourceToolDeps): vo
       if (res.status !== 200) return apiFail(res.status, res.body);
       const b = res.body as { id: string; name: string; removed: boolean; data_removed: boolean };
       return { content: [{ type: "text" as const, text: `Removed ${b.name}${b.data_removed ? " and its data" : " (its last rows stay on the page)"}.` }], structuredContent: b };
+    },
+  );
+
+  server.registerTool(
+    "list_source_tools",
+    {
+      title: "List a remote MCP server's tools",
+      description:
+        "Before adding an mcp source: the tools a remote MCP server (Linear, Stripe, Sentry, your own) offers you, each with its input schema and read_only: yes (the server marks it read-only), no (aired refuses it) or unknown (usable only with confirm_read_only, if you know it only reads). " +
+        "auth: none, token (secrets.token or 'header:<Name>') or oauth (after connect_source_server). Calls no tool.",
+      inputSchema: {
+        server: z.string().describe("The MCP server's https address (Streamable HTTP, often ending in /mcp)"),
+        auth: z.enum(["none", "token", "oauth"]).optional().describe("How to sign in (default none, or token when secrets are sent)"),
+        secrets: z.record(z.string()).optional().describe("For auth token: token, or header:<Name>. Never shown back"),
+        connection: z.string().optional().describe("For auth oauth: a connection id (con_…); default the one for this server"),
+      },
+      outputSchema: sourceOutputShapes.list_source_tools,
+      annotations: { title: "List a remote MCP server's tools", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    async (input) => {
+      if (!deps.signedIn()) return fail(deps.signInText);
+      const res = await deps.call("POST", "/api/sources/mcp/tools", input);
+      if (res.status !== 200) return apiFail(res.status, res.body);
+      const b = res.body as { server: { url: string; host: string; name: string | null }; tools: Array<Record<string, unknown>>; more: boolean };
+      const text =
+        b.tools.length === 0
+          ? "This server lists no tools."
+          : b.tools.map((t) => `${t.name} · read-only: ${t.read_only}${t.description ? ` · ${String(t.description).replace(/\s+/g, " ").slice(0, 120)}` : ""}`).join("\n") +
+            "\nAdd one with add_source kind mcp, config { server, tool, arguments }. read-only unknown needs confirm_read_only: true; no is refused.";
+      return { content: [{ type: "text" as const, text }], structuredContent: { server: b.server, tools: b.tools, more: b.more } };
+    },
+  );
+
+  server.registerTool(
+    "connect_source_server",
+    {
+      title: "Sign in to a remote MCP server for data sources",
+      description:
+        "For an mcp source on a server that signs in with OAuth: answers a link the user must open in a browser signed in to aired, and approve. Agents can't approve it: pass the link to the user. " +
+        "Then list_source_tools and add_source with auth oauth. Signing in again (status reconnect) reuses the connection.",
+      inputSchema: { server: z.string().describe("The MCP server's https address") },
+      outputSchema: sourceOutputShapes.connect_source_server,
+      annotations: { title: "Sign in to a remote MCP server for data sources", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    async ({ server: url }) => {
+      if (!deps.signedIn()) return fail(deps.signInText);
+      const res = await deps.call("POST", "/api/sources/connections", { server: url });
+      if (res.status !== 201) return apiFail(res.status, res.body);
+      const b = res.body as { connection: Record<string, unknown> | null; authorize_url: string; expires_at: string };
+      const text = `A person needs to open this link in a browser signed in to aired, and approve (it works until ${b.expires_at}):\n${b.authorize_url}\nAgents can't approve it. Pass the link to the user, then call list_source_tools with auth oauth once they have.`;
+      return { content: [{ type: "text" as const, text }], structuredContent: { connection: b.connection, authorize_url: b.authorize_url, expires_at: b.expires_at } };
     },
   );
 

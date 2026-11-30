@@ -71,7 +71,7 @@ test("both MCP servers register the data source tools from one shared file", asy
   const { readFileSync } = await import("node:fs");
   const shared = readFileSync(new URL("../src/lib/mcp-sources.ts", import.meta.url), "utf8");
   const tools = [...shared.matchAll(/registerTool\(\s*"(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(tools, ["add_source", "list_sources", "refresh_source", "remove_source", "get_source_runs"]);
+  assert.deepEqual(tools, ["add_source", "list_sources", "refresh_source", "remove_source", "list_source_tools", "connect_source_server", "get_source_runs"]);
   for (const f of ["../src/routes/mcp.ts", "../../mcp/src/index.ts"]) assert.match(readFileSync(new URL(f, import.meta.url), "utf8"), /registerSourceTools\(server, \{/);
   // Every tool has a title and the four hints.
   for (const m of shared.matchAll(/annotations: \{([^}]*)\}/g)) {

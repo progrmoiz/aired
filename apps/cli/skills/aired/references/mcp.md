@@ -34,10 +34,12 @@
 | `query_page_data` | owner, signed in | Without `collection`: rules, collections with row counts, datasets. With one: its rows, newest first, with who wrote each (`limit` up to 500, `cursor`) |
 | `write_page_data` | owner, signed in | Add, replace (`row_id`), `merge` or `delete` one row as the owner; open tabs show it within a second |
 | `export_page_data` | owner, signed in | Every row as JSON, or one `collection` as CSV (`format: "csv"`) |
-| `add_source` | owner, signed in | Attach a live data source (url, google_sheet, airtable, notion, github, postgres_http): aired fetches it on a schedule and pushes the rows as dataset `name`. Secrets stored encrypted, never returned |
+| `add_source` | owner, signed in | Attach a live data source (url, google_sheet, airtable, notion, github, postgres_http, mcp): aired fetches it on a schedule and pushes the rows as dataset `name`. Secrets stored encrypted, never returned |
 | `list_sources` | owner, signed in | A page's sources: status, rows, columns, last update, last error, schedule |
 | `refresh_source` | owner, signed in | Fetch one source (id or name) or all of them now |
 | `remove_source` | owner, signed in | Delete a source and its secrets (its rows leave the page unless `keep_data`) |
+| `list_source_tools` | signed in | A remote MCP server's tools with `read_only` yes/no/unknown, before adding an `mcp` source. Calls no tool |
+| `connect_source_server` | signed in | Start an OAuth sign-in to an MCP server: a link the user opens and approves (you can't) |
 | `get_source_runs` | owner, signed in | A source's recent runs and errors |
 | `list_pages`, `update_page`, `delete_page`, `get_account` | signed in, remote server only | Your pages and account |
 

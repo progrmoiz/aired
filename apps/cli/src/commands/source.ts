@@ -1,4 +1,5 @@
 import { Command } from 'commander'
+import { execFile } from 'node:child_process'
 import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
@@ -8,9 +9,36 @@ import { sourcesCall } from '../core/client.js'
 import { getSession } from '../core/session.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { renderTable } from '../lib/table.js'
-import { collect, sourceBody, sourceRows, type SourceFlags, type SourceView } from '../lib/source-flags.js'
+import { collect, sourceBody, sourceRows, toolRows, toolsBody, type SourceFlags, type SourceView, type ToolView } from '../lib/source-flags.js'
 
-export { parseStaleAfter, sourceBody, sourceRows } from '../lib/source-flags.js'
+export { parseStaleAfter, sourceBody, sourceRows, toolRows, toolsBody } from '../lib/source-flags.js'
+
+type ToolsAnswer = { server: { url: string; host: string; name: string | null }; auth: string; tools: ToolView[]; more: boolean }
+type Connection = { id: string; server: string; host: string; status: string; waiting: boolean; last_error: string | null }
+
+/** Open an https link in the browser, without a shell (the link comes from the MCP server's metadata). */
+function openLink(url: string): void {
+  if (!/^https:\/\//.test(url)) return
+  const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]]
+  execFile(cmd as string, args as string[], () => {})
+}
+
+function printTools(r: ToolsAnswer): void {
+  process.stdout.write(`${pc.bold(r.server.name ?? r.server.host)} ${pc.dim(r.server.url)}\n\n`)
+  if (r.tools.length === 0) {
+    process.stdout.write('This server lists no tools.\n')
+    return
+  }
+  process.stdout.write(
+    renderTable(toolRows(r.tools), [
+      { key: 'tool', header: 'Tool' },
+      { key: 'read_only', header: 'Read-only' },
+      { key: 'args', header: 'Arguments (* required)' },
+      { key: 'description', header: 'What it does' },
+    ]) + '\n',
+  )
+  process.stdout.write(pc.dim(`aired calls only read-only tools on a schedule. Unknown: the server doesn't say; add --confirm-read-only if you know it only reads.${r.more ? ' The server has more tools than shown.' : ''} --json shows each tool's input schema.`) + '\n')
+}
 
 type RunView = { status: string; rows?: number; error?: string; reason?: string; duration_ms?: number; note?: string }
 
@@ -62,7 +90,7 @@ async function sourceId(baseUrl: string, id: string, ref: string, jwt: string | 
 
 function addFlags(cmd: Command): Command {
   return cmd
-    .option('--kind <kind>', `url, google_sheet, airtable, notion, github or postgres_http (default url)`)
+    .option('--kind <kind>', `url, google_sheet, airtable, notion, github, postgres_http or mcp (default url)`)
     .option('--description <text>', 'What the numbers are, shown in the page\'s Data panel')
     .option('--url <url>', 'url: the JSON or CSV URL; google_sheet: the sheet link; supabase: https://<project>.supabase.co')
     .option('--format <format>', 'url: auto, json or csv')
@@ -85,6 +113,14 @@ function addFlags(cmd: Command): Command {
     .option('--secret-env <name=VAR>', 'A secret read from an environment variable (repeat for more)', collect)
     .option('--transform <json>', 'A declarative transform: { root, filter, group, fields, rename, sort, limit }')
     .option('--transform-file <file>', 'The transform from a JSON file')
+    .option('--server <url>', 'mcp: the MCP server\'s https address (Streamable HTTP, often ending in /mcp)')
+    .option('--tool <name>', 'mcp: the tool to call (list them with --list-tools)')
+    .option('--args <json>', 'mcp: the tool\'s arguments as JSON')
+    .option('--args-file <file>', 'mcp: the tool\'s arguments from a JSON file')
+    .option('--result <mode>', 'mcp: which part of the answer becomes rows: auto, structured, json or csv')
+    .option('--oauth', 'mcp: sign in with your OAuth connection to this server (aired source connect <server> first)')
+    .option('--connection <id>', 'mcp: a connection id (con_…) instead of picking it by the server')
+    .option('--confirm-read-only', "mcp: the server doesn't mark the tool read-only, and you confirm it only reads")
 }
 
 export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
@@ -135,9 +171,28 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
     .option('--stale-after <age>', 'Refresh when someone opens the page and the data is older than this (30m, 1h, 1d)')
     .option('--no-run', "Don't fetch it now")
     .option('--test', 'Only try it: fetch and show the first rows, save nothing')
+    .option('--list-tools', "mcp: list the server's tools (and whether each only reads) instead of adding")
     .action(async (id: string, f: SourceFlags) => {
       const opts = globalOpts()
       const jwt = signedIn(opts)
+      const baseUrl = resolveApiUrl(opts)
+      if (f.listTools) {
+        let tb: Record<string, unknown>
+        try {
+          tb = toolsBody(f.server ?? f.url, f)
+        } catch (err) {
+          outputError({ code: 'VALIDATION', message: (err as Error).message }, opts)
+          process.exit(ExitCode.VALIDATION_ERROR)
+        }
+        try {
+          const r = await withSpinner('Listing tools...', () => sourcesCall<ToolsAnswer>(baseUrl, 'POST', '/api/sources/mcp/tools', tb, jwt, 'List tools'), opts)
+          if (shouldOutputJson(opts)) return out(r)
+          printTools(r)
+        } catch (err) {
+          fail(err, opts)
+        }
+        return
+      }
       let body: Record<string, unknown>
       try {
         body = sourceBody(f)
@@ -145,7 +200,6 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
         outputError({ code: 'VALIDATION', message: (err as Error).message }, opts)
         process.exit(ExitCode.VALIDATION_ERROR)
       }
-      const baseUrl = resolveApiUrl(opts)
       try {
         if (f.test) {
           const t = await withSpinner('Fetching...', () => sourcesCall<{ summary: string; columns: string[]; row_count: number; rows: Record<string, unknown>[]; duration_ms: number; note?: string }>(baseUrl, 'POST', `${page(id)}/test`, body, jwt, 'Test'), opts)
@@ -163,6 +217,135 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
         process.stdout.write(`${pc.green('Added')} ${pc.bold(r.source.name)} · ${r.source.summary} · ${r.source.schedule_text}\n`)
         if (r.run !== null) process.stdout.write(runLine(r.source.name, r.run) + '\n')
         process.stdout.write(pc.dim(`The page reads it with aired.data.subscribe("${r.source.name}", rows => …). Refresh now: aired source refresh ${id} ${r.source.name}`) + '\n')
+      } catch (err) {
+        fail(err, opts)
+      }
+    })
+
+  source
+    .command('tools')
+    .description("List a remote MCP server's tools, each with whether it only reads, to choose one for --kind mcp")
+    .argument('<server>', "The MCP server's https address, like https://mcp.linear.app/mcp")
+    .option('--oauth', 'Sign in with your OAuth connection to this server')
+    .option('--connection <id>', 'A connection id (con_…)')
+    .option('--header <"Name: value">', 'A secret header (repeat for more)', collect)
+    .option('--token <value>', 'A token, sent as Authorization: Bearer')
+    .option('--token-env <VAR>', 'Read the token from this environment variable instead')
+    .action(async (server: string, f: SourceFlags) => {
+      const opts = globalOpts()
+      const jwt = signedIn(opts)
+      let body: Record<string, unknown>
+      try {
+        body = toolsBody(server, f)
+      } catch (err) {
+        outputError({ code: 'VALIDATION', message: (err as Error).message }, opts)
+        process.exit(ExitCode.VALIDATION_ERROR)
+      }
+      try {
+        const r = await withSpinner('Listing tools...', () => sourcesCall<ToolsAnswer>(resolveApiUrl(opts), 'POST', '/api/sources/mcp/tools', body, jwt, 'List tools'), opts)
+        if (shouldOutputJson(opts)) return out(r)
+        printTools(r)
+      } catch (err) {
+        fail(err, opts)
+      }
+    })
+
+  source
+    .command('connect')
+    .description('Sign in to a remote MCP server with OAuth, so your mcp sources call it as you. Prints a link to open in your browser')
+    .argument('<server>', "The MCP server's https address")
+    .option('--client-id <id>', "A client id you registered, when the server doesn't let apps register themselves")
+    .option('--client-secret-env <VAR>', 'That client\'s secret, from an environment variable')
+    .option('--no-open', "Don't open the browser, just print the link")
+    .option('--no-wait', "Don't wait for the sign-in to finish")
+    .action(async (server: string, f: { clientId?: string; clientSecretEnv?: string; open?: boolean; wait?: boolean }) => {
+      const opts = globalOpts()
+      const jwt = signedIn(opts)
+      const baseUrl = resolveApiUrl(opts)
+      const body: Record<string, unknown> = { server }
+      if (f.clientId) body.client_id = f.clientId
+      if (f.clientSecretEnv) {
+        const v = process.env[f.clientSecretEnv]
+        if (!v) {
+          outputError({ code: 'VALIDATION', message: `$${f.clientSecretEnv} is empty` }, opts)
+          process.exit(ExitCode.VALIDATION_ERROR)
+        }
+        body.client_secret = v
+      }
+      try {
+        const r = await sourcesCall<{ connection: Connection; authorize_url: string; expires_at: string }>(baseUrl, 'POST', '/api/sources/connections', body, jwt, 'Connect')
+        if (shouldOutputJson(opts) && f.wait === false) return out(r)
+        process.stderr.write(`\nOpen this link in a browser where you're signed in to aired, and approve:\n\n  ${r.authorize_url}\n\n`)
+        if (f.open !== false) openLink(r.authorize_url)
+        if (f.wait === false) {
+          process.stdout.write(`Connection ${r.connection.id}. Check it with: aired source connections\n`)
+          return
+        }
+        process.stderr.write(pc.dim('Waiting for you to approve (up to 15 minutes)...') + '\n')
+        const until = Date.parse(r.expires_at)
+        for (;;) {
+          await new Promise((res) => setTimeout(res, 2000))
+          const c = await sourcesCall<{ connection: Connection }>(baseUrl, 'GET', `/api/sources/connections/${r.connection.id}`, undefined, jwt, 'Connection')
+          if (!c.connection.waiting) {
+            if (shouldOutputJson(opts)) return out(c)
+            if (c.connection.status === 'ok' && c.connection.last_error === null) {
+              process.stdout.write(`${pc.green('✓')} Connected ${c.connection.host} ${pc.dim(`(${c.connection.id})`)}\n`)
+              process.stdout.write(pc.dim(`Next: aired source tools ${server} --oauth`) + '\n')
+              return
+            }
+            outputError({ code: 'API', message: `Not connected: ${c.connection.last_error ?? 'the sign-in didn\'t finish'}` }, opts)
+            process.exit(ExitCode.API_ERROR)
+          }
+          if (Date.now() > until) {
+            outputError({ code: 'API', message: 'The sign-in link expired. Run aired source connect again.' }, opts)
+            process.exit(ExitCode.API_ERROR)
+          }
+        }
+      } catch (err) {
+        fail(err, opts)
+      }
+    })
+
+  source
+    .command('connections')
+    .description('Your OAuth sign-ins to MCP servers')
+    .action(async () => {
+      const opts = globalOpts()
+      const jwt = signedIn(opts)
+      try {
+        const r = await sourcesCall<{ connections: Connection[] }>(resolveApiUrl(opts), 'GET', '/api/sources/connections', undefined, jwt, 'Connections')
+        if (shouldOutputJson(opts)) return out(r)
+        if (r.connections.length === 0) {
+          process.stdout.write('No MCP sign-ins yet. Add one: aired source connect <server>\n')
+          return
+        }
+        process.stdout.write(
+          renderTable(
+            r.connections.map((c) => ({ id: c.id, host: c.host, status: c.waiting ? `${c.status} (waiting for approval)` : c.status === 'reconnect' ? 'reconnect: aired source connect ' + c.server : c.status, error: (c.last_error ?? '').slice(0, 60) })),
+            [
+              { key: 'host', header: 'Server' },
+              { key: 'status', header: 'Status' },
+              { key: 'id', header: 'Id' },
+              { key: 'error', header: 'Last error' },
+            ],
+          ) + '\n',
+        )
+      } catch (err) {
+        fail(err, opts)
+      }
+    })
+
+  source
+    .command('disconnect')
+    .description('Forget an MCP sign-in and its tokens; sources that used it ask to reconnect')
+    .argument('<connection>', 'The connection id (con_…)')
+    .action(async (cid: string) => {
+      const opts = globalOpts()
+      const jwt = signedIn(opts)
+      try {
+        const r = await sourcesCall<{ id: string; removed: boolean }>(resolveApiUrl(opts), 'DELETE', `/api/sources/connections/${encodeURIComponent(cid)}`, undefined, jwt, 'Disconnect')
+        if (shouldOutputJson(opts)) return out(r)
+        process.stdout.write(`${pc.green('Removed')} ${r.id}\n`)
       } catch (err) {
         fail(err, opts)
       }
