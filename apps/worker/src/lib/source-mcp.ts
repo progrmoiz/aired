@@ -149,22 +149,34 @@ function lastEventEnd(s: string, from: number): number {
 
 /**
  * A stop check for safeFetch: true once a complete event carries the reply
- * to `id`. Linear in the stream's length: it keeps only the unfinished event
- * and looks for a blank line in each new chunk (plus 2 characters back, for
- * one split across chunks). An event over MCP_EVENT_MAX_CHARS fails.
+ * to `id`. Linear in the stream's length: it keeps only the unfinished event,
+ * as a list of chunks, and looks for a blank line in each new chunk (plus 2
+ * characters back, for one split across chunks). The chunks are joined only
+ * once an event is complete: searching one growing string made the engine
+ * flatten all of it for every chunk, which is quadratic. An event over
+ * MCP_EVENT_MAX_CHARS fails.
  */
 export function streamStop(id: number): (chunk: string) => boolean {
-  let pending = "";
+  let parts: string[] = [];
+  let length = 0;
+  let tail = ""; // the unfinished event's last 2 characters
   return (chunk) => {
-    const from = Math.max(0, pending.length - 2);
-    pending += chunk;
-    const cut = lastEventEnd(pending, from);
-    if (cut < 0) {
-      if (pending.length > MCP_EVENT_MAX_CHARS) throw new SourceFetchError("http_error", "The MCP server sent an event over 1 MB.");
+    const probe = tail + chunk;
+    const end = lastEventEnd(probe, 0);
+    if (end < 0) {
+      parts.push(chunk);
+      length += chunk.length;
+      tail = probe.slice(-2);
+      if (length > MCP_EVENT_MAX_CHARS) throw new SourceFetchError("http_error", "The MCP server sent an event over 1 MB.");
       return false;
     }
+    const pending = parts.join("") + chunk;
+    const cut = length - tail.length + end;
     const complete = pending.slice(0, cut);
-    pending = pending.slice(cut);
+    const rest = pending.slice(cut);
+    parts = [rest];
+    length = rest.length;
+    tail = rest.slice(-2);
     for (const ev of parseSse(complete)) {
       try {
         if (replyFor(JSON.parse(ev.data), id) !== null) return true;

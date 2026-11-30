@@ -68,6 +68,12 @@ test("SVGs lose scripts, event handlers and outside links", () => {
   assert.doesNotMatch(clean, /script|onload|onclick|evil\.example|foreignObject/i);
   assert.match(clean, /href="#ok"/);
   assert.match(clean, /href="data:image\/png;base64,AA"/);
+  // Self-closed, unclosed and upper-case ones go too.
+  for (const svg of ['<svg><script href="x.js"/><circle r="1"/></svg>', "<svg><SCRIPT>alert(1)</Script ><circle r='1'/></svg>", "<svg><script>never closed<circle r='1'/></svg>", "<svg><foreignObject/><circle r='1'/></svg>"]) {
+    const out = sanitizeSvg(svg);
+    assert.doesNotMatch(out, /<script|<foreignObject|alert/i, svg);
+    assert.match(out, /<circle/, svg);
+  }
 });
 
 test("the size cap holds whether or not the server says how big it is", async () => {

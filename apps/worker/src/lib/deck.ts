@@ -37,6 +37,25 @@ export type FrontMatter = Record<string, string>;
  * flat keys; quotes around a value are dropped. Anything that isn't front
  * matter leaves the text as it was.
  */
+/**
+ * One `key: value` front matter line as [key, value], as
+ * /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/ reads it, or null. Not that regex: on a
+ * line of many spaces ending in a line separator (U+2028) its \s* and .*
+ * tried every split of the spaces, seconds on a crafted file.
+ */
+export function frontMatterLine(line: string): [string, string] | null {
+  const key = /^[A-Za-z_][\w-]*/.exec(line);
+  if (key === null) return null;
+  let i = key[0].length;
+  while (i < line.length && /\s/.test(line[i]!)) i++;
+  if (line[i] !== ":") return null;
+  i++;
+  while (i < line.length && /\s/.test(line[i]!)) i++;
+  const value = line.slice(i);
+  // (.*)$ without the m flag: the value can't hold a line terminator.
+  return /[\n\r\u2028\u2029]/.test(value) ? null : [key[0], value];
+}
+
 export function splitFrontMatter(md: string): { data: FrontMatter; body: string } {
   const text = md.replace(/^﻿/, "");
   const m = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
@@ -44,10 +63,10 @@ export function splitFrontMatter(md: string): { data: FrontMatter; body: string 
   const data: FrontMatter = {};
   for (const line of m[1]!.split(/\r?\n/)) {
     if (line.trim() === "") continue;
-    const kv = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line);
+    const kv = frontMatterLine(line);
     // Not flat key: value lines: not front matter (maybe a slide that starts with a rule).
     if (kv === null) return { data: {}, body: text };
-    data[kv[1]!.toLowerCase()] = kv[2]!.trim().replace(/^(["'])(.*)\1$/, "$2");
+    data[kv[0].toLowerCase()] = kv[1].trim().replace(/^(["'])(.*)\1$/, "$2");
   }
   return { data, body: text.slice(m[0].length) };
 }

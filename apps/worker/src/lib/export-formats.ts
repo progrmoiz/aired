@@ -1,6 +1,6 @@
 import { versionFromEtag } from "./og-shot.ts";
 import { FOOTER_TEXT, PDF_GRANT_TTL_SECONDS, pdfFilename, pdfViewerGrant, viewerPdfAllowed, type PdfPage } from "./pdf-export.ts";
-import { slideNotes, splitFrontMatter, splitSlides, takeComments } from "./deck.ts";
+import { frontMatterLine, slideNotes, splitFrontMatter, splitSlides, takeComments } from "./deck.ts";
 import { beforeFirst, beforeLast } from "./html-tags.ts";
 
 /**
@@ -338,12 +338,12 @@ export function publicMarkdown(source: string, kind: "doc" | "deck"): string {
   const kept: string[] = [];
   for (const line of front.split(/\r?\n/)) {
     if (/^-{3,}\s*$/.test(line) || line.trim() === "") continue;
-    const m = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line);
+    const m = frontMatterLine(line);
     if (m === null) break;
-    const value = m[2]!.trim();
+    const value = m[1].trim();
     const q = value[0];
     if ((q === '"' || q === "'") && (value.length < 2 || value[value.length - 1] !== q)) break;
-    if (PUBLIC_FRONT_MATTER.has(m[1]!.toLowerCase())) kept.push(line);
+    if (PUBLIC_FRONT_MATTER.has(m[0].toLowerCase())) kept.push(line);
   }
   if (kind === "deck" && !kept.some((l) => /^type\s*:/i.test(l))) kept.unshift("type: deck");
   const head = kept.length > 0 ? `---\n${kept.join("\n")}\n---\n` : "";

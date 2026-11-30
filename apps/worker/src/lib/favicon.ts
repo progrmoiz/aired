@@ -16,7 +16,7 @@
  * Imports only import-free modules, so tests load it directly.
  */
 
-import { attr as tagAttr, tagsIn } from './html-tags.ts';
+import { attr as tagAttr, replaceElements, replaceOpenTags, tagsIn } from './html-tags.ts';
 
 export const ICON_MAX_BYTES = 100 * 1024;
 const HTML_MAX_BYTES = 256 * 1024;
@@ -157,10 +157,13 @@ export function sniffIcon(bytes: Uint8Array): IconType | null {
  * second layer.
  */
 export function sanitizeSvg(svg: string): string {
-  return svg
-    .replace(/<script[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<script[^>]*\/>/gi, '')
-    .replace(/<foreignObject[\s\S]*?<\/foreignObject\s*>/gi, '')
+  // Elements and leftover opening tags go with linear scans (lib/html-tags.ts):
+  // /<script[\s\S]*?<\/script\s*>/ and /<script[^>]*\/>/ rescanned the rest of
+  // the file for every unclosed "<script" (about a second on 100 KB).
+  // An opening tag with no close (or self-closed) is dropped too.
+  let out = replaceElements(svg, ['script', 'foreignobject'], '');
+  out = replaceOpenTags(replaceOpenTags(out, 'script', ''), 'foreignobject', '');
+  return out
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/(href|xlink:href)\s*=\s*("|')\s*(?!#|data:image\/)[^"']*\2/gi, '');
 }

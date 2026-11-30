@@ -192,7 +192,7 @@ export function backgroundOf(html: string): string | null {
   const inline = body ? attr(body, "style") : undefined;
   const fromDecl = (decls: string): string | null => {
     const m = /(?:^|;|\s)background(?:-color)?\s*:\s*([^;}!]+)/i.exec(decls);
-    return m ? normalizeColor(m[1]!.trim().split(/\s+(?![^(]*\))/)[0]) : null;
+    return m ? normalizeColor(firstValue(m[1]!.trim())) : null;
   };
   if (inline !== undefined) {
     const c = fromDecl(inline);
@@ -211,12 +211,45 @@ export function backgroundOf(html: string): string | null {
   for (const chunk of styles.slice(0, STYLE_MAX).split("}")) {
     const brace = chunk.indexOf("{");
     if (brace === -1) continue;
-    const selectors = chunk.slice(0, brace).replace(/\/\*[\s\S]*?\*\//g, "").split(",").map((s) => s.trim().toLowerCase());
+    const selectors = withoutComments(chunk.slice(0, brace)).split(",").map((s) => s.trim().toLowerCase());
     if (!selectors.some((s) => s === "html" || s === "body" || s === ":root")) continue;
     const c = fromDecl(chunk.slice(brace + 1));
     if (c !== null) return c;
   }
   return null;
+}
+
+/**
+ * CSS text without its closed comments, as .replace(/\/\*[\s\S]*?\*\//g, "")
+ * leaves it, in one pass (the regex rescanned to the end for every unclosed "/*").
+ */
+export function withoutComments(css: string): string {
+  let out = "";
+  let at = 0;
+  for (let i = css.indexOf("/*"); i !== -1; i = css.indexOf("/*", at)) {
+    const end = css.indexOf("*/", i + 2);
+    if (end === -1) break; // unclosed: the regex leaves it, and every later "/*" too
+    out += css.slice(at, i);
+    at = end + 2;
+  }
+  return at === 0 ? css : out + css.slice(at);
+}
+
+/**
+ * The first space-separated part of a CSS value, keeping spaces inside
+ * parentheses: "rgb(1, 2, 3) url(x)" → "rgb(1, 2, 3)". One pass; the regex it
+ * replaces, split(/\s+(?![^(]*\))/), looked ahead to the end of the value from
+ * every space, which took seconds on a long crafted inline style.
+ */
+export function firstValue(v: string): string {
+  let depth = 0;
+  for (let i = 0; i < v.length; i++) {
+    const c = v[i]!;
+    if (c === "(") depth++;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if (depth === 0 && /\s/.test(c)) return v.slice(0, i);
+  }
+  return v;
 }
 
 /** The page's <title>, else the stored title, else a plain name. */
