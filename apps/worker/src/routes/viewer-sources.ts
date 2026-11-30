@@ -403,7 +403,7 @@ viewerSources.get("/p/:id/source/:name", async (c) => {
   const fresh = (await getViewerSource(c.env.DB, id, s.id, who.viewerId)) ?? row!;
   await touchViewerSource(c.env.DB, id, s.id, who.viewerId, now).catch(() => {});
   const status = fresh.status === "error" ? `<p class="warn">The last refresh failed: ${esc(fresh.lastError ?? "unknown error")}</p>` : "";
-  const when = fresh.lastOkAt !== null ? `Updated ${esc(new Date(fresh.lastOkAt).toISOString().replace("T", " ").slice(0, 16))} UTC · ${fresh.rowCount ?? 0} rows` : "Not loaded yet";
+  const when = fresh.lastOkAt !== null ? `Updated ${esc(new Date(fresh.lastOkAt).toISOString().replace("T", " ").slice(0, 16))} UTC · ${fresh.rowCount ?? 0} ${fresh.rowCount === 1 ? "row" : "rows"}` : "Not loaded yet";
   const justNow = c.req.query("connected") === "1" ? `<p class="lead">Connected. You can close this tab: the page shows your data now.</p>` : "";
   const shown = rowsMode(s.config) === "page" ? `Only you see these rows on aired. The page's code gets them too, to draw them.` : `Only you see these rows: the page's owner and its code don't.`;
   return htmlPage(

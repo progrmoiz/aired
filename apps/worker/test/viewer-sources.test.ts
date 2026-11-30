@@ -785,3 +785,44 @@ test("runtime: aired.sources gets the data layer; connect opens aired's page; su
   assert.ok(js.includes(`if(j.per_viewer){s.pv=true;return pullViewer(name)}`));
   assert.ok(js.includes(`CH.on("vsource"`));
 });
+
+test("runtime in a browser: aired.data.subscribe(name) gets this viewer's own rows (page mode) through the real routes; private mode gets none", async () => {
+  const { Window } = await import("happy-dom");
+  const { mintViewerToken } = await import("../src/lib/collect-token.ts");
+  for (const mode of ["page", "private"] as const) {
+    const t = await setup();
+    await addSource(t, { viewer_rows: mode });
+    await t.connect(ALICE);
+    await t.connect(BOB);
+    const window = new Window({ url: `${SITE}/p/team` });
+    const w = window as unknown as Record<string, any>;
+    window.document.write("<!doctype html><html><body></body></html>");
+    // The page's fetches go to the real routes; nothing else is reachable.
+    const paths: string[] = [];
+    w.fetch = async (url: string, init: { method: string; body: string }) => {
+      const u = new URL(url);
+      paths.push(u.pathname);
+      const res = await t.fetchApp(u.pathname, { method: init.method, headers: { "Content-Type": "text/plain" }, body: init.body });
+      return new w.Response(await res.text(), { status: res.status, headers: { "Content-Type": "application/json" } });
+    };
+    const opened: string[] = [];
+    w.open = (u: string) => { opened.push(u); return null; };
+    const vt = await mintViewerToken(SECRET, "team", "x".repeat(22), Math.floor(Date.now() / 1000) + 600, await t.gate());
+    const js = collectRuntime({ enabled: true, origin: SITE, id: "team", token: vt, viewer: "x".repeat(22), db: { token: await t.dbToken(ALICE), viewer: { id: await t.vid(ALICE), kind: "email", email: ALICE, name: null } } });
+    w.eval(/<script>([\s\S]*)<\/script>/.exec(js)![1]!);
+    const got = await new Promise<{ rows: any; meta: any }>((resolve) => {
+      w.aired.data.subscribe("issues", (rows: unknown, meta: unknown) => resolve({ rows, meta }));
+    });
+    assert.deepEqual(paths.slice(0, 2), ["/c/team/dataset", "/c/team/vsource"], `${mode}: the dataset route says per-viewer, then the runtime asks for this viewer's state`);
+    assert.equal(got.meta.per_viewer, true);
+    assert.equal(got.meta.connected, true);
+    if (mode === "page") assert.deepEqual(got.rows.map((r: any) => r.id), ["A-1", "A-2"], "Alice's own rows, never Bob's");
+    else assert.equal(got.rows, null, "private: the page's code gets no rows");
+    const st = await w.aired.sources.status("issues");
+    assert.equal(st.connected, true);
+    w.aired.sources.connect("issues").catch(() => {});
+    assert.deepEqual(opened, [`${SITE}/p/team/source/issues`], "connect opens aired's own page");
+    window.happyDOM.abort();
+    await window.happyDOM.close();
+  }
+});
