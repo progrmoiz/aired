@@ -69,12 +69,15 @@ test("name, colours and letter come from the page; aired's colours when it names
   assert.equal(look.background, "#fafaf7");
   assert.equal(look.letter, "W");
 
-  const plain = install.appLook("<p>hi</p>", "📊 École stats", iconLetter);
-  assert.equal(plain.name, "📊 École stats");
-  assert.equal(plain.letter, "E", "emoji skipped, accent dropped");
+  const plain = install.appLook("<p>hi</p>", "École stats", iconLetter);
+  assert.equal(plain.name, "École stats");
+  assert.equal(plain.letter, "E", "accent dropped");
+  const emoji = install.appLook("<p>hi</p>", "📊 Sales", iconLetter);
+  assert.equal(emoji.name, install.NEUTRAL_NAME, "an emoji isn't a plain character: the neutral name");
   assert.equal(plain.theme, install.AIRED_THEME);
   assert.equal(plain.background, install.AIRED_THEME);
-  assert.equal(install.appLook("<title>🎉🎉</title>", null, iconLetter).letter, null, "no letter: aired's mark");
+  assert.equal(install.appLook("<title>🎉🎉</title>", null, iconLetter).name, install.NEUTRAL_NAME);
+  assert.equal(iconLetter("🎉🎉"), null, "no letter: aired's mark");
   assert.equal(install.appLook(`<body style="background-color: #222">`, null, iconLetter).theme, "#222222", "the background stands in for a theme colour");
   assert.equal(install.appLook(`<style>body{background:linear-gradient(red,blue)}</style>`, null, iconLetter).background, install.AIRED_THEME);
   assert.equal(install.appLook(`<style>body{margin:0;background:#f4f7f2}</style>`, null, iconLetter).background, "#f4f7f2", "a rule right after <style>");
@@ -841,28 +844,35 @@ test("the app routes have a per-caller rate limit", async () => {
 
 // --- Round 3: look-alikes, network rate limit, author tags ------------------------
 
-test("brand check: invisible characters and mixed scripts are flagged; look-alike-only words read as Latin", async () => {
-  const { impersonationRisk } = await import("../src/lib/app-brand.ts");
-  for (const [name, why] of [
-    ["Pay​Pal", "invisible"], ["Ch​ase Mobile", "invisible"], ["Coin­base", "invisible"], ["Meta‍mask", "invisible"],
-    ["Bank⁠ing", "invisible"], ["Chase‮", "invisible"], ["PayㅤPal", "invisible"], ["Cha️se", "invisible"],
-    ["Сhаse", "mixed_script"], ["PаyPal Login", "mixed_script"], ["Αpple", "mixed_script"],
-  ] as const) {
-    assert.equal(impersonationRisk(name), why, JSON.stringify(name));
+test("app names: only plain characters (ASCII, Latin-1 letters, a few marks); everything else is the neutral name; brands matched on an ASCII skeleton", async () => {
+  const { impersonationRisk, brandText } = await import("../src/lib/app-brand.ts");
+  // Every bypass the reviews found: another alphabet, IPA letters, dotless i, ł, small capitals, invisible characters.
+  for (const name of ["ΥΑΗΟΟ", "ᎪᏢᏢᏞᎬ", "PɑyPɑl", "ɡoogle", "Coınbase", "PayPał", "ᴘᴀʏᴘᴀʟ",
+    "Pay\u200bPal", "Ch\u200base Mobile", "Coin\u00adbase", "Meta\u200dmask", "Bank\u2060ing", "Chase\u202e", "Pay\u3164Pal", "Cha\ufe0fse",
+    "\u0421h\u0430se", "P\u0430yPal Login", "\u0391pple", "\u0420\u0430\u0443\u0440\u0430\u04cf", "\uff30\uff41\uff59\uff30\uff41\uff4c"]) {
+    assert.equal(impersonationRisk(name), "characters", JSON.stringify(name));
   }
-  // Wholly Cyrillic look-alikes of a brand: read as Latin, so caught as the brand.
-  assert.match(impersonationRisk("Раураӏ") ?? "", /^brand:paypal/);
-  assert.match(impersonationRisk("сһаѕе") ?? "", /^brand:chase/);
-  // Real non-Latin titles, and Latin with other scripts in separate words, are fine.
-  for (const ok of ["Отчёт за квартал", "Ελληνικά notes", "会议 notes", "Café menu", "Ünïcødé tracker", "Kim Lee"]) {
+  // Plain characters that pass for letters: caught on the skeleton.
+  for (const [name, brand] of [["PaypaI", "paypal"], ["PayPa1", "paypal"], ["Paypa|", "paypal"], ["G00gle", "google"], ["Coinbase", "coinbase"], ["Arnazon", "amazon"],
+    ["Wells-Fargo", "wells fargo"], ["Chàse Mobile", "chase"], ["NETFL1X", "netflix"], ["Twltter", "twitter"]] as const) {
+    assert.equal(impersonationRisk(name), `brand:${brand}`, name);
+  }
+  assert.equal(impersonationRisk("vvhatsapp"), "brand:whatsapp", "vv reads w");
+  assert.equal(brandText("PaypaI"), brandText("Paypal"));
+  // Pure non-Latin titles are not used (for now); Latin-1 accents and typographic marks are fine.
+  for (const t of ["Отчёт за квартал", "Ελληνικά", "会议 notes", "📊 Sales"]) assert.equal(impersonationRisk(t), "characters", t);
+  for (const ok of ["Café menu — Friday", "Q4 plan: “final”", "Ünïcødé tracker", "Kim Lee", "Purchase orders", "Turner family", "Beta Board…"]) {
     assert.equal(impersonationRisk(ok), null, ok);
   }
   // The same check guards the owner's name and the publisher line.
   const flagged = install.appLook("<title>PayPal</title>", null, iconLetter);
   assert.equal(install.ownerNamed(flagged, "Kim​ Lee", iconLetter).name, install.NEUTRAL_NAME);
   assert.equal(install.ownerNamed(flagged, "Сhase Team", iconLetter).name, install.NEUTRAL_NAME);
+  assert.equal(install.ownerNamed(flagged, "Ki\u0251 L\u0435e", iconLetter).name, install.NEUTRAL_NAME, "an owner name in look-alikes isn't used");
+  assert.equal(install.ownerNamed(flagged, "Kim Lee", iconLetter).name, "Kim Lee");
   assert.equal(install.publisherName({ login: "x", name: "Ch​ase", github: false }), null);
   assert.equal(install.publisherName({ login: "x", name: "Сhаse", github: false }), null);
+  assert.equal(install.publisherName({ login: "x", name: "\u1d0b\u026a\u1d0d", github: false }), null, "small capitals aren't plain");
   assert.equal(install.publisherName({ login: "x", name: "Kim Lee", github: false }), "Kim Lee");
 });
 
@@ -897,7 +907,8 @@ test("the author's own home-screen tags are taken out of every served page; aire
   const off = await (await t.fetch("/p/offpage001")).text();
   assert.doesNotMatch(off, /apple-mobile-web-app|apple-touch-icon|rel="manifest"|application-name|evil\.test/i);
   assert.match(off, /<h1>Board<\/h1>/);
-  assert.equal(install.stripAuthorAppTags("<p>no tags</p>"), "<p>no tags</p>");
+  const { stripAuthorAppTags } = await import("../src/lib/app-tags.ts");
+  assert.equal(await stripAuthorAppTags("<p>no tags</p>"), "<p>no tags</p>");
 });
 
 test("opened as a home-screen app, every page shows aired's 'not an official app' note; embeds don't", async () => {

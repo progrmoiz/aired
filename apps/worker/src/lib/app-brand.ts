@@ -2,14 +2,19 @@
  * Impersonation guard for installable pages (lib/app-install.ts). An
  * installed page opens full screen with no address bar, so an app named
  * "Chase Mobile" with Chase's logo is a phishing kit. Before a page's
- * title becomes an app's name it goes through this check: a well-known
- * brand, a bank/login/wallet-style word, or gambling-site words (the same
- * list spam.ts uses for titles) means the app gets a neutral name and the
- * generated letter icon instead. The page itself is untouched.
- *
- * Deliberately broad: a false positive only renames an app ("Apple pie
- * recipes" installs as its owner's name), while a miss lets an app pose
- * as a bank.
+ * title (or its owner's name) becomes an app's name it goes through this
+ * check, which doesn't try to catch look-alikes one by one:
+ *   1. only plain characters may appear at all (plainName): ASCII letters,
+ *      digits and punctuation, Latin-1 accented letters, a few typographic
+ *      marks. Any other character (another alphabet, IPA, small capitals,
+ *      invisible characters, emoji) and the name isn't used;
+ *   2. then the ASCII skeleton (brandText) is matched against well-known
+ *      brands, bank/login/wallet-style words and the gambling words spam.ts
+ *      uses for titles.
+ * A flagged page gets a neutral name and the generated letter icon; the
+ * page itself is untouched. Deliberately strict: a false positive only
+ * renames an app ("Apple pie recipes" installs as its owner's name),
+ * while a miss lets an app pose as a bank.
  *
  * Only spam.ts's title list is imported (it has no imports), so tests load
  * it directly.
@@ -57,46 +62,50 @@ const RISKY_WORDS = [
 ];
 
 /**
- * Characters that draw nothing or join others invisibly: format characters
- * (zero-width space and joiners, soft hyphen, bidi controls), Hangul and
- * Braille blanks, variation selectors and tag characters. A name holding
- * any of them is flagged outright ("Pay\u200bPal"): no real app name needs one.
+ * What an app name may be written with: plain ASCII letters, digits, spaces
+ * and punctuation, the Latin-1 accented letters (À-ÿ, read through their
+ * base letter), and a few typographic marks (curly quotes, dashes, the
+ * ellipsis, the middle dot). Anything else (Greek, Cyrillic, Cherokee,
+ * IPA letters like ɑ and ɡ, dotless ı, ł, small capitals, invisible
+ * characters, emoji) makes the name unusable: no list of look-alikes is
+ * ever complete, so this doesn't try. A wholly non-Latin title gets the
+ * neutral name too, for now.
  */
-const INVISIBLE = /[\p{Cf}\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\uffa0\ufe00-\ufe0f]|[\u{e0000}-\u{e0fff}]|[\u{1d173}-\u{1d17a}]/u;
+const ALLOWED = /^[A-Za-z0-9 !"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~\u00a0\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u2018\u2019\u201c\u201d\u2013\u2014\u2026\u00b7]*$/;
+
+/** Whether every character of a name is one an app name may use. */
+export function plainName(s: string): boolean {
+  return ALLOWED.test(s);
+}
+
+/** Latin-1 letters NFKD leaves whole. */
+const LATIN1_BASE: Record<string, string> = { "ß": "ss", "æ": "ae", "Æ": "AE", "ø": "o", "Ø": "O", "ð": "d", "Ð": "D", "þ": "p", "Þ": "P" };
 
 /**
- * Scripts whose letters pass for Latin ones. A word that mixes Latin with
- * any of them ("Сhаse" with Cyrillic С and а) is flagged; a word written
- * wholly in one of them is read through LOOKALIKE and checked as Latin.
+ * The ASCII skeleton a name is matched in: accents dropped, lower case,
+ * and the characters that pass for letters read as those letters: 0→o,
+ * 1, I, i, | and !→l, 3→e, 4 and @→a, 5 and $→s, 7→t, 8→b, 9→g, rn→m,
+ * vv→w. Brands and words go through the same skeleton, so "PaypaI",
+ * "PayPa1" and "Paypal" all read "paypal" (and "visa" reads "vlsa" on both
+ * sides). Punctuation becomes a space.
  */
-const LATIN = /\p{Script=Latin}/u;
-const CONFUSABLE_SCRIPT = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Georgian}\p{Script=Lisu}\p{Script=Canadian_Aboriginal}]/u;
-
-/** Cyrillic, Greek and Armenian letters that look like Latin ones (lower case). */
-const LOOKALIKE: Record<string, string> = {
-  "а": "a", "в": "b", "с": "c", "ԁ": "d", "е": "e", "ё": "e", "һ": "h", "н": "h", "і": "i", "ї": "i", "ј": "j", "к": "k",
-  "ӏ": "l", "м": "m", "п": "n", "о": "o", "р": "p", "ԛ": "q", "г": "r", "ѕ": "s", "т": "t", "у": "y", "ү": "y", "х": "x",
-  "ԝ": "w", "ь": "b", "ʏ": "y",
-  "α": "a", "β": "b", "ϲ": "c", "ε": "e", "η": "n", "ι": "i", "κ": "k", "μ": "u", "ν": "v", "ο": "o", "ρ": "p",
-  "τ": "t", "υ": "u", "χ": "x", "ω": "w", "ϳ": "j",
-  "ա": "w", "հ": "h", "ո": "n", "ս": "u", "օ": "o", "ց": "g", "զ": "q",
-};
-
-/** Lower case, accents dropped, look-alike letters, digits and symbols read as Latin letters, spacing tidied. */
 export function brandText(s: string): string {
   return s
-    .replace(new RegExp(INVISIBLE.source, "gu"), "")
+    .replace(/[ßæÆøØðÐþÞ]/g, (ch) => LATIN1_BASE[ch] ?? ch)
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
-    .replace(/[\u0370-\u058f]/g, (ch) => LOOKALIKE[ch] ?? ch)
-    .replace(/[0]/g, "o")
-    .replace(/[1|!]/g, "l")
-    .replace(/[3]/g, "e")
+    .replace(/rn/g, "m")
+    .replace(/vv/g, "w")
+    .replace(/0/g, "o")
+    .replace(/[1|!i]/g, "l")
+    .replace(/3/g, "e")
     .replace(/[4@]/g, "a")
     .replace(/[5$]/g, "s")
-    .replace(/[7]/g, "t")
-    .replace(/[_\-–—·•]+/g, " ")
+    .replace(/7/g, "t")
+    .replace(/8/g, "b")
+    .replace(/9/g, "g")
+    .replace(/[^a-z0-9&+]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -114,21 +123,16 @@ const WORD_RES = RISKY_WORDS.map((w) => [w, wordRe(brandText(w))] as const);
 const COMPACT_BRANDS = BRANDS.filter((b) => /[^a-z0-9]/.test(brandText(b))).map((b) => brandText(b).replace(/[^a-z0-9]/g, "")).filter((b) => b.length >= 6);
 
 /**
- * Why a name can't be an app's name, or null when it can. Checks the
- * title as written, with look-alikes undone ("PayPa1"), and squeezed
- * together ("Wells-Fargo", "w e l l s f a r g o").
+ * Why a name can't be an app's name, or null when it can: a character
+ * outside plainName, gambling words, or a brand or risky word in its
+ * ASCII skeleton, also squeezed together ("Wells-Fargo", "w e l l s").
  */
 export function impersonationRisk(name: string): string | null {
-  if (INVISIBLE.test(name)) return "invisible";
-  for (const word of name.normalize("NFKC").split(/\s+/)) {
-    if (LATIN.test(word) && CONFUSABLE_SCRIPT.test(word)) return "mixed_script";
-  }
+  if (!plainName(name)) return "characters";
   if (gamblingTitle(name)) return "gambling";
   const text = brandText(name);
-  // The raw lower-cased form too, so a real digit in a brand ("o2") still matches.
-  const raw = name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
-  for (const [brand, re] of BRAND_RES) if (re.test(text) || re.test(raw)) return `brand:${brand}`;
-  for (const [word, re] of WORD_RES) if (re.test(text) || re.test(raw)) return `word:${word}`;
+  for (const [brand, re] of BRAND_RES) if (re.test(text)) return `brand:${brand}`;
+  for (const [word, re] of WORD_RES) if (re.test(text)) return `word:${word}`;
   const squeezed = text.replace(/[^a-z0-9]/g, "");
   for (const brand of COMPACT_BRANDS) if (squeezed.includes(brand)) return `brand:${brand}`;
   // A single-word brand spelled out letter by letter ("c h a s e").

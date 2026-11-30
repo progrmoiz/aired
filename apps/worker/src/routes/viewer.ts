@@ -36,7 +36,8 @@ import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import { pageDataFlags } from "../lib/source-store.ts";
 import { dataPanelFor } from "../lib/data-panel.ts";
 import { refreshStaleOnOpen } from "../lib/source-runner.ts";
-import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark, ownerNamed, standaloneNotice, stripAuthorAppTags } from "../lib/app-install.ts";
+import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark, ownerNamed, standaloneNotice } from "../lib/app-install.ts";
+import { stripAuthorAppTags } from "../lib/app-tags.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { isGithubId } from "../lib/user-link.ts";
 import { iconLetter } from "../lib/app-icon.ts";
@@ -168,10 +169,11 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     c.executionCtx.waitUntil(pushToRoom(c.env, id, { t: "recheck" }));
   }
 
-  // The author's own home-screen tags go (lib/app-install.ts): aired adds
-  // its own, brand-checked ones. rawHtml is only read for the page's look.
+  // The author's own home-screen tags go (lib/app-tags.ts, HTMLRewriter):
+  // aired adds its own, brand-checked ones. rawHtml is only read for the
+  // page's look.
   const rawHtml = await obj.text();
-  const html = stripAuthorAppTags(rawHtml);
+  const html = await stripAuthorAppTags(rawHtml);
 
   // The details Pro owners see (lib/view-event.ts): page, owner, country,
   // referrer host and day. Never the IP. writeDataPoint doesn't block.
