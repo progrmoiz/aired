@@ -56,8 +56,9 @@ import {
   getConnection,
   listConnections,
   newConnectionId,
-  openConnection,
   putFlow,
+  saveSharedClient,
+  sharedClient,
   sealFlow,
   type ConnectionRow,
 } from "../lib/source-connections.ts";
@@ -875,21 +876,23 @@ sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_in
     const as = await discoverOAuth(server, challenge, opts, typeof body.scope === "string" ? body.scope : undefined);
     const authCheck = checkSourceUrl(as.authorization_endpoint, ownHosts(c.env));
     if (!authCheck.ok) return apiError(c, 422, "source_failed", `The server's sign-in page can't be used: ${authCheck.error}`);
-    let client: OAuthClient | null = null;
+    // A client id the owner brought stays theirs; otherwise aired's one registration with this server, shared by every sign-in.
+    let client: OAuthClient;
+    let clientRef: string | null = null;
     if (typeof body.client_id === "string") {
       const post = as.token_auth_methods.includes("client_secret_post") && !as.token_auth_methods.includes("client_secret_basic");
       client = { client_id: body.client_id, client_secret: clientSecret, token_auth: clientSecret === null ? "none" : post ? "client_secret_post" : "client_secret_basic" };
-    } else if (existing !== null && existing.secrets !== null) {
-      const old = await openConnection(c.env, existing).catch(() => null);
-      if (old !== null && old.issuer === as.issuer && old.token_endpoint === as.token_endpoint) client = old.client;
+    } else {
+      const shared = (await sharedClient(c.env, origin, as.issuer, redirectUri)) ?? (await saveSharedClient(c.env, origin, as.issuer, redirectUri, await registerClient(as, redirectUri, opts), Date.now()));
+      client = shared.client;
+      clientRef = shared.id;
     }
-    client ??= await registerClient(as, redirectUri, opts);
     const id = existing?.id ?? newConnectionId();
     const verifier = randomToken();
     const state = randomToken();
     const now = Date.now();
     const expiresAt = now + MCP_OAUTH_FLOW_SECONDS * 1000;
-    const sealed = await sealFlow(c.env, id, origin, { verifier, client, as, redirect_uri: redirectUri });
+    const sealed = await sealFlow(c.env, id, origin, { verifier, client, client_ref: clientRef, as, redirect_uri: redirectUri });
     await putFlow(c.env.DB, { id, ownerId: user.id, server, origin, isNew: existing === null }, { stateHash: await sha256Hex(state), sealed, expiresAt }, now);
     const row = await getConnection(c.env.DB, id, user.id);
     log("info", "source_connection_started", { connection: id, owner: user.id, host: hostOf(server) });

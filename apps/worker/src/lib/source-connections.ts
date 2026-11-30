@@ -4,7 +4,11 @@
  * mcp sources on that server use it (config.auth "oauth",
  * config.connection).
  *
- * - A connection belongs to one account and one server origin. Its tokens
+ * - A connection is one principal's credential for one server origin:
+ *   today always the owner's (principal_kind 'owner'), so sources run as
+ *   their page's owner. The client registration aired used is shared per
+ *   server origin and issuer (source_oauth_clients), apart from the
+ *   tokens, so a later per-viewer mode only adds rows. Its tokens
  *   are encrypted (lib/source-secrets.ts, the connection id as additional
  *   data, bound to "mcp:<origin>") and only sent to that origin and to the
  *   token endpoint found when signing in.
@@ -32,6 +36,9 @@ import { MCP_REFRESH_EARLY_MS } from "./source-limits.ts";
 export type ConnectionRow = {
   id: string;
   ownerId: number;
+  principalKind: string;
+  principalId: string;
+  clientRef: string | null;
   server: string;
   origin: string;
   status: "pending" | "ok" | "reconnect";
@@ -49,6 +56,9 @@ export type ConnectionRow = {
 type DbRow = {
   id: string;
   owner_id: number;
+  principal_kind: string;
+  principal_id: string;
+  client_ref: string | null;
   server: string;
   origin: string;
   status: string;
@@ -67,6 +77,9 @@ function fromDb(r: DbRow): ConnectionRow {
   return {
     id: r.id,
     ownerId: r.owner_id,
+    principalKind: r.principal_kind,
+    principalId: r.principal_id,
+    clientRef: r.client_ref,
     server: r.server,
     origin: r.origin,
     status: r.status === "ok" || r.status === "reconnect" ? r.status : "pending",
@@ -82,11 +95,15 @@ function fromDb(r: DbRow): ConnectionRow {
   };
 }
 
-/** What a connection's ciphertext holds. */
+/** A connection's tokens and how to refresh them; `client` comes from the shared registration when there is one. */
 export type ConnectionSecrets = { tokens: Tokens; client: OAuthClient; token_endpoint: string; resource: string; issuer: string };
 
 /** A started sign-in: what the callback needs, and (parked) the tokens waiting for the owner. */
-export type Flow = { verifier: string; client: OAuthClient; as: OAuthServer; redirect_uri: string; tokens?: Tokens };
+export type Flow = { verifier: string; client: OAuthClient; client_ref: string | null; as: OAuthServer; redirect_uri: string; tokens?: Tokens };
+
+/** The principal whose account at the server a connection is. Only 'owner' exists today. */
+export const OWNER_PRINCIPAL = "owner";
+export type ConnectionEnv = SecretsEnv & { DB: D1Database };
 
 export const connectionBinding = (origin: string) => `mcp:${origin}`;
 
@@ -97,16 +114,55 @@ export function newConnectionId(): string {
   return `con_${btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
-export async function sealConnection(env: SecretsEnv, id: string, origin: string, s: ConnectionSecrets): Promise<string> {
-  return encryptSecrets(env, id, { oauth: JSON.stringify(s) }, connectionBinding(origin));
+/** Seal a connection's tokens; a shared client (clientRef) isn't copied in, only a client the owner brought. */
+export async function sealConnection(env: SecretsEnv, id: string, origin: string, s: ConnectionSecrets, clientRef: string | null): Promise<string> {
+  const stored = clientRef === null ? s : { ...s, client: null };
+  return encryptSecrets(env, id, { oauth: JSON.stringify(stored) }, connectionBinding(origin));
 }
 
-/** A connection's tokens, or null when they can't be read or were saved for another origin. */
-export async function openConnection(env: SecretsEnv, row: ConnectionRow): Promise<ConnectionSecrets | null> {
+/** A connection's tokens (with its client), or null when they can't be read or were saved for another origin. */
+export async function openConnection(env: ConnectionEnv, row: ConnectionRow): Promise<ConnectionSecrets | null> {
   if (row.secrets === null) return null;
   const opened = await openSecrets(env, row.id, row.secrets);
   if (opened.bound !== connectionBinding(row.origin) || !opened.secrets.oauth) return null;
-  return JSON.parse(opened.secrets.oauth) as ConnectionSecrets;
+  const s = JSON.parse(opened.secrets.oauth) as Omit<ConnectionSecrets, "client"> & { client: OAuthClient | null };
+  const client = row.clientRef !== null ? await clientById(env, row.clientRef) : s.client;
+  return client === null ? null : { ...s, client };
+}
+
+// --- Shared client registrations (source_oauth_clients) -------------------------------
+
+const clientBinding = (issuer: string) => `mcp-client:${issuer}`;
+
+async function openClient(env: SecretsEnv, r: { id: string; issuer: string; registration: string }): Promise<OAuthClient | null> {
+  const opened = await openSecrets(env, r.id, r.registration).catch(() => null);
+  if (opened === null || opened.bound !== clientBinding(r.issuer) || !opened.secrets.client) return null;
+  return JSON.parse(opened.secrets.client) as OAuthClient;
+}
+
+async function clientById(env: ConnectionEnv, id: string): Promise<OAuthClient | null> {
+  const r = await env.DB.prepare("SELECT id, issuer, registration FROM source_oauth_clients WHERE id = ?").bind(id).first<{ id: string; issuer: string; registration: string }>();
+  return r === null ? null : openClient(env, r);
+}
+
+/** aired's registration with this server's authorization server, when it has one. */
+export async function sharedClient(env: ConnectionEnv, origin: string, issuer: string, redirectUri: string): Promise<{ id: string; client: OAuthClient } | null> {
+  const r = await env.DB.prepare("SELECT id, issuer, registration FROM source_oauth_clients WHERE origin = ? AND issuer = ? AND redirect_uri = ?")
+    .bind(origin, issuer, redirectUri)
+    .first<{ id: string; issuer: string; registration: string }>();
+  if (r === null) return null;
+  const client = await openClient(env, r);
+  return client === null ? null : { id: r.id, client };
+}
+
+/** Keep a new registration for everyone; when two sign-ins registered at once, the first one kept wins. */
+export async function saveSharedClient(env: ConnectionEnv, origin: string, issuer: string, redirectUri: string, client: OAuthClient, now: number): Promise<{ id: string; client: OAuthClient }> {
+  const id = `ocl_${newConnectionId().slice(4)}`;
+  const sealed = await encryptSecrets(env, id, { client: JSON.stringify(client) }, clientBinding(issuer));
+  await env.DB.prepare("INSERT OR IGNORE INTO source_oauth_clients (id, origin, issuer, redirect_uri, registration, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(id, origin, issuer, redirectUri, sealed, now)
+    .run();
+  return (await sharedClient(env, origin, issuer, redirectUri)) ?? { id, client };
 }
 
 // The flow is sealed under its own additional data, so it can't stand in for the tokens.
@@ -124,18 +180,18 @@ export async function openFlow(env: SecretsEnv, row: ConnectionRow): Promise<Flo
 // --- Store ---------------------------------------------------------------------
 
 export async function getConnection(db: D1Database, id: string, ownerId: number): Promise<ConnectionRow | null> {
-  const r = await db.prepare("SELECT * FROM source_connections WHERE id = ? AND owner_id = ?").bind(id, ownerId).first<DbRow>();
+  const r = await db.prepare("SELECT * FROM source_connections WHERE id = ? AND owner_id = ? AND principal_kind = 'owner'").bind(id, ownerId).first<DbRow>();
   return r === null ? null : fromDb(r);
 }
 
 export async function listConnections(db: D1Database, ownerId: number): Promise<ConnectionRow[]> {
-  const { results } = await db.prepare("SELECT * FROM source_connections WHERE owner_id = ? ORDER BY created_at, id").bind(ownerId).all<DbRow>();
+  const { results } = await db.prepare("SELECT * FROM source_connections WHERE owner_id = ? AND principal_kind = 'owner' ORDER BY created_at, id").bind(ownerId).all<DbRow>();
   return results.map(fromDb);
 }
 
 /** The owner's working connection to a server origin, newest first. */
 export async function connectionFor(db: D1Database, ownerId: number, origin: string): Promise<ConnectionRow | null> {
-  const r = await db.prepare("SELECT * FROM source_connections WHERE owner_id = ? AND origin = ? AND status = 'ok' ORDER BY updated_at DESC LIMIT 1").bind(ownerId, origin).first<DbRow>();
+  const r = await db.prepare("SELECT * FROM source_connections WHERE owner_id = ? AND principal_kind = 'owner' AND origin = ? AND status = 'ok' ORDER BY updated_at DESC LIMIT 1").bind(ownerId, origin).first<DbRow>();
   return r === null ? null : fromDb(r);
 }
 
@@ -154,10 +210,10 @@ export async function putFlow(
   if (c.isNew) {
     await db
       .prepare(
-        `INSERT INTO source_connections (id, owner_id, server, origin, status, flow_state, flow, flow_expires_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+        `INSERT INTO source_connections (id, owner_id, principal_kind, principal_id, server, origin, status, flow_state, flow, flow_expires_at, created_at, updated_at)
+         VALUES (?, ?, 'owner', ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
       )
-      .bind(c.id, c.ownerId, c.server, c.origin, flow.stateHash, flow.sealed, flow.expiresAt, now, now)
+      .bind(c.id, c.ownerId, String(c.ownerId), c.server, c.origin, flow.stateHash, flow.sealed, flow.expiresAt, now, now)
       .run();
     return;
   }
@@ -192,13 +248,13 @@ export async function takeFinish(db: D1Database, finishHash: string, ownerId: nu
 }
 
 /** The sign-in finished: the tokens become the connection's, and it works. */
-export async function completeConnection(db: D1Database, id: string, sealed: string, now: number): Promise<void> {
+export async function completeConnection(db: D1Database, id: string, sealed: string, clientRef: string | null, now: number): Promise<void> {
   await db
     .prepare(
-      `UPDATE source_connections SET status = 'ok', secrets = ?, last_error = NULL, flow = NULL, flow_state = NULL, finish_hash = NULL,
+      `UPDATE source_connections SET status = 'ok', secrets = ?, client_ref = ?, last_error = NULL, flow = NULL, flow_state = NULL, finish_hash = NULL,
          flow_expires_at = NULL, version = version + 1, updated_at = ? WHERE id = ?`,
     )
-    .bind(sealed, now, id)
+    .bind(sealed, clientRef, now, id)
     .run();
   // The owner's mcp sources on it run at their next cron instead of waiting out a backoff.
   await db
@@ -231,8 +287,6 @@ export async function pruneConnections(db: D1Database, now: number): Promise<num
 }
 
 // --- A run's sign-in ---------------------------------------------------------------
-
-export type ConnectionEnv = SecretsEnv & { DB: D1Database };
 
 const reconnect = (host: string) => new SourceFetchError("reconnect", `Reconnect ${host}: its sign-in expired or was revoked.`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -317,7 +371,7 @@ export async function connectionAuth(
     seen.add(tokens.access_token);
     if (tokens.refresh_token) seen.add(tokens.refresh_token);
     secrets = { ...secrets, tokens };
-    const sealed = await sealConnection(env, cur.id, cur.origin, secrets);
+    const sealed = await sealConnection(env, cur.id, cur.origin, secrets, cur.clientRef);
     const saved = await env.DB.prepare("UPDATE source_connections SET secrets = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? RETURNING *")
       .bind(sealed, now(), cur.id, claim.version)
       .first<DbRow>();

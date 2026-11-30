@@ -677,3 +677,28 @@ test("oauth: an unfinished sign-in expires and housekeeping drops it", async () 
   assert.equal(open.status, 409);
   assert.equal((await json(open)).error.code, "no_auth_needed");
 });
+
+test("oauth: one client registration per server, shared by every account's sign-in; tokens are per principal", async () => {
+  const t = await setup();
+  const a = await signIn(t, 7);
+  await t.call("GET", `/connect/mcp/callback?code=${a.code}&state=${a.state}&iss=${encodeURIComponent("https://auth.example.com")}`, 7, undefined, "cookie");
+  const b = await signIn(t, 8);
+  await t.call("GET", `/connect/mcp/callback?code=${b.code}&state=${b.state}&iss=${encodeURIComponent("https://auth.example.com")}`, 8, undefined, "cookie");
+  assert.equal(as.registered.length, 1, "aired registered once with this server");
+  assert.equal(new URL(b.body.authorize_url).searchParams.get("client_id"), "cid_1");
+  const clients = t.raw.prepare("SELECT origin, issuer, redirect_uri, registration FROM source_oauth_clients").all() as Array<Record<string, string>>;
+  assert.equal(clients.length, 1);
+  assert.deepEqual([clients[0]!.origin, clients[0]!.issuer, clients[0]!.redirect_uri], ["https://mcp.example.com", "https://auth.example.com", "https://aired.test/connect/mcp/callback"]);
+  assert.ok(clients[0]!.registration.startsWith("v1.") && !clients[0]!.registration.includes("cid_1"), "the registration is encrypted");
+  const rows = t.raw.prepare("SELECT id, owner_id, principal_kind, principal_id, client_ref FROM source_connections ORDER BY owner_id").all() as Array<Record<string, unknown>>;
+  assert.deepEqual(rows.map((r) => [r.owner_id, r.principal_kind, r.principal_id]), [[7, "owner", "7"], [8, "owner", "8"]]);
+  assert.ok(rows.every((r) => typeof r.client_ref === "string" && r.client_ref === rows[0]!.client_ref), "both point at the shared registration");
+  // Each principal's tokens are its own, and the client comes from the shared row.
+  const s7 = (await openConnection(t.env, (await getConnection(t.db, String(rows[0]!.id), 7))!))!;
+  assert.equal(s7.client.client_id, "cid_1");
+  assert.equal(s7.tokens.access_token, "at_first_0123456789");
+  // A client id the owner brings stays on their connection, not shared.
+  const own = await json(await t.call("POST", "/api/sources/connections", 7, { server: "https://mcp.example.com/mcp", client_id: "my-own-client" }));
+  assert.equal(new URL(own.authorize_url).searchParams.get("client_id"), "my-own-client");
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM source_oauth_clients").get() as { n: number }).n, 1);
+});

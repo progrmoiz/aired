@@ -58,7 +58,7 @@ function seed(raw: DatabaseSync, uid: number, cus: string) {
   raw.prepare("INSERT INTO source_runs (source_id, page_id, owner_id, trigger, started_at, duration_ms, status) VALUES (?, ?, ?, 'cron', 1, 1, 'ok')").run(`src_${uid}`, `page${uid}`, uid);
   raw.prepare("INSERT INTO page_data_settings (page_id, owner_id, updated_at) VALUES (?, ?, 1)").run(`page${uid}`, uid);
   // A sign-in to a remote MCP server (its encrypted OAuth tokens).
-  raw.prepare("INSERT INTO source_connections (id, owner_id, server, origin, status, secrets, created_at, updated_at) VALUES (?, ?, 'https://mcp.example.com/mcp', 'https://mcp.example.com', 'ok', 'v1.x.y', 1, 1)").run(`con_${uid}`, uid);
+  raw.prepare("INSERT INTO source_connections (id, owner_id, principal_id, server, origin, status, secrets, created_at, updated_at) VALUES (?, ?, ?, 'https://mcp.example.com/mcp', 'https://mcp.example.com', 'ok', 'v1.x.y', 1, 1)").run(`con_${uid}`, uid, String(uid));
 }
 
 const OWNER_COLUMN: Record<string, string> = { users: "id", responses: "owner_id", page_data: "owner_id", page_access: "owner_id", access_log: "owner_id", page_pins: "owner_id", page_sources: "owner_id", source_runs: "owner_id", page_data_settings: "owner_id", source_connections: "owner_id" };

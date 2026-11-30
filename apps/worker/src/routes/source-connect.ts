@@ -61,14 +61,9 @@ const hostOf = (row: ConnectionRow) => {
 
 async function connected(c: Context<AppBindings>, row: ConnectionRow, flow: Flow): Promise<Response> {
   const now = Date.now();
-  const sealed = await sealConnection(c.env, row.id, row.origin, {
-    tokens: flow.tokens!,
-    client: flow.client,
-    token_endpoint: flow.as.token_endpoint,
-    resource: flow.as.resource,
-    issuer: flow.as.issuer,
-  });
-  await completeConnection(c.env.DB, row.id, sealed, now);
+  const clientRef = flow.client_ref ?? null;
+  const sealed = await sealConnection(c.env, row.id, row.origin, { tokens: flow.tokens!, client: flow.client, token_endpoint: flow.as.token_endpoint, resource: flow.as.resource, issuer: flow.as.issuer }, clientRef);
+  await completeConnection(c.env.DB, row.id, sealed, clientRef, now);
   log("info", "source_connection_ok", { connection: row.id, owner: row.ownerId, host: hostOf(row) });
   return page(c, 200, `Connected ${hostOf(row)}`, `<p>aired can now call <b>${esc(hostOf(row))}</b> as you, for your pages' data sources. Only read-only tools are called.</p><p>You can close this tab and go back to the dashboard or your terminal.</p>`);
 }
