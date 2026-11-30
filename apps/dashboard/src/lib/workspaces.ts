@@ -12,10 +12,11 @@ export type WorkspaceDetail = Workspace & {
   seats: { editors: number; limit: number; viewers: number }
   price?: { monthly_cents: number; yearly_monthly_cents: number }
   permissions: string[]
+  addons?: string[]
 }
 export type Member = { user_id: number; role: Role; name: string | null; email: string | null; login: string | null; joined_at: string; primary_owner: boolean }
 export type Invite = { id: string; kind: 'email' | 'link'; email: string | null; role: Role; expires_at: string }
-export type Group = { id: number; name: string; members: number[] }
+export type Group = { id: number; name: string; members: number[]; synced?: boolean }
 export type Share = { to: string; type: 'workspace' | 'group' | 'user' | 'guest'; label: string; level: Level; email?: string | null; members?: number; expires_at: string | null }
 export type Shares = {
   page: { id: string; title: string | null; workspace: string; workspace_name: string | null }
@@ -96,3 +97,28 @@ export function takeJoinToken(): string | null {
 export function clearJoinToken(): void {
   try { sessionStorage.removeItem(JOIN_KEY) } catch { /* ignore */ }
 }
+
+// ---- Business (Phases 12–14) ----
+
+export type DomainInfo = { domain: string; verified: boolean; verified_at: string | null; record: { name: string; value: string }; join_mode: 'off' | 'request' | 'auto'; join_role: 'viewer' | 'member' }
+export type JoinRequest = { user_id: number; email: string; name: string | null; requested_at: string }
+export type AuditEvent = { id: number; at: string; actor: { kind: 'system' } | { kind: 'user'; id: number; name: string | null }; action: string; target: { type: string; id: string } | null; detail: Record<string, unknown> | null }
+export type SsoStatus = { available: boolean; scim_available: boolean; configured: boolean; enforce: boolean; default_role: 'viewer' | 'member'; jit: boolean; directory_connected: boolean; sign_in_url: string }
+export type Joinable = { id: string; slug: string; name: string; domain: string; mode: 'request' | 'auto'; role: Role; requested: boolean }
+
+const w = (ws: string) => `/api/workspaces/${encodeURIComponent(ws)}`
+export const listDomains = (ws: string) => getJson<{ domains: DomainInfo[] }>(`${w(ws)}/domains`)
+export const addDomain = async (ws: string, domain: string) => ok<DomainInfo>(await mutate('POST', `${w(ws)}/domains`, { domain }), 'Could not add the domain.')
+export const verifyDomain = async (ws: string, domain: string) => ok<DomainInfo>(await mutate('POST', `${w(ws)}/domains/${encodeURIComponent(domain)}/verify`, {}), 'Not verified yet.')
+export const setDomainJoin = async (ws: string, domain: string, join_mode: string, join_role: string) => ok<DomainInfo>(await mutate('PATCH', `${w(ws)}/domains/${encodeURIComponent(domain)}`, { join_mode, join_role }), 'Could not change it.')
+export const removeDomain = async (ws: string, domain: string) => ok(await mutate('DELETE', `${w(ws)}/domains/${encodeURIComponent(domain)}`), 'Could not remove it.')
+export const listRequests = (ws: string) => getJson<{ requests: JoinRequest[] }>(`${w(ws)}/requests`)
+export const decideRequest = async (ws: string, userId: number, approve: boolean, role: Role) => ok(await mutate('POST', `${w(ws)}/requests/${userId}`, { approve, role }), 'Could not decide it.')
+export const listAudit = (ws: string, q: { before?: number; action?: string } = {}) =>
+  getJson<{ events: AuditEvent[]; next: number | null }>(`${w(ws)}/audit?limit=50${q.before ? `&before=${q.before}` : ''}${q.action ? `&action=${encodeURIComponent(q.action)}` : ''}`)
+export const auditExportUrl = (ws: string, action?: string) => `${w(ws)}/audit/export${action ? `?action=${encodeURIComponent(action)}` : ''}`
+export const getSso = (ws: string) => getJson<SsoStatus>(`${w(ws)}/sso`)
+export const ssoPortal = async (ws: string, intent: 'sso' | 'dsync') => ok<{ url: string }>(await mutate('POST', `${w(ws)}/sso/portal`, { intent }), 'Could not open the setup page.')
+export const setSso = async (ws: string, change: { enforce?: boolean; jit?: boolean; default_role?: string }) => ok(await mutate('PATCH', `${w(ws)}/sso`, change), 'Could not change it.')
+export const listJoinable = () => getJson<{ workspaces: Joinable[] }>('/api/workspaces/joinable')
+export const joinByDomain = async (ws: string) => ok<{ joined: boolean; requested?: boolean; workspace?: { id: string; slug: string; name: string; role: Role } }>(await mutate('POST', `${w(ws)}/join`, {}), 'Could not join.')

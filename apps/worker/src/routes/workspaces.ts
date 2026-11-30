@@ -267,7 +267,8 @@ workspaces.get('/workspaces/:ws', async (c) => {
       price: can(m.role, 'workspace.billing')
         ? { monthly_cents: teamMonthlyCents(seats.used, 'month'), yearly_monthly_cents: teamMonthlyCents(seats.used, 'year') }
         : undefined,
-      permissions: (['workspace.settings', 'workspace.delete', 'workspace.billing', 'members.invite', 'members.manage', 'groups.manage', 'tokens.manage_all', 'pages.create'] as Permission[]).filter((p) => can(m.role, p)),
+      permissions: (['workspace.settings', 'workspace.delete', 'workspace.billing', 'members.invite', 'members.manage', 'groups.manage', 'tokens.manage_all', 'pages.create', 'audit.read', 'domains.manage', 'sso.manage'] as Permission[]).filter((p) => can(m.role, p)),
+      addons: m.ws.addons,
     });
   } catch (err) {
     return unavailable(c, err, 'workspace read');

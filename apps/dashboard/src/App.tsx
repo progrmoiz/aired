@@ -22,7 +22,8 @@ import { DesignSystemsView } from '@/views/design-systems-view'
 import { TransferView } from '@/views/transfer-view'
 import { TeamView } from '@/views/team-view'
 import { JoinDialog, TeamSwitcher } from '@/components/team-switcher'
-import { type Workspace, clearJoinToken, currentWorkspace, listWorkspaces, setCurrentWorkspace, takeJoinToken } from '@/lib/workspaces'
+import { type Joinable, type Workspace, clearJoinToken, currentWorkspace, joinByDomain, listJoinable, listWorkspaces, setCurrentWorkspace, takeJoinToken } from '@/lib/workspaces'
+import { toast } from 'sonner'
 
 // The Views page (charts, flags, brand icons) loads only when it's opened.
 const ViewsView = lazy(() => import('@/views/views-view').then((m) => ({ default: m.ViewsView })))
@@ -46,6 +47,8 @@ export default function App() {
   const [current, setCurrent] = useState<string>(() => currentWorkspace() ?? 'personal')
   // An invite link opened in this browser (#join=…), kept through signing in.
   const [joinToken, setJoinToken] = useState<string | null>(() => takeJoinToken())
+  // Teams you can join with a verified address at their company domain (Phase 12).
+  const [joinable, setJoinable] = useState<Joinable[]>([])
 
   const reloadPages = useCallback(() => {
     setPages((p) => (p.status === 'ready' ? p : { status: 'loading' }))
@@ -69,6 +72,7 @@ export default function App() {
         if (ws !== null) {
           setWorkspaces(ws.workspaces)
           setTeamEnabled(ws.team_enabled)
+          if (ws.team_enabled) listJoinable().then((r) => setJoinable(r.workspaces)).catch(() => {})
           const stored = currentWorkspace()
           if (stored !== null && !ws.workspaces.some((w) => w.id === stored)) {
             setCurrentWorkspace(null)
@@ -161,6 +165,19 @@ export default function App() {
       />
       <SignOutEverywhereDialog open={everywhereOpen} onOpenChange={setEverywhereOpen} />
       <main id="main" className="mx-auto w-full max-w-(--aired-page-max) min-w-0 flex-1 px-6 pt-8 pb-20 sm:pt-10">
+        {view === 'pages' && joinable.map((j) => (
+          <div key={j.id} className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-tint px-4 py-3 text-sm">
+            <span className="min-w-0 flex-1">{j.requested ? `You asked to join ${j.name}. An admin will let you in.` : `People at @${j.domain} can ${j.mode === 'auto' ? 'join' : 'ask to join'} ${j.name}.`}</span>
+            {!j.requested && (
+              <button type="button" className="rounded-lg bg-primary px-3 py-1.5 text-primary-foreground" onClick={() => {
+                joinByDomain(j.slug).then((r) => {
+                  if (r.joined && r.workspace) { toast.success(`You joined ${r.workspace.name}`); listWorkspaces().then((l) => setWorkspaces(l.workspaces)).catch(() => {}); setJoinable((list) => list.filter((x) => x.id !== j.id)) }
+                  else { toast.success('Asked. An admin will let you in.'); setJoinable((list) => list.map((x) => (x.id === j.id ? { ...x, requested: true } : x))) }
+                }).catch((e: Error) => toast.error(e.message))
+              }}>{j.mode === 'auto' ? `Join ${j.name}` : 'Ask to join'}</button>
+            )}
+          </div>
+        ))}
         {view === 'pages' && <PagesView pages={pages} reload={reloadPages} removePage={removePage} patchPage={patchPage} email={user?.email ?? null} isPro={plan.loaded && plan.isPro} />}
         {view === 'views' && <Suspense fallback={<div aria-busy="true" className="min-h-[60vh]" />}><ViewsView pageId={sub} pages={pages} /></Suspense>}
         {view === 'responses' && <ResponsesView pageId={sub} pages={pages} />}

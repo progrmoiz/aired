@@ -21,6 +21,7 @@ import {
   personName, removeFromGroup, removeMember, revokeInvite,
 } from '@/lib/workspaces'
 import { ChevronDownIcon } from 'lucide-react'
+import { AuditCard, DomainsCard, RequestsCard, SsoCard } from '@/views/business-cards'
 
 type Loaded = { ws: WorkspaceDetail; members: Member[]; invites: Invite[]; groups: Group[] }
 
@@ -124,6 +125,11 @@ export function TeamView({ workspace, meId, onLeft }: { workspace: string; meId:
       )}
 
       <GroupsCard workspace={workspace} groups={groups} members={members} byId={byId} canManage={can('groups.manage')} act={act} />
+
+      {ws.plan === 'business' && can('members.manage') && <RequestsCard workspace={workspace} />}
+      {ws.plan === 'business' && can('audit.read') && <DomainsCard workspace={workspace} canManage={can('domains.manage')} />}
+      {ws.plan === 'business' && can('audit.read') && <SsoCard workspace={workspace} canManage={can('sso.manage')} />}
+      {ws.plan === 'business' && can('audit.read') && <AuditCard workspace={workspace} />}
     </div>
   )
 }
@@ -215,7 +221,8 @@ function GroupsCard({ workspace, groups, members, byId, canManage, act }: {
             <div className="flex items-center gap-2">
               <UsersIcon className="size-4 text-subtle" />
               <span className="flex-1 text-sm font-medium">{g.name} <span className="text-subtle">· {g.members.length}</span></span>
-              {canManage && <Button variant="ghost" size="sm" aria-label={`Delete ${g.name}`} onClick={() => void act(() => deleteGroup(workspace, g.id), `Deleted ${g.name}`)}><Trash2Icon /></Button>}
+              {(g as Group & { synced?: boolean }).synced && <span className="text-xs text-subtle">From your directory</span>}
+              {canManage && !(g as Group & { synced?: boolean }).synced && <Button variant="ghost" size="sm" aria-label={`Delete ${g.name}`} onClick={() => void act(() => deleteGroup(workspace, g.id), `Deleted ${g.name}`)}><Trash2Icon /></Button>}
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {g.members.map((uid) => {
