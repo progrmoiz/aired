@@ -5,20 +5,21 @@ description: Publishes HTML or Markdown to shareable links with aired.sh, from t
 
 # aired
 
-aired turns one HTML or Markdown file into a link at `https://aired.sh/p/<id>`. No deploy, no account needed. Signing in (or an API key) keeps your pages in a dashboard, raises the limits and unlocks the data features.
+aired turns an HTML or Markdown file, or a whole folder or .zip (a multi-file site), into a link at `https://aired.sh/p/<id>`. No deploy, no account needed. Signing in (or an API key) keeps your pages in a dashboard, raises the limits and unlocks the data features.
 
 ## Publish
 
 ```bash
 npx aired page.html                  # a file → prints the link
 npx aired notes.md                   # Markdown → a clean reading page
-npx aired ./site/                    # a folder with index.html; CSS, JS and images are put inside the page
+npx aired ./site/                    # a folder with index.html: every file, one link (a multi-file site)
+npx aired site.zip                   # a zipped site, the same way
 npx aired ./my-app --build           # a Vite/React/Astro/SvelteKit project: build it, publish dist/
 echo "<h1>Hi</h1>" | npx aired --json  # stdin; JSON is automatic when piped
 npx aired report.html --pin 4821 --ttl 24h
 ```
 
-Over MCP it's `publish_html` with `html` or `markdown` (plus `title`, `pin`, `ttl_seconds`, `permanent`). Read `url`, `id` and `update_token` from the result's `structuredContent`, not from the text. Chat apps with MCP Apps (Claude, ChatGPT, VS Code, Cursor) also show the person a card with the page's screenshot and link; still give the link in your reply.
+Over MCP it's `publish_html` with `html` or `markdown` (plus `title`, `pin`, `ttl_seconds`, `permanent`), or `publish_site` with `files`, a map of path to content (text, or `{ "base64": "…" }` for images and fonts) that includes `index.html`. Read `url`, `id` and `update_token` from the result's `structuredContent`, not from the text. Chat apps with MCP Apps (Claude, ChatGPT, VS Code, Cursor) also show the person a card with the page's screenshot and link; still give the link in your reply.
 
 Markdown renders as a readable page in light and dark, with highlighted code, tables and task lists. Front matter `title:` (or the first `# heading`) sets the title. Raw HTML inside Markdown shows as text, so publish an `.html` file when you need custom HTML.
 
@@ -97,7 +98,7 @@ Anything else (a prototype, a chart, a game, a page from a build): this skill is
 
 ## Rules that trip agents up
 
-- **A page is one file.** Relative files (`app.js`, `data.json`, `img/logo.png`) fail to load. Inline them, use full `https://` URLs, or publish the folder so the CLI inlines them. App projects: `npx aired ./my-app --build`; code-split builds need a single-file build: see `references/bundling.md`.
+- **A page is one file; a site is a folder.** A single page's relative files (`app.js`, `img/logo.png`) fail to load: publish the folder (or `.zip`, or `publish_site`) instead, and every file is served under the link with relative paths working. Static files only (HTML, CSS, JS, JSON, images, fonts, media, PDF, wasm); Free 20 files / 5 MB, Pro 500 files / 50 MB. App projects: `npx aired ./my-app --build` (see `references/bundling.md`).
 - **Pages run in a sandbox.** `localStorage`, `sessionStorage` and cookies work but are lost on reload; a `<form action>` never submits (handle the submit in JavaScript); the page can't be shown in an iframe on another site. To keep what visitors enter, use `aired.collect` (load `aired-forms`).
 - **A PIN is not encryption.** The page is stored as plain text. Never publish secrets, keys or personal data that shouldn't leave the conversation.
 - **One way in at a time:** anyone with the link, a PIN, or only named people. Setting a PIN on a named-people page switches it to the PIN.

@@ -49,7 +49,13 @@ aired dashboard.html
 
 # 3. Update the same URL
 aired update abc123 dashboard-v2.html
+
+# A whole site: a folder or .zip with index.html, every file under one link
+aired ./dist                  # → https://aired.sh/p/def456/
+aired update def456 ./dist    # replaces every file at once
 ```
+
+Sites leave out hidden files, `node_modules`, symlinks and what `.gitignore` ignores, and take static files only. Free: 20 files and 5 MB; Pro: 500 files and 50 MB. Root paths like `/assets/app.css` in HTML and CSS are made relative so they work under the link.
 
 ---
 
@@ -59,9 +65,9 @@ aired update abc123 dashboard-v2.html
 
 | Command | Description |
 |---------|-------------|
-| `publish [file]` | Publish an HTML or Markdown file, a folder, or stdin. A project folder (package.json with a build script) is built first: `--build` without asking, `--no-build` never |
-| `update <id> <file>` | Update an existing page using the stored token (open tabs reload by themselves) |
-| `watch <path>` | Publish a file or folder, then update the page every time you save it (`--id <id>` for an existing page). A project folder is rebuilt on each save |
+| `publish [file]` | Publish an HTML or Markdown file, a folder or `.zip` (every file under one link, a multi-file site; `--bundle` inlines a folder into one page instead), or stdin. A project folder (package.json with a build script) is built first: `--build` without asking, `--no-build` never |
+| `update <id> <file>` | Update an existing page using the stored token (open tabs reload by themselves). A folder or `.zip` replaces every file of a site at once |
+| `watch <path>` | Publish a file or folder (as a site), then update it every time you save it (`--id <id>` for an existing page). A project folder is rebuilt on each save |
 | `delete <id>` | Delete a page using the stored token |
 | `info <id>` | Show page metadata (title, size, reads, expiry) |
 | `pdf <id>` | Download a page as a PDF (`-o, --out <file>`, `--paper a4\|letter`, `--notes` for a deck's speaker notes) |
@@ -132,7 +138,7 @@ Spawn the MCP server for AI tool integration:
 aired --mcp
 ```
 
-This starts a stdio MCP server with `publish_html`, `get_page`, `set_options`, `list_versions`, `restore_version`, `check_page`, `export_pdf`, `get_template`, `get_responses`, `update_data` and `send_feedback`. Configure it in your AI tool's MCP settings, or `claude mcp add aired -- npx aired --mcp`, or let `aired setup` add it to every AI tool on the computer.
+This starts a stdio MCP server with `publish_html`, `publish_site` (a multi-file site from a files map), `get_page`, `set_options`, `list_versions`, `restore_version`, `check_page`, `export_pdf`, `get_template`, `get_responses`, `update_data` and `send_feedback`. Configure it in your AI tool's MCP settings, or `claude mcp add aired -- npx aired --mcp`, or let `aired setup` add it to every AI tool on the computer.
 
 ---
 

@@ -47,13 +47,14 @@ They ship in the npm package, one folder each under `skills/`, so after `npm ins
 ```
 npx aired path/to/file.html
 npx aired ./build-output/
+npx aired site.zip
 npx aired index.html --pin 1234 --ttl 24h
 npx aired index.html --json
 ```
 
-Bundles a directory into a single HTML file by inlining CSS, JS, and images. Prints the URL on stdout. With `--json` it prints `{ url, update_token, expiresAt }` for piping into other tools.
+A folder or `.zip` is published as a multi-file site: every file under one link (see "Multi-file sites" below). `--bundle` inlines a folder's CSS, JS and images into one HTML page instead. Prints the URL on stdout. With `--json` it prints `{ url, update_token, expiresAt }` (and `site: { files, bytes, skipped }` for a site) for piping into other tools.
 
-A project folder (a `package.json` with a `build` script) is built first: `npx aired ./my-app --build` runs the build with the package manager the lockfile names (npm, pnpm, yarn or bun) and publishes `dist/`, `build/` or `out/`. Without `--build` it asks in a terminal and otherwise publishes the last build; `--no-build` never builds. Works for Vite, Create React App, Next.js static export, Astro and SvelteKit with adapter-static; server builds are refused with what to change. Root paths the build writes (`/assets/...`, images set from code, a `/icons.svg#name` sprite) go inside the page. Only `index.html` is published and code loaded later with `import()` can't come along; the CLI warns, and `--json` adds `build: { framework, built, output, warnings }`. `aired watch ./my-app` rebuilds and updates the page on every save.
+A project folder (a `package.json` with a `build` script) is built first: `npx aired ./my-app --build` runs the build with the package manager the lockfile names (npm, pnpm, yarn or bun) and publishes `dist/`, `build/` or `out/`. Without `--build` it asks in a terminal and otherwise publishes the last build; `--no-build` never builds. Works for Vite, Create React App, Next.js static export, Astro and SvelteKit with adapter-static; server builds are refused with what to change. The output folder is published as a site, every file included, so other pages and code loaded later with `import()` come along; root paths in its HTML and CSS are made relative, and lazy-loaded apps should build with Vite `base: './'` (or `homepage: "."` for Create React App). With `--bundle`, root paths go inside one page instead, only `index.html` is published, and the CLI warns about lazy chunks. `--json` adds `build: { framework, built, output, warnings }`. `aired watch ./my-app` rebuilds and updates the page on every save.
 
 ### 3. MCP server (Streamable HTTP)
 
@@ -86,6 +87,7 @@ claude mcp add aired --transport http https://aired.sh/mcp/account
 
 Tools, each returning text plus `structuredContent` that matches its `outputSchema`:
 
+- `publish_site(files, title?, pin?, ttl_seconds?, permanent?, id?, update_token?, message?)` → `{ id, url, update_token, expiresAt, version, updated, files, bytes, skipped, owner, claim_url }`. A multi-file site from `files`, a map of path to content: a string for text, `{ "base64": "…" }` for binary. Needs `index.html` at the top. `id` (with `update_token`, unless it's your own page) replaces every file at once
 - `publish_html(html | markdown, deck?, brand?, title?, pin?, ttl_seconds?, permanent?, update_token?, id?, message?)` → `{ id, url, updated, update_token, expires_at, owner, claim_url, upgrade_url, version }`, plus `kind`, `slides`, `presenter_url` for a Markdown doc or a deck. `brand`: `true` for the default design system or `"<slug>"` for a named one (signed in); the answer's `brand` says whether it was applied. An update keeps the content it replaces as a version; `message` labels the new one
 - `get_page(id, update_token?, include_source?)` → `{ id, url, title, size, views, view_limit, has_pin, permanent, created_at, expires_at, project, kind?, slides?, version?, versions? }` (never the PIN; `version` is the live version, `versions` how many the history holds); `include_source` adds `source_format`, `source` (the Markdown or HTML as published) and a deck's `notes`
 - `list_design_systems()` → `{ systems: [{ id, slug, name, is_default, themes, share, book_url, share_url, updated_at }], default, default_mode, advice }`. Call it FIRST, before making a deck, doc, report or dashboard and before choosing any font or colour. `default_mode` `set`: use the default without asking; `unset` (several, none default): name them and ask once; `none` (the owner chose no default): apply none unless the person names one. Signed in
@@ -160,6 +162,16 @@ Response:
 ```
 
 ---
+
+## Multi-file sites
+
+A folder or `.zip` with an `index.html` at its top (or inside the one folder everything is in) is published as one link: `https://aired.sh/p/<id>/` opens `index.html`, `https://aired.sh/p/<id>/assets/app.css` serves that file, `about` serves `about.html`, `docs/` serves `docs/index.html`. Relative paths work. Root paths in HTML and CSS (`/assets/app.css`) that point at the site's own files are rewritten to relative ones when it's published; JavaScript isn't rewritten.
+
+- Ways in: `npx aired ./dist`, `npx aired site.zip`, the `publish_site` MCP tool, or `POST /api/sites`. Update every file at once with `aired update <id> ./dist`, `aired watch ./dist`, `PUT /api/pages/:id/site` or `publish_site` with `id`. Viewers get the old files until every new one is stored, then the new set; history keeps the previous `index.html`, not the previous files.
+- `POST /api/sites` / `PUT /api/pages/:id/site` body: a zip as the raw body (`Content-Type: application/zip`, options as base64url JSON in `X-Aired-Options`), a form (`curl -F site=@site.zip -F 'options={"title":"Docs"}'`), or JSON `{ "files": { "index.html": "…", "logo.png": { "base64": "…" } }, "title": … }`. Options: `title`, `pin`, `ttl`, `reads`, `permanent`, `project`, `message` (and `update_token`, or `X-Update-Token`, for PUT). The answer is the publish answer with `url` ending in `/` and `site: { files, bytes, skipped }`. `GET /api/pages/:id/files` lists the live files for the owner or with the update token.
+- Rules: static files only (HTML, CSS, JS, JSON, text, images, fonts, audio, video, PDF, WebAssembly, 3D models). Programs and server code (`.exe`, `.dll`, `.sh`, `.bat`, `.php`, `.py`, `.jar`, …, or any file whose bytes are a program) refuse the upload with `file_type_not_allowed`. Hidden files, `__MACOSX/` and other types are left out and listed in `skipped`. Paths with `..`, a leading `/`, a backslash or a drive letter, symlinks, encrypted entries and ZIP64 are refused (`unsafe_path`, `invalid_zip`). Sizes are counted as files unpack, never from the zip's headers. A few top-level names are aired's own (`app`, `pdf`, `png`, `pptx`, `source`, `presenter`, `sw.js`, `manifest.webmanifest`, `icon-*.png`): put those in a folder.
+- Limits: Free (and anonymous) 20 files and 5 MB; Pro 500 files, 50 MB, 25 MB a file (`too_many_files`, `site_too_large`; a signed-in Free account that Pro would fit gets 402 `plan_limit`). `index.html` keeps the page size limit.
+- Serving: every page of the site goes through the viewer (aired bar, view counts, opens, recipient links, PIN, people-only, view limits, expiry). Files are served with their content type, `X-Content-Type-Options: nosniff`, the same sandbox CSP as pages, ETags (`304`), byte ranges and `Access-Control-Allow-Origin: *`. A site with a PIN, a people list or a view limit is served from a signed folder (`/p/<id>/~<grant>/`) for an hour after its gate; a new PIN or list ends every grant.
 
 ## API reference
 
@@ -442,7 +454,8 @@ Attach a source to a page instead of hard-coding numbers. aired fetches it on it
 | Publishes | 20/hour per IP anonymously, 30/hour signed in on Free, 500/day on Pro |
 | Default TTL | 7 days |
 | Max TTL | a year with `ttl`, or `permanent` |
-| Request body | 21 MB for publish, PUT and MCP; 1 MB otherwise |
+| Request body | 21 MB for publish, PUT and MCP; 52 MB for a site zip (21 MB as JSON); 1 MB otherwise |
+| Multi-file sites | 20 files and 5 MB on Free; 500 files, 50 MB and 25 MB a file on Pro |
 | Saved entries (aired.collect) | 300 new per page a month on Free (kept 90 days), 10,000 on Pro; 8 KB each |
 | Live data (update_data) | 64 KB on Free, 1 MB on Pro; 120 pushes an hour per page |
 | Data sources | Free: 2 a page, 5 an account, manual/daily/weekly, 24 refreshes a day each, 500 rows. Pro: 10 a page, 100 an account, also every 5 or 15 minutes and hourly, 400 refreshes a day, 10,000 rows |
