@@ -690,3 +690,24 @@ test("an imported DESIGN.md over 64 KB becomes a README cut at a line under the 
   assert.ok(r.body.system.readme.endsWith("goes on."));
   assert.ok(r.body.notes.some((n: string) => /cut to 64 KB/.test(n)));
 });
+
+test("import from a URL: a big page or stylesheet is read up to its first part, not refused", async () => {
+  const pad = "<!-- " + "x".repeat(1_500_000) + " -->";
+  const site = (async (u: string) => {
+    const url = new URL(String(u));
+    if (url.pathname === "/") return new Response(`<html><head><title>Big</title><style>:root{--primary:#e11d48;--bg:#fff;--text:#111}</style><link rel="stylesheet" href="/huge.css"></head><body>${pad}</body></html>`);
+    if (url.pathname === "/huge.css") return new Response(":root{--radius-card:12px}" + ".a{color:#000}".repeat(100_000));
+    return new Response("nope", { status: 404 });
+  }) as unknown as typeof fetch;
+  const draft = await I.importUrl("https://big-brand.com/", { fetcher: site, resolve: resolveTo("93.184.216.34"), ownHosts: [] });
+  assert.equal((draft.change.colors as unknown[]).length, 3);
+  assert.ok((draft.change.radii as Array<{ name: string }>).some((r) => r.name === "radius-card"));
+  assert.ok(!draft.notes.some((n) => n.includes("Skipped the stylesheet")), draft.notes.join("; "));
+});
+
+test("import: roles match whole name parts; palette steps and framework internals are never a role", () => {
+  const { change } = I.importCss(":root{--color-pink-500:#ec4899;--tw-ring-offset-color:#fff;--color-blue-600:#2563eb;--brand-primary:#e11d48;--page-bg:#fafafa;--ink:#111111;--accent-color:#f59e0b}");
+  assert.deepEqual(change.roles, { background: "page-bg", text: "ink", primary: "brand-primary", accent: "accent-color" });
+  const none = I.importCss(":root{--color-pink-500:#ec4899;--tw-ring-offset-color:#fff}");
+  assert.deepEqual(none.change.roles, {});
+});

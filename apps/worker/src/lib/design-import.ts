@@ -228,16 +228,29 @@ const ROLE_HINTS: Record<"background" | "text" | "primary" | "accent", string[]>
   accent: ["accent", "mark", "secondary", "highlight", "ring", "brand-2"],
 };
 
-/** The colour token a role most likely is, by name: an exact hint first, then a name ending in or containing one. */
+/** Tailwind-style palette steps (blue-500, color-pink-500) and framework internals (tw-…): never a role. */
+const PALETTE = /^(color-)?(slate|gray|grey|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|black|white)(-\d+)?$/;
+
+/**
+ * The colour token a role most likely is, by name: one that is a hint or
+ * ends in -hint first, then one with the hint as a whole part of its name
+ * (split on dashes, so "pink" never counts as "ink").
+ */
 function guessRole(names: string[], role: keyof typeof ROLE_HINTS, taken: Set<string>): string | null {
   const hints = ROLE_HINTS[role];
-  const bad = (n: string) => taken.has(n) || /hover|active|pressed|disabled|muted|subtle|on-|-on|border|hairline|shadow|glow|tint|overlay|2$|3$/.test(n);
+  const bad = (n: string) => taken.has(n) || n.startsWith("tw-") || PALETTE.test(n) || /hover|active|pressed|disabled|muted|subtle|on-|-on|border|hairline|shadow|glow|tint|overlay|offset|2$|3$/.test(n);
   for (const h of hints) {
     const exact = names.find((n) => !bad(n) && (n === h || n.endsWith(`-${h}`)));
     if (exact !== undefined) return exact;
   }
   for (const h of hints) {
-    const loose = names.find((n) => !bad(n) && n.includes(h));
+    const parts = h.split("-");
+    const loose = names.find((n) => {
+      if (bad(n)) return false;
+      const segs = n.split("-");
+      for (let i = 0; i + parts.length <= segs.length; i++) if (parts.every((p, j) => segs[i + j] === p)) return true;
+      return false;
+    });
     if (loose !== undefined) return loose;
   }
   return null;
@@ -587,10 +600,20 @@ export async function importUrl(rawUrl: string, deps: UrlImportDeps): Promise<Im
   const now = deps.now ?? Date.now;
   const deadline = now() + IMPORT_LIMITS.timeoutMs;
   const opts = (maxBytes: number) => ({ deadline, maxBytes, ownHosts: deps.ownHosts, resolve: deps.resolve, ...(deps.fetcher !== undefined ? { fetcher: deps.fetcher } : {}) });
+  /**
+   * Pages and stylesheets are read up to `keep` characters and then cut off,
+   * not refused: a big site's first megabyte holds its <head> and the start of
+   * its CSS, which is where its custom properties live. The byte cap
+   * (`hard`) still stops a body that never ends.
+   */
+  const firstPart = (keep: number, hard: number) => {
+    let seen = 0;
+    return { ...opts(hard), stopWhen: (chunk: string) => (seen += chunk.length) >= keep };
+  };
   const headers = { Accept: "text/html,text/css;q=0.9,*/*;q=0.5", "User-Agent": "aired-design-import/1" };
-  const page = await safeFetch(rawUrl, { method: "GET", headers }, opts(IMPORT_LIMITS.pageBytes));
+  const page = await safeFetch(rawUrl, { method: "GET", headers }, firstPart(IMPORT_LIMITS.pageBytes, IMPORT_LIMITS.pageBytes * 3));
   const base = new URL(page.url);
-  const html = page.text;
+  const html = page.text.slice(0, IMPORT_LIMITS.pageBytes);
   const notes: string[] = [];
 
   let css = inlineStyles(html);
@@ -616,10 +639,10 @@ export async function importUrl(rawUrl: string, deps: UrlImportDeps): Promise<Im
     if (sheets >= IMPORT_LIMITS.stylesheets || u.protocol !== "https:") continue;
     sheets++;
     try {
-      const r = await safeFetch(u.toString(), { method: "GET", headers }, opts(IMPORT_LIMITS.stylesheetBytes));
-      css += "\n" + r.text;
+      const r = await safeFetch(u.toString(), { method: "GET", headers }, firstPart(IMPORT_LIMITS.stylesheetBytes, IMPORT_LIMITS.stylesheetBytes * 5));
+      css += "\n" + r.text.slice(0, IMPORT_LIMITS.stylesheetBytes);
     } catch (err) {
-      notes.push(`Skipped the stylesheet ${u.hostname}${u.pathname.slice(0, 60)}: ${err instanceof Error ? err.message : "couldn't fetch it"}.`);
+      notes.push(`Skipped the stylesheet ${u.hostname}${u.pathname.slice(0, 60)}: ${(err instanceof Error ? err.message : "couldn't fetch it").replace(/\.+$/, "")}.`);
     }
     if (css.length > IMPORT_LIMITS.cssBytes) break;
   }
