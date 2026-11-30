@@ -42,7 +42,18 @@ aired pdf <id> -o report.pdf --paper a4
 
 Over MCP it's `export_pdf` with `id` (and `update_token` unless signed in as the owner). It returns a `download_url` that works for 15 minutes: give it to the user or download it. A deck prints one slide per page; a doc or page prints on A4 or Letter with page numbers. Free PDFs carry a small "Made with aired" line; Pro PDFs don't. Asking again for the same version uses no browser time.
 
-To let viewers download it themselves, turn on the PDF button: `aired set <id> --allow-pdf`, or `set_options` with `allow_pdf: true`. It doesn't work on a page with a view limit.
+To let viewers download it themselves, turn on downloads: `aired set <id> --allow-pdf`, or `set_options` with `allow_pdf: true`. The page then gets a Download menu (PDF, PNG, PowerPoint for decks, Markdown or HTML). It doesn't work on a page with a view limit.
+
+## Send it as an image, PowerPoint or Markdown
+
+```bash
+aired export <id> --format png            # the first screen, 2x; --full for the whole page, --mobile at phone width
+aired export <id> -o deck.pptx            # a deck as PowerPoint, each slide a picture; --editable for text where it can
+aired export <id> -o slides.zip           # every slide of a deck as a PNG
+aired export <id> --format md             # the Markdown it was published from (html for anything else)
+```
+
+Over MCP it's `export_page` with `id` and `format` (`png`, `pptx`, `pdf`, `md` or `html`), plus `slide` (a number, or `"all"`), `full`, `width`, `scale`, `mode` (`"pictures"` or `"editable"`) and `notes` as needed. It returns a `download_url` for 15 minutes. `editable` turns slides that are only headings, text and lists into text boxes and keeps every other slide a picture; `editable_slides` says how many came out as text. Images use the same browser budget as PDFs.
 
 ## Load the skill for the job
 

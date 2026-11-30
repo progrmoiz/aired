@@ -23,6 +23,7 @@ import { usesDataLayer } from "../lib/collect-runtime.ts";
 import { accessGate, logVisit } from "./access.ts";
 import { gateMaterial } from "../lib/access-list.ts";
 import { viewerPdfHref } from "../lib/pdf-export.ts";
+import { servedKind, viewerDownloadLinks } from "../lib/export-formats.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
 import { liveChannelFor } from "../lib/live-channel.ts";
 import { pushToRoom } from "../lib/room-push.ts";
@@ -241,6 +242,15 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     Math.floor(now / 1000),
   ).catch(() => null);
   if (pdfHref !== null && metadata.pin !== null) headers.set("Cache-Control", "private, no-store");
+  // The same rule gives the Download menu: PDF, PNG, PowerPoint for decks,
+  // and the Markdown or HTML (lib/export-formats.ts).
+  const downloads = pdfHref === null ? [] : await viewerDownloadLinks(
+    siteOrigin(c.env),
+    { id, pin: metadata.pin, allowPdf: metadata.allowPdf === true, reads: metadata.reads },
+    servedKind(html),
+    c.env.SESSION_SECRET,
+    Math.floor(now / 1000),
+  ).catch(() => []);
 
   // Live reload (lib/live-reload.ts): an open tab picks up a new version
   // of the page within seconds. Tied to the page's gate, like the data layer.
@@ -320,6 +330,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
       // Changes with every update, so previews fetch the new screenshot.
       imageVersion: versionFromEtag(obj.etag),
       pdfHref,
+      downloads,
       embed,
     }),
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it

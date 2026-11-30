@@ -83,7 +83,7 @@ test("wiring: only an API key or an MCP OAuth token signs MCP callers in, and th
   assert.match(index, /if \(countMcpToolCalls\(body\) > 1\) \{/);
   assert.match(mcp, /if \(typeof update_token === "string" && typeof existingId !== "string"\) \{/);
   assert.match(mcp, /if \(isTokenUpdate\) return signedIn !== null \? publishUpdateResult\(res\.body, null\) : anonymousUpdateResult\(res\.body\);/);
-  // update_page, delete_page, duplicate_page, get_page, check_page, export_pdf, get_responses, list_comments, update_data, list_versions, diff_versions, restore_version,
+  // update_page, delete_page, duplicate_page, get_page, check_page, export_pdf, export_page, get_responses, list_comments, update_data, list_versions, diff_versions, restore_version,
   // set_db_rules, query_page_data and export_page_data check the id; set_options and write_page_data check args.id.
   assert.equal((mcp.match(/if \(!PAGE_ID\.test\(id\)\) return badId\(\);/g) ?? []).length, 15);
   assert.equal((mcp.match(/if \(!PAGE_ID\.test\(args\.id\)\) return badId\(\);/g) ?? []).length, 2);

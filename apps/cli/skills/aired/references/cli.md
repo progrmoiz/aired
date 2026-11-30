@@ -18,6 +18,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired set <id>` | Change who can open it, its expiry, view limit or title without uploading again |
 | `aired check <id>` | Open the page in a real browser and report errors (exits 1 if broken) |
 | `aired pdf <id>` | Download the page as a PDF (a deck: one slide per page) |
+| `aired export <id>` | Download the page as PNG, PowerPoint (decks), PDF, Markdown or HTML (`--format`, or `-o deck.pptx`) |
 | `aired comments <id>` | The comments people left on your page (open ones; `--resolved`, `--all`). `aired comments resolve <thread>`, `reopen <thread>`, `reply <thread> "text"`, `delete <thread>`. Signed in |
 | `aired embed <id>` | Print the code to show the page on another site: the embed link, an `<iframe>`, and a linked preview image for READMEs |
 | `aired info <id>` | Title, size, views and expiry; `--slides` (your own deck, Pro, signed in) adds per slide how many reached it, the typical time and where people stopped (`--days 7\|30\|90`) |
@@ -150,6 +151,19 @@ A deck prints one slide per page at 1280×720 (landscape). A doc or page prints 
 
 Each PDF is kept for its page version, so running it again uses no browser time until the page changes. New PDFs share 20 minutes of browser time a day across everyone (a fresh PDF takes about 10 seconds); each caller's share is 3 minutes a day on Free (about 18 PDFs) and 10 minutes on Pro (about 60), plus 60 downloads an hour and 4 new PDFs a minute. When it's spent you get HTTP 429 `pdf_budget` (exit 3) until 00:00 UTC; PDFs made before still download.
 
+
+## aired export
+
+```bash
+aired export abc123 --format png              # the first screen at 2x: <page-title>.png
+aired export abc123 --format png --full --scale 1 --mobile
+aired export abc123 --format png --slide 3    # a deck's slide 3
+aired export abc123 -o slides.zip             # every slide (same as --slide all)
+aired export abc123 -o deck.pptx --editable   # PowerPoint; --notes adds speaker notes (your own deck, signed in)
+aired export abc123 --format md -o -          # print the Markdown it was published from
+```
+
+`--format` is `png`, `pptx`, `pdf`, `md` or `html`; without it the `-o` file's extension decides. Options that don't fit the format are refused. Without `-o` it saves under a name from the page title and won't replace a file already there unless you pass `--force`. PowerPoint is for decks: each slide a picture by default, or with `--editable` the slides that are only headings, text and lists become text boxes (the rest stay pictures). Images share the PDF browser budget; exit 3 when it's spent or the browser is busy. Free images carry a small "Made with aired" mark. It uses the stored update token, else your sign-in or `AIRED_API_KEY`.
 ## aired source
 
 Signed in only. aired fetches the source on its server, on a schedule, and pushes the rows to the page as dataset `--name`. Secrets are stored encrypted and never printed back: pass them with `--token-env VAR` or `--secret-env name=VAR` so they stay out of shell history.
@@ -188,10 +202,10 @@ aired feedback --kind friction --impact worked_around "aired set needed the page
 
 | Code | Meaning |
 |---|---|
-| 0 | Success (for `aired pdf`, the file is saved) |
+| 0 | Success (for `aired pdf` and `aired export`, the file is saved) |
 | 1 | API error; for `aired check`, only "the page is broken" |
 | 2 | Bad input, missing file or no token; for `aired check`, also no access to the page |
-| 3 | Rate limited; for `aired check`, also "the check couldn't run, try later"; for `aired pdf`, also a spent budget or a busy browser |
+| 3 | Rate limited; for `aired check`, also "the check couldn't run, try later"; for `aired pdf` and `aired export`, also a spent budget or a busy browser |
 
 A malformed `AIRED_API_KEY` stops the run with exit 2, so CI never publishes anonymously by mistake.
 

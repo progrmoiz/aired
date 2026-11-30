@@ -16,7 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -314,12 +314,36 @@ function PageMenu({ page, onDelete }: { page: Page; onDelete: (p: Page) => void 
         <DropdownMenuItem render={<a href={`#responses/${page.id}`} />}><InboxIcon /> See responses</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#data/${page.id}`} />}><DatabaseIcon /> Data</DropdownMenuItem>
         <DropdownMenuItem render={<a href={`#history/${page.id}`} />}><HistoryIcon /> See history</DropdownMenuItem>
-        <DropdownMenuItem render={<a href={`/p/${page.id}/pdf`} />}><FileDownIcon /> Download PDF</DropdownMenuItem>
+        <DownloadMenu page={page} />
         <DropdownMenuItem render={<a href={`/abuse?id=${encodeURIComponent(page.id)}`} />}><FlagIcon /> Report a problem</DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onClick={() => onDelete(page)}><Trash2Icon /> Delete page</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/**
+ * Download as…: the page's exports (routes/exports.ts on the Worker). Plain
+ * links: the owner's session cookie comes along, so each downloads at once.
+ */
+function DownloadMenu({ page }: { page: Page }) {
+  const base = `/p/${encodeURIComponent(page.id)}`
+  const deck = page.kind === 'deck'
+  const items: Array<[string, string]> = [['PDF', `${base}/pdf`]]
+  if (deck) {
+    items.push(['PowerPoint', `${base}/pptx`], ['PowerPoint, editable text', `${base}/pptx?mode=editable`], ['First slide (PNG)', `${base}/png`], ['All slides (PNG, .zip)', `${base}/png?slide=all`])
+  } else {
+    items.push(['Image of the first screen (PNG)', `${base}/png`], ['Image of the whole page (PNG)', `${base}/png?full=1&scale=1`])
+  }
+  items.push([page.kind === 'doc' ? 'Markdown' : deck ? 'Source (Markdown or HTML)' : 'HTML', `${base}/source`])
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger><FileDownIcon /> Download</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="min-w-52 rounded-xl p-1.5 shadow-pop">
+        {items.map(([label, href]) => <DropdownMenuItem key={href} render={<a href={href} />}>{label}</DropdownMenuItem>)}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
   )
 }
 

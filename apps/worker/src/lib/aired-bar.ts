@@ -8,16 +8,18 @@
  * Hover (or tap, on touch screens) reveals the view count and a report link.
  * Pages owned by a Pro account get the OG tags only (badge: false).
  *
- * When the owner lets viewers download a PDF (allow_pdf, lib/pdf-export.ts),
- * the badge gets a "PDF" button, always visible; a Pro page, which has no
- * badge, gets a small "Download PDF" button of its own in the same corner.
- * Neither is printed.
+ * When the owner lets viewers download (allow_pdf, lib/pdf-export.ts), the
+ * badge gets a "Download" menu, always visible: PDF, PNG, PowerPoint for
+ * decks, and the Markdown or HTML (lib/export-formats.ts viewerDownloadLinks);
+ * a Pro page, which has no badge, gets the same menu as a small button of
+ * its own in the same corner. Neither is printed or drawn in exports.
  *
  * At /embed/:id (lib/embed.ts) the page gets neither: a quieter
  * "Made with aired" link on Free and anonymous pages, nothing on Pro.
  */
 
 import { embedHeadTags, renderEmbedBadge } from "./embed.ts";
+import type { DownloadLink } from "./export-formats.ts";
 
 export interface AiredBarOptions {
   /** siteOrigin(env): where the badge, report link and OG image point. */
@@ -29,8 +31,10 @@ export interface AiredBarOptions {
   badge?: boolean;
   /** Added to the og:image URL as ?v= (og-shot.ts versionFromEtag). */
   imageVersion?: string;
-  /** The viewer's PDF download link (lib/pdf-export.ts viewerPdfHref), or null for none. */
+  /** The viewer's PDF download link (lib/pdf-export.ts viewerPdfHref), or null for none. Ignored when downloads has links. */
   pdfHref?: string | null;
+  /** The viewer's Download menu (lib/export-formats.ts viewerDownloadLinks); empty or absent for none. */
+  downloads?: DownloadLink[];
   /**
    * Drawn at /embed/:id: a canonical link to the page instead of the OG
    * tags, and the small "Made with aired" link instead of the badge (none
@@ -49,7 +53,11 @@ export function injectAiredBar(html: string, opts: AiredBarOptions): string {
   const ogTags = renderOgTags(opts, html);
   let out = html.replace(/<\/head>/i, `${ogTags}\n</head>`);
   if (out === html) out = ogTags + "\n" + html;
-  const bar = opts.badge === false ? (opts.pdfHref ? renderPdfButton(opts.pdfHref) : "") : renderAiredBar(opts);
+  const menu = opts.downloads !== undefined && opts.downloads.length > 0;
+  const bar =
+    opts.badge === false
+      ? menu ? renderDownloadMenu(opts.downloads!, true) : opts.pdfHref ? renderPdfButton(opts.pdfHref) : ""
+      : renderAiredBar(opts);
   if (bar === "") return out;
   const barOut = out.replace(/<\/body>/i, `${bar}\n</body>`);
   return barOut === out ? out + bar : barOut;
@@ -155,7 +163,58 @@ export function renderPdfButton(href: string): string {
 <a id="__aired-pdf" href="${escapeAttr(href)}" rel="nofollow" aria-label="Download this page as a PDF">${PDF_ICON}<span>Download PDF</span></a>`;
 }
 
-export function renderAiredBar({ origin, id, readCount, pdfHref }: AiredBarOptions): string {
+const CHEVRON = `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10 3.5-3.5 3.5 3.5"/></svg>`;
+
+/**
+ * The Download menu: a <details>, so it opens without the page's help. On
+ * the badge (standalone false) it sits inside #__aired-bar; on a Pro page it
+ * stands alone in the corner. The "this slide" link gets the slide showing
+ * (the deck's #/n) when it's clicked.
+ */
+export function renderDownloadMenu(links: DownloadLink[], standalone: boolean): string {
+  const items = links
+    .map((l) => `<a role="menuitem" href="${escapeAttr(l.href)}" rel="nofollow"${l.slide ? " data-aired-slide-link" : ""}>${escapeHtml(l.label)}</a>`)
+    .join("");
+  const menu = `<details class="__aired-dl"${standalone ? ' id="__aired-pdf"' : ""}><summary aria-label="Download this page">${PDF_ICON}<span>Download</span></summary><div class="__aired-dl-menu" role="menu" aria-label="Download as">${items}</div></details>`;
+  const css = `<style>
+  .__aired-dl { all: initial; position: relative; display: inline-flex; font: 500 12px/1 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; color: inherit; }
+  .__aired-dl > summary { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; list-style: none; font-weight: 600; white-space: nowrap; }
+  .__aired-dl > summary::-webkit-details-marker { display: none; }
+  .__aired-dl > summary:focus-visible { outline: 2px solid #7c6aef; outline-offset: 3px; border-radius: 4px; }
+  .__aired-dl > summary svg { width: 12px; height: 12px; flex: none; color: inherit; }
+  .__aired-dl-menu { position: absolute; right: -10px; bottom: calc(100% + 12px); min-width: 168px; padding: 4px; border-radius: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px;
+    background: rgba(22, 22, 26, 0.94); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); }
+  :is(#__aired-bar, #__aired-pdf) .__aired-dl-menu a { all: unset; cursor: pointer; display: block; padding: 8px 10px; border-radius: 6px; color: rgba(237, 237, 239, 0.9); font: 500 13px/1.2 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; white-space: nowrap; }
+  :is(#__aired-bar, #__aired-pdf) .__aired-dl-menu a:hover, :is(#__aired-bar, #__aired-pdf) .__aired-dl-menu a:focus-visible { background: rgba(255, 255, 255, 0.1); color: #fff; outline: none; }
+  #__aired-bar.is-light .__aired-dl-menu, #__aired-pdf .__aired-dl-menu { background: rgba(255, 255, 255, 0.97); border-color: rgba(10, 10, 11, 0.1); box-shadow: 0 10px 30px rgba(10, 10, 11, 0.12); }
+  #__aired-bar.is-light .__aired-dl-menu a, #__aired-pdf .__aired-dl-menu a { color: rgba(10, 10, 11, 0.82); }
+  #__aired-bar.is-light .__aired-dl-menu a:hover, #__aired-bar.is-light .__aired-dl-menu a:focus-visible, #__aired-pdf .__aired-dl-menu a:hover, #__aired-pdf .__aired-dl-menu a:focus-visible { background: rgba(10, 10, 11, 0.06); color: #0a0a0b; }
+  #__aired-bar .__aired-dl { margin-left: 8px; padding-left: 8px; border-left: 1px solid rgba(127, 127, 127, 0.35); }
+  #__aired-pdf.__aired-dl { position: fixed; bottom: 14px; right: 14px; z-index: 2147483647; height: 28px; padding: 0 10px; border-radius: 8px; box-sizing: border-box; align-items: center;
+    background: rgba(255, 255, 255, 0.9); color: rgba(10, 10, 11, 0.78); border: 1px solid rgba(10, 10, 11, 0.12); box-shadow: 0 1px 2px rgba(10, 10, 11, 0.06), 0 6px 20px rgba(10, 10, 11, 0.08); backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); }
+  #__aired-pdf .__aired-dl-menu { right: -1px; bottom: calc(100% + 8px); }
+  @media print { .__aired-dl { display: none !important; } }
+</style>`;
+  const js = `<script>
+(function(){
+  var menus = document.querySelectorAll('.__aired-dl');
+  Array.prototype.forEach.call(menus, function(m){
+    document.addEventListener('click', function(e){ if (m.open && !m.contains(e.target)) m.open = false; });
+    document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && m.open) { m.open = false; m.querySelector('summary').focus(); } });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-aired-slide-link]'), function(a){
+    a.addEventListener('click', function(){
+      var n = /^#\\/?(\\d+)$/.exec(location.hash);
+      var u = a.getAttribute('href').replace(/([?&])slide=[^&]*&?/, '$1').replace(/[?&]$/, '');
+      a.setAttribute('href', u + (u.indexOf('?') === -1 ? '?' : '&') + 'slide=' + (n ? n[1] : '1'));
+    });
+  });
+})();
+</script>`;
+  return standalone ? `\n<!-- aired downloads -->\n${css}\n${menu}\n${js}` : `${css}${menu}${js}`;
+}
+
+export function renderAiredBar({ origin, id, readCount, pdfHref, downloads }: AiredBarOptions): string {
   const views = `${readCount.toLocaleString("en-US")} view${readCount !== 1 ? "s" : ""}`;
   return `
 <!-- aired badge -->
@@ -215,7 +274,8 @@ export function renderAiredBar({ origin, id, readCount, pdfHref }: AiredBarOptio
   @media print { #__aired-bar { display: none; } }
 </style>
 <div id="__aired-bar" role="complementary" aria-label="Shared with aired">
-  <a href="${badgeHref(origin)}" target="_blank" rel="noopener" class="__aired-brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Shared with <b>aired</b></span></a>${pdfHref ? `
+  <a href="${badgeHref(origin)}" target="_blank" rel="noopener" class="__aired-brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Shared with <b>aired</b></span></a>${downloads !== undefined && downloads.length > 0 ? `
+  ${renderDownloadMenu(downloads, false)}` : pdfHref ? `
   <a href="${escapeAttr(pdfHref)}" rel="nofollow" class="__aired-pdf" aria-label="Download this page as a PDF">${PDF_ICON}<span>PDF</span></a>` : ""}
   <span class="__aired-meta">
     <span class="__aired-sep"></span>
@@ -231,7 +291,7 @@ export function renderAiredBar({ origin, id, readCount, pdfHref }: AiredBarOptio
 
   // Tap to open on touch screens, where there is no hover.
   if (!(window.matchMedia && window.matchMedia('(hover: hover)').matches)) {
-    bar.addEventListener('click', function(e){ if (!e.target.closest('a')) bar.classList.toggle('is-open'); });
+    bar.addEventListener('click', function(e){ if (!e.target.closest('a, summary')) bar.classList.toggle('is-open'); });
     document.addEventListener('click', function(e){ if (!bar.contains(e.target)) bar.classList.remove('is-open'); });
   }
 
@@ -269,6 +329,10 @@ export function renderAiredBar({ origin, id, readCount, pdfHref }: AiredBarOptio
   addEventListener('resize', soon);
 })();
 </script>`;
+}
+
+function escapeHtml(str: string): string {
+  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function escapeAttr(str: string): string {

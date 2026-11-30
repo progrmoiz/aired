@@ -62,6 +62,7 @@ import {
   type PdfCallerTier,
   type PdfVariant,
 } from "./pdf-export.ts";
+import { exportPrefix } from "./export-formats.ts";
 
 /**
  * Draws pages with Cloudflare Browser Rendering (rules in og-shot.ts): the
@@ -156,12 +157,13 @@ async function deferShot(db: D1Database, id: string, htmlEtag: string, lastTry: 
 }
 
 
-/** Remove a page's images, its check screenshots, its cached PDFs and its page_shots row (update, delete). */
+/** Remove a page's images, its check screenshots, its cached PDFs and exports, and its page_shots row (update, delete). */
 export async function forgetShots(env: Pick<ShotEnv, "PAGES_BUCKET" | "DB">, id: string): Promise<void> {
   await Promise.all([
     env.PAGES_BUCKET.delete([shotKey(id), tileKey(id)]),
     deleteCheckShots(env.PAGES_BUCKET, id, () => true),
     deletePrefix(env.PAGES_BUCKET, pdfPrefix(id)),
+    deletePrefix(env.PAGES_BUCKET, exportPrefix(id)),
     env.DB.prepare("DELETE FROM page_shots WHERE id = ?").bind(id).run(),
   ]);
 }
@@ -299,7 +301,7 @@ async function capture(browser: Browser, origin: string, id: string, html: strin
   }
 }
 
-type BrowserPage = Awaited<ReturnType<Browser["newPage"]>>;
+export type BrowserPage = Awaited<ReturnType<Browser["newPage"]>>;
 
 /**
  * Serve the stored HTML at the page's own URL, with the viewer's sandbox CSP
@@ -308,7 +310,7 @@ type BrowserPage = Awaited<ReturnType<Browser["newPage"]>>;
  * (an embedded page would count a view). Returns the URL to open.
  * `onBlocked` hears about each request stopped that way.
  */
-async function serveStoredPage(
+export async function serveStoredPage(
   page: BrowserPage,
   origin: string,
   id: string,
@@ -478,7 +480,7 @@ async function printPage(browser: Browser, origin: string, id: string, html: str
 }
 
 /** Hosts a rendered page may not reach besides aired.sh: this deploy's own host and its workers.dev name. */
-function blockedHosts(env: { SITE_ORIGIN?: string }): string[] {
+export function blockedHosts(env: { SITE_ORIGIN?: string }): string[] {
   try {
     return [new URL(siteOrigin(env)).hostname];
   } catch {
@@ -570,7 +572,7 @@ function sameDocument(a: string, b: string): boolean {
   }
 }
 
-function sleep(ms: number): Promise<void> {
+export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
@@ -584,7 +586,7 @@ function isAired(target: string, extraHosts: string[] = []): boolean {
   }
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`render took over ${ms}ms`)), ms);
     p.then(

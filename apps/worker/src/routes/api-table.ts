@@ -19,6 +19,7 @@ import { api } from "./api.js";
 import { report } from "./report.js";
 import { siteEvent } from "./site-event.js";
 import { pdf } from "./pdf.ts";
+import { exportsRouter } from "./exports.ts";
 import { access } from "./access.ts";
 import { library } from "./library.ts";
 
@@ -58,12 +59,14 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
 
 /**
  * Routers mounted at the root that answer some /api paths besides their
- * site paths: PDF export (POST /api/pages/:id/pdf) and "only these people"
+ * site paths: PDF export (POST /api/pages/:id/pdf), the other exports
+ * (POST /api/pages/:id/export, routes/exports.ts) and "only these people"
  * (GET /api/pages/:id/access). index.ts mounts them after the dashboard and
  * presenter routes, where they've always been.
  */
 const MIXED_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/", pdf],
+  ["/", exportsRouter],
   ["/", access],
 ];
 

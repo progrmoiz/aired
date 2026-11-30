@@ -77,10 +77,10 @@ const ERROR_TEXT: Record<number, string> = {
   405: "method_not_allowed: the path exists with other methods (see Allow).",
   409: "A conflict, with a code: idempotency_in_progress, already_current, key_limit, already_pro, comments_full.",
   410: "The page or version is gone (view limit reached, version_gone).",
-  413: "payload_too_large: the body is over 21 MB (publish, PUT) or 1 MB (everything else).",
-  422: "spam_rejected, idempotency_key_reused (the same Idempotency-Key with a different body), or not_a_deck (per-slide numbers for a page that isn't a deck).",
-  429: "rate_limited, check_budget or pdf_budget. See Retry-After when present.",
-  502: "bad_gateway, check_failed or pdf_failed: something upstream failed. Retry.",
+  413: "payload_too_large: the body is over 21 MB (publish, PUT) or 1 MB (everything else). too_large or too_many_slides: a page or deck too big to export.",
+  422: "spam_rejected, idempotency_key_reused (the same Idempotency-Key with a different body), not_a_deck (per-slide numbers or PowerPoint for a page that isn't a deck), or not_markdown (Markdown export of a page published as HTML).",
+  429: "rate_limited, check_budget, pdf_budget or export_budget. See Retry-After when present.",
+  502: "bad_gateway, check_failed, pdf_failed or export_failed: something upstream failed. Retry.",
   501: "format_not_supported: oEmbed answers JSON only.",
   503: "unavailable, storage_unavailable, check_busy, pdf_busy and the like: retry shortly.",
 };
@@ -392,6 +392,35 @@ const OPERATIONS: Record<string, Op> = {
     body: obj({ update_token: str(), notes: bool(), paper: { type: "string", enum: ["a4", "letter"] } }),
     ok: { description: "Where to download it.", schema: obj({ download_url: str(), expires_at: str(), filename: str(), bytes: int(), pages: int(), kind: str(), paper: str(), notes: bool(), footer: bool(), cached: bool() }) },
     errors: [401, 403, 404, 413, 429, 503],
+  },
+  "POST /api/pages/:id/export": {
+    summary: "Export a page as PNG, PowerPoint, PDF, Markdown or HTML",
+    description:
+      "format png: a page (width desktop|mobile, full, scale 1|2) or a deck's slide (slide N), or all slides as a .zip (slide \"all\"). " +
+      "pptx (decks): mode pictures (each slide an image) or editable (simple slides as text boxes, the rest as images), scale, notes (signed-in owner only). " +
+      "pdf: as POST /api/pages/:id/pdf. md: the Markdown as published (422 not_markdown otherwise); html: the page's HTML. " +
+      "download_url works for 15 minutes and only for that version. Images use the PDFs' browser time and limits.",
+    tags: ["Pages"],
+    auth: ["updateToken", "apiKey", "cliSession", "session"],
+    body: obj({
+      format: { type: "string", enum: ["png", "pptx", "pdf", "md", "html"] },
+      update_token: str(),
+      width: { type: "string", enum: ["desktop", "mobile"] },
+      full: bool(),
+      scale: { type: "integer", enum: [1, 2] },
+      slide: { oneOf: [int(), { type: "string", enum: ["all"] }] },
+      mode: { type: "string", enum: ["pictures", "editable"] },
+      notes: bool(),
+      paper: { type: "string", enum: ["a4", "letter"] },
+    }),
+    ok: {
+      description: "Where to download it.",
+      schema: obj({
+        format: str(), download_url: str(), expires_at: str(), filename: str(), content_type: str(), bytes: int(), kind: str(), cached: bool(), footer: bool(),
+        slides: int(), slide: int(), scale: int(), pixel_width: int(), pixel_height: int(), mode: str(), editable_slides: int(), notes: bool(), pages: int(), paper: str(),
+      }),
+    },
+    errors: [400, 401, 403, 404, 413, 422, 429, 503],
   },
   "GET /api/pages/:id/access": {
     summary: "Who can open a page, and who did",

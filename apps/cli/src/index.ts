@@ -17,6 +17,7 @@ import { makeSetCommand } from './commands/set.js'
 import { makeFeedbackCommand } from './commands/feedback.js'
 import { makeCheckCommand } from './commands/check.js'
 import { makePdfCommand } from './commands/pdf.js'
+import { makeExportCommand } from './commands/export.js'
 import { makeEmbedCommand } from './commands/embed.js'
 import { makeCommentsCommand } from './commands/comments.js'
 import { makeNewCommand } from './commands/new.js'
@@ -95,6 +96,7 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeSetCommand(getGlobalOpts))
   program.addCommand(makeCheckCommand(getGlobalOpts))
   program.addCommand(makePdfCommand(getGlobalOpts))
+  program.addCommand(makeExportCommand(getGlobalOpts))
   program.addCommand(makeEmbedCommand(getGlobalOpts))
   program.addCommand(makeCommentsCommand(getGlobalOpts))
   program.addCommand(makeFeedbackCommand(getGlobalOpts))

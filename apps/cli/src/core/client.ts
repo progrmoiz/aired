@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { USER_AGENT } from '../lib/constants.js'
 import { AUTH_HEADER, CSRF_HEADER } from '@aired/core'
 import type { User } from '@aired/core'
-import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, OwnPage, PageSource, OEmbed, CommentList, CommentThread } from './types.js'
+import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, PageExport, OwnPage, PageSource, OEmbed, CommentList, CommentThread } from './types.js'
 import type { PageContent } from './markdown.js'
 
 /**
@@ -619,6 +619,26 @@ export async function exportPdf(
     body: JSON.stringify(body),
   })
   return handleResponse<PdfExport>(resp, 'PDF export')
+}
+
+/**
+ * POST /api/pages/:id/export: make (or reuse) a PNG, PowerPoint, PDF,
+ * Markdown or HTML export and get a link to it. The update token, else the
+ * session or API key owns the page. Speaker notes need the signed-in owner.
+ */
+export async function exportPage(
+  baseUrl: string,
+  id: string,
+  opts: { token: string; jwt?: string; body: Record<string, unknown> },
+): Promise<PageExport> {
+  const body: Record<string, unknown> = { ...opts.body }
+  if (opts.token !== '') body['update_token'] = opts.token
+  const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/export`, {
+    method: 'POST',
+    headers: { ...callerHeaders(opts.jwt), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return handleResponse<PageExport>(resp, 'Export')
 }
 
 /** One version in a page's history (GET /api/pages/:id/versions). */
