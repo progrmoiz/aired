@@ -165,6 +165,8 @@ export async function failure(res: Response, fallback: string): Promise<{ messag
 
 /** Sign-out and account deletion may hand back an AuthKit logout URL. */
 export function afterSignOut(data: Record<string, unknown>) {
+  // Sign out everywhere / account deletion: WorkOS couldn't be reached to end its other sessions.
+  if (typeof data.warning === 'string' && data.warning) window.alert(data.warning)
   const next = typeof data.redirect === 'string' && /^https:\/\/api\.workos\.com\//.test(data.redirect) ? data.redirect : '/'
   window.location.href = next
 }

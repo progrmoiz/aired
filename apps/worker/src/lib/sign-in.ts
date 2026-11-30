@@ -9,7 +9,7 @@ import { SHORT_WEB_SESSION_SECONDS, WEB_SESSION_SECONDS } from './session-lifeti
 export { isAllowedReturn };
 
 /**
- * The end of every sign-in (GitHub, WorkOS providers, email code): mint the
+ * The end of every sign-in (GitHub, WorkOS AuthKit, the CLI's Continue as): mint the
  * session and hand it to the browser (cookie, then the return path) or to
  * the CLI (one-time code on its localhost port).
  */

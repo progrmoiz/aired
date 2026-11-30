@@ -50,6 +50,15 @@ export async function identityEmails(db: D1Database, userId: number): Promise<st
   return results.map((r) => r.email);
 }
 
+/** The WorkOS user ids this account signs in as (sign-out-everywhere and deletion end their WorkOS sessions). */
+export async function workosUserIds(db: D1Database, userId: number): Promise<string[]> {
+  const { results } = await db
+    .prepare("SELECT subject FROM identities WHERE provider = 'workos' AND user_id = ?")
+    .bind(userId)
+    .all<{ subject: string }>();
+  return results.map((r) => r.subject);
+}
+
 /** Make sure a users row exists for this id (GitHub-era accounts). */
 export async function ensureUserRow(
   db: D1Database,

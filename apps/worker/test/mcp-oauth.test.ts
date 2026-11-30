@@ -104,5 +104,6 @@ test("retired grants can't refresh, grants can't outlive their account, and dele
   assert.match(index, /found\.issuedAt === null \|\| found\.issuedAt \* 1000 < created - 60_000/);
   const me = src("src/routes/me.ts");
   assert.match(me, /if \(workosSession !== null\) clearWorkosSessionCookie\(c\);/);
-  assert.match(me, /\? \{ ok: true, \.\.\.\(await endWorkosSession\(c\.env, workosSession\)\) \}/);
+  // Every device's AuthKit session, not just this browser's (behaviour: test/signout-everywhere.test.ts).
+  assert.match(me, /c\.json\(\{ ok: true, \.\.\.\(await endEveryWorkosSession\(c\.env, userId, workosSession, linkedWorkosIds\)\) \}\)/);
 });

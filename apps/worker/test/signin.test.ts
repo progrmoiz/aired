@@ -134,12 +134,16 @@ const sha256b64url = async (s: string) =>
   Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))).toString("base64url");
 
 /** Page → AuthKit → back with a code. Returns the callback's response. */
-async function authkitSignIn(s: ReturnType<typeof setup>, startQuery = "") {
-  const start = await s.get(`/auth/start${startQuery}`);
+async function authkitSignIn(s: ReturnType<typeof setup>, startQuery = "", link = "/auth/start") {
+  const q = startQuery.replace(/^\?/, "");
+  const start = await s.get(q ? `${link}${link.includes("?") ? "&" : "?"}${q}` : link);
   assert.equal(start.status, 302);
   const to = new URL(start.headers.get("Location")!);
   return s.get(`/auth/workos/callback?code=good-code&state=${to.searchParams.get("state")}`);
 }
+
+/** The Sign in link on a sign-in page (carries ?t=… for a CLI sign-in). */
+const startLink = (html: string) => /id="go" href="([^"]+)"/.exec(html)![1]!.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, "&");
 
 test("the sign-in page: plain copy, one Sign in button to AuthKit, and keep me signed in", async () => {
   const w = fakeWorkos();
@@ -148,7 +152,7 @@ test("the sign-in page: plain copy, one Sign in button to AuthKit, and keep me s
     const res = await s.get("/auth/login?return=/dashboard");
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.match(html, /id="go" href="\/auth\/start">Sign in<\/a>/);
+    assert.match(html, /id="go" href="\/auth\/start" data-href="\/auth\/start">Sign in<\/a>/, "a web sign-in needs no token");
     assert.match(html, /Keep me signed in on this device/);
     assert.match(html, /Sign in to see your pages and analytics\. Publishing never needs an account\./);
     assert.ok(html.includes(WORKOS_NOTE), "says why the next screen is on WorkOS");
@@ -325,8 +329,9 @@ test("the CLI: sign in on the page, the CLI gets its code and the browser stays 
     const s = setup();
     const page = await s.get("/auth/cli?port=50123&state=cli-state");
     assert.equal(page.status, 200);
-    assert.match(await page.text(), /Sign in the aired CLI/);
-    const back = await authkitSignIn(s);
+    const html = await page.text();
+    assert.match(html, /Sign in the aired CLI/);
+    const back = await authkitSignIn(s, "", startLink(html));
     const to = new URL(back.headers.get("Location")!);
     assert.equal(to.origin, "http://localhost:50123");
     assert.equal(to.searchParams.get("state"), "cli-state");
@@ -371,16 +376,37 @@ test("a failed attempt comes back to the page with a note, keeping what the sign
   const w = fakeWorkos();
   try {
     const s = setup();
-    await s.get("/auth/cli?port=50126&state=st");
-    const start = await s.get("/auth/start");
+    const link = startLink(await (await s.get("/auth/cli?port=50126&state=st")).text());
+    const start = await s.get(link);
     const state = new URL(start.headers.get("Location")!).searchParams.get("state")!;
     const back = await s.get(`/auth/workos/callback?code=bad&state=${state}`);
     assert.equal(back.headers.get("Location"), "/auth/login?error=1");
     const page = await (await s.get("/auth/login?error=1")).text();
     assert.match(page, /Something went wrong signing in/);
     assert.match(page, /Sign in the aired CLI/, "still the CLI's sign-in");
-    const again = await authkitSignIn(s);
+    const again = await authkitSignIn(s, "", startLink(page));
     assert.equal(new URL(again.headers.get("Location")!).origin, "http://localhost:50126");
+  } finally {
+    w.restore();
+  }
+});
+
+test("a CLI sign-in only starts from aired's page for it: another site can't skip it with /auth/start", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setup();
+    // Another site opens these two in your browser, one after the other.
+    await s.get("/auth/cli?port=50150&state=planted");
+    const skipped = await s.get("/auth/start");
+    assert.equal(skipped.headers.get("Location"), "/auth/login?error=state", "no token: back to aired's page, not on to AuthKit");
+    assert.equal((await s.get("/auth/start?t=" + "0".repeat(64))).headers.get("Location"), "/auth/login?error=state");
+    assert.ok(!s.jar.has("aired_oauth_state"), "no AuthKit round-trip was started");
+    // A plain Log in afterwards ignores the planted intent: it's a normal website sign-in.
+    const page = await (await s.get("/auth/login")).text();
+    assert.match(page, /Sign in to aired/);
+    assert.ok(!page.includes("Sign in the aired CLI"));
+    const back = await authkitSignIn(s, "", startLink(page));
+    assert.equal(back.headers.get("Location"), "/dashboard");
   } finally {
     w.restore();
   }
@@ -420,6 +446,14 @@ test("session renewal keeps the sign-in time, so SESSION_VALID_SINCE and sign-ou
   assert.ok(v.ok && v.claims.authTime === now - 10 * 86400, "renewal keeps when the person signed in");
   const renewedToken = s.jar.get("aired_session")!;
   assert.equal(((await (await s.get("/who")).json()) as { user: { id: number } | null }).user?.id, 42, "the renewed one works");
+  // A request already in flight with the old token, a moment later: still fine, and not renewed again.
+  s.jar.set("aired_session", old);
+  const inFlight = await s.get("/who");
+  assert.equal(((await inFlight.json()) as { user: { id: number } | null }).user?.id, 42, "the old token has a few seconds' grace");
+  assert.ok(!inFlight.headers.getSetCookie().some((c) => c.startsWith("aired_session=")), "and isn't renewed twice");
+  // After the grace, it's retired.
+  const oldJti = (await verifySession(old, SECRET) as { ok: true; claims: { jti: string } }).claims.jti;
+  s.env.PAGES_KV.m.set(`revoked_jti:${oldJti}`, String(Date.now() - 1));
   s.jar.set("aired_session", old);
   assert.equal(((await (await s.get("/who")).json()) as { user: unknown }).user, null, "the old token is retired once renewed");
   // Sign out everywhere (svs marker) after the sign-in retires the renewed one too.
@@ -467,8 +501,7 @@ test("the AuthKit session id is kept for sign-out (CLI sign-ins too); unticked, 
     }) as typeof fetch;
     try {
       const s = setup();
-      await s.get("/auth/cli?port=50140&state=st");
-      const start = await s.get("/auth/start");
+      const start = await s.get(startLink(await (await s.get("/auth/cli?port=50140&state=st")).text()));
       assert.equal(new URL(start.headers.get("Location")!).searchParams.get("provider"), "authkit");
       await s.get(`/auth/workos/callback?code=good-code&state=${new URL(start.headers.get("Location")!).searchParams.get("state")}`);
       assert.equal(s.jar.get("aired_workos_sid"), "session_01ABC");
@@ -512,4 +545,18 @@ test("signing out stays on aired: the AuthKit session is revoked from the server
   } finally {
     w.restore();
   }
+});
+
+test("renewal never carries a session past a year after the real sign-in, and only a renewal's own marker gives grace", async () => {
+  const { renewedLifetime, revokedGraceActive, RENEWAL_GRACE_MS } = await import("../src/middleware/auth.ts");
+  const day = 86400;
+  const t0 = 1_800_000_000;
+  assert.equal(renewedLifetime(t0, t0 + 10 * day), WEB_SESSION_SECONDS, "early on: the full 90 days");
+  assert.equal(renewedLifetime(t0, t0 + 300 * day), 65 * day, "near the end: only up to a year after signing in");
+  assert.ok(t0 + 300 * day + renewedLifetime(t0, t0 + 300 * day) <= t0 + 365 * day);
+  const now = Date.now();
+  assert.equal(revokedGraceActive(String(now + 5000), now), true);
+  assert.equal(revokedGraceActive(String(now - 1), now), false, "grace over");
+  assert.equal(revokedGraceActive("1", now), false, "sign-out's marker: ended at once");
+  assert.equal(revokedGraceActive(String(now + RENEWAL_GRACE_MS + 60_000), now), false, "no marker can grant more than the grace");
 });

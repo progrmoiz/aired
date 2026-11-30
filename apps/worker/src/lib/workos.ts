@@ -145,6 +145,48 @@ export async function revokeWorkosSession(env: WorkosEnv, sessionId: string): Pr
   }
 }
 
+const WORKOS_USER_ID = /^user_[A-Za-z0-9]{1,64}$/;
+
+/**
+ * End every WorkOS session of these WorkOS users (sign out everywhere,
+ * account deletion), so AuthKit can't sign a lost device straight back in.
+ * Lists each user's sessions (GET /user_management/users/:id/sessions, paged)
+ * and revokes them one by one. `ok` is false when WorkOS couldn't be asked or
+ * a revoke failed, so the caller can say so.
+ */
+export async function revokeAllWorkosSessions(env: WorkosEnv, workosUserIds: string[]): Promise<{ ok: boolean; revoked: number }> {
+  let ok = true;
+  let revoked = 0;
+  for (const id of workosUserIds) {
+    if (!WORKOS_USER_ID.test(id)) continue;
+    let after: string | null = null;
+    for (let page = 0; page < 20; page++) {
+      const url = new URL(`${base(env)}/user_management/users/${encodeURIComponent(id)}/sessions`);
+      url.searchParams.set('limit', '100');
+      if (after) url.searchParams.set('after', after);
+      let data: { data?: Array<{ id?: unknown; status?: unknown }>; list_metadata?: { after?: unknown } } | null;
+      try {
+        const res = await fetch(url.toString(), { headers: { Accept: 'application/json', Authorization: `Bearer ${env.WORKOS_API_KEY!.trim()}` } });
+        if (!res.ok) { ok = false; break; }
+        data = (await res.json().catch(() => null)) as typeof data;
+      } catch {
+        ok = false;
+        break;
+      }
+      for (const session of data?.data ?? []) {
+        if (typeof session.id !== 'string' || !/^[A-Za-z0-9_]{1,128}$/.test(session.id)) continue;
+        if (typeof session.status === 'string' && session.status !== 'active') continue;
+        if (await revokeWorkosSession(env, session.id)) revoked++;
+        else ok = false;
+      }
+      after = typeof data?.list_metadata?.after === 'string' ? data.list_metadata.after : null;
+      if (after === null) break;
+    }
+  }
+  if (!ok) console.warn(JSON.stringify({ event: 'workos_sessions_revoke_incomplete', revoked }));
+  return { ok, revoked };
+}
+
 /**
  * Sign-out's part: revoke the AuthKit session from the server, so the
  * browser never leaves aired. Only if that fails does the answer carry

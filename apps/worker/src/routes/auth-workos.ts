@@ -43,6 +43,17 @@ async function cliContinueToken(secret: string, intentId: string, userId: number
   return hashToHex(`aired-cli-continue:v1:${secret}:${intentId}:${userId}`);
 }
 
+/**
+ * The Sign in link's token for a CLI sign-in. Another site can open
+ * /auth/cli?port=… and then /auth/start in your browser, and AuthKit may
+ * sign you in silently; without this, that would hand a CLI code to the
+ * port it chose without you ever seeing aired's page. Only the page this
+ * browser was shown carries it.
+ */
+async function startToken(secret: string, intentId: string): Promise<string> {
+  return hashToHex(`aired-signin-start:v1:${secret}:${intentId}`);
+}
+
 /** Render the sign-in page for this intent (making one when there's none). */
 export async function renderSignIn(c: Context<AppBindings>, intent: SignInIntent, opts: { intentId?: string; error?: string | null } = {}): Promise<Response> {
   const intentId = opts.intentId ?? (await createIntent(c, intent));
@@ -54,8 +65,10 @@ export async function renderSignIn(c: Context<AppBindings>, intent: SignInIntent
     signedInAs = { label: user.email ?? `@${user.login}`, formToken: await cliContinueToken(c.env.SESSION_SECRET, intentId, user.id) };
   }
   const nonce = newNonce();
+  const startHref = typeof intent.port === 'number' ? `/auth/start?t=${await startToken(c.env.SESSION_SECRET, intentId)}` : '/auth/start';
   const body = signInPage({
     purpose: purposeFor(intent),
+    startHref,
     error: opts.error ?? null,
     nonce,
     signedInAs,
@@ -73,8 +86,8 @@ authWorkos.get('/login', (c, next) => (workosEnabled(c.env) ? loginRateLimit(c, 
     return c.redirect(`/auth/github?return=${encodeURIComponent(returnPath)}`, 302);
   }
   const error = c.req.query('error') ?? null;
-  // Back from a failed attempt: keep what the sign-in was for (the CLI's port included).
-  const existing = returnParam === undefined ? await readIntent(c) : null;
+  // Back from a failed attempt (only then): keep what the sign-in was for, the CLI's port included.
+  const existing = error !== null ? await readIntent(c) : null;
   if (existing !== null) return renderSignIn(c, existing.intent, { intentId: existing.id, error });
   // Already signed in on this browser: no second sign-in.
   if (error === null && webUser(c) !== null) return c.redirect(returnPath, 302);
@@ -88,6 +101,11 @@ const failed = (c: Context<AppBindings>, why = '1') => c.redirect(`/auth/login?e
 authWorkos.get('/start', rateLimit(TIERS.signin_start), async (c) => {
   if (!workosEnabled(c.env)) return c.redirect('/auth/login', 302);
   const found = await readIntent(c);
+  // A CLI sign-in only from aired's own page for it (startToken).
+  if (found !== null && typeof found.intent.port === 'number') {
+    const given = c.req.query('t') ?? '';
+    if (!constantTimeEqual(given, await startToken(c.env.SESSION_SECRET, found.id))) return failed(c, 'state');
+  }
   const intent: AuthState = { ...(found?.intent ?? { return: '/dashboard' }), remember: c.req.query('remember') !== '0' };
   const state = generateOpaqueId();
   const { verifier, challenge } = await pkcePair();

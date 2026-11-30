@@ -7,6 +7,7 @@ import { verifySession, signSession, shouldReissue } from '../lib/jwt.js';
 import { readSessionCookie, readWorkosSessionCookie, setSessionCookie, setWorkosSessionCookie } from '../lib/cookies.js';
 import { loadUserRecord, signedInUser } from '../lib/user-record.js';
 import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
+import { MAX_RENEW_AGE_SECONDS, WEB_SESSION_SECONDS } from '../lib/session-lifetime.ts';
 
 /**
  * Auth middleware.
@@ -77,9 +78,13 @@ export async function authMiddleware(
 
   let claims = result.claims;
 
-  // Step 3: KV revocation check
+  // Step 3: KV revocation check. Sign-out writes '1' (ended now). A renewal
+  // writes the time its grace ends (Unix ms): requests already in flight with
+  // the old token, sent alongside the one that renewed it, still work for a
+  // few seconds instead of failing, and don't renew it again.
   const revoked = await c.env.PAGES_KV.get(kvKeys.revokedJti(claims.jti));
-  if (revoked !== null) {
+  const inRenewalGrace = revoked !== null && revokedGraceActive(revoked, Date.now());
+  if (revoked !== null && !inRenewalGrace) {
     setAnonymous();
     await next();
     return;
@@ -120,19 +125,19 @@ export async function authMiddleware(
   const isWebSession = isWebContext && claims.kind === 'web';
 
   const now = Date.now();
-  if (isWebSession && shouldReissue(claims, now)) {
+  if (isWebSession && !inRenewalGrace && shouldReissue(claims, now)) {
     const oldJti = claims.jti;
     const oldExp = claims.exp;
     const nowSeconds = Math.floor(now / 1000);
     const remainingTtl = oldExp - nowSeconds;
 
-    // Revoke the old JTI
+    // Retire the old JTI after a short grace (see step 3). KV's minimum TTL is 60 s.
     if (remainingTtl > 0) {
       try {
         await c.env.PAGES_KV.put(
           kvKeys.revokedJti(oldJti),
-          '1',
-          { expirationTtl: remainingTtl },
+          String(now + RENEWAL_GRACE_MS),
+          { expirationTtl: Math.max(60, remainingTtl) },
         );
       } catch (err) {
         console.error('Failed to write revoked_jti on reissue:', err);
@@ -144,7 +149,7 @@ export async function authMiddleware(
       const newJwt = await signSession(
         { sub: claims.sub, login: claims.login, email: claims.email, name: claims.name },
         c.env.SESSION_SECRET,
-        undefined,
+        renewedLifetime(claims.authTime, nowSeconds),
         { kind: 'web', authTime: claims.authTime, remember: true },
       );
 
@@ -181,6 +186,21 @@ export async function authMiddleware(
   c.set('via', isWebSession ? 'cookie' : 'cli');
 
   await next();
+}
+
+/** How long a renewed web session lasts: 90 days, but never past a year after the real sign-in. */
+export function renewedLifetime(authTime: number, nowSeconds: number): number {
+  return Math.max(1, Math.min(WEB_SESSION_SECONDS, authTime + MAX_RENEW_AGE_SECONDS - nowSeconds));
+}
+
+/** After a renewal the old token keeps working this long, for requests already in flight. */
+export const RENEWAL_GRACE_MS = 10_000;
+
+/** A revoked_jti value that is a renewal's grace end (Unix ms) still in the future. '1' (sign-out) never is. */
+export function revokedGraceActive(value: string, nowMs: number): boolean {
+  if (!/^\d{13}$/.test(value)) return false;
+  const until = Number(value);
+  return nowMs < until && until - nowMs <= RENEWAL_GRACE_MS;
 }
 
 /** Sign in as the account an MCP OAuth token was issued to (already validated by the /mcp route). */

@@ -61,6 +61,8 @@ export type SignInPageOptions = {
   purpose: SignInPurpose;
   error?: string | null;
   nonce: string;
+  /** The Sign in link: /auth/start, plus ?t=… when the CLI is signing in (routes/auth-workos.ts). */
+  startHref?: string;
   /** CLI sign-in with a website session already here: one click to use it. */
   signedInAs?: { label: string; formToken: string } | null;
 };
@@ -98,8 +100,8 @@ const STYLE = `
 // "Keep me signed in" unticked adds remember=0 to the Sign in link.
 const SCRIPT = `
 (function(){
-var keep=document.getElementById("keep"),go=document.getElementById("go");
-function fix(){if(go)go.href="/auth/start"+(keep&&!keep.checked?"?remember=0":"")}
+var keep=document.getElementById("keep"),go=document.getElementById("go"),base=go?go.getAttribute("data-href"):"";
+function fix(){if(go)go.href=base+(keep&&!keep.checked?(base.indexOf("?")<0?"?":"&")+"remember=0":"")}
 if(keep)keep.addEventListener("change",fix);fix();
 })();
 `;
@@ -107,6 +109,7 @@ if(keep)keep.addEventListener("change",fix);fix();
 export function signInPage(o: SignInPageOptions): string {
   const copy = COPY[o.purpose];
   const err = errorMessage(o.error);
+  const start = o.startHref ?? '/auth/start';
   const keep = `<label class="si-keep"><input type="checkbox" id="keep" checked /> Keep me signed in on this device</label>`;
   const continueAs = o.signedInAs
     ? `<div class="si-box">
@@ -117,7 +120,7 @@ export function signInPage(o: SignInPageOptions): string {
     </div>`
     : '';
   const choices = `<div class="si-box${o.signedInAs ? ' hidden' : ''}" id="choices">
-      <a class="si-btn primary" id="go" href="/auth/start">Sign in</a>
+      <a class="si-btn primary" id="go" href="${escapeHtml(start)}" data-href="${escapeHtml(start)}">Sign in</a>
       ${keep}
       <p class="si-foot">${escapeHtml(WORKOS_NOTE)} No account yet? That page makes one.</p>
     </div>`;
