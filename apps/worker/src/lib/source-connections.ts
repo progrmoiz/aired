@@ -1,5 +1,5 @@
 /**
- * OAuth connections to remote MCP servers (migrations/0026): the owner
+ * OAuth connections to remote MCP servers (migrations/0028_source_connections.sql): the owner
  * signs in once (lib/source-oauth.ts, routes/source-connect.ts) and their
  * mcp sources on that server use it (config.auth "oauth",
  * config.connection).
