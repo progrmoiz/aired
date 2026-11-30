@@ -64,6 +64,7 @@ import {
 } from "../lib/source-connections.ts";
 import { CALLBACK_PATH, OWN_CALLBACK_PATH } from "./source-connect.ts";
 import { deletePageDataset, writePageData } from "../lib/page-data-write.ts";
+import { clearViewerRows, consentHash, dropSourceViewers, isPerViewer, viewerCounts } from "../lib/viewer-sources.ts";
 
 /**
  * Data sources, the owner's side (lib/source-*.ts):
@@ -152,8 +153,11 @@ export async function sourceView(c: C, s: SourceRow, now = Date.now()) {
   } catch {
     names = [];
   }
-  const oauth = s.kind === "mcp" && s.config.auth === "oauth";
+  const perViewer = isPerViewer(s);
+  const oauth = s.kind === "mcp" && s.config.auth === "oauth" && !perViewer;
   const connection = oauth ? (typeof s.config.connection === "string" ? await getConnection(c.env.DB, s.config.connection, s.ownerId) : null) : undefined;
+  // Per viewer: the owner sees how many connected and how their last runs went, never their rows.
+  const viewers = perViewer ? await viewerCounts(c.env.DB, s.id) : null;
   return {
     id: s.id,
     name: s.name,
@@ -166,9 +170,10 @@ export async function sourceView(c: C, s: SourceRow, now = Date.now()) {
     schedule: s.schedule,
     schedule_text: describeSchedule(s.schedule),
     stale_after: s.staleAfter,
-    status: statusOf(s, now, connection),
+    status: viewers !== null ? (viewers.last_run_at === null ? "never" : viewers.error + viewers.reconnect > 0 && viewers.ok === 0 ? "error" : "ok") : statusOf(s, now, connection),
     paused: s.paused,
     ...(s.kind === "mcp" ? { mcp: mcpInfo(s.config, connection) } : {}),
+    ...(viewers !== null ? { per_viewer: { rows_mode: s.config.viewer_rows === "page" ? "page" : "private", viewers, connect_path: `/p/${s.pageId}/source/${s.name}` } } : {}),
     last_run_at: iso(s.lastRunAt),
     last_ok_at: iso(s.lastOkAt),
     last_error: s.lastStatus === "error" ? s.lastError : null,
@@ -225,6 +230,7 @@ function mcpInfo(config: Record<string, unknown>, connection: ConnectionRow | nu
     tool: config.tool,
     auth: config.auth,
     read_only: config.confirm_read_only === true ? { basis: "owner_confirmed", confirmed_at: config.confirmed_at ?? null } : { basis: "server_annotation" },
+    ...(config.per_viewer === true ? { per_viewer: true, viewer_rows: config.viewer_rows === "page" ? "page" : "private", ...(typeof config.scope === "string" ? { scope: config.scope } : {}) } : {}),
     ...(looksSecretPath(String(config.server)) ? { warnings: [SECRET_PATH_WARNING] } : {}),
     ...(connection !== undefined ? { connection: connection === null ? { id: config.connection ?? null, status: "missing" } : { id: connection.id, status: connection.status, last_error: connection.lastError } } : {}),
   };
@@ -349,7 +355,8 @@ function parseFields(
 async function mcpConfig(c: C, ownerId: number, kind: string, config: Record<string, unknown> | undefined, current: Record<string, unknown> | null): Promise<Record<string, unknown> | undefined | Response> {
   if (kind !== "mcp" || config === undefined) return config;
   const out = { ...config };
-  if (out.auth === "oauth") {
+  // Per viewer: each viewer's own sign-in, made when they connect; nothing of the owner's is picked here.
+  if (out.auth === "oauth" && out.per_viewer !== true) {
     // The owner's sign-in whose tokens were issued for this server (origin and resource).
     const con = await connectionCovering(c.env, ownerId, String(out.server), typeof out.connection === "string" ? out.connection : null);
     if (con === null) {
@@ -402,6 +409,7 @@ async function manualSlot(c: C, userId: number): Promise<Response | null> {
 function skippedRefusal(c: C, r: RunResult, limits: SourcePlanLimits, plan: string): Response | null {
   if (r.status !== "skipped") return null;
   if (r.reason === "busy") return apiError(c, 409, "busy", "This source is refreshing right now. Try again in a moment.");
+  if (r.reason === "per_viewer") return apiError(c, 409, "per_viewer", "Each viewer's copy of this source runs with their own account when they open the page. It never runs as you.");
   if (r.reason === "daily_limit") {
     c.header("Retry-After", "3600");
     return plan === "free" && billingEnabled(c.env)
@@ -409,6 +417,22 @@ function skippedRefusal(c: C, r: RunResult, limits: SourcePlanLimits, plan: stri
       : apiError(c, 429, "rate_limited", `This source has refreshed ${limits.refreshesPerDay} times today, the most your plan allows. It runs again tomorrow (UTC).`);
   }
   return apiError(c, 404, "not_found", "Source not found");
+}
+
+/**
+ * The setup rules for "each viewer connects their own account": a page
+ * shared with named people (each viewer is an email confirmed with a code),
+ * and no schedule (viewers' copies run when they look, never on a cron).
+ */
+function perViewerRules(c: C, page: LoadedPage, fields: Parsed, body: Record<string, unknown>): Response | null {
+  if (page.row.access !== "people") {
+    return apiError(c, 400, "named_people_only", "Each viewer can connect their own account only on a page shared with named people. Share the page with people (by email) first.", { field: "config.per_viewer" });
+  }
+  if (fields.schedule !== undefined && fields.schedule !== "manual" && body.schedule !== undefined) {
+    return apiError(c, 400, "invalid_input", "A per-viewer source has no schedule: each viewer's copy runs when they open the page (cached for stale_after) or refresh it.", { field: "schedule" });
+  }
+  fields.schedule = "manual";
+  return null;
 }
 
 sources.get("/pages/:id/sources", rateLimit(TIERS.responses), async (c) => {
@@ -445,12 +469,19 @@ sources.post("/pages/:id/sources", requireCsrfHeader, rateLimit(TIERS.responses)
   }
   const fields = parseFields(c, body, body.kind, limits, ent.plan, null);
   if (fields instanceof Response) return fields;
+  const perViewer = body.kind === "mcp" && fields.config?.per_viewer === true;
+  if (perViewer) {
+    const refused = perViewerRules(c, page, fields, body);
+    if (refused !== null) return refused;
+  }
   const mcp = await mcpConfig(c, user.id, body.kind, fields.config, null);
   if (mcp instanceof Response) return mcp;
   fields.config = mcp;
   const counts = await sourceCounts(c.env.DB, page.row.id, user.id);
   if (counts.page >= limits.sourcesPerPage) return planRefusal(c, ent.plan, `A page can have ${limits.sourcesPerPage} sources on your plan.`);
   if (counts.account >= limits.sourcesPerAccount) return planRefusal(c, ent.plan, `Your plan has room for ${limits.sourcesPerAccount} sources across all pages.`);
+  // A per-viewer source never runs as its owner: it runs when each viewer connects and looks.
+  if (perViewer) body.run = false;
   // The first run counts like a refresh by hand, so adding and removing sources can't fetch without limit.
   if (body.run !== false) {
     const limited = await manualSlot(c, user.id);
@@ -520,9 +551,15 @@ sources.post("/pages/:id/sources/test", requireCsrfHeader, rateLimit(TIERS.respo
   const mcp = await mcpConfig(c, user.id, kind, fields.config, current?.config ?? null);
   if (mcp instanceof Response) return mcp;
   fields.config = mcp;
+  let config = fields.config ?? current?.config ?? {};
+  // A per-viewer source is tested with the owner's own account, never a viewer's, and under the viewers' rule: only a tool the server marks read-only.
+  if (kind === "mcp" && config.per_viewer === true) {
+    const own = await connectionCovering(c.env, user.id, String(config.server), null);
+    if (own === null) return apiError(c, 400, "connect_required", `To test it, connect ${new URL(String(config.server)).hostname} with your own account (aired source connect ${String(config.server)}). Viewers' accounts are never used for tests.`, { field: "config.connection" });
+    config = { ...config, connection: own.id, confirm_read_only: false };
+  }
   const limited = await manualSlot(c, user.id);
   if (limited !== null) return limited;
-  const config = fields.config ?? current?.config ?? {};
   const secrets = fields.secrets ?? currentSecrets;
   const missing = missingSecret(kind, config, secrets);
   if (missing !== null) return apiError(c, 400, "invalid_input", `This source needs secrets.${missing}`, { field: `secrets.${missing}` });
@@ -568,8 +605,9 @@ sources.post("/pages/:id/sources/refresh", requireCsrfHeader, rateLimit(TIERS.re
   const page = await ownPage(c, "sources_refresh_all");
   if (page instanceof Response) return page;
   const user = c.get("user")!;
-  const list = await listSources(c.env.DB, page.row.id);
-  if (list.length === 0) return c.json({ id: page.row.id, results: [], sources: [] });
+  // Per-viewer sources run for each viewer when they look, never as the owner.
+  const list = (await listSources(c.env.DB, page.row.id)).filter((s) => !isPerViewer(s));
+  if (list.length === 0) return c.json({ id: page.row.id, results: [], sources: await Promise.all((await listSources(c.env.DB, page.row.id)).map((s) => sourceView(c, s))) });
   // One slot per source: refreshing a page of ten sources is ten refreshes.
   const allowed: SourceRow[] = [];
   for (const s of list) {
@@ -616,6 +654,14 @@ sources.patch("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.resp
   if (saved === null && !sourcesKeySet(c.env)) return keyMissing(c);
   const fields = parseFields(c, body, s.kind, limits, ent.plan, { config: s.config, secrets: saved?.secrets ?? {}, bound: saved?.bound ?? null });
   if (fields instanceof Response) return fields;
+  const wasPerViewer = isPerViewer(s);
+  const nowPerViewer = s.kind === "mcp" && (fields.config ?? s.config).per_viewer === true;
+  if (nowPerViewer) {
+    // Turning it on (or keeping it on) keeps the rules: a named-people page, no schedule.
+    const refused = perViewerRules(c, page, fields, body.schedule !== undefined || !wasPerViewer ? body : {});
+    if (refused !== null) return refused;
+    if (wasPerViewer && body.schedule === undefined) delete fields.schedule;
+  }
   const mcp = await mcpConfig(c, s.ownerId, s.kind, fields.config, s.config);
   if (mcp instanceof Response) return mcp;
   fields.config = mcp;
@@ -644,10 +690,23 @@ sources.patch("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.resp
     now,
   );
   if (updated === null) return apiError(c, 404, "not_found", "Source not found");
+  // Viewers agreed to a server, tool, arguments, result, rows mode and scope. Any change to
+  // those (or leaving per-viewer mode) deletes every viewer's token and rows: they must agree
+  // again, so an owner can't point their tokens at something else. A new transform only
+  // drops the rows it shaped.
+  let viewersDropped = 0;
+  if (wasPerViewer) {
+    const agreed = await consentHash(s.config);
+    if (!isPerViewer(updated) || (await consentHash(updated.config)) !== agreed) {
+      viewersDropped = await dropSourceViewers(c.env, s.id).catch(() => 0);
+    } else if (fields.transform !== undefined) {
+      await clearViewerRows(c.env.DB, s.id, now).catch(() => {});
+    }
+  }
   let run: RunResult | null = null;
-  if (body.run === true) run = await runSource(c.env, s.id, "manual").catch(() => null);
+  if (body.run === true && !isPerViewer(updated)) run = await runSource(c.env, s.id, "manual").catch(() => null);
   const fresh = run === null ? updated : ((await getSource(c.env.DB, page.row.id, s.id)) ?? updated);
-  return c.json({ source: await sourceView(c, fresh), run: run === null ? null : resultView(run) });
+  return c.json({ source: await sourceView(c, fresh), run: run === null ? null : resultView(run), ...(wasPerViewer ? { viewers_disconnected: viewersDropped } : {}) });
 });
 
 sources.delete("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.responses), async (c) => {
@@ -656,6 +715,8 @@ sources.delete("/pages/:id/sources/:sid", requireCsrfHeader, rateLimit(TIERS.res
   const s = await ownSource(c, page);
   if (s instanceof Response) return s;
   await deleteSource(c.env.DB, page.row.id, s.id);
+  // Every viewer's token (revoked at the server) and rows for it go with it.
+  if (isPerViewer(s)) await dropSourceViewers(c.env, s.id).catch((err) => log("warn", "viewer_source_drop_failed", { source: s.id, err: redact(String(err)) }));
   const keep = c.req.query("keep_data") === "1" || c.req.query("keep_data") === "true";
   if (!keep) await deletePageDataset(c.env, page.row.id, s.name).catch((err) => log("warn", "source_dataset_remove_failed", { page: page.row.id, err: redact(String(err)) }));
   return c.json({ id: s.id, name: s.name, removed: true, data_removed: !keep });
@@ -667,6 +728,7 @@ sources.post("/pages/:id/sources/:sid/refresh", requireCsrfHeader, rateLimit(TIE
   const s = await ownSource(c, page);
   if (s instanceof Response) return s;
   const user = c.get("user")!;
+  if (isPerViewer(s)) return apiError(c, 409, "per_viewer", "Each viewer's copy of this source runs with their own account when they open the page. It never runs as you.");
   const limited = await manualSlot(c, user.id);
   if (limited !== null) return limited;
   const ent = await getEntitlements(c.env, user.id);

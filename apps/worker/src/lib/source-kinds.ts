@@ -345,12 +345,26 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
       if (Object.keys(s).length > 5) return { ok: false, error: "up to 5 secret headers", field: "secrets" };
       const connection = c.connection === undefined || c.connection === null || c.connection === "" ? null : c.connection;
       if (connection !== null && (typeof connection !== "string" || !CONNECTION_ID.test(connection))) return { ok: false, error: "config.connection is a connection id (con_…), from aired source connect", field: "config.connection" };
-      const auth = c.auth ?? (connection !== null ? "oauth" : Object.keys(s).length > 0 ? "token" : "none");
+      const auth = c.auth ?? (connection !== null || c.per_viewer === true ? "oauth" : Object.keys(s).length > 0 ? "token" : "none");
       if (!(MCP_AUTH as readonly unknown[]).includes(auth)) return { ok: false, error: "config.auth is none, token or oauth", field: "config.auth" };
       if (auth !== "token" && Object.keys(s).length > 0) return { ok: false, error: "secrets are for config.auth token (a token or custom header); an OAuth connection keeps its own", field: "secrets" };
       if (auth !== "oauth" && connection !== null) return { ok: false, error: "config.connection is for config.auth oauth", field: "config.connection" };
       if (auth === "token" && opts.requireSecrets && Object.keys(s).length === 0) return { ok: false, error: "mcp with auth token needs secrets.token (sent as Authorization: Bearer) or a secret header (\"header:<Name>\")", field: "secrets.token" };
       const confirmedAt = typeof c.confirmed_at === "string" && c.confirmed_at.length <= 40 && !Number.isNaN(Date.parse(c.confirmed_at)) ? c.confirmed_at : null;
+      // Each viewer connects their own account (lib/viewer-sources.ts): OAuth only, with no
+      // connection of the owner's, and only a tool the server itself marks read-only.
+      if (c.per_viewer !== undefined && typeof c.per_viewer !== "boolean") return { ok: false, error: "config.per_viewer is true or false", field: "config.per_viewer" };
+      const perViewer = c.per_viewer === true;
+      if (c.viewer_rows !== undefined && c.viewer_rows !== "private" && c.viewer_rows !== "page") return { ok: false, error: "config.viewer_rows is private (only aired's own view shows a viewer's rows) or page (the page's code gets them too)", field: "config.viewer_rows" };
+      if (!perViewer && c.viewer_rows !== undefined) return { ok: false, error: "config.viewer_rows is for config.per_viewer true", field: "config.viewer_rows" };
+      if (c.scope !== undefined && c.scope !== null && (typeof c.scope !== "string" || c.scope.length > 500 || !/^[\x21\x23-\x5b\x5d-\x7e]{1,100}( [\x21\x23-\x5b\x5d-\x7e]{1,100})*$/.test(c.scope))) return { ok: false, error: "config.scope is space-separated OAuth scopes", field: "config.scope" };
+      if (!perViewer && c.scope !== undefined && c.scope !== null) return { ok: false, error: "config.scope is for config.per_viewer true (the owner's own sign-in takes its scope when connecting)", field: "config.scope" };
+      if (perViewer) {
+        if (auth !== "oauth" || Object.keys(s).length > 0) return { ok: false, error: "config.per_viewer needs config.auth oauth: each viewer signs in with their own account", field: "config.auth" };
+        if (connection !== null) return { ok: false, error: "config.per_viewer uses each viewer's own sign-in, never config.connection", field: "config.connection" };
+        if (c.confirm_read_only === true) return { ok: false, error: "config.per_viewer only runs tools the server marks read-only: your confirmation can't speak for a viewer's account", field: "config.confirm_read_only" };
+        if (typeof c.scope === "string" && /write|admin|manage|delete|edit|update|create|modify/i.test(c.scope)) return { ok: false, error: "config.scope can only ask for read scopes on a viewer's account", field: "config.scope" };
+      }
       return {
         ok: true,
         config: {
@@ -361,6 +375,7 @@ export function parseKind(kind: string, configRaw: unknown, secretsRaw: unknown,
           auth,
           ...(connection !== null ? { connection } : {}),
           ...(c.confirm_read_only === true ? { confirm_read_only: true, ...(confirmedAt ? { confirmed_at: confirmedAt } : {}) } : {}),
+          ...(perViewer ? { per_viewer: true, viewer_rows: c.viewer_rows === "page" ? "page" : "private", ...(typeof c.scope === "string" ? { scope: c.scope } : {}) } : {}),
         },
         secrets: s,
       };
@@ -478,7 +493,7 @@ export function sourceSummary(kind: string, config: KindConfig): string {
     case "postgres_http":
       return config.provider === "supabase" ? `Supabase · ${config.table}` : "Neon · SQL query";
     case "mcp":
-      return [`MCP`, host(config.server), String(config.tool ?? ""), config.confirm_read_only === true ? "owner confirmed read-only" : null].filter(Boolean).join(" · ");
+      return [`MCP`, host(config.server), String(config.tool ?? ""), config.confirm_read_only === true ? "owner confirmed read-only" : null, config.per_viewer === true ? "each viewer's own account" : null].filter(Boolean).join(" · ");
     default:
       return kind;
   }

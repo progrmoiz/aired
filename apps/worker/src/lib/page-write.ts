@@ -23,6 +23,7 @@ import { VERSION_LIMITS } from "./version-limits.ts";
 import { getEntitlements } from "./entitlements.js";
 import { deletePageAccessData } from "./access-store.ts";
 import { deletePageSources } from "./source-store.ts";
+import { dropPageViewers } from "./viewer-sources.ts";
 import { deletePageDb } from "./db-store.ts";
 import { pushToRoom } from "./room-push.ts";
 import { deletePageLibraryData, setPageForm } from "./library-store.ts";
@@ -334,6 +335,12 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
     console.error("access data cleanup failed on delete", { id: row.id, err });
   }
   // Its data sources (and their encrypted tokens). Housekeeping catches a failure here too.
+  // Viewers' own sign-ins and rows go first, while their sources still say whose they are.
+  try {
+    await dropPageViewers(env, row.id);
+  } catch (err) {
+    console.error("viewer source cleanup failed on delete", { id: row.id, err });
+  }
   try {
     await deletePageSources(env.DB, row.id);
   } catch (err) {

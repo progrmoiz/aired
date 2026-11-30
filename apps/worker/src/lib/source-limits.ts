@@ -33,6 +33,12 @@ export type SourcePlanLimits = {
   fastSourcesPerAccount: number;
   /** Runs of all an account's sources in a UTC day, so removing and re-adding a source doesn't reset its count. */
   runsPerDayPerAccount: number;
+  /** Per-viewer sources (lib/viewer-sources.ts): viewers connected to one page, all its sources together. */
+  viewersPerPage: number;
+  /** Runs of one viewer's copy of one source in an hour: on open and refreshes together. */
+  viewerRunsPerHour: number;
+  /** Runs for all viewers of one page in an hour. */
+  pageViewerRunsPerHour: number;
 };
 
 export const SOURCE_LIMITS: Record<SourcePlan, SourcePlanLimits> = {
@@ -47,6 +53,9 @@ export const SOURCE_LIMITS: Record<SourcePlan, SourcePlanLimits> = {
     minStaleAfter: 3600,
     fastSourcesPerAccount: 0,
     runsPerDayPerAccount: 150,
+    viewersPerPage: 5,
+    viewerRunsPerHour: 6,
+    pageViewerRunsPerHour: 60,
   },
   pro: {
     sourcesPerPage: 10,
@@ -59,8 +68,22 @@ export const SOURCE_LIMITS: Record<SourcePlan, SourcePlanLimits> = {
     minStaleAfter: 300,
     fastSourcesPerAccount: 10,
     runsPerDayPerAccount: 5000,
+    viewersPerPage: 200,
+    viewerRunsPerHour: 30,
+    pageViewerRunsPerHour: 1000,
   },
 };
+
+/** A viewer's rows are kept for them up to this many bytes of JSON. */
+export const VIEWER_ROWS_MAX_BYTES = 512 * 1024;
+/** A viewer's sign-in they haven't used (opened the page with it) for this long is deleted, with its rows. */
+export const VIEWER_IDLE_MS = 30 * 86_400_000;
+/** A per-viewer source with no "refresh on open" setting caches a viewer's rows this long. */
+export const VIEWER_DEFAULT_CACHE_SECONDS = 15 * 60;
+/** Runs for viewers of one server host at once, across every page (like HOST_CONCURRENCY for the cron). */
+export const VIEWER_HOST_CONCURRENCY = 4;
+/** How long one viewer run holds its lease. */
+export const VIEWER_LEASE_MS = 60_000;
 
 /** A source's name: what the page reads it by (aired.data.get(name)). */
 export const SOURCE_NAME = /^[a-z][a-z0-9_]{0,39}$/;

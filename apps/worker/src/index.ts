@@ -9,6 +9,8 @@ import { runDueSources } from "./lib/source-runner.ts";
 import { pruneSources } from "./lib/source-store.ts";
 import { pruneConnections } from "./lib/source-connections.ts";
 import { pageDb } from "./routes/page-db.ts";
+import { viewerSources } from "./routes/viewer-sources.ts";
+import { pruneViewerSources } from "./lib/viewer-sources.ts";
 import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
@@ -210,6 +212,9 @@ mountMixed(app);
 // The Data panel and its downloads (routes/data-panel.ts), before the data
 // layer so its 16 KB body cap doesn't apply to a table being downloaded.
 app.route("/", dataPanel);
+// Per-viewer data sources: the page's calls (POST /c/:id/vsource*) and aired's
+// own page where each viewer connects their account (routes/viewer-sources.ts).
+app.route("/", viewerSources);
 // aired.db, datasets, the live channel's socket and "save as you"
 // (routes/page-db.ts), before collect's catch-all for /c/:id/:op.
 app.route("/", pageDb);
@@ -341,7 +346,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const sources = await pruneSources(env.DB, now);
   // MCP sign-ins that were started and never finished.
   const connections = await pruneConnections(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections });
+  // Viewers' own sign-ins and rows: pages, sources or people gone, or unused for a month.
+  const viewerSourceRows = await pruneViewerSources(env, now).catch((err) => {
+    log("error", "viewer_sources_prune_failed", { err: String(err) });
+    return 0;
+  });
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, viewerSourceRows });
 }
 
 /**

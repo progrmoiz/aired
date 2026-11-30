@@ -22,6 +22,15 @@
  *                                        (a row: { id, data, author, editor, mine, created_at, updated_at })
  *                                        limit, onSnapshot (routes/page-db.ts, lib/db-rules.ts)
  *   aired.room.presence(state) / onPeers(fn) / emit(event, data) / on(event, fn)
+ *   aired.sources.connect(name)          → Promise<state>; opens aired's own page where this viewer
+ *                                        connects their account to a per-viewer source
+ *                                        (lib/viewer-sources.ts), resolves once connected
+ *   aired.sources.status(name)           → Promise<state> { connected, status, rows_mode, rows?, … }
+ *   aired.sources.refresh(name)          → Promise<state>, running the tool for this viewer now
+ *   aired.sources.disconnect(name)       → Promise<boolean>
+ *   For a per-viewer source, aired.data.get(name) / subscribe(name, fn) give this viewer's own
+ *   rows (rows mode "page"; null in "private", where only aired's page shows them) and a meta
+ *   with per_viewer, connected, status and connect_url.
  *
  * Pushed when it can be: the live channel (lib/live-channel.ts) brings
  * db changes, data and dataset signals within a second; while it's down
@@ -42,9 +51,9 @@
 import { LIVE_DATA_POLL_SECONDS } from "./collect-limits.ts";
 import { DB_POLL_SECONDS } from "./db-limits.ts";
 
-/** Whether the page uses the data layer: it names aired.collect, aired.data, aired.db, aired.room or aired.viewer. */
+/** Whether the page uses the data layer: it names aired.collect, aired.data, aired.db, aired.room, aired.viewer or aired.sources. */
 export function usesDataLayer(html: string): boolean {
-  return /\baired\s*\.\s*(?:collect|data|db|room|viewer)\b/.test(html);
+  return /\baired\s*\.\s*(?:collect|data|db|room|viewer|sources)\b/.test(html);
 }
 
 export const VIEWER_NOTICE = "This page saves what you enter here. Its owner can see it.";
@@ -74,7 +83,7 @@ export function scriptJson(v: unknown): string {
 
 export function collectRuntime(config: RuntimeConfig): string {
   const cfg = config.enabled
-    ? { on: true, base: `${config.origin}/c/${encodeURIComponent(config.id)}`, token: config.token, viewer: config.viewer }
+    ? { on: true, base: `${config.origin}/c/${encodeURIComponent(config.id)}`, page: `${config.origin}/p/${encodeURIComponent(config.id)}`, token: config.token, viewer: config.viewer }
     : { on: false, reason: config.reason };
   const db = config.enabled && config.db
     ? {
@@ -108,10 +117,20 @@ var ver=-1,last=null,subs=[],timer=null,named={};
 function pull(){return call("data",{since:ver}).then(function(j){if(j.changed!==false){ver=j.version;last=j.data;
 for(var i=0;i<subs.length;i++){try{subs[i](last)}catch(e){later(e)}}
 try{window.dispatchEvent(new CustomEvent("aired:data",{detail:last}))}catch(_){}}return last})}
+function vs(name,refresh){if(!C.on)return Promise.reject(fail(C.reason,"This page needs an owner signed in to aired."));
+if(!D.on)return Promise.reject(fail("unavailable","Reload the page to use aired.sources."));
+return post("vsource",D.token,{name:name,refresh:!!refresh}).then(function(j){var s=named[name];if(s){s.pv=true;s.state=j;
+var m={per_viewer:true,connected:!!j.connected,status:j.status,rows_mode:j.rows_mode,app:j.app,connect_url:j.connect_url,updated_at:j.updated_at||null,error:j.error||null};
+if(j.meta)for(var k in j.meta)if(!(k in m))m[k]=j.meta[k];
+if(j.version!==s.v||!s.meta||s.meta.connected!==m.connected||s.meta.status!==m.status){s.v=j.version;s.val=j.rows===undefined?null:j.rows;s.meta=m;
+for(var i=0;i<s.subs.length;i++){try{s.subs[i](s.val,s.meta)}catch(e){later(e)}}}}return j})}
+function pullViewer(name){return vs(name,false).then(function(){var s=named[name];return s?s.val:null})}
 function pullNamed(name){var s=named[name];if(!s)return Promise.resolve(null);
-return call("dataset",{name:name,since:s.v}).then(function(j){if(j.changed!==false){s.v=j.version;s.val=j.value;s.meta=j.meta||null;
+if(s.pv)return pullViewer(name);
+return call("dataset",{name:name,since:s.v}).then(function(j){if(j.per_viewer){s.pv=true;return pullViewer(name)}if(j.changed!==false){s.v=j.version;s.val=j.value;s.meta=j.meta||null;
 for(var i=0;i<s.subs.length;i++){try{s.subs[i](s.val,s.meta)}catch(e){later(e)}}}return s.val})}
-function tick(){if(d.visibilityState==="hidden"||live())return;if(subs.length)pull().catch(function(){});for(var n in named)if(named[n].subs.length)pullNamed(n).catch(function(){})}
+function tick(){if(d.visibilityState==="hidden")return;for(var v in named)if(named[v].pv&&named[v].subs.length&&!(named[v].state&&named[v].state.connected))pullViewer(v).catch(function(){});
+if(live())return;if(subs.length)pull().catch(function(){});for(var n in named)if(named[n].subs.length&&!named[n].pv)pullNamed(n).catch(function(){})}
 function start(){if(timer||!C.on)return;timer=setInterval(tick,${LIVE_DATA_POLL_SECONDS * 1000});
 d.addEventListener("visibilitychange",function(){if(d.visibilityState==="visible")tick()})}
 function slot(name){return named[name]||(named[name]={v:-1,val:null,meta:null,subs:[]})}
@@ -184,6 +203,7 @@ if(CH){CH.on("hello",function(m){myPeer=m.peer});
 CH.on("db",function(m){if(typeof m.c==="string")apply(m.c,m.op,m.id,m.row)});
 CH.on("data",function(m){if(subs.length&&m.v!==ver)pull().catch(function(){})});
 CH.on("dataset",function(m){var s=named[m.name];if(s&&s.subs.length&&m.v!==s.v)pullNamed(m.name).catch(function(){})});
+CH.on("vsource",function(m){var s=named[m.name];if(s&&s.pv)pullViewer(m.name).catch(function(){})});
 function firePeers(){peers=[];for(var k in pmap)peers.push(pmap[k]);for(var i=0;i<peerSubs.length;i++){try{peerSubs[i](peers.slice())}catch(e){later(e)}}}
 function toPeer(p){return{peer:p.peer,id:p.id,kind:p.kind,name:p.name||null,state:p.state===undefined?null:p.state,me:p.peer===myPeer}}
 CH.on("peers",function(m){pmap={};var l=m.peers||[];for(var i=0;i<l.length;i++)pmap[l[i].peer]=toPeer(l[i]);if(myPeer&&joined)pmap[myPeer]={peer:myPeer,id:me?me.id:null,kind:me?me.kind:null,name:me?me.name:null,state:hasState?myState:null,me:true};firePeers()});
@@ -193,7 +213,14 @@ CH.on("resync",function(){for(var i=0;i<watchers.length;i++)refresh(watchers[i])
 CH.on("emit",function(m){var l=events[m.e];if(!l)return;l=l.slice();for(var i=0;i<l.length;i++){try{l[i](m.d,m.from)}catch(e){later(e)}}});
 CH.on("state",function(s){if(s!=="open")return;pmap={};resub();if(hasState)CH.send({t:"presence",state:myState});else if(joined)CH.send({t:"join"});
 for(var i=0;i<watchers.length;i++)refresh(watchers[i]);if(subs.length)pull().catch(function(){});for(var n in named)if(named[n].subs.length)pullNamed(n).catch(function(){})})}
-var a=window.aired&&typeof window.aired==="object"?window.aired:{};a.collect=collect;a.data=data;a.viewer=viewer;a.db=db;a.room=room;window.aired=a;
+var vsrc={status:function(name){return vs(String(name),false)},refresh:function(name){return vs(String(name),true)},
+disconnect:function(name){name=String(name);if(!D.on)return Promise.reject(fail("unavailable","Reload the page to use aired.sources."));
+return post("vsource/disconnect",D.token,{name:name}).then(function(j){if(named[name]&&named[name].pv)pullViewer(name).catch(function(){});return !!j.disconnected})},
+connect:function(name){name=String(name);if(!C.on||!D.on)return Promise.reject(fail("unavailable","Reload the page to connect."));
+var w=null;try{w=window.open(C.page+"/source/"+encodeURIComponent(name),"_blank")}catch(e){}
+return new Promise(function(res,rej){var n=0,t=setInterval(function(){n++;vs(name,false).then(function(j){if(j.connected){clearInterval(t);res(j)}else if(n>200||(w&&w.closed&&n>3)){clearInterval(t);if(w&&w.closed)res(j);else rej(fail("timeout","Not connected yet."))}},function(e){if(e&&(e.code==="not_found"||e.code==="named_people_only")){clearInterval(t);rej(e)}})},3000)})}};
+var a=window.aired&&typeof window.aired==="object"?window.aired:{};a.collect=collect;a.data=data;a.viewer=viewer;a.db=db;a.room=room;
+var srcs=a.sources&&typeof a.sources==="object"?a.sources:{};for(var sk in vsrc)srcs[sk]=vsrc[sk];a.sources=srcs;window.aired=a;
 function notice(){var els=d.querySelectorAll("[data-aired-notice]");for(var i=0;i<els.length;i++)if(!els[i].textContent)els[i].textContent=N}
 if(d.readyState==="loading")d.addEventListener("DOMContentLoaded",notice);else notice();
 })();</script>`;

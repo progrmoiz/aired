@@ -20,6 +20,7 @@ import { kindOf, readSidecar } from "../lib/page-content.ts";
 import { versionCounts } from "../lib/page-versions.ts";
 import { fromEntries, overLimit, toEntries } from "../lib/access-list.ts";
 import { clearAccessList, getAccessEntries, replaceAccessList } from "../lib/access-store.ts";
+import { pruneViewersOffList } from "../lib/viewer-sources.ts";
 import { emailSenderFor } from "../lib/email-sender.ts";
 import { commentCounts } from "../lib/comments-store.ts";
 import {
@@ -307,6 +308,16 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
       await clearAccessList(c.env.DB, id);
     } catch (err) {
       console.error("access list clear failed", { id, err });
+    }
+  }
+  // Viewers who connected their own accounts (lib/viewer-sources.ts) and are no longer
+  // on the list, or every one of them when the page left "only these people", lose
+  // their tokens and rows now. Housekeeping retries a failure.
+  if (change.access !== undefined || fromPeople) {
+    try {
+      await pruneViewersOffList(c.env, id);
+    } catch (err) {
+      console.error("viewer source prune failed", { id, err });
     }
   }
   const allowed = await allowedFor(c, row);

@@ -40,6 +40,8 @@ export type OAuthServer = {
   authorization_endpoint: string;
   token_endpoint: string;
   registration_endpoint: string | null;
+  /** RFC 7009 token revocation, when the server offers it (on the issuer's site). */
+  revocation_endpoint?: string | null;
   /** The scopes to ask for (space separated): the read ones offered (readScopes), or null for the server's default. */
   scope: string | null;
   /** Every scope the server offered, for the owner to choose from. */
@@ -218,6 +220,12 @@ function endpoint(raw: unknown, what: string, ownHosts: readonly string[]): stri
   return c.url.toString();
 }
 
+function revocationAt(raw: unknown, home: string, psl: Psl, ownHosts: readonly string[]): string | null {
+  if (typeof raw !== "string" || !parses(raw) || !parses(home) || !sameSite(raw, home, psl)) return null;
+  const c = checkSourceUrl(raw, ownHosts);
+  return c.ok ? c.url.toString() : null;
+}
+
 /** The well-known addresses for an issuer's metadata, RFC 8414 first. */
 export function metadataUrls(issuer: string): string[] {
   const u = new URL(issuer);
@@ -304,6 +312,8 @@ export async function discoverOAuth(server: string, challenge: string | undefine
     authorization_endpoint: endpoint(meta.authorization_endpoint, "authorization endpoint", opts.ownHosts),
     token_endpoint: endpoint(meta.token_endpoint, "token endpoint", opts.ownHosts),
     registration_endpoint: meta.registration_endpoint === undefined ? null : endpoint(meta.registration_endpoint, "registration endpoint", opts.ownHosts),
+    // Only one on the same site as the sign-in (tokens are never sent anywhere else); otherwise none.
+    revocation_endpoint: revocationAt(meta.revocation_endpoint, ownClient && typeof meta.authorization_endpoint === "string" ? meta.authorization_endpoint : meta.issuer, psl, opts.ownHosts),
     scope: wantScope !== undefined ? wantScope : readScopes(scopes),
     scopes_offered: scopes,
     iss_param: meta.authorization_response_iss_parameter_supported === true,
@@ -394,4 +404,26 @@ export function exchangeCode(as: Pick<OAuthServer, "token_endpoint" | "resource"
 export async function refreshTokens(tokenEndpoint: string, resource: string, client: OAuthClient, refreshToken: string, opts: Fetch, now = Date.now()): Promise<Tokens> {
   const t = await tokenRequest(tokenEndpoint, client, { grant_type: "refresh_token", refresh_token: refreshToken, resource }, opts, now);
   return { ...t, refresh_token: t.refresh_token ?? refreshToken };
+}
+
+/**
+ * RFC 7009: ask the authorization server to forget a token. Best effort:
+ * a server that doesn't answer 200 still loses the token on aired's side,
+ * since aired deletes its copy either way.
+ */
+export async function revokeToken(revocationEndpoint: string, client: OAuthClient, token: string, hint: "access_token" | "refresh_token", opts: Fetch): Promise<boolean> {
+  const body = new URLSearchParams({ token, token_type_hint: hint });
+  const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json", "User-Agent": "aired-data-sources" };
+  if (client.client_secret !== null && client.token_auth === "client_secret_basic") {
+    headers.Authorization = `Basic ${btoa(`${encodeURIComponent(client.client_id)}:${encodeURIComponent(client.client_secret)}`)}`;
+  } else {
+    body.set("client_id", client.client_id);
+    if (client.client_secret !== null) body.set("client_secret", client.client_secret);
+  }
+  try {
+    await safeFetch(revocationEndpoint, { method: "POST", headers, body: body.toString() }, { ...opts, maxBytes: 64 * 1024 });
+    return true;
+  } catch {
+    return false;
+  }
 }

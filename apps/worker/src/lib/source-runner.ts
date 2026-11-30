@@ -60,7 +60,7 @@ export type RunDeps = { fetcher?: typeof fetch; resolve?: Resolver; now?: () => 
 export type RunResult =
   | { status: "ok"; rows: number; bytes: number; durationMs: number; columns: string[]; note?: string; version: number }
   | { status: "error"; error: string; code: string; durationMs: number }
-  | { status: "skipped"; reason: "busy" | "daily_limit" | "gone" | "page_gone" };
+  | { status: "skipped"; reason: "busy" | "daily_limit" | "gone" | "page_gone" | "per_viewer" };
 
 export function ownHosts(env: { SITE_ORIGIN?: string }): string[] {
   const hosts = new Set<string>();
@@ -183,6 +183,9 @@ export async function runSource(env: RunnerEnv, sourceId: string, trigger: "cron
   if (owner.page_owner !== owner.owner || owner.deleted_at !== null || (owner.expires_at !== null && owner.expires_at <= started)) {
     return { status: "skipped", reason: "page_gone" };
   }
+  // A per-viewer source never runs as its owner, on any trigger: each viewer's run uses their own token (lib/viewer-sources.ts).
+  const perViewer = await env.DB.prepare("SELECT 1 AS y FROM page_sources WHERE id = ? AND kind = 'mcp' AND json_extract(config, '$.per_viewer') = 1").bind(sourceId).first<{ y: number }>();
+  if (perViewer !== null) return { status: "skipped", reason: "per_viewer" };
   const ent = await getEntitlements(env, owner.owner);
   const limits = sourceLimits(ent.plan);
   const claim = await claimSource(env.DB, sourceId, limits.refreshesPerDay, started);
@@ -327,7 +330,7 @@ export async function runDueSources(env: RunnerEnv, deps: RunDeps = {}): Promise
     else {
       tally.skipped++;
       // A page that's gone or changed hands: stop scheduling it (housekeeping deletes it).
-      if (r.reason === "page_gone" || r.reason === "daily_limit") {
+      if (r.reason === "page_gone" || r.reason === "daily_limit" || r.reason === "per_viewer") {
         const later = r.reason === "daily_limit" ? nextRunAt(s.schedule, Math.max(now(), Date.parse(new Date(now()).toISOString().slice(0, 10)) + 86_400_000)) : null;
         await env.DB.prepare("UPDATE page_sources SET next_run_at = ? WHERE id = ?").bind(later, s.id).run().catch(() => {});
       }

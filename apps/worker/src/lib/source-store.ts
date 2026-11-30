@@ -315,12 +315,14 @@ export async function listRuns(db: D1Database, sourceId: string, limit: number):
  * a run, and at most `perOwner` of any one account, so a busy account
  * can't crowd out everyone else.
  */
+/** Sources the cron runs now. Never a per-viewer one: those run only when their viewer looks (lib/viewer-sources.ts). */
 export async function dueSources(db: D1Database, now: number, limit: number, perOwner: number): Promise<SourceRow[]> {
   const { results } = await db
     .prepare(
       `SELECT * FROM (
          SELECT *, ROW_NUMBER() OVER (PARTITION BY owner_id ORDER BY next_run_at) AS owner_rank FROM page_sources
          WHERE next_run_at IS NOT NULL AND next_run_at <= ? AND paused = 0 AND (lease_until IS NULL OR lease_until < ?)
+           AND COALESCE(json_extract(config, '$.per_viewer'), 0) != 1
        ) WHERE owner_rank <= ? ORDER BY next_run_at LIMIT ?`,
     )
     .bind(now, now, perOwner, limit)
@@ -334,11 +336,12 @@ export async function fastSourceCount(db: D1Database, ownerId: number, except: s
   return r?.n ?? 0;
 }
 
-/** A page's sources whose last good run is older than their "refresh on open" setting. */
+/** A page's sources whose last good run is older than their "refresh on open" setting. Per-viewer sources run for each viewer instead (lib/viewer-sources.ts). */
 export async function staleSources(db: D1Database, pageId: string, now: number, limit: number): Promise<SourceRow[]> {
   const { results } = await db
     .prepare(
       `SELECT * FROM page_sources WHERE page_id = ? AND stale_after IS NOT NULL AND paused = 0 AND (lease_until IS NULL OR lease_until < ?)
+         AND COALESCE(json_extract(config, '$.per_viewer'), 0) != 1
          AND (last_ok_at IS NULL OR last_ok_at < ? - stale_after * 1000)
          AND (last_run_at IS NULL OR last_run_at < ? - 60000)
        ORDER BY last_ok_at LIMIT ?`,
