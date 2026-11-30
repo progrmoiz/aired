@@ -4,6 +4,7 @@ import { AUTH_HEADER, CSRF_HEADER } from '@aired/core'
 import type { User } from '@aired/core'
 import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, PageExport, OwnPage, PageSource, OEmbed, CommentList, CommentThread } from './types.js'
 import type { PageContent } from './markdown.js'
+import { WORKSPACE_HEADER, workspaceHeaderValue } from '../lib/workspace-store.js'
 
 /**
  * An API key from AIRED_API_KEY (for CI and agents), or null. When set, it's
@@ -27,6 +28,13 @@ export function apiKeyFromEnv(): string | null {
 function addApiKey(headers: Record<string, string>): Record<string, string> {
   const key = apiKeyFromEnv()
   if (key !== null) headers['Authorization'] = `Bearer ${key}`
+  return addWorkspace(headers, key !== null)
+}
+
+/** The workspace this command acts in (`aired workspace use`, AIRED_WORKSPACE): lib/workspace-store.ts. */
+function addWorkspace(headers: Record<string, string>, usingApiKey: boolean): Record<string, string> {
+  const ws = workspaceHeaderValue(usingApiKey)
+  if (ws !== null) headers[WORKSPACE_HEADER] = ws
   return headers
 }
 
@@ -427,10 +435,10 @@ export async function listMyPages(
   if (cursor !== undefined) url.searchParams.set('cursor', cursor)
 
   const resp = await fetch(url.toString(), {
-    headers: {
+    headers: addWorkspace({
       'User-Agent': USER_AGENT,
       [AUTH_HEADER]: jwt,
-    },
+    }, false),
   })
   return handleResponse<PageListResult>(resp, 'List my pages')
 }
@@ -978,7 +986,7 @@ export async function downloadCall(baseUrl: string, path: string, jwt: string | 
  */
 export async function sessionOnlyCall<T>(baseUrl: string, method: 'GET' | 'POST', path: string, body: unknown, jwt: string, action: string): Promise<T> {
   const headers: Record<string, string> = { 'User-Agent': USER_AGENT, [AUTH_HEADER]: jwt, [CSRF_HEADER]: '1', 'Content-Type': 'application/json' }
-  const resp = await fetch(`${baseUrl}${path}`, { method, headers, body: JSON.stringify(body) })
+  const resp = await fetch(`${baseUrl}${path}`, { method, headers, ...(method === 'GET' ? {} : { body: JSON.stringify(body) }) })
   if (resp.status === 402) {
     let message = `${action} needs Pro`
     let upgradeUrl: string | null = null

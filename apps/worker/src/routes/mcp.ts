@@ -113,6 +113,7 @@ import { registerBrandTools } from "../lib/mcp-brand.ts";
 import { registerSourceTools } from "../lib/mcp-sources.ts";
 import { registerOpensTools } from "../lib/mcp-opens.ts";
 import { registerTransferTools } from "../lib/mcp-transfer.ts";
+import { registerWorkspaceTools, WORKSPACE_INPUT, workspaceHeaders } from "../lib/mcp-workspaces.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
 import { SKILL_FILES } from "../lib/skill-files.ts";
 
@@ -190,12 +191,13 @@ export function createAiredMcpServer(
         .optional()
         .describe("Page ID — required when update_token is provided"),
       ...MESSAGE_INPUT,
+      ...WORKSPACE_INPUT,
       },
       outputSchema: outputShapes.publish_html,
       annotations: { title: "Publish HTML", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       _meta: cardToolMeta("publish_html"),
     },
-    carded(origin, async ({ html, markdown, deck, brand, title, pin, ttl_seconds, permanent, update_token, id: existingId, message }) => {
+    carded(origin, async ({ html, markdown, deck, brand, title, pin, ttl_seconds, permanent, update_token, id: existingId, message, workspace }) => {
       if (html === undefined && markdown === undefined) return errorText(MISSING_CONTENT);
       if (typeof update_token === "string" && typeof existingId !== "string") {
         return errorText("When providing update_token, you must also provide the page id.");
@@ -225,7 +227,7 @@ export function createAiredMcpServer(
         ...(typeof ttl_seconds === "number" ? { ttl: ttl_seconds } : {}),
         ...(typeof permanent === "boolean" ? { permanent } : {}),
         ...(isTokenUpdate ? { update_token, id: existingId } : {}),
-      });
+      }, workspaceHeaders(workspace));
       if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
       // A token update may be of a page the caller doesn't own: don't claim it's theirs.
       if (isTokenUpdate) return signedIn !== null ? publishUpdateResult(res.body, null) : anonymousUpdateResult(res.body);
@@ -494,16 +496,17 @@ export function createAiredMcpServer(
       inputSchema: {
         cursor: z.string().optional().describe("From a previous list_pages answer, for the next page of results"),
         project: z.string().optional().describe("Only pages in this project"),
+        ...WORKSPACE_INPUT,
       },
       outputSchema: outputShapes.list_pages,
       annotations: { title: "List your pages", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ cursor, project }) => {
+    async ({ cursor, project, workspace }) => {
       if (signedIn === null) return signInRequired(origin);
       const q = new URLSearchParams();
       if (cursor) q.set("cursor", cursor);
       if (project) q.set("project", project);
-      const res = await callApi("GET", `/api/me/pages${q.size ? `?${q}` : ""}`);
+      const res = await callApi("GET", `/api/me/pages${q.size ? `?${q}` : ""}`, undefined, workspaceHeaders(workspace));
       return res.status === 200 ? listResult(res.body, signedIn.origin) : apiErrorResult(res.status, res.body, origin);
     },
   );
@@ -812,6 +815,8 @@ export function createAiredMcpServer(
   registerOpensTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Ownership transfer: transfer_page offers only; accepting is never a tool (lib/mcp-transfer.ts).
   registerTransferTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
+  // Team workspaces: list_workspaces and share_page (lib/mcp-workspaces.ts).
+  registerWorkspaceTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Brand kits: get_brand_kit and set_brand_kit (lib/mcp-brand.ts).
   registerBrandTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   registerPrompts(server);

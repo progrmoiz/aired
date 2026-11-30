@@ -6,7 +6,7 @@ import { join, dirname, relative, isAbsolute } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AUTH_HEADER, CSRF_HEADER } from "@aired/core";
-import { readCliSession } from "./session.js";
+import { readCliSession, readCliWorkspace } from "./session.js";
 import {
   EXPORT_PDF_DESCRIPTION,
   EXPORT_PAGE_DESCRIPTION,
@@ -75,6 +75,7 @@ import {
   resolveCommentInput,
 } from "../../worker/src/lib/mcp-shapes.ts";
 import { registerPrompts, registerResources } from "../../worker/src/lib/mcp-extras.ts";
+import { registerWorkspaceTools, WORKSPACE_INPUT, workspaceHeaders } from "../../worker/src/lib/mcp-workspaces.ts";
 import {
   EXPORT_PAGE_DATA_DESCRIPTION,
   QUERY_PAGE_DATA_DESCRIPTION,
@@ -155,6 +156,10 @@ function authHeaders(): Record<string, string> {
     }
     headers["Authorization"] = `Bearer ${apiKey}`;
   }
+  // The workspace `aired workspace use` picked (or AIRED_WORKSPACE). An API
+  // key acts in its own workspace, so the stored pick isn't sent with one.
+  const ws = rawKey !== undefined && (process.env["AIRED_WORKSPACE"] ?? "").trim() === "" ? null : readCliWorkspace();
+  if (ws !== null) headers["X-Aired-Workspace"] = ws;
   return headers;
 }
 
@@ -256,6 +261,7 @@ async function publishHTML(
     update_token?: string;
     id?: string;
     message?: string;
+    workspace?: string;
   } = {},
 ): Promise<PublishResult> {
   const body: Record<string, unknown> = { ...content };
@@ -270,7 +276,7 @@ async function publishHTML(
   if (options.message !== undefined) body["message"] = options.message;
 
   // A new key per publish, kept across its retries.
-  return api<PublishResult>("POST", "/api/publish", body, { "Idempotency-Key": randomUUID() }, true);
+  return api<PublishResult>("POST", "/api/publish", body, { "Idempotency-Key": randomUUID(), ...workspaceHeaders(options.workspace) }, true);
 }
 
 /**
@@ -365,12 +371,13 @@ server.registerTool(
       update_token: z.string().optional().describe("Pass a previously returned token to update the same URL instead of creating a new one"),
       id: z.string().optional().describe("Page ID — required when update_token is provided to update the same URL"),
       ...MESSAGE_INPUT,
+      ...WORKSPACE_INPUT,
     },
     outputSchema: outputShapes.publish_html,
     annotations: { title: "Publish HTML", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     _meta: cardToolMeta("publish_html"),
   },
-  async ({ html, markdown, deck, brand, file_path, title, pin, ttl_seconds, permanent, project, update_token, id, message }) => {
+  async ({ html, markdown, deck, brand, file_path, title, pin, ttl_seconds, permanent, project, update_token, id, message, workspace }) => {
     // Resolve the content: HTML, or Markdown (a .md file counts as Markdown)
     let content: string;
     let isMarkdown = false;
@@ -457,6 +464,7 @@ server.registerTool(
         update_token,
         id,
         message,
+        workspace,
       });
 
       const lines: string[] = [];
@@ -983,6 +991,9 @@ server.registerTool(
     }
   },
 );
+
+// Team workspaces: list_workspaces and share_page (the worker's lib/mcp-workspaces.ts).
+registerWorkspaceTools(server, { call: (method, path, body) => apiCall(method, path, body), signedIn, signInText: "Sign in first: run `aired login` (or set AIRED_API_KEY)." });
 
 registerPrompts(server);
 registerCard(server, apiBase());

@@ -53,6 +53,8 @@
 | `get_source_runs` | owner, signed in | A source's recent runs and errors |
 | `list_pages`, `update_page`, `delete_page`, `get_account` | signed in, remote server only | Your pages and account |
 | `transfer_page` | owner, signed in, remote server only | Offer `pages` (ids) to another aired account by `email`: they get an Accept / Decline email and nothing moves until they accept, signed in with that address (7 days). Gives the pages away with their history, views, links, comments and data; ask the user and confirm the address first. Accepting is never a tool: the recipient does it themselves |
+| `list_workspaces` | signed in | Your personal workspace and the teams you're in, with your role (Owner, Admin, Member, Viewer). Pass a team's slug as `workspace` to `publish_html` (and `list_pages` on the remote server) to act there; the local server also follows `aired workspace use`. An API key always acts in its own workspace. Team workspaces are off until Team launches |
+| `share_page` | Full access, signed in | Share a page with a team member (`user:<id>`), a group (`group:<id>`), everyone in its workspace (`workspace`) or a guest by email, at `view`, `comment`, `edit` or `full`. Viewers and guests get at most `comment`; a guest opens it with a one-time email code. Ask the user who and at what level first |
 
 Every tool returns `structuredContent` that matches its `outputSchema`, next to the text. Read `url`, `id`, `update_token` and `expires_at` from there.
 

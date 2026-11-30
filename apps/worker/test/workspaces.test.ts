@@ -469,3 +469,42 @@ test("the viewer's gate: signed-in members the page is shared with open a restri
   // A key from another workspace sees nothing, even for a page shared with its person.
   assert.equal(await levelOn(s.env as never, { id: MEMBER, email: null, keyWorkspace: 999 }, page), null);
 });
+
+test("MCP list_workspaces and share_page call the API as the signed-in caller; both servers register them", async () => {
+  const { registerWorkspaceTools, workspaceHeaders } = await import("../src/lib/mcp-workspaces.ts");
+  type Json = any;
+  const tools = new Map<string, { config: Json; run: (args: Json) => Promise<Json> }>();
+  const server = { registerTool: (name: string, config: Json, run: (args: Json) => Promise<Json>) => void tools.set(name, { config, run }) };
+  const calls: Array<[string, string, unknown]> = [];
+  let signedIn = false;
+  registerWorkspaceTools(server as never, {
+    call: async (method, path, body) => {
+      calls.push([method, path, body]);
+      if (path === "/api/workspaces") return { status: 200, body: { workspaces: [{ id: "personal", kind: "personal", slug: "personal", name: "Personal", role: "owner" }, { id: "ws_1", kind: "team", slug: "acme", name: "Acme\u0007", role: "member" }], team_enabled: true } };
+      return { status: 201, body: { ok: true, to: "dana@client.com", level: "comment", expires_at: "2026-12-31T00:00:00.000Z" } };
+    },
+    signedIn: () => signedIn,
+    signInText: "Sign in",
+  });
+  assert.deepEqual([...tools.keys()], ["list_workspaces", "share_page"]);
+  assert.equal(tools.get("list_workspaces")!.config.annotations.readOnlyHint, true);
+  assert.equal((await tools.get("list_workspaces")!.run({})).isError, true, "signed out");
+  assert.equal(calls.length, 0);
+  signedIn = true;
+  const list = await tools.get("list_workspaces")!.run({});
+  assert.equal(list.structuredContent.workspaces[1].name, "Acme ", "names reach the agent as one clean line");
+  assert.equal((await tools.get("share_page")!.run({ id: "../x", to: "workspace" })).isError, true);
+  const shared = await tools.get("share_page")!.run({ id: "pg1", to: "dana@client.com", level: "comment" });
+  assert.deepEqual(calls.at(-1), ["POST", "/api/pages/pg1/shares", { to: "dana@client.com", level: "comment" }]);
+  assert.equal(shared.structuredContent.expires_at, "2026-12-31T00:00:00.000Z");
+  assert.deepEqual(workspaceHeaders(" acme "), { "X-Aired-Workspace": "acme" });
+  assert.deepEqual(workspaceHeaders(undefined), {});
+  const { readFileSync } = await import("node:fs");
+  const hosted = readFileSync(new URL("../src/routes/mcp.ts", import.meta.url), "utf8");
+  const stdio = readFileSync(new URL("../../mcp/src/index.ts", import.meta.url), "utf8");
+  assert.match(hosted, /registerWorkspaceTools\(server, \{ call: \(method, path, body\) => callApi\(method, path, body\), signedIn: \(\) => signedIn !== null/);
+  assert.match(stdio, /registerWorkspaceTools\(server, \{ call: \(method, path, body\) => apiCall\(method, path, body\), signedIn,/);
+  // publish_html (both) and list_pages (hosted) take a workspace.
+  assert.equal((hosted.match(/\.\.\.WORKSPACE_INPUT,/g) ?? []).length, 2);
+  assert.equal((stdio.match(/\.\.\.WORKSPACE_INPUT,/g) ?? []).length, 1);
+});

@@ -43,3 +43,20 @@ export function readCliSession(baseUrl = DEFAULT_SESSION_ORIGIN): string | null 
     return null;
   }
 }
+
+/**
+ * The workspace `aired workspace use` picked (~/.config/aired/workspace.json),
+ * or AIRED_WORKSPACE. Null for personal. Never throws.
+ */
+export function readCliWorkspace(): string | null {
+  const env = process.env["AIRED_WORKSPACE"]?.trim();
+  if (env !== undefined && env !== "") return env;
+  try {
+    const home = process.env["HOME"] ?? homedir();
+    const parsed = JSON.parse(readFileSync(join(home, ".config", "aired", "workspace.json"), "utf-8")) as { workspace?: { id?: unknown } };
+    const id = parsed.workspace?.id;
+    return typeof id === "string" && id !== "" && id !== "personal" ? id : null;
+  } catch {
+    return null;
+  }
+}
