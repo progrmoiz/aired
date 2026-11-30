@@ -102,6 +102,10 @@ export const TIERS = {
   // The dashboard's editor reads and saves often; an import also fetches a
   // website. Durable, so the limit holds across isolates.
   design:        { bucketPrefix: 'rl:design', limit: 300, windowSeconds: 3600, durable: true },
+  // Design system imports (POST /api/design-systems/import), per account: a
+  // URL import fetches a website (the page, up to three stylesheets and a
+  // logo), so it has its own, lower cap on top of `design`.
+  design_import: { bucketPrefix: 'rl:dsimp', limit: 30, windowSeconds: 3600, durable: true },
   // Brand book pages and their files (/ds/:key...), per network: each reads
   // D1 (and R2 for an export). Public when shared by link.
   design_book:   { bucketPrefix: 'rl:dsbook', limit: 600, windowSeconds: 3600, network: true },

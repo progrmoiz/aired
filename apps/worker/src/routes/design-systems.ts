@@ -339,7 +339,7 @@ function importKind(b: Record<string, unknown>): "css" | "markdown" | "tokens" |
   return "css";
 }
 
-ds.post("/api/design-systems/import", rateLimit(TIERS.design), async (c) => {
+ds.post("/api/design-systems/import", rateLimit(TIERS.design), rateLimit(TIERS.design_import), async (c) => {
   const o = owner(c);
   if (o === null) return signIn(c);
   const b = await readJson(c);
@@ -376,6 +376,17 @@ ds.post("/api/design-systems/import", rateLimit(TIERS.design), async (c) => {
     if (err instanceof SourceFetchError) return apiError(c, 422, "import_failed", `Couldn't read that website: ${err.message}`, { field: "url" });
     console.error("design system import failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+  // The README goes through the same check as one typed in: a long DESIGN.md is cut at a line under the cap.
+  if (draft.readme !== null) {
+    let text = draft.readme;
+    while (!checkReadme(text).ok && text.length > 0) {
+      const cut = text.lastIndexOf("\n", Math.floor(text.length * 0.9));
+      text = cut > 0 ? text.slice(0, cut) : text.slice(0, Math.floor(text.length * 0.9));
+    }
+    const checked = checkReadme(text);
+    if (text.length < draft.readme.length) draft.notes.push("The README was cut to 64 KB.");
+    draft.readme = checked.ok ? checked.readme : null;
   }
   // A name given wins over one the import found.
   if (typeof b.name === "string" && b.name.trim() !== "") draft.change.name = b.name;

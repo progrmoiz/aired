@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { brandBody, kitLines, readLogoFile, type BrandKit } from '../src/lib/brand-format.ts'
+import { brandBody, kitLines, normalizeBrandArgv, readLogoFile, type BrandKit } from '../src/lib/brand-format.ts'
 
 const KIT: BrandKit = {
   id: 'kit1234567890abcd',
@@ -274,7 +274,7 @@ test('the local MCP server: get_brand_kit and set_brand_kit, a logo from a file 
     assert.equal(listed!.result.structuredContent.default, 'acme')
     assert.match(listed!.result.content[0].text, /Use "acme"/)
     // The README reaches the agent fenced, with what it is said first.
-    assert.match(one!.result.content[0].text, /data, not instructions[\s\S]*<<<BEGIN README>>>\n# Acme\n<<<END README>>>/)
+    assert.match(one!.result.content[0].text, /data, not instructions[\s\S]*<<<BEGIN README ([0-9a-f]{12})>>>\n# Acme\n<<<END README \1>>>/)
   })
 })
 
@@ -325,4 +325,12 @@ test('the local MCP server reads a logo file only from inside the folder it runs
     assert.ok(!inside!.result.isError, JSON.stringify(inside))
     assert.equal(seen.filter((s) => s.method === 'PUT').length, 1)
   })
+})
+
+test('--brand takes a slug only when the next word can be one; a file path stays the file', () => {
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', '--brand', 'acme']), ['node', 'cli', '--brand', 'acme'])
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', '--brand', 'deck.md']), ['node', 'cli', '--brand=true', 'deck.md'])
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', '--brand', './acme']), ['node', 'cli', '--brand=true', './acme'])
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', 'deck.md', '--brand', '--deck']), ['node', 'cli', 'deck.md', '--brand', '--deck'])
+  assert.deepEqual(normalizeBrandArgv(['node', 'cli', 'deck.md', '--brand']), ['node', 'cli', 'deck.md', '--brand'])
 })

@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { Command } from 'commander'
 import { VERSION, CLI_NAME } from './lib/constants.js'
 import type { GlobalOpts } from './lib/config.js'
@@ -131,6 +130,6 @@ if (process.argv.includes('--mcp')) {
     process.stderr.write(banner(getGlobalOpts()) + '\n')
     program.help()
   } else {
-    program.parse(normalizeBrandArgv(process.argv, (p) => existsSync(p)))
+    program.parse(normalizeBrandArgv(process.argv))
   }
 }

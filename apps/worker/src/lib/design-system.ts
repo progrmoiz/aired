@@ -831,8 +831,7 @@ export function contrastReport(t: SystemTokens): ContrastCheck[] {
     };
     const seen = new Set<string>();
     for (const c of t.colors) {
-      const isText = c.name === t.roles.text || /^(text|fg|foreground|muted)(-|$)/.test(c.name) || /-(text|fg|foreground)(-\d+)?$/.test(c.name) || c.name.includes("text-");
-      if (!isText || c.name.startsWith("on-") || seen.has(c.name)) continue;
+      if (!isTextToken(t, c.name) || seen.has(c.name)) continue;
       seen.add(c.name);
       add(c.name, bgName, c.value[th.id] ?? "#000000", bg, 4.5);
     }
@@ -847,6 +846,12 @@ export function contrastReport(t: SystemTokens): ContrastCheck[] {
     }
   }
   return out;
+}
+
+/** Whether a colour is meant for text on the page background, by its role or name (text…, fg…, foreground, muted, …-text), so its contrast matters. Not on-… colours (they sit on another colour). */
+export function isTextToken(t: SystemTokens, name: string): boolean {
+  if (name.startsWith("on-") || name.includes("-on-")) return false;
+  return name === t.roles.text || /^(text|fg|foreground|muted)(-|$)/.test(name) || /-(text|fg|foreground)(-\d+)?$/.test(name) || name.includes("text-");
 }
 
 /** Each colour's contrast on its theme's background, for the badge beside a swatch. */
@@ -1053,24 +1058,41 @@ export function checkComponents(input: unknown): ComponentsResult {
   return { ok: true, components: out };
 }
 
-/** Stored components JSON back into components, sanitised again on the way out (the stored copy was sanitised on the way in). */
+/**
+ * Stored components JSON back into components, sanitised again on the way
+ * out (the stored copy was sanitised on the way in). No size checks here:
+ * escaping on save can make a snippet longer than the cap it passed, and a
+ * read must never drop what was saved. A malformed entry is skipped alone.
+ */
 export function parseComponents(json: string | null): Component[] {
   if (json === null || json === "") return [];
+  let raw: unknown;
   try {
-    const r = checkComponents(JSON.parse(json));
-    return r.ok ? r.components : [];
+    raw = JSON.parse(json);
   } catch {
     return [];
   }
+  if (!Array.isArray(raw)) return [];
+  const out: Component[] = [];
+  for (const c of raw.slice(0, DS_LIMITS.components)) {
+    if (!isObj(c) || typeof c.html !== "string") continue;
+    const name = plainText(typeof c.name === "string" ? c.name : "", DS_LIMITS.nameMax);
+    const slug = tokenName(name, DS_LIMITS.slugMax);
+    if (name === "" || slug === null || out.some((o) => o.slug === slug)) continue;
+    const css = typeof c.css === "string" && safeSvgCss(c.css) ? c.css : "";
+    const height = numberIn(c.height, 40, 800, "px") ?? 120;
+    out.push({ name, slug, group: plainText(typeof c.group === "string" ? c.group : "", DS_LIMITS.groupMax), html: sanitizeComponentHtml(c.html), css, usage: noteText(c.usage, 1200), height: Math.round(height) });
+  }
+  return out;
 }
 
-/** The starter components a new system gets: they use the tokens' variables, so they follow its colours. */
+/** The starter components a new system gets. They use the --brand-* variables every system has (from its roles), so they follow any system's colours, fonts and radius. */
 export const DEFAULT_COMPONENTS: Array<{ name: string; group: string; html: string; css: string; usage: string; height: number }> = [
   {
     name: "Button",
     group: "Actions",
     html: '<div class="row"><button class="btn">Get started</button><button class="btn btn-secondary">Learn more</button></div>',
-    css: ".row{display:flex;gap:var(--space-space-3,12px);align-items:center}.btn{font:600 15px/1 var(--font-body);padding:12px 18px;border-radius:var(--radius-md,8px);border:1px solid transparent;background:var(--color-primary);color:var(--color-on-primary,#fff);cursor:pointer}.btn-secondary{background:transparent;color:var(--color-text);border-color:var(--color-border)}",
+    css: ".row{display:flex;gap:12px;align-items:center}.btn{font:600 15px/1 var(--brand-font-body);padding:12px 18px;border-radius:var(--brand-radius);border:1px solid transparent;background:var(--brand-primary);color:var(--brand-on-primary);cursor:pointer}.btn-secondary{background:transparent;color:var(--brand-text);border-color:var(--brand-border)}",
     usage: "One primary button per screen. Secondary buttons for everything else. Labels are verbs.",
     height: 90,
   },
@@ -1078,7 +1100,7 @@ export const DEFAULT_COMPONENTS: Array<{ name: string; group: string; html: stri
     name: "Card",
     group: "Layout",
     html: '<article class="card"><h3>Monthly report</h3><p>Visits grew 18% on October, mostly from search.</p></article>',
-    css: ".card{max-width:360px;padding:var(--space-space-4,16px) var(--space-space-5,24px);border:1px solid var(--color-border);border-radius:var(--radius-lg,12px);background:var(--color-surface);box-shadow:var(--shadow-sm,none)}.card h3{margin:0 0 6px;font:var(--text-h3-weight,600) var(--text-h3-size,20px)/1.3 var(--font-heading);color:var(--color-text)}.card p{margin:0;color:var(--color-text-muted);font:15px/1.5 var(--font-body)}",
+    css: ".card{max-width:360px;padding:16px 24px;border:1px solid var(--brand-border);border-radius:calc(var(--brand-radius) * 1.5);background:var(--brand-surface)}.card h3{margin:0 0 6px;font:600 20px/1.3 var(--brand-font-heading);color:var(--brand-text)}.card p{margin:0;color:var(--brand-muted);font:15px/1.5 var(--brand-font-body)}",
     usage: "Group one idea. A title and at most two lines of text.",
     height: 140,
   },
@@ -1086,7 +1108,7 @@ export const DEFAULT_COMPONENTS: Array<{ name: string; group: string; html: stri
     name: "Table",
     group: "Data",
     html: '<table class="t"><thead><tr><th>Channel</th><th class="n">Visits</th><th class="n">Change</th></tr></thead><tbody><tr><td>Search</td><td class="n">14,210</td><td class="n up">+22%</td></tr><tr><td>Direct</td><td class="n">8,930</td><td class="n">+4%</td></tr></tbody></table>',
-    css: ".t{border-collapse:collapse;width:100%;max-width:440px;font:14px/1.4 var(--font-body);color:var(--color-text)}.t th,.t td{padding:10px 12px;border-bottom:1px solid var(--color-border);text-align:left}.t th{font-weight:600;color:var(--color-text-muted);background:var(--color-surface)}.n{text-align:right;font-variant-numeric:tabular-nums}.up{color:var(--color-success,#15803d)}",
+    css: ".t{border-collapse:collapse;width:100%;max-width:440px;font:14px/1.4 var(--brand-font-body);color:var(--brand-text)}.t th,.t td{padding:10px 12px;border-bottom:1px solid var(--brand-border);text-align:left}.t th{font-weight:600;color:var(--brand-muted);background:var(--brand-surface)}.t .n{text-align:right;font-variant-numeric:tabular-nums}.t .up{color:var(--brand-primary)}",
     usage: "Numbers right-aligned with tabular figures. No zebra stripes.",
     height: 150,
   },
@@ -1094,7 +1116,7 @@ export const DEFAULT_COMPONENTS: Array<{ name: string; group: string; html: stri
     name: "Callout",
     group: "Feedback",
     html: '<aside class="callout"><strong>Next month</strong><p>The pricing page, where most visitors leave.</p></aside>',
-    css: ".callout{max-width:420px;padding:14px 16px;border-radius:var(--radius-lg,12px);background:color-mix(in srgb,var(--color-accent) 14%,var(--color-background));color:var(--color-text);font:15px/1.5 var(--font-body)}.callout strong{display:block;margin-bottom:2px}.callout p{margin:0}",
+    css: ".callout{max-width:420px;padding:14px 16px;border-radius:calc(var(--brand-radius) * 1.5);background:color-mix(in srgb,var(--brand-accent) 16%,var(--brand-background));color:var(--brand-text);font:15px/1.5 var(--brand-font-body)}.callout strong{display:block;margin-bottom:2px}.callout p{margin:0}",
     usage: "One per page at most, for the thing the reader must not miss.",
     height: 110,
   },
@@ -1102,7 +1124,7 @@ export const DEFAULT_COMPONENTS: Array<{ name: string; group: string; html: stri
     name: "Stat tile",
     group: "Data",
     html: '<div class="stat"><span class="label">Sign-ups</span><b>680</b><span class="delta">+11% on October</span></div>',
-    css: ".stat{display:inline-flex;flex-direction:column;gap:4px;min-width:180px;padding:16px 18px;border:1px solid var(--color-border);border-radius:var(--radius-lg,12px);background:var(--color-background);font-family:var(--font-body)}.label{font-size:13px;color:var(--color-text-muted)}.stat b{font:700 34px/1.1 var(--font-heading);color:var(--color-text);letter-spacing:-.02em}.delta{font-size:13px;color:var(--color-success,#15803d)}",
+    css: ".stat{display:inline-flex;flex-direction:column;gap:4px;min-width:180px;padding:16px 18px;border:1px solid var(--brand-border);border-radius:calc(var(--brand-radius) * 1.5);background:var(--brand-background);font-family:var(--brand-font-body)}.label{font-size:13px;color:var(--brand-muted)}.stat b{font:700 34px/1.1 var(--brand-font-heading);color:var(--brand-text);letter-spacing:-.02em}.delta{font-size:13px;color:var(--brand-primary)}",
     usage: "The one number that matters, its label, and what it changed against.",
     height: 130,
   },

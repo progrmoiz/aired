@@ -20,6 +20,7 @@ import {
   backgroundOf,
   colorIn,
   contrastReport,
+  isTextToken,
   pickTheme,
   swatchContrast,
   systemFontsHref,
@@ -73,6 +74,7 @@ function cover(t: SystemTokens, themeId: string): string {
     .filter((n, i, all): n is string => n !== null && all.indexOf(n) === i)
     .map((n) => colorIn(t, n, themeId))
     .filter((v): v is string => v !== null && v.length === 7)
+    .filter((v, i, all) => all.indexOf(v) === i && v !== backgroundOf(t, themeId))
     .slice(0, 4);
   const bg = backgroundOf(t, themeId);
   const blocks = pick.map((hex, i) => `<span class="blk b${i}" style="background:${hex}"></span>`).join("");
@@ -94,7 +96,7 @@ function colorsSection(t: SystemTokens): string {
         .map((th) => {
           const v = c.value[th.id] ?? "";
           const bg = backgroundOf(t, th.id);
-          return `<td><span class="sw-wrap" style="background:${bg}"><span class="sw" style="background:${v}"></span></span><code>${e(v)}</code>${c.name === t.roles.background ? "" : badge(swatchContrast(t, c.name, th.id))}</td>`;
+          return `<td><span class="sw-wrap" style="background:${bg}"><span class="sw" style="background:${v}"></span></span><code>${e(v)}</code>${isTextToken(t, c.name) || c.name === t.roles.primary ? badge(swatchContrast(t, c.name, th.id)) : ""}</td>`;
         })
         .join("");
       rows += `<tr><td><div class="tok">${e(c.name)}${roles}</div>${c.usage !== "" ? `<div class="use">${e(c.usage)}</div>` : ""}</td>${cells}</tr>`;
@@ -103,7 +105,7 @@ function colorsSection(t: SystemTokens): string {
   const checks = contrastReport(t)
     .map((c) => `<li class="${c.pass ? "pass" : "fail"}"><span>${c.pass ? "✓" : "✕"}</span> <code>${e(c.fg)}</code> on <code>${e(c.bg)}</code> · ${e(c.theme)} · <b>${c.ratio.toFixed(2)}:1</b> <span class="sub">needs ${c.min}:1</span></li>`)
     .join("");
-  return `<section id="colors"><h2>Colors</h2><p class="lede">${t.colors.length} colours in ${t.themes.length} theme${t.themes.length === 1 ? "" : "s"}. The badge is each colour's contrast on that theme's background.</p>
+  return `<section id="colors"><h2>Colors</h2><p class="lede">${t.colors.length} colours in ${t.themes.length} theme${t.themes.length === 1 ? "" : "s"}. Text colours and the primary colour show their contrast on that theme's background (4.5:1 or more reads well).</p>
 <div class="tbl"><table class="colors"><thead><tr><th>Name</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
 <h3>Contrast checks</h3><ul class="checks">${checks || "<li>No text colours to check.</li>"}</ul></section>`;
 }

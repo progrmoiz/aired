@@ -259,16 +259,19 @@ export function importKind(path: string, text: string): 'css' | 'markdown' | 'to
 /**
  * `--brand` takes an optional slug, and commander would take the next word
  * as it: `aired --brand deck.md` must still publish deck.md with the
- * default. A word that can't be a slug (has a dot or slash, or is a file
- * that exists) stays a positional argument; `--brand` becomes `--brand=true`.
+ * default. A word that can't be a slug (a dot, a slash, capitals …) stays a
+ * positional argument and `--brand` becomes `--brand=true`. A word that can
+ * be a slug is always the slug, even if a file or folder has that name, so
+ * `aired --brand acme` never publishes a folder called acme by mistake
+ * (write ./acme for that).
  */
-export function normalizeBrandArgv(argv: string[], exists: (p: string) => boolean): string[] {
+export function normalizeBrandArgv(argv: string[]): string[] {
   const out = [...argv]
   for (let i = 0; i < out.length; i++) {
     if (out[i] !== '--brand') continue
     const next = out[i + 1]
     if (next === undefined || next.startsWith('-')) continue
-    if (!isSlug(next) || exists(next)) out[i] = '--brand=true'
+    if (!isSlug(next)) out[i] = '--brand=true'
   }
   return out
 }
