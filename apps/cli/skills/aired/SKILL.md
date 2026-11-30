@@ -101,7 +101,7 @@ Over MCP it's `set_options`; `get_page` reads the settings back (whether a PIN i
 
 ## Install it as an app
 
-Public pages in an account install like apps from their link, no App Store: on iPhone, Safari > Share > Add to Home Screen; on Android or desktop Chrome and Edge, Install app. They open full screen with the page's name, icon and colour, and open offline with the last saved version. After publishing a tracker, checklist, poll or anything people come back to, tell the user: "You can install this page as an app." The install link is `https://aired.sh/p/<id>/app` (`app_url` from `get_page`). PIN, `--only` and view-limited pages can't be installed; `aired set <id> --no-installable` (`installable: false`) turns it off.
+Public pages in an account install like apps from their install link, `https://aired.sh/p/<id>/app`, no App Store: open it, then on iPhone Safari > Share > Add to Home Screen; on Android or desktop Chrome and Edge, Install app. They open full screen with the page's name, icon and colour, and open offline with the last saved version. After publishing a tracker, checklist, poll or anything people come back to, tell the user: "You can install this page as an app: open <install link> and choose Install, or Add to Home Screen on iPhone." The link is `app_url` from `get_page`; give that link, not the /p/ one, since browsers only offer to install from it. PIN, `--only` and view-limited pages can't be installed; `aired set <id> --no-installable` (`installable: false`) turns it off.
 
 ## When aired gets in the way
 

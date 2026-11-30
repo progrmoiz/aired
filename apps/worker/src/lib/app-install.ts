@@ -173,7 +173,7 @@ export function backgroundOf(html: string): string | null {
     if (c !== null) return c;
   }
   const styles = (html.slice(0, 262144).match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) ?? []).join("\n");
-  const rule = /(^|[}\s,])(html|body|:root)\s*(?:,[^{]*)?\{([^}]*)\}/gi;
+  const rule = /(^|[}\s,;>])(html|body|:root)\s*(?:,[^{]*)?\{([^}]*)\}/gi;
   for (let m = rule.exec(styles); m !== null; m = rule.exec(styles)) {
     const c = fromDecl(m[3]!);
     if (c !== null) return c;
@@ -312,6 +312,12 @@ function escapeHtml(s: string): string {
  * The tags an installable page gets in its <head>: the manifest (CORS: the
  * page's origin is opaque, so no credentials go with it) and iOS's own
  * tags. A page's own theme-color and icons stay as they are and win.
+ *
+ * Chrome ignores a manifest on an opaque-origin document (checked in
+ * Chrome: Page.getAppManifest fails there, while /p/<id>/app installs with
+ * no errors), so installing goes through the shell. The tags still give an
+ * iPhone "Add to Home Screen" from the page its name, icon and full screen
+ * (but no offline copy: the worker is only registered from the shell).
  */
 export function appHeadTags(origin: string, id: string, look: AppLook, html: string): string {
   const v = encodeURIComponent(iconVersion(look));

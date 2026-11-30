@@ -49,7 +49,7 @@ export function AppCard({ pageId }: { pageId: string }) {
       <div className="px-5 py-4">
         <p className="text-sm font-medium">Install as an app</p>
         <p className="text-xs text-subtle">
-          People can add this page to their home screen, or install it from Chrome or Edge. It opens full screen with its own name and icon, and still opens offline, showing the last version they saw.
+          People can install this page from its install link: Add to Home Screen on iPhone, Install app in Chrome or Edge. It opens full screen with its own name and icon, and still opens offline, showing the last version they saw.
         </p>
         {appUrl !== null && (
           <div className="mt-3 grid gap-1">

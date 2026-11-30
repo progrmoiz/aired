@@ -76,6 +76,7 @@ test("name, colours and letter come from the page; aired's colours when it names
   assert.equal(install.appLook("<title>🎉🎉</title>", null, iconLetter).letter, null, "no letter: aired's mark");
   assert.equal(install.appLook(`<body style="background-color: #222">`, null, iconLetter).theme, "#222222", "the background stands in for a theme colour");
   assert.equal(install.appLook(`<style>body{background:linear-gradient(red,blue)}</style>`, null, iconLetter).background, install.AIRED_THEME);
+  assert.equal(install.appLook(`<style>body{margin:0;background:#f4f7f2}</style>`, null, iconLetter).background, "#f4f7f2", "a rule right after <style>");
   assert.equal(install.normalizeColor("rgba(0,0,0,0.1)"), null, "see-through is no colour");
   assert.equal(install.normalizeColor("transparent"), null);
   assert.equal(install.normalizeColor("javascript:alert(1)"), null);

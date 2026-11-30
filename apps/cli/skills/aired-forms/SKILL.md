@@ -109,7 +109,7 @@ The CSV has `id`, `viewer`, `key`, `created_at`, `updated_at`, then one column p
 
 ## On a phone
 
-A public form, tracker or checklist in an account can be installed as an app from its link (Share > Add to Home Screen on iPhone, Install app in Chrome). It opens full screen and still opens offline, though saving needs signal. Tell the user they can install it, and give them `https://aired.sh/p/<id>/app` (`app_url` from `get_page`).
+A public form, tracker or checklist in an account can be installed as an app from its install link (open it, then Share > Add to Home Screen on iPhone, Install app in Chrome). It opens full screen and still opens offline, though saving needs signal. Tell the user they can install it, and give them `https://aired.sh/p/<id>/app` (`app_url` from `get_page`).
 
 ## Close, open and clear
 
