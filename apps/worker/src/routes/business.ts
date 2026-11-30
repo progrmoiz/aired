@@ -11,7 +11,7 @@ import { OPEN_DOMAINS } from '../lib/access-list.ts';
 import { readJson } from '../lib/pages-service.ts';
 import { keyWorkspaceOf, resolveMembership, ssoRequiredError } from '../lib/workspace-access.ts';
 import { can, type MemberRole, type Permission } from '../lib/workspace-roles.ts';
-import type { Workspace } from '../lib/workspace-store.ts';
+import { auditStatement, type Workspace } from '../lib/workspace-store.ts';
 import { hasVerifyRecord } from '../lib/dns-verify.ts';
 import {
   addDomain,
@@ -30,6 +30,7 @@ import {
   removeDomain,
   requestToJoin,
   setDirectory,
+  claimDirectoryEvent,
   setJoinMode,
   ssoByDirectory,
   ssoByOrganization,
@@ -40,7 +41,7 @@ import {
   verifyRecord,
   type JoinMode,
 } from '../lib/business-store.ts';
-import { createOrganization, parseDirectoryEvent, portalLink, ssoEnabled, verifyWebhook } from '../lib/workos-sso.ts';
+import { createOrganization, directoryObjectKey, parseDirectoryEvent, portalLink, ssoEnabled, verifyWebhook } from '../lib/workos-sso.ts';
 
 /**
  * Business features of a team workspace (Phases 12–14):
@@ -397,7 +398,7 @@ business.post('/workspaces/:ws/sso/portal', requireCsrfHeader, async (c) => {
       // SSO profiles are only trusted for the workspace's own verified domains.
       const verified = (await listDomains(c.env.DB, m.ws.id)).filter((d) => d.verifiedAt !== null).map((d) => d.domain);
       if (verified.length === 0) return apiError(c, 409, 'domain_required', 'Verify your company domain first: company sign-in only accepts addresses at it.');
-      const org = await createOrganization(c.env, m.ws.name, verified);
+      const org = await createOrganization(c.env, m.ws.name);
       if (org === null) return apiError(c, 502, 'workos_unavailable', "Couldn't set up company sign-in with WorkOS just now. Try again.");
       await createSso(c.env.DB, m.ws.id, org, c.get('user')!.id, Date.now());
       sso = await getSso(c.env.DB, m.ws.id);
@@ -426,10 +427,21 @@ business.patch('/workspaces/:ws/sso', requireCsrfHeader, async (c) => {
   if (b.enforce !== undefined) { if (typeof b.enforce !== 'boolean') return apiError(c, 400, 'invalid_input', 'enforce is true or false.', { field: 'enforce' }); change.enforce = b.enforce; }
   if (b.jit !== undefined) { if (typeof b.jit !== 'boolean') return apiError(c, 400, 'invalid_input', 'jit is true or false.', { field: 'jit' }); change.jit = b.jit; }
   if (b.default_role !== undefined) { if (b.default_role !== 'viewer' && b.default_role !== 'member') return apiError(c, 400, 'invalid_input', 'default_role is viewer or member.', { field: 'default_role' }); change.defaultRole = b.default_role; }
+  if (b.revoke_team_keys !== undefined && typeof b.revoke_team_keys !== 'boolean') return apiError(c, 400, 'invalid_input', 'revoke_team_keys is true or false.', { field: 'revoke_team_keys' });
   try {
     if ((await getSso(c.env.DB, m.ws.id)) === null) return apiError(c, 409, 'sso_not_configured', 'Set up company sign-in first.');
-    await updateSso(c.env.DB, m.ws.id, change, c.get('user')!.id, Date.now());
-    return c.json({ ok: true });
+    const now = Date.now();
+    await updateSso(c.env.DB, m.ws.id, change, c.get('user')!.id, now);
+    // API keys don't go through SSO: turning Require SSO on says how many team
+    // keys there are, and revokes them all when asked.
+    let revoked = 0;
+    if (change.enforce === true && b.revoke_team_keys === true) {
+      const res = await c.env.DB.prepare('UPDATE api_keys SET revoked_at = ? WHERE workspace_id = ? AND revoked_at IS NULL').bind(now, String(m.ws.id)).run();
+      revoked = res.meta.changes;
+      await auditStatement(c.env.DB, { workspaceId: m.ws.id, at: now, actorId: c.get('user')!.id, action: 'token.revoked_all', detail: { count: revoked, why: 'require_sso' } }).run();
+    }
+    const left = await c.env.DB.prepare('SELECT count(*) AS n FROM api_keys WHERE workspace_id = ? AND revoked_at IS NULL').bind(String(m.ws.id)).first<{ n: number }>();
+    return c.json({ ok: true, team_keys: left?.n ?? 0, ...(revoked > 0 ? { revoked_keys: revoked } : {}) });
   } catch (err) {
     return unavailable(c, err, 'sso settings');
   }
@@ -451,6 +463,10 @@ business.post('/workos/webhook', async (c) => {
   const now = Date.now();
   try {
     if (evt.kind === 'ignore') return c.json({ ok: true });
+    // A replayed event, or one older than what was already applied to the same user, group or membership: skipped.
+    if (!(await claimDirectoryEvent(c.env.DB, { id: evt.eventId, at: evt.eventAt, directoryId: evt.directoryId, objectKey: directoryObjectKey(evt) }, now))) {
+      return c.json({ ok: true, skipped: true });
+    }
     if (evt.kind === 'directory') {
       const sso = await ssoByOrganization(c.env.DB, evt.organizationId);
       if (sso !== null) await setDirectory(c.env.DB, sso.workspaceId, evt.active ? evt.directoryId : null, now);

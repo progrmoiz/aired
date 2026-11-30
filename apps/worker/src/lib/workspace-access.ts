@@ -73,15 +73,34 @@ export async function resolveMembership(
   if (ws === null) return null;
   const role = await activeRole(env.DB, ws.id, userId);
   if (role === null) return null;
-  if (await ssoBlocks(env, ws.id, role, ssoOrg)) return { workspace: ws, role, ssoRequired: true };
+  if (await ssoBlocks(env, ws.id, role, ssoOrg, userId)) return { workspace: ws, role, ssoRequired: true };
   return { workspace: ws, role };
 }
 
 /** Whether "require SSO" keeps this session out of the workspace: on, not an Owner, and not signed in through its organization. */
-export async function ssoBlocks(env: Pick<Env, 'DB' | 'SSO_ENABLED' | 'WORKOS_CLIENT_ID' | 'WORKOS_API_KEY'>, workspaceId: number, role: MemberRole, ssoOrg: string | null | undefined): Promise<boolean> {
-  if (role === 'owner' || !ssoEnabled(env)) return false;
+export async function ssoBlocks(
+  env: Pick<Env, 'DB' | 'SSO_ENABLED' | 'WORKOS_CLIENT_ID' | 'WORKOS_API_KEY'>,
+  workspaceId: number,
+  role: MemberRole,
+  ssoOrg: string | null | undefined,
+  userId?: number,
+): Promise<boolean> {
+  if (!ssoEnabled(env)) return false;
   const org = await enforcedSsoOrg(env.DB, workspaceId);
-  return org !== null && org !== ssoOrg;
+  if (org === null || org === ssoOrg) return false;
+  if (role !== 'owner') return true;
+  // An Owner gets in anyway (break-glass, so a broken identity provider can't
+  // lock the team out), and the audit log says so: once a day per Owner.
+  if (userId !== undefined) {
+    const now = Date.now();
+    await env.DB
+      .prepare(`INSERT INTO workspace_audit (workspace_id, at, actor_id, action) SELECT ?, ?, ?, 'sso.owner_bypass'
+        WHERE NOT EXISTS (SELECT 1 FROM workspace_audit WHERE workspace_id = ? AND actor_id = ? AND action = 'sso.owner_bypass' AND at > ?)`)
+      .bind(workspaceId, now, userId, workspaceId, userId, now - 24 * 3600 * 1000)
+      .run()
+      .catch((err: unknown) => console.error('owner bypass audit failed', { err: String(err) }));
+  }
+  return false;
 }
 
 /** The answer for a session that has to sign in with the workspace's SSO first. */
@@ -184,7 +203,7 @@ export async function levelOn(
   // "Require SSO": a session that didn't come through the company's sign-in
   // gets nothing on the workspace's pages (Owners excepted). API keys are
   // exempt; Owners and Admins revoke them, and the directory's removals do.
-  if (ws !== null && role !== null && caller.keyWorkspace === undefined && (await ssoBlocks(env, ws, role, caller.ssoOrg))) return null;
+  if (ws !== null && role !== null && caller.keyWorkspace === undefined && (await ssoBlocks(env, ws, role, caller.ssoOrg, caller.id))) return null;
   const [groupIds, grants] = await Promise.all([
     ws !== null && role !== null ? groupIdsOf(env.DB, ws, caller.id) : Promise.resolve([]),
     caller.keyWorkspace !== undefined && role !== null && (role === 'owner' || role === 'admin') ? Promise.resolve([]) : sharesOf(env.DB, page.id),

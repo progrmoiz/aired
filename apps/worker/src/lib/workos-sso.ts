@@ -31,13 +31,19 @@ const auth = (env: SsoEnv) => ({ Authorization: `Bearer ${env.WORKOS_API_KEY!.tr
 
 export const ssoRedirectUri = (env: SsoEnv): string => `${siteOrigin(env)}/auth/sso/callback`;
 
-/** A WorkOS organization for a workspace, with its verified domains. Null on failure. */
-export async function createOrganization(env: SsoEnv, name: string, domains: string[], fetcher: typeof fetch = fetch): Promise<string | null> {
+/**
+ * A WorkOS organization for a workspace. No domains are given to WorkOS:
+ * the same WorkOS environment runs aired's main sign-in, where an
+ * organization's verified domains could steer other people's sign-ins.
+ * aired checks domains itself (only addresses at the workspace's verified
+ * domains are accepted from its SSO). Null on failure.
+ */
+export async function createOrganization(env: SsoEnv, name: string, fetcher: typeof fetch = fetch): Promise<string | null> {
   try {
     const res = await fetcher(`${base(env)}/organizations`, {
       method: 'POST',
       headers: auth(env),
-      body: JSON.stringify({ name, domain_data: domains.map((domain) => ({ domain, state: 'verified' })) }),
+      body: JSON.stringify({ name }),
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
@@ -127,15 +133,42 @@ export async function verifyWebhook(secret: string, header: string | undefined, 
   return diff === 0;
 }
 
+/** Every event aired acts on carries WorkOS's event id and time, for replays and late arrivals. */
+export type EventMeta = { eventId: string; eventAt: number };
 export type DirectoryEvent =
-  | { kind: 'user'; directoryId: string; userId: string; email: string; active: boolean }
+  | ({ kind: 'user'; directoryId: string; userId: string; email: string; active: boolean } & EventMeta)
+  | ({ kind: 'group'; directoryId: string; groupId: string; name: string; deleted: boolean } & EventMeta)
+  | ({ kind: 'membership'; directoryId: string; groupId: string; userId: string; added: boolean } & EventMeta)
+  | ({ kind: 'directory'; directoryId: string; organizationId: string; active: boolean } & EventMeta)
+  | { kind: 'ignore' };
+
+/** The key a directory object's newest-event time is kept under. */
+export function directoryObjectKey(e: Exclude<DirectoryEvent, { kind: 'ignore' }>): string {
+  if (e.kind === 'user') return `user:${e.userId}`;
+  if (e.kind === 'group') return `group:${e.groupId}`;
+  if (e.kind === 'membership') return `member:${e.groupId}:${e.userId}`;
+  return 'directory';
+}
+
+/** The directory events aired acts on, from a verified webhook body. */
+export function parseDirectoryEvent(body: unknown): DirectoryEvent {
+  const parsed = parseDirectoryEventData(body);
+  if (parsed.kind === 'ignore') return parsed;
+  const b = (body ?? {}) as { id?: unknown; created_at?: unknown };
+  const eventId = str(b.id);
+  const eventAt = typeof b.created_at === 'string' ? Date.parse(b.created_at) : NaN;
+  // Without an id and a time it can't be checked for replays or order: ignored.
+  if (eventId === null || !/^[A-Za-z0-9_]{1,100}$/.test(eventId) || !Number.isFinite(eventAt)) return { kind: 'ignore' };
+  return { ...parsed, eventId, eventAt } as DirectoryEvent;
+}
+
+type Unstamped = { kind: 'user'; directoryId: string; userId: string; email: string; active: boolean }
   | { kind: 'group'; directoryId: string; groupId: string; name: string; deleted: boolean }
   | { kind: 'membership'; directoryId: string; groupId: string; userId: string; added: boolean }
   | { kind: 'directory'; directoryId: string; organizationId: string; active: boolean }
   | { kind: 'ignore' };
 
-/** The directory events aired acts on, from a verified webhook body. */
-export function parseDirectoryEvent(body: unknown): DirectoryEvent {
+function parseDirectoryEventData(body: unknown): Unstamped {
   const b = (body ?? {}) as { event?: unknown; data?: Record<string, unknown> };
   const event = typeof b.event === 'string' ? b.event : '';
   const d = b.data ?? {};

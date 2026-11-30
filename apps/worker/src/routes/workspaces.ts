@@ -14,7 +14,7 @@ import { isEmail, normalizeEmail } from '../lib/access-list.ts';
 import { listKeysInWorkspace, revokeWorkspaceKey } from '../lib/api-keys.ts';
 import { pageFor, readJson } from '../lib/pages-service.ts';
 import { PageGone, setPageOptions } from '../lib/page-write.ts';
-import { groupIsSynced, memberSource } from '../lib/business-store.ts';
+import { directoryActive, groupIsSynced, memberSource } from '../lib/business-store.ts';
 import { clearAccessList } from '../lib/access-store.ts';
 import { pruneViewersOffList } from '../lib/viewer-sources.ts';
 import { callerLevel, keyWorkspaceOf, pageWorkspace, resolveMembership, ssoRequiredError, workspaceKey } from '../lib/workspace-access.ts';
@@ -95,6 +95,15 @@ const forbidden = (c: C, message: string) => apiError(c, 403, 'role_forbidden', 
 
 /** Members and groups the company's directory (SCIM) manages are changed there, not in aired. */
 const directoryOwned = (c: C) => apiError(c, 409, 'directory_managed', "Your company's directory manages this. Change it there; aired follows within a minute.");
+
+/** A directory-synced group is read-only only while the directory still manages the workspace (fail closed on errors). */
+async function syncedLocked(c: C, workspaceId: number, groupId: number): Promise<boolean> {
+  try {
+    return (await groupIsSynced(c.env.DB, groupId)) && (await directoryActive(c.env, workspaceId));
+  } catch {
+    return true;
+  }
+}
 
 /** A person (not an API key) is required to change a workspace. */
 function personRequired(c: C): Response | null {
@@ -351,7 +360,7 @@ workspaces.patch('/workspaces/:ws/members/:userId', requireCsrfHeader, async (c)
     if (targetRole === null) return apiError(c, 404, 'not_found', 'No such member.');
     const ok = canChangeMember({ actorId: user.id, actorRole: m.role, targetId: target, targetRole, primaryOwnerId: m.ws.primaryOwnerId, change: { kind: 'role', to } });
     if (!ok.ok) return forbidden(c, ok.reason);
-    if ((await memberSource(c.env.DB, m.ws.id, target)) === 'scim') return directoryOwned(c);
+    if ((await memberSource(c.env.DB, m.ws.id, target)) === 'scim' && (await directoryActive(c.env, m.ws.id))) return directoryOwned(c);
     const res = await changeRole(c.env.DB, m.ws.id, target, to, user.id, Date.now());
     if (res === 'last_owner') return apiError(c, 409, 'last_owner', 'A workspace needs at least one Owner.');
     if (res === 'seats') return apiError(c, 402, 'seat_limit', 'Every editor seat is taken. Add a seat, or make someone a Viewer first.', { limit: 'seats' });
@@ -376,7 +385,7 @@ workspaces.delete('/workspaces/:ws/members/:userId', requireCsrfHeader, async (c
     if (targetRole === null) return apiError(c, 404, 'not_found', 'No such member.');
     const ok = canChangeMember({ actorId: user.id, actorRole: m.role, targetId: target, targetRole, primaryOwnerId: m.ws.primaryOwnerId, change: { kind: 'remove' } });
     if (!ok.ok) return forbidden(c, target === user.id ? 'To leave, use POST /api/workspaces/:ws/leave.' : ok.reason);
-    if ((await memberSource(c.env.DB, m.ws.id, target)) === 'scim') return directoryOwned(c);
+    if ((await memberSource(c.env.DB, m.ws.id, target)) === 'scim' && (await directoryActive(c.env, m.ws.id))) return directoryOwned(c);
     const res = await removeMember(c.env.DB, m.ws.id, target, user.id, Date.now());
     if (res === 'last_owner') return apiError(c, 409, 'last_owner', 'A workspace needs at least one Owner.');
     if (res === 'not_found') return apiError(c, 404, 'not_found', 'No such member.');
@@ -525,7 +534,8 @@ workspaces.get('/workspaces/:ws/groups', async (c) => {
   const m = await needing(c, 'members.list', "You can't see this workspace's groups.");
   if (m instanceof Response) return m;
   try {
-    return c.json({ groups: (await listGroups(c.env.DB, m.ws.id)).map((g) => ({ id: g.id, name: g.name, members: g.members, synced: g.source === 'scim' })) });
+    const managed = await directoryActive(c.env, m.ws.id);
+    return c.json({ groups: (await listGroups(c.env.DB, m.ws.id)).map((g) => ({ id: g.id, name: g.name, members: g.members, synced: managed && g.source === 'scim' })) });
   } catch (err) {
     return unavailable(c, err, 'group list');
   }
@@ -562,7 +572,7 @@ workspaces.delete('/workspaces/:ws/groups/:groupId', requireCsrfHeader, async (c
   const m = await needing(c, 'groups.manage', 'Only Owners and Admins can delete groups.');
   if (m instanceof Response) return m;
   const gid = groupIdParam(c);
-  if (gid !== null && (await groupIsSynced(c.env.DB, gid).catch(() => true))) return directoryOwned(c);
+  if (gid !== null && (await syncedLocked(c, m.ws.id, gid))) return directoryOwned(c);
   try {
     return gid !== null && (await deleteGroup(c.env.DB, m.ws.id, gid, c.get('user')!.id, Date.now())) ? c.json({ ok: true }) : apiError(c, 404, 'not_found', 'No such group.');
   } catch (err) {
@@ -580,7 +590,7 @@ workspaces.post('/workspaces/:ws/groups/:groupId/members', requireCsrfHeader, as
   if (json instanceof Response) return json;
   const uid = Number((json.body as Record<string, unknown> | null)?.user_id);
   if (gid === null || !Number.isSafeInteger(uid) || uid <= 0) return apiError(c, 400, 'invalid_input', 'Send user_id: a member of this workspace.', { field: 'user_id' });
-  if (await groupIsSynced(c.env.DB, gid).catch(() => true)) return directoryOwned(c);
+  if (await syncedLocked(c, m.ws.id, gid)) return directoryOwned(c);
   try {
     return (await addGroupMember(c.env.DB, m.ws.id, gid, uid, c.get('user')!.id, Date.now()))
       ? c.json({ ok: true })
@@ -597,7 +607,7 @@ workspaces.delete('/workspaces/:ws/groups/:groupId/members/:userId', requireCsrf
   if (m instanceof Response) return m;
   const gid = groupIdParam(c);
   const uid = userIdParam(c);
-  if (gid !== null && (await groupIsSynced(c.env.DB, gid).catch(() => true))) return directoryOwned(c);
+  if (gid !== null && (await syncedLocked(c, m.ws.id, gid))) return directoryOwned(c);
   try {
     return gid !== null && uid !== null && (await removeGroupMember(c.env.DB, m.ws.id, gid, uid, c.get('user')!.id, Date.now()))
       ? c.json({ ok: true })

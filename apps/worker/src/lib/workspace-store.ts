@@ -133,6 +133,10 @@ export async function deleteWorkspace(db: D1Database, id: number, actorId: numbe
     db.prepare(`UPDATE workspace_members SET status = 'removed', removed_at = ? WHERE workspace_id = ? AND status = 'active'`).bind(now, id),
     db.prepare(`UPDATE workspace_invites SET revoked_at = ? WHERE workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL`).bind(now, id),
     db.prepare(`UPDATE api_keys SET revoked_at = ? WHERE workspace_id = ? AND revoked_at IS NULL`).bind(now, String(id)),
+    // Its domains are free for another workspace to verify, and its company sign-in ends.
+    db.prepare('DELETE FROM workspace_domains WHERE workspace_id = ?').bind(id),
+    db.prepare('DELETE FROM workspace_join_requests WHERE workspace_id = ?').bind(id),
+    db.prepare('DELETE FROM workspace_sso WHERE workspace_id = ?').bind(id),
     auditStatement(db, { workspaceId: id, at: now, actorId, action: 'workspace.deleted' }),
   ]);
   return true;
@@ -586,12 +590,12 @@ export async function putShare(
     db
       .prepare(`INSERT INTO page_shares (page_id, grantee_type, grantee, level, created_by, created_at, expires_at)
         SELECT ?, ?, ?, ?, ?, ?, ? WHERE ? = 0
-          OR EXISTS (SELECT 1 FROM page_shares WHERE page_id = ? AND grantee_type = ? AND grantee = ?)
+          OR EXISTS (SELECT 1 FROM page_shares WHERE page_id = ? AND grantee_type = ? AND grantee = ? AND (expires_at IS NULL OR expires_at > ?))
           OR (SELECT count(*) FROM page_access WHERE page_id = ? AND entry NOT LIKE '@%')
             + (SELECT count(*) FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND (expires_at IS NULL OR expires_at > ?)) < ?
         ON CONFLICT (page_id, grantee_type, grantee) DO UPDATE SET level = excluded.level, expires_at = excluded.expires_at
         RETURNING 1 AS ok`)
-      .bind(s.pageId, s.type, s.grantee, s.level, s.createdBy, s.now, s.expiresAt, limited ? 1 : 0, s.pageId, s.type, s.grantee, s.pageId, s.pageId, s.now, s.peopleLimit ?? 0),
+      .bind(s.pageId, s.type, s.grantee, s.level, s.createdBy, s.now, s.expiresAt, limited ? 1 : 0, s.pageId, s.type, s.grantee, s.now, s.pageId, s.pageId, s.now, s.peopleLimit ?? 0),
   ];
   if (s.workspaceId !== null) {
     stmts.push(

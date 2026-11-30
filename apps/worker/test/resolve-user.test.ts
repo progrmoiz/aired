@@ -26,7 +26,7 @@ const { ensureUserRow, linkIdentity, findIdentityUser } = await import("../src/l
 
 function d1(): D1Database {
   const db = new DatabaseSync(":memory:");
-  for (const f of ["0001_accounts_billing.sql", "0007_auth.sql"]) db.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8"));
+  for (const f of ["0001_accounts_billing.sql", "0007_auth.sql", "0046_identity_email_fresh.sql"]) db.exec(readFileSync(new URL(`../migrations/${f}`, import.meta.url), "utf8"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {

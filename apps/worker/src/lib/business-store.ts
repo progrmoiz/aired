@@ -100,13 +100,41 @@ export async function removeDomain(db: D1Database, workspaceId: number, domain: 
   return true;
 }
 
-/** Verified email addresses of a person's sign-in identities (lowercase). */
-export async function verifiedEmails(db: D1Database, userId: number): Promise<string[]> {
+/** How recently a sign-in must have vouched for an address for it to join a team by domain. */
+export const FRESH_EMAIL_MS = 30 * 24 * 3600 * 1000;
+
+/**
+ * Email addresses a sign-in vouched for (lowercase) within FRESH_EMAIL_MS: an
+ * address someone left a company with years ago doesn't let them join it.
+ */
+export async function verifiedEmails(db: D1Database, userId: number, now = Date.now()): Promise<string[]> {
   const { results } = await db
-    .prepare('SELECT DISTINCT lower(email) AS email FROM identities WHERE user_id = ? AND email_verified = 1 AND email IS NOT NULL')
-    .bind(userId)
+    .prepare('SELECT DISTINCT lower(email) AS email FROM identities WHERE user_id = ? AND email_verified = 1 AND email IS NOT NULL AND email_verified_at > ?')
+    .bind(userId, now - FRESH_EMAIL_MS)
     .all<{ email: string }>();
   return results.map((r) => r.email);
+}
+
+/** Whether an address is at one of the workspace's verified domains. */
+export async function atVerifiedDomain(db: D1Database, workspaceId: number, email: string): Promise<boolean> {
+  const domain = email.slice(email.lastIndexOf('@') + 1).toLowerCase();
+  const r = await db.prepare('SELECT 1 AS x FROM workspace_domains WHERE workspace_id = ? AND domain = ? AND verified_at IS NOT NULL').bind(workspaceId, domain).first();
+  return r !== null;
+}
+
+/**
+ * Whether the company's directory currently manages this workspace's synced
+ * members and groups: SSO on, Business, the "scim" add-on, a directory
+ * connected. When any of that stops, they're editable in aired again.
+ */
+export async function directoryActive(env: { DB: D1Database; SSO_ENABLED?: string; WORKOS_CLIENT_ID?: string; WORKOS_API_KEY?: string }, workspaceId: number): Promise<boolean> {
+  if (env.SSO_ENABLED !== '1' || !env.WORKOS_CLIENT_ID?.trim() || !env.WORKOS_API_KEY?.trim()) return false;
+  const r = await env.DB
+    .prepare(`SELECT 1 AS x FROM workspace_sso s JOIN workspaces w ON w.id = s.workspace_id
+      WHERE s.workspace_id = ? AND s.directory_id IS NOT NULL AND w.plan = 'business' AND w.deleted_at IS NULL AND w.addons LIKE '%"scim"%'`)
+    .bind(workspaceId)
+    .first();
+  return r !== null;
 }
 
 export type Joinable = { workspaceId: number; slug: string; name: string; domain: string; email: string; mode: 'request' | 'auto'; role: 'viewer' | 'member'; requested: boolean };
@@ -339,7 +367,9 @@ export async function syncDirectoryUser(
   now: number,
 ): Promise<'provisioned' | 'waiting' | 'deprovisioned' | 'seats'> {
   const email = user.email.toLowerCase();
-  const linked = user.active ? await accountForEmail(db, email) : null;
+  // Only an address at a domain this workspace verified links to an existing
+  // aired account; any other waits for that person's own SSO sign-in.
+  const linked = user.active && (await atVerifiedDomain(db, sso.workspaceId, email)) ? await accountForEmail(db, email) : null;
   const existing = await db
     .prepare('SELECT user_id FROM workspace_scim_users WHERE workspace_id = ? AND directory_user_id = ?')
     .bind(sso.workspaceId, user.directoryUserId)
@@ -454,4 +484,24 @@ export async function enforcedSsoOrg(db: D1Database, workspaceId: number): Promi
     .bind(workspaceId)
     .first<{ organization_id: string }>();
   return r?.organization_id ?? null;
+}
+
+/**
+ * Record a Directory Sync event before applying it. False when it should be
+ * skipped: the same event id was applied already (a replay), or a newer event
+ * about the same object was applied (this one arrived late).
+ */
+export async function claimDirectoryEvent(db: D1Database, e: { id: string; at: number; directoryId: string; objectKey: string }, now: number): Promise<boolean> {
+  const [, fresh] = await db.batch([
+    db.prepare('DELETE FROM workspace_directory_events WHERE received_at < ?').bind(now - 30 * 24 * 3600 * 1000),
+    db.prepare('INSERT OR IGNORE INTO workspace_directory_events (event_id, received_at) VALUES (?, ?) RETURNING 1 AS ok').bind(e.id, now),
+  ]);
+  if (((fresh as { results?: unknown[] } | undefined)?.results ?? []).length !== 1 && (fresh as { meta?: { changes?: number } } | undefined)?.meta?.changes !== 1) return false;
+  const res = await db
+    .prepare(`INSERT INTO workspace_directory_objects (directory_id, object_key, event_at) VALUES (?, ?, ?)
+      ON CONFLICT (directory_id, object_key) DO UPDATE SET event_at = excluded.event_at WHERE excluded.event_at >= workspace_directory_objects.event_at
+      RETURNING 1 AS ok`)
+    .bind(e.directoryId, e.objectKey, e.at)
+    .first();
+  return res !== null;
 }

@@ -28,7 +28,7 @@ const json = async (r: Response): Promise<any> => r.json();
 // fetch stubs: DNS TXT answers by name, and WorkOS endpoints.
 const realFetch = globalThis.fetch;
 let txt: Record<string, string[]> = {};
-let workos: { profile?: Record<string, unknown>; orgs: number; portals: string[] } = { orgs: 0, portals: [] };
+let workos: { profile?: Record<string, unknown>; orgs: number; portals: string[]; orgBodies?: string[] } = { orgs: 0, portals: [] };
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   if (url.hostname === "cloudflare-dns.com") {
@@ -36,7 +36,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return new Response(JSON.stringify(answers ? { Status: 0, Answer: answers.map((v) => ({ type: 16, data: `"${v}"` })) } : { Status: 3 }), { headers: { "Content-Type": "application/dns-json" } });
   }
   if (url.hostname === "workos.test") {
-    if (url.pathname === "/organizations") { workos.orgs++; return Response.json({ id: ORG }); }
+    if (url.pathname === "/organizations") { workos.orgs++; (workos.orgBodies ??= []).push(String(init?.body)); return Response.json({ id: ORG }); }
     if (url.pathname === "/portal/generate_link") { workos.portals.push(String(init?.body)); return Response.json({ link: "https://setup.workos.com/portal/abc" }); }
     if (url.pathname === "/sso/token") return workos.profile ? Response.json({ profile: workos.profile }) : new Response("no", { status: 400 });
   }
@@ -75,7 +75,7 @@ async function verifiedDomain(s: S, ws: string, domain = "acme.com") {
 }
 
 const verifiedIdentity = (s: S, user: number, email: string) =>
-  s.raw.prepare("INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('workos', ?, ?, ?, 1, '2026-12-01')").run(`wu_${user}_${email}`, user, email);
+  s.raw.prepare("INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at, email_verified_at) VALUES ('workos', ?, ?, ?, 1, '2026-12-01', ?)").run(`wu_${user}_${email}`, user, email, Date.now());
 
 test("everything here is off with the switch, and needs Business; domains and SSO are the Owner's", async () => {
   const s = setup();
@@ -234,7 +234,7 @@ async function ssoReady(s: S, opts: { jit?: boolean; enforce?: boolean; scim?: b
   return t;
 }
 
-async function ssoSignIn(s: S, profile: Record<string, unknown>) {
+async function ssoSignIn(s: S, profile: Record<string, unknown>, callbackHeaders: Record<string, string> = {}) {
   const start = await s.call("/auth/sso/start?workspace=acme");
   assert.equal(start.status, 302);
   const to = new URL(start.headers.get("Location")!);
@@ -243,7 +243,7 @@ async function ssoSignIn(s: S, profile: Record<string, unknown>) {
   const state = to.searchParams.get("state")!;
   const cookie = (start.headers.get("Set-Cookie") ?? "").split(";")[0]!;
   workos.profile = profile;
-  return s.call(`/auth/sso/callback?code=c1&state=${state}`, { headers: { Cookie: cookie } });
+  return s.call(`/auth/sso/callback?code=c1&state=${state}`, { headers: { Cookie: cookie, ...callbackHeaders } });
 }
 
 test("SSO sign-in: only the workspace's organization, only addresses at its verified domains; JIT joins at the default role", async () => {
@@ -269,9 +269,16 @@ test("SSO sign-in: only the workspace's organization, only addresses at its veri
   const uid = (s.raw.prepare("SELECT user_id FROM identities WHERE provider = 'sso'").get() as any).user_id;
   const m = s.raw.prepare("SELECT role, source FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(id, uid) as any;
   assert.deepEqual([m.role, m.source], ["viewer", "sso_jit"]);
-  // An existing account with that verified address is the one signed in, not a second account.
+  // An existing personal account with that address isn't taken over by the company sign-in on its own:
+  // the person confirms once by being signed in to it their usual way.
   verifiedIdentity(s, 10, "kim@acme.com");
-  await ssoSignIn(s, { ...base, id: "prof_2", email: "kim@acme.com" });
+  const blocked = await ssoSignIn(s, { ...base, id: "prof_2", email: "kim@acme.com" });
+  assert.match(blocked.headers.get("Location")!, /error=sso_confirm_account/);
+  assert.equal(s.raw.prepare("SELECT 1 FROM identities WHERE provider = 'sso' AND subject = ?").get(`${ORG}:prof_2`), undefined);
+  // Signed in as someone else doesn't count.
+  assert.match((await ssoSignIn(s, { ...base, id: "prof_2", email: "kim@acme.com" }, { "X-Test-User": "11", "X-Test-Via": "cookie" })).headers.get("Location")!, /error=sso_confirm_account/);
+  const confirmed = await ssoSignIn(s, { ...base, id: "prof_2", email: "kim@acme.com" }, { "X-Test-User": "10", "X-Test-Via": "cookie" });
+  assert.equal(confirmed.headers.get("Location"), "/dashboard");
   assert.equal((s.raw.prepare("SELECT user_id FROM identities WHERE provider = 'sso' AND subject = ?").get(`${ORG}:prof_2`) as any).user_id, 10);
 });
 
@@ -315,8 +322,12 @@ async function signed(body: unknown, secret = "whsec_test", t = Date.now()) {
   const mac = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${t}.${raw}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
   return { raw, header: `t=${t}, v1=${mac}` };
 }
-const hook = async (s: S, body: unknown, opts: { secret?: string; t?: number } = {}) => {
-  const { raw, header } = await signed(body, opts.secret, opts.t);
+let eventSeq = 0;
+/** A signed Directory Sync webhook. Each gets a fresh event id and a later time unless the body sets them. */
+const hook = async (s: S, body: Record<string, unknown>, opts: { secret?: string; t?: number } = {}) => {
+  eventSeq++;
+  const stamped = { id: `event_${eventSeq}`, created_at: new Date(Date.now() + eventSeq * 1000).toISOString(), ...body };
+  const { raw, header } = await signed(stamped, opts.secret, opts.t);
   return s.call("/api/workos/webhook", { method: "POST", body: raw, headers: { "Content-Type": "application/json", "WorkOS-Signature": header } });
 };
 
@@ -381,6 +392,157 @@ test("parsers: TXT chunks, webhook signatures, directory events", async () => {
   assert.equal(await verifyWebhook("whsec_test", header, raw + " "), false);
   assert.equal(await verifyWebhook("whsec_test", undefined, raw), false);
   assert.equal(await verifyWebhook("", header, raw), false);
-  assert.deepEqual(parseDirectoryEvent({ event: "dsync.user.updated", data: { id: "u", directory_id: "d", email: "A@B.co", state: "suspended" } }), { kind: "user", directoryId: "d", userId: "u", email: "a@b.co", active: false });
+  assert.deepEqual(parseDirectoryEvent({ id: "event_1", created_at: "2026-12-01T00:00:00Z", event: "dsync.user.updated", data: { id: "u", directory_id: "d", email: "A@B.co", state: "suspended" } }), { kind: "user", directoryId: "d", userId: "u", email: "a@b.co", active: false, eventId: "event_1", eventAt: Date.parse("2026-12-01T00:00:00Z") });
+  assert.deepEqual(parseDirectoryEvent({ event: "dsync.user.updated", data: { id: "u", directory_id: "d", email: "a@b.co", state: "active" } }), { kind: "ignore" }, "no event id or time: ignored");
   assert.deepEqual(parseDirectoryEvent({ event: "user.created", data: {} }), { kind: "ignore" });
+});
+
+// ---- Round-3 review fixes ---------------------------------------------------
+
+const { linkIdentity } = await import("../src/lib/users.ts");
+const { putShare } = await import("../src/lib/workspace-store.ts");
+
+test("P2-1: the directory links an existing account only by an address at a verified domain", async () => {
+  const s = setup();
+  const { id } = await ssoReady(s, { scim: true });
+  await hook(s, { event: "dsync.activated", data: { id: "dir_1", organization_id: ORG } });
+  // eve has an aired account with a verified address somewhere else.
+  verifiedIdentity(s, 10, "eve@personal.test");
+  await hook(s, { event: "dsync.user.created", data: { id: "du_e", directory_id: "dir_1", email: "eve@personal.test", state: "active" } });
+  assert.equal((s.raw.prepare("SELECT user_id FROM workspace_scim_users WHERE directory_user_id = 'du_e'").get() as any).user_id, null, "waits");
+  assert.equal(s.raw.prepare("SELECT 1 FROM workspace_members WHERE workspace_id = ? AND user_id = 10").get(id), undefined, "and isn't made a member");
+});
+
+test("P2-2: directory-managed members and groups are locked only while the directory still manages the workspace", async () => {
+  const s = setup();
+  const { ws, id } = await ssoReady(s, { scim: true });
+  await hook(s, { event: "dsync.activated", data: { id: "dir_1", organization_id: ORG } });
+  verifiedIdentity(s, 10, "kim@acme.com");
+  await hook(s, { event: "dsync.user.created", data: { id: "du_1", directory_id: "dir_1", email: "kim@acme.com", state: "active" } });
+  await hook(s, { event: "dsync.group.created", data: { id: "dg_1", directory_id: "dir_1", name: "Design" } });
+  const gid = (s.raw.prepare("SELECT id FROM workspace_groups WHERE external_id = 'dg_1'").get() as any).id;
+  assert.equal((await s.post(`/api/workspaces/${ws}/members/10`, { role: "member" }, as(OWNER), "PATCH")).status, 409);
+  assert.equal((await s.post(`/api/workspaces/${ws}/groups/${gid}/members`, { user_id: MEMBER }, as(OWNER))).status, 409);
+  // The SCIM add-on goes: aired manages them again, even though the rows still say "scim".
+  s.raw.prepare(`UPDATE workspaces SET addons = '["sso"]' WHERE id = ?`).run(id);
+  assert.equal((await s.post(`/api/workspaces/${ws}/members/10`, { role: "member" }, as(OWNER), "PATCH")).status, 200);
+  assert.equal((await s.post(`/api/workspaces/${ws}/groups/${gid}/members`, { user_id: MEMBER }, as(OWNER))).status, 200);
+  assert.equal((await json(await s.call(`/api/workspaces/${ws}/groups`, { headers: as(OWNER) }))).groups[0].synced, false);
+  // And with SSO switched off on the server.
+  s.raw.prepare(`UPDATE workspaces SET addons = '["sso","scim"]' WHERE id = ?`).run(id);
+  delete (s.env as Record<string, unknown>).SSO_ENABLED;
+  assert.equal((await s.post(`/api/workspaces/${ws}/members/10`, { role: "viewer" }, as(OWNER), "PATCH")).status, 200);
+});
+
+test("P2-3: an existing account that's already in the team (or provisioned) links on its first company sign-in", async () => {
+  const s = setup();
+  await ssoReady(s);
+  // Member 3 is in the team and holds u3@acme.com, verified.
+  verifiedIdentity(s, MEMBER, "u3@acme.com");
+  const r = await ssoSignIn(s, { id: "prof_m", email: "u3@acme.com", organization_id: ORG, connection_id: "conn_1" });
+  assert.equal(r.headers.get("Location"), "/dashboard");
+  assert.equal((s.raw.prepare("SELECT user_id FROM identities WHERE provider = 'sso'").get() as any).user_id, MEMBER);
+});
+
+test("P2-4: joining by domain needs an address a sign-in vouched for in the last 30 days", async () => {
+  const s = setup();
+  const { ws } = await team(s);
+  await verifiedDomain(s, ws);
+  await s.post(`/api/workspaces/${ws}/domains/acme.com`, { join_mode: "auto", join_role: "viewer" }, as(OWNER), "PATCH");
+  s.raw.prepare("INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at, email_verified_at) VALUES ('workos', 'old', 10, 'kim@acme.com', 1, '2024-01-01', ?)").run(Date.now() - 31 * 86400000);
+  assert.deepEqual((await json(await s.call("/api/workspaces/joinable", { headers: as(10) }))).workspaces, []);
+  assert.equal((await s.post(`/api/workspaces/${ws}/join`, {}, as(10))).status, 404);
+  // Rows from before the column: never fresh.
+  s.raw.prepare("INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('github', 'g11', 11, 'lee@acme.com', 1, '2024-01-01')").run();
+  assert.deepEqual((await json(await s.call("/api/workspaces/joinable", { headers: as(11) }))).workspaces, []);
+  // A sign-in refreshes it.
+  await linkIdentity(s.env.DB, { provider: "workos", subject: "old", userId: 10, email: "kim@acme.com", emailVerified: true }, new Date().toISOString());
+  assert.equal((await json(await s.post(`/api/workspaces/${ws}/join`, {}, as(10)))).joined, true);
+  // An unverified sign-in clears it.
+  await linkIdentity(s.env.DB, { provider: "workos", subject: "old", userId: 10, email: "kim@acme.com", emailVerified: false }, new Date().toISOString());
+  assert.equal((s.raw.prepare("SELECT email_verified_at FROM identities WHERE subject = 'old'").get() as any).email_verified_at, null);
+});
+
+test("P2-5: the WorkOS organization is made without domains", async () => {
+  const s = setup();
+  await ssoReady(s);
+  assert.equal(workos.orgBodies!.length, 1);
+  assert.deepEqual(JSON.parse(workos.orgBodies![0]!), { name: "Acme" });
+});
+
+test("P3: the SSO callback looks a day-old domain up again", async () => {
+  const s = setup();
+  await ssoReady(s);
+  s.raw.prepare("UPDATE workspace_domains SET last_checked_at = 1").run();
+  txt = {};
+  const r = await ssoSignIn(s, { id: "prof_1", email: "dana@acme.com", organization_id: ORG, connection_id: "conn_1" });
+  assert.match(r.headers.get("Location")!, /error=sso_domain/);
+  assert.equal((s.raw.prepare("SELECT verified_at FROM workspace_domains").get() as any).verified_at, null);
+});
+
+test("P3: deleting a workspace frees its domains for another workspace and ends its company sign-in", async () => {
+  const s = setup();
+  const { ws } = await ssoReady(s);
+  // Its pages must go first; it has none here.
+  assert.equal((await s.call(`/api/workspaces/${ws}`, { method: "DELETE", headers: as(OWNER) })).status, 200);
+  assert.equal(s.raw.prepare("SELECT 1 FROM workspace_domains").get(), undefined);
+  assert.equal(s.raw.prepare("SELECT 1 FROM workspace_sso").get(), undefined);
+  const other = (await json(await s.post("/api/workspaces", { name: "Other" }, as(OUTSIDER)))).id as string;
+  s.raw.prepare("UPDATE workspaces SET plan = 'business' WHERE id = ?").run(Number(other.slice(3)));
+  const d = await json(await s.post(`/api/workspaces/${other}/domains`, { domain: "acme.com" }, as(OUTSIDER)));
+  txt[d.record.name] = [d.record.value];
+  assert.equal((await s.post(`/api/workspaces/${other}/domains/acme.com/verify`, {}, as(OUTSIDER))).status, 200);
+});
+
+test("P3: turning on Require SSO says how many team keys there are and revokes them when asked", async () => {
+  const s = setup();
+  const { ws, id } = await ssoReady(s);
+  for (const k of ["k1", "k2"]) s.raw.prepare("INSERT INTO api_keys (id, user_id, name, prefix, key_hash, created_at, workspace_id) VALUES (?, ?, 'ci', 'p', ?, 1, ?)").run(k, MEMBER, `h${k}`, String(id));
+  const on = await json(await s.post(`/api/workspaces/${ws}/sso`, { enforce: true }, as(OWNER), "PATCH"));
+  assert.equal(on.team_keys, 2);
+  const revoke = await json(await s.post(`/api/workspaces/${ws}/sso`, { enforce: true, revoke_team_keys: true }, as(OWNER), "PATCH"));
+  assert.deepEqual([revoke.team_keys, revoke.revoked_keys], [0, 2]);
+  assert.ok((s.raw.prepare("SELECT count(*) AS n FROM workspace_audit WHERE action = 'token.revoked_all'").get() as any).n === 1);
+});
+
+test("P3: an Owner getting past Require SSO is in the audit log, once a day", async () => {
+  const s = setup();
+  const { ws } = await ssoReady(s, { enforce: true });
+  for (let i = 0; i < 3; i++) assert.equal((await s.call("/api/me/pages", { headers: inWs(OWNER, ws) })).status, 200);
+  assert.equal((s.raw.prepare("SELECT count(*) AS n FROM workspace_audit WHERE action = 'sso.owner_bypass' AND actor_id = ?").get(OWNER) as any).n, 1);
+  // Through SSO there's nothing to log.
+  await s.call("/api/me/pages", { headers: inWs(ADMIN, ws, { "X-Test-Sso": ORG }) });
+  assert.equal((s.raw.prepare("SELECT count(*) AS n FROM workspace_audit WHERE action = 'sso.owner_bypass'").get() as any).n, 1);
+});
+
+test("P3: a replayed directory event does nothing, and an older one arriving late is ignored", async () => {
+  const s = setup();
+  const { id } = await ssoReady(s, { scim: true });
+  await hook(s, { event: "dsync.activated", data: { id: "dir_1", organization_id: ORG } });
+  verifiedIdentity(s, 10, "kim@acme.com");
+  const t0 = Date.now() + 100_000;
+  const created = { id: "event_c", created_at: new Date(t0).toISOString(), event: "dsync.user.created", data: { id: "du_1", directory_id: "dir_1", email: "kim@acme.com", state: "active" } };
+  await hook(s, created);
+  const removed = { id: "event_d", created_at: new Date(t0 + 5000).toISOString(), event: "dsync.user.deleted", data: { id: "du_1", directory_id: "dir_1", email: "kim@acme.com", state: "inactive" } };
+  await hook(s, removed);
+  const status = () => (s.raw.prepare("SELECT status FROM workspace_members WHERE workspace_id = ? AND user_id = 10").get(id) as any).status;
+  assert.equal(status(), "removed");
+  // The create replayed (same id) is skipped...
+  assert.equal((await json(await hook(s, created))).skipped, true);
+  // ...and an update stamped before the deletion, arriving now, is too.
+  const late = { id: "event_u", created_at: new Date(t0 + 1000).toISOString(), event: "dsync.user.updated", data: { id: "du_1", directory_id: "dir_1", email: "kim@acme.com", state: "active" } };
+  assert.equal((await json(await hook(s, late))).skipped, true);
+  assert.equal(status(), "removed");
+});
+
+test("P3: an expired guest share counts as a new guest against the people limit", async () => {
+  const s = setup();
+  const page = (await json(await s.post("/api/publish", { html: "<h1>x</h1>" }, as(OWNER)))).id;
+  const put = (e: string, now = Date.now()) => putShare(s.env.DB, { pageId: page, type: "email", grantee: e, level: "view", createdBy: OWNER, now, expiresAt: Date.now() + 1e6, workspaceId: null, peopleLimit: 2 });
+  assert.equal(await put("a@x.com"), true);
+  assert.equal(await put("b@x.com"), true);
+  s.raw.prepare("UPDATE page_shares SET expires_at = 1 WHERE grantee = 'a@x.com'").run();
+  assert.equal(await put("c@x.com"), true, "a's expired share no longer counts");
+  assert.equal(await put("a@x.com"), false, "and re-adding a is a new guest, over the limit");
+  assert.equal(await put("b@x.com"), true, "b is in date and can always be changed");
 });

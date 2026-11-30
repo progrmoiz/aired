@@ -100,12 +100,13 @@ export async function linkIdentity(
   const email = identity.email?.trim().toLowerCase() || null;
   const row = await db
     .prepare(
-      `INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT (provider, subject) DO UPDATE SET email = excluded.email, email_verified = excluded.email_verified
+      `INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at, email_verified_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (provider, subject) DO UPDATE SET email = excluded.email, email_verified = excluded.email_verified, email_verified_at = excluded.email_verified_at
        RETURNING user_id`,
     )
-    .bind(identity.provider, identity.subject, identity.userId, email, identity.emailVerified ? 1 : 0, now)
+    // When this sign-in vouched for the email: joining a team by domain needs a recent one.
+    .bind(identity.provider, identity.subject, identity.userId, email, identity.emailVerified ? 1 : 0, now, identity.emailVerified && email !== null ? Date.parse(now) || Date.now() : null)
     .first<{ user_id: number }>();
   if (row === null) throw new Error('identities upsert returned no row');
   return row.user_id;

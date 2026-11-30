@@ -86,3 +86,20 @@ CREATE TABLE workspace_scim_group_members (
 ALTER TABLE workspace_groups ADD COLUMN source TEXT NOT NULL DEFAULT 'manual';
 ALTER TABLE workspace_groups ADD COLUMN external_id TEXT;
 CREATE UNIQUE INDEX workspace_groups_external ON workspace_groups (workspace_id, external_id) WHERE external_id IS NOT NULL;
+
+-- Directory Sync webhooks already applied (WorkOS event ids): a replayed one
+-- does nothing. Pruned after 30 days.
+CREATE TABLE workspace_directory_events (
+  event_id TEXT PRIMARY KEY,
+  received_at INTEGER NOT NULL
+);
+CREATE INDEX workspace_directory_events_at ON workspace_directory_events (received_at);
+
+-- The newest event applied per directory object (a user, a group, or a
+-- group:user membership), so an older event arriving late is ignored.
+CREATE TABLE workspace_directory_objects (
+  directory_id TEXT NOT NULL,
+  object_key TEXT NOT NULL,
+  event_at INTEGER NOT NULL,
+  PRIMARY KEY (directory_id, object_key)
+) WITHOUT ROWID;

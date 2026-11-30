@@ -125,7 +125,14 @@ export function SsoCard({ workspace, canManage }: { workspace: string; canManage
           </div>
           {sso.configured && (
             <div className="grid gap-2 text-sm">
-              <label className="flex items-center gap-2"><input type="checkbox" disabled={!canManage} checked={sso.enforce} onChange={(e) => void say(() => setSso(workspace, { enforce: e.target.checked }), e.target.checked ? 'Members now sign in with SSO' : 'SSO is optional now', load)} />Require company sign-in for members (Owners can always get in)</label>
+              <label className="flex items-center gap-2"><input type="checkbox" disabled={!canManage} checked={sso.enforce} onChange={(e) => void say(async () => {
+                const on = e.target.checked
+                const r = await setSso(workspace, { enforce: on })
+                // API keys don't go through company sign-in: offer to revoke the team's.
+                if (on && r.team_keys > 0 && window.confirm(`Also revoke the team's ${r.team_keys} API ${r.team_keys === 1 ? 'key' : 'keys'}? Keys don't go through company sign-in.`)) {
+                  await setSso(workspace, { enforce: true, revoke_team_keys: true })
+                }
+              }, e.target.checked ? 'Members now sign in with SSO' : 'SSO is optional now', load)} />Require company sign-in for members (Owners can always get in)</label>
               <label className="flex items-center gap-2"><input type="checkbox" disabled={!canManage} checked={sso.jit} onChange={(e) => void say(() => setSso(workspace, { jit: e.target.checked }), 'Saved', load)} />Add people on their first company sign-in, as
                 <select disabled={!canManage || !sso.jit} value={sso.default_role} className="h-7 rounded-md border border-input bg-background px-1 text-sm" onChange={(e) => void say(() => setSso(workspace, { default_role: e.target.value }), 'Saved', load)}>
                   <option value="viewer">Viewers</option><option value="member">Members</option>

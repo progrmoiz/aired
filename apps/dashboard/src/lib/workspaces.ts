@@ -119,6 +119,7 @@ export const listAudit = (ws: string, q: { before?: number; action?: string } = 
 export const auditExportUrl = (ws: string, action?: string) => `${w(ws)}/audit/export${action ? `?action=${encodeURIComponent(action)}` : ''}`
 export const getSso = (ws: string) => getJson<SsoStatus>(`${w(ws)}/sso`)
 export const ssoPortal = async (ws: string, intent: 'sso' | 'dsync') => ok<{ url: string }>(await mutate('POST', `${w(ws)}/sso/portal`, { intent }), 'Could not open the setup page.')
-export const setSso = async (ws: string, change: { enforce?: boolean; jit?: boolean; default_role?: string }) => ok(await mutate('PATCH', `${w(ws)}/sso`, change), 'Could not change it.')
+export const setSso = async (ws: string, change: { enforce?: boolean; jit?: boolean; default_role?: string; revoke_team_keys?: boolean }) =>
+  ok<{ ok: true; team_keys: number; revoked_keys?: number }>(await mutate('PATCH', `${w(ws)}/sso`, change), 'Could not change it.')
 export const listJoinable = () => getJson<{ workspaces: Joinable[] }>('/api/workspaces/joinable')
 export const joinByDomain = async (ws: string) => ok<{ joined: boolean; requested?: boolean; workspace?: { id: string; slug: string; name: string; role: Role } }>(await mutate('POST', `${w(ws)}/join`, {}), 'Could not join.')

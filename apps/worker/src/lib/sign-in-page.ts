@@ -45,6 +45,13 @@ export const ERRORS: Record<string, string> = {
   cancelled: 'Sign-in was cancelled. Pick a way to sign in when you’re ready.',
   workos_unavailable: 'Sign-in is having trouble right now. Try again in a minute.',
   github_unavailable: 'We couldn’t read your GitHub account. Try again, or sign in another way.',
+  sso_confirm_account: 'You already have an aired account with that address. Sign in the way you usually do, then use your company sign-in again to connect it.',
+  sso_not_member: 'Your company sign-in worked, but you aren’t in that team yet. Ask an admin to invite you.',
+  sso_domain: 'Your company sign-in gave an address outside the team’s verified domains.',
+  sso_organization: 'That sign-in came from a different company’s account.',
+  sso_seats: 'The team has no free seats. Ask an admin.',
+  sso_unknown: 'That team doesn’t use company sign-in.',
+  sso_unavailable: 'Company sign-in is having trouble right now. Try again in a minute.',
   '1': 'Something went wrong signing in. Try again.',
 };
 
