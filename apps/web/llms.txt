@@ -21,7 +21,7 @@ Agents and humans use aired for one job:
 - Slide decks: Markdown with front matter `type: deck` split on `---` lines, or HTML with `<meta name="aired" content="deck">` whose top-level `<section>`s are 1280×720 slides (or `deck: true` / `--deck`). Arrow keys, swipe, F to present; `/p/{id}#/3` opens slide 3. Speaker notes (`Note:` lines or `<!-- comments -->` in Markdown, `<aside class="notes">` in HTML) never reach the public page; the signed-in owner sees them at `/p/{id}/presenter`.
 - Templates: `aired new deck|deck-html|report|one-pager|dashboard-live`, or the `get_template` MCP tool. Guide: https://aired.sh/share-slides
 - Update token returned with every publish — use it to update or delete the artifact later.
-- 2 MB max per publish on Free (10 MB on Pro). 5 publishes per hour per IP anonymously.
+- 2 MB max per publish on Free (10 MB on Pro). 20 publishes per hour per IP anonymously.
 
 ## Install and agent runtime
 - Set up with a coding agent: https://aired.sh/setup.txt is a plain-text prompt that has the agent check Node.js, install the skills, sign in with `aired login --device` (the person clicks Approve) and publish a test page.
@@ -101,7 +101,7 @@ Multi-user pages: `aired.db.collection(path)` (`add`, `set`, `update`, `delete`,
 ## Pricing and limits
 - Free, no account needed. Signing in adds a dashboard of your pages; Pro ($12/month or $108/year) removes the aired badge and raises the limits.
 - Max page size: 2 MB on Free, 10 MB on Pro.
-- Publishes: 5 per hour per IP anonymously, 30 per hour signed in on Free, 500 per day on Pro.
+- Publishes: 20 per hour per IP anonymously, 30 per hour signed in on Free, 500 per day on Pro.
 - Default TTL is 7 days, at most a year with `ttl`; `permanent` for longer. Artifacts may be removed for abuse.
 - Request bodies: 21 MB for publish, PUT and MCP; 1 MB for other API calls (413 `payload_too_large`).
 
@@ -146,6 +146,10 @@ Multi-user pages: `aired.db.collection(path)` (`add`, `set`, `update`, `delete`,
 - https://aired.sh/share-vite-app — guide: share a Vite, React or Toolcraft app by building it as one HTML file.
 - https://aired.sh/share-slides — guide: share Markdown or HTML slides with speaker notes.
 - https://aired.sh/tiiny-host-alternative — comparison with Tiiny Host and Netlify Drop.
+- https://aired.sh/html-viewer — free online HTML viewer: open a file or paste code, see it run in a sandbox in the browser (nothing uploads), then publish it as a link.
+- https://aired.sh/html-to-url — guide: turn HTML code into a URL from the web form, the CLI or one POST /api/publish request.
+- https://aired.sh/netlify-drop-alternative — comparison with Netlify Drop (anonymous drops: password page, 1-hour life) for sharing one page.
+- https://aired.sh/chatgpt-sites-alternative — guide: move a one-page ChatGPT Site to aired before Sites hosting charges start on 1 February 2027.
 - Every guide above has a Markdown copy: add .md to its address, e.g. https://aired.sh/html-to-link.md.
 - https://aired.sh/docs — install and API reference.
 - https://aired.sh/llms.txt — this file, concise agent context.

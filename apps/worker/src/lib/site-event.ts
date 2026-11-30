@@ -1,7 +1,7 @@
 /**
  * Clicks on the agent menu at the top of each guide and the docs (the
  * "Copy page" button: open in ChatGPT or Claude, install commands, the
- * Markdown copy). POST /api/site-event writes one Analytics Engine data
+ * Markdown copy), and the HTML viewer's open, render and publish steps. POST /api/site-event writes one Analytics Engine data
  * point per click (dataset `aired_site_events`, binding SITE_EVENTS):
  *
  *   index1  page (a guide's slug, or 'docs')
@@ -32,6 +32,10 @@ export const SITE_EVENT_PAGES = [
   'share-slides',
   'share-vite-app',
   'tiiny-host-alternative',
+  'netlify-drop-alternative',
+  'chatgpt-sites-alternative',
+  'html-to-url',
+  'html-viewer',
   'docs',
 ] as const;
 
@@ -47,6 +51,10 @@ export const SITE_EVENT_ITEMS = [
   'windsurf',
   'claude_app',
   'chatgpt_app',
+  // The HTML viewer (/html-viewer): opened, a file or paste drawn, published.
+  'viewer_open',
+  'viewer_render',
+  'viewer_publish',
   'mcp_url', // the old "copy the server address" row, kept so earlier counts still read
 ] as const;
 

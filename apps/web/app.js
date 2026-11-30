@@ -116,6 +116,17 @@
     }
   });
 
+  // ── Where this publish came from (X-Aired-Source) ──
+  // The form's data-source wins; a guide (it has the agent menu) is
+  // guide:<slug>; anything else is the home page.
+  function publishSource() {
+    var own = form.getAttribute("data-source");
+    if (own) return own;
+    var menu = document.querySelector(".aimenu[data-agent]");
+    var slug = menu ? menu.getAttribute("data-agent") : "";
+    return slug && slug !== "docs" ? "guide:" + slug : "home";
+  }
+
   // ── TTL mapping ──
   const TTL_MAP = {
     "3600": 3600,
@@ -151,8 +162,9 @@
 
       const res = await fetch("/api/publish", {
         method: "POST",
-        // Signed-in browsers must send it (the API's CSRF check).
-        headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+        // X-Aired-Request: signed-in browsers must send it (the API's CSRF check).
+        // X-Aired-Source: which page published (home, or guide:<slug>).
+        headers: { "Content-Type": "application/json", "X-Aired-Request": "1", "X-Aired-Source": publishSource() },
         body: JSON.stringify(body),
       });
 
@@ -589,8 +601,11 @@
       });
     });
 
-    // ── Pro button: "Coming soon" until billing is on ──
-    // The static HTML says "Coming soon"; this only upgrades it when the server says billing is live.
+    // ── Pro button: "Get Pro" in the HTML, so readers that don't run
+    // scripts (search and AI tools) see Pro as open. The server's billing
+    // status turns it into "Manage in dashboard" for Pro members, or back
+    // into "Coming soon" if billing is ever off. With no answer it stays a
+    // link: /upgrade sends people to /pricing when billing is off.
     var proGo = document.querySelector("[data-pro-go]");
     var proPlan = null; // "pro" once we know the visitor already has Pro
     function syncProLink() {
@@ -598,25 +613,27 @@
       proGo.href = "/upgrade?interval=" + (billMode === "m" ? "month" : "year");
     }
     if (proGo) {
+      syncProLink();
       fetch("/api/billing/status", { credentials: "same-origin" })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (status) {
-          if (!status || status.enabled !== true) return;
-          var a = document.createElement("a");
-          a.className = proGo.className.replace(/\bsoon\b/, "").trim();
-          a.setAttribute("data-pro-go", "");
+          if (!status) return;
+          if (status.enabled !== true) {
+            var soon = document.createElement("span");
+            soon.className = "go soon";
+            soon.setAttribute("data-pro-go", "");
+            soon.textContent = "Coming soon";
+            proGo.replaceWith(soon);
+            proGo = soon;
+            return;
+          }
           if (status.plan === "pro") {
             proPlan = "pro";
-            a.href = "/dashboard";
-            a.textContent = "Manage in dashboard";
-          } else {
-            a.textContent = "Get Pro";
+            proGo.href = "/dashboard";
+            proGo.textContent = "Manage in dashboard";
           }
-          proGo.replaceWith(a);
-          proGo = a;
-          syncProLink();
         })
-        .catch(function () {}); // keep "Coming soon"
+        .catch(function () {}); // keep "Get Pro"
     }
 
     // ── Animated beam: curved path from each node to the hub ──

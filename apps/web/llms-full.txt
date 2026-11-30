@@ -420,7 +420,7 @@ Attach a source to a page instead of hard-coding numbers. aired fetches it on it
 | Limit | Value |
 |---|---|
 | Max page size | 2 MB (Free), 10 MB (Pro) |
-| Publishes | 5/hour per IP anonymously, 30/hour signed in on Free, 500/day on Pro |
+| Publishes | 20/hour per IP anonymously, 30/hour signed in on Free, 500/day on Pro |
 | Default TTL | 7 days |
 | Max TTL | a year with `ttl`, or `permanent` |
 | Request body | 21 MB for publish, PUT and MCP; 1 MB otherwise |

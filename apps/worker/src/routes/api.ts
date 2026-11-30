@@ -66,7 +66,7 @@ api.post("/publish", idempotentPublish, publishRateLimit, async (c) => {
 });
 
 // PUT /api/pages/:id — update by token (body or Bearer header) or owner JWT
-api.put("/pages/:id", requireCsrfHeader, async (c) => {
+api.put("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_update), async (c) => {
   const id = c.req.param("id") ?? "";
   const json = await readJson(c);
   if (json instanceof Response) return json;

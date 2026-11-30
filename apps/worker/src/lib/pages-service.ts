@@ -31,6 +31,7 @@ import { apiError } from "./errors.ts";
 import { buildContent, contentFields, type PageContent } from "./page-content.ts";
 import { embedUrlFor, type EmbedPage } from "./embed.ts";
 import { versionAuthor, type VersionAuthor } from "./page-versions.ts";
+import { publishOrigin, publishPoint, type PublishOrigin } from "./publish-source.ts";
 
 /**
  * The pages service: the rules every page write and owner read follows,
@@ -132,6 +133,38 @@ export function sentUpdateToken(c: C, bodyToken?: unknown): string | null {
 /** Who is publishing or updating, for the page's history (lib/page-versions.ts). */
 export function authorOf(c: C, viaToken: boolean, message?: string, restoredFrom?: number): VersionAuthor {
   return versionAuthor({ viaToken, via: c.get("via") ?? null, userAgent: c.req.header("User-Agent"), message: message ?? null, restoredFrom: restoredFrom ?? null });
+}
+
+/** Where this publish came from (lib/publish-source.ts). */
+export function originOf(c: C): PublishOrigin {
+  return publishOrigin({
+    userAgent: c.req.header("User-Agent"),
+    via: c.get("via") ?? null,
+    sourceHeader: c.req.header("X-Aired-Source"),
+    origin: c.req.header("Origin"),
+    site: siteOrigin(c.env),
+  });
+}
+
+/**
+ * Counts a publish or update by source and OS, after the response: one
+ * Analytics Engine point, and on create the page row's source and os.
+ * Never fails the publish.
+ */
+function recordPublish(c: C, id: string, kind: "create" | "update", bytes: number): void {
+  try {
+    const o = originOf(c);
+    c.env.PUBLISHES?.writeDataPoint(publishPoint(o, kind, bytes, c.get("user") != null, Date.now()));
+    if (kind === "create") {
+      c.executionCtx.waitUntil(
+        c.env.DB.prepare("UPDATE pages SET source = ?, os = ? WHERE id = ?").bind(o.source, o.os, id).run()
+          .then(() => undefined)
+          .catch((err: unknown) => console.error("publish source write failed", { id, err: String(err) })),
+      );
+    }
+  } catch (err) {
+    console.error("publish source failed", { id, err: String(err) });
+  }
 }
 
 /** null when this caller may replace the page's content; else the refusal (see replaceAllowed). */
@@ -284,6 +317,7 @@ export async function createFromPublish(
     })().catch(() => {}),
   );
   c.executionCtx.waitUntil(refreshShot(c.env, id, metadata, html, htmlObj?.etag ?? null, { replacing: false }));
+  recordPublish(c, id, "create", metadata.size);
 
   return c.json({
     id,
@@ -325,6 +359,7 @@ export async function replaceContent(
   const { metadata: updated, expiresAt, htmlEtag, version } = await updatePage(c.env, page, html, prepared.title, Date.now(), content.sidecar, author);
   // Link-preview screenshot, after the response (lib/og-render.ts).
   c.executionCtx.waitUntil(refreshShot(c.env, id, updated, html, htmlEtag, { replacing: true }));
+  recordPublish(c, id, "update", new TextEncoder().encode(html).byteLength);
 
   const origin = new URL(c.req.url).origin;
   return c.json({
