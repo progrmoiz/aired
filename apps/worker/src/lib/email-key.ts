@@ -10,8 +10,9 @@
  *   a +tag on any domain, dots in the local part on Gmail, and googlemail.com
  *   as gmail.com. So "J.Doe+aired@GoogleMail.com" and "jdoe@gmail.com" are one key.
  *
- * No runtime imports.
+ * Imports only lib/visitor-key.ts (the server's keyed hash).
  */
+import { keyedHash } from './visitor-key.ts';
 
 export const EMAIL_MAX = 254;
 
@@ -53,11 +54,14 @@ export function emailDomain(email: string): string {
 }
 
 /**
- * A one-way id for an email key, for records that must outlive the account
- * (a claimed Founding Pro place). SHA-256 under a fixed label; not reversible
- * without guessing the address.
+ * A keyed id for an email key, for records that must outlive the account (a
+ * claimed Founding Pro place): an HMAC with the server's SESSION_SECRET
+ * (lib/visitor-key.ts keyedHash), so the stored value can't be turned back
+ * into an address by hashing guesses without that secret. Rotating
+ * SESSION_SECRET changes every id (the places stay counted; only the
+ * one-per-inbox match for already claimed places is lost). Throws without a
+ * usable secret.
  */
-export async function emailKeyHash(key: string): Promise<string> {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`aired-email-key-v1:${key}`)));
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+export async function emailKeyHash(secret: string, key: string): Promise<string> {
+  return keyedHash(secret, 'founding-email', key);
 }

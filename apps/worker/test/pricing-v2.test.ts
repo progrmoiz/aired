@@ -42,6 +42,8 @@ function numberedParams(db: D1Database): D1Database {
 }
 
 const ADMIN = "a".repeat(40);
+/** The harness SESSION_SECRET (helpers/api-app.ts), which the founding email hash is keyed with. */
+const SECRET = "x".repeat(32);
 type Json = Record<string, any>;
 let netCounter = 0;
 /** A fresh network per call (its own IPv6 /64), so the waitlist limiter starts empty. */
@@ -120,10 +122,24 @@ test("waitlist: only the signed-in owner of an address can link it or change it"
   // Signed in with no email in the body uses the account's own, confirmed.
   s.user(7, "Seven@Studio.co");
   await s.join({}, s.web(7));
-  assert.deepEqual(s.rows().find((r) => r.email_key === "seven@studio.co"), { email_key: "seven@studio.co", email: "seven@studio.co", domain: "studio.co", user_id: 7, added_by: 7, editors: null });
+  assert.deepEqual(s.rows().find((r) => r.email_key === "seven@studio.co"), { email_key: "seven@studio.co", email: "seven@studio.co", domain: "studio.co", user_id: 7, added_by: null, editors: null });
   // A different address added while signed in records who added it, unconfirmed.
   await s.join({ email: "boss@studio.co" }, s.web(7));
   assert.deepEqual(s.rows().find((r) => r.email_key === "boss@studio.co"), { email_key: "boss@studio.co", email: "boss@studio.co", domain: "studio.co", user_id: null, added_by: 7, editors: null });
+  // The boss confirms it: it's theirs now, and no longer tied to who added it.
+  s.user(10, "Boss@Studio.co");
+  await s.join({}, s.web(10));
+  assert.deepEqual(s.rows().find((r) => r.email_key === "boss@studio.co"), { email_key: "boss@studio.co", email: "boss@studio.co", domain: "studio.co", user_id: 10, added_by: null, editors: null });
+  await deleteAccountRows(s.env.DB, 7);
+  assert.ok(s.rows().some((r) => r.email_key === "boss@studio.co"), "deleting the account that added it leaves the confirmed row");
+  assert.ok(!s.rows().some((r) => r.email_key === "seven@studio.co"), "the deleted account's own row goes");
+});
+
+test("waitlist: account deletion by added_by skips rows someone else has confirmed", async () => {
+  const s = setup({ founding: false });
+  s.raw.prepare("INSERT INTO team_waitlist (email_key, email, domain, user_id, added_by, created_at) VALUES ('a@co.io', 'a@co.io', 'co.io', 20, 7, 1), ('b@co.io', 'b@co.io', 'co.io', NULL, 7, 1)").run();
+  await deleteAccountRows(s.env.DB, 7);
+  assert.deepEqual(s.rows().map((r) => r.email_key), ["a@co.io"]);
 });
 
 test("waitlist: refuses a malformed email and a bad team size; a filled hidden field stores nothing", async () => {
@@ -155,6 +171,16 @@ test("waitlist: 20 new a day per company domain (more for free mail), then the s
   assert.equal((await s.join({ email: "x1@fake-co.io" })).status, 503, "a known address answers the same as a new one");
   assert.equal((await s.join({ email: "someone@other-co.io" })).status, 200, "other domains aren't affected");
   for (let i = 0; i < W.WAITLIST_PER_DOMAIN_DAY + 5; i++) assert.equal((await s.join({ email: `g${i}@gmail.com` })).status, 200);
+  // The cap counts unconfirmed rows only, and the owner of an address, signed in with it, always gets through.
+  s.user(8, "Real.Person@fake-co.io");
+  assert.equal((await s.join({}, s.web(8))).status, 200, "the owner joins on a full domain");
+  assert.deepEqual(s.rows().find((r) => r.email_key === "real.person@fake-co.io"), { email_key: "real.person@fake-co.io", email: "real.person@fake-co.io", domain: "fake-co.io", user_id: 8, added_by: null, editors: null });
+  s.user(9, "x1@fake-co.io");
+  assert.equal((await s.join({ editors: 4 }, s.web(9))).status, 200, "an owner confirming a listed address on a full domain");
+  assert.equal(s.rows().find((r) => r.email_key === "x1@fake-co.io")!.user_id, 9);
+  // Confirming x1 took it out of the unconfirmed count: one more unconfirmed address fits, then the cap holds again.
+  assert.equal((await s.join({ email: "one-more@fake-co.io" })).status, 200);
+  assert.equal((await s.join({ email: "still-new@fake-co.io" })).status, 503);
   later(DAY);
   assert.equal((await s.join({ email: "new@fake-co.io" })).status, 200, "the next day it opens again");
 });
@@ -247,9 +273,9 @@ test("founding: claimed places and live holds count toward the cap of 50; holds 
   const s = setup();
   const db = s.env.DB as D1Database;
   for (let uid = 100; uid < 148; uid++) await F.claimFoundingPlace(db, uid, `h${uid}`, `cs_${uid}`, START);
-  assert.equal(await F.holdFoundingPlace(db, 200, "h200", START), START);
+  assert.equal((await F.holdFoundingPlace(db, 200, "h200", START))?.heldAt, START);
   assert.equal((await s.status()).founding.left, 1);
-  assert.equal(await F.holdFoundingPlace(db, 201, "h201", START), START, "the 50th place");
+  assert.equal((await F.holdFoundingPlace(db, 201, "h201", START))?.heldAt, START, "the 50th place");
   assert.equal(await F.holdFoundingPlace(db, 202, "h202", START), null, "past the cap");
   assert.equal((await s.status()).founding, null, "no places left: the offer disappears");
   assert.notEqual(await F.holdFoundingPlace(db, 201, "h201", START + 1000), null, "your own hold refreshes at the cap");
@@ -267,15 +293,15 @@ test("founding: one account gets 3 founding checkouts, then no more holds", asyn
   later(F.FOUNDING_HOLD_MS + 100);
   assert.equal(await F.holdFoundingPlace(db, 4, "h4", Date.now()), null, "still refused once the hold lapses");
   assert.equal(await F.foundingTaken(db, Date.now()), 0, "and it no longer takes a place");
-  s.raw.prepare("UPDATE founding_pro SET email_hash = ? WHERE user_id = 4").run(await F.foundingEmailHash("u4@example.com"));
+  s.raw.prepare("UPDATE founding_pro SET email_hash = ? WHERE user_id = 4").run(await F.foundingEmailHash("u4@example.com", SECRET));
   assert.equal((await s.status(4)).founding.eligible, false);
 });
 
 test("founding: one place per inbox, across accounts and after deleting the account", async () => {
   const s = setup();
   const db = s.env.DB as D1Database;
-  const hash = await F.foundingEmailHash("Jane.Doe@gmail.com");
-  assert.equal(hash, await F.foundingEmailHash("janedoe+aired@googlemail.com"));
+  const hash = await F.foundingEmailHash("Jane.Doe@gmail.com", SECRET);
+  assert.equal(hash, await F.foundingEmailHash("janedoe+aired@googlemail.com", SECRET));
   assert.notEqual(await F.holdFoundingPlace(db, 4, hash, START), null);
   assert.equal(await F.holdFoundingPlace(db, 5, hash, START), null, "a second account with the same inbox");
   await F.claimFoundingPlace(db, 4, hash, "cs_4", START);
@@ -296,16 +322,37 @@ test("founding: an account that claimed can't hold or claim again", async () => 
   assert.deepEqual({ ...(s.raw.prepare("SELECT checkout_id, claimed_at FROM founding_pro WHERE user_id = 4").get() as Json) }, { checkout_id: "cs_first", claimed_at: START });
 });
 
-test("founding: a failed attempt gives back only its own hold, and still counts as a try", async () => {
+test("founding: a failed attempt puts back the hold it replaced, leaves newer ones alone, and still counts as a try", async () => {
   const s = setup();
   const db = s.env.DB as D1Database;
   const first = (await F.holdFoundingPlace(db, 4, "h4", START))!;
+  assert.deepEqual(first, { heldAt: START, previous: null });
   const second = (await F.holdFoundingPlace(db, 4, "h4", START + 500))!;
-  await F.releaseFoundingHold(db, 4, first);
-  assert.equal(await F.foundingTaken(db, START + 600), 1, "the newer attempt's hold stays");
+  assert.deepEqual(second, { heldAt: START + 500, previous: START });
+  // The second attempt fails: the first session (still payable) keeps its place, with its own expiry.
   await F.releaseFoundingHold(db, 4, second);
-  assert.equal(await F.foundingTaken(db, START + 600), 0);
-  assert.equal(Number((s.raw.prepare("SELECT holds AS n FROM founding_pro WHERE user_id = 4").get() as Json).n), 2);
+  assert.equal(Number((s.raw.prepare("SELECT held_at AS n FROM founding_pro WHERE user_id = 4").get() as Json).n), START);
+  assert.equal(await F.foundingTaken(db, START + 600), 1);
+  assert.equal(await F.foundingTaken(db, START + F.FOUNDING_HOLD_MS + 1), 0, "and it lapses when the first session does");
+  // A stale release (the first attempt's) doesn't touch a newer hold.
+  const third = (await F.holdFoundingPlace(db, 4, "h4", START + 700))!;
+  await F.releaseFoundingHold(db, 4, first);
+  assert.equal(Number((s.raw.prepare("SELECT held_at AS n FROM founding_pro WHERE user_id = 4").get() as Json).n), START + 700);
+  // Releasing the only hold an account ever had frees the place.
+  const other = (await F.holdFoundingPlace(db, 5, "h5", START))!;
+  await F.releaseFoundingHold(db, 5, other);
+  assert.equal(Number((s.raw.prepare("SELECT held_at AS n FROM founding_pro WHERE user_id = 5").get() as Json).n), 0);
+  assert.equal(Number((s.raw.prepare("SELECT holds AS n FROM founding_pro WHERE user_id = 4").get() as Json).n), 3, "every attempt counted");
+  void third;
+});
+
+test("founding: the email hash is an HMAC with the server secret, not a plain hash", async () => {
+  const { keyedHash } = await import("../src/lib/visitor-key.ts");
+  const a = await F.foundingEmailHash("Jane.Doe+x@gmail.com", SECRET);
+  assert.equal(a, await keyedHash(SECRET, "founding-email", "janedoe@gmail.com"));
+  assert.notEqual(a, await F.foundingEmailHash("janedoe@gmail.com", "y".repeat(32)), "another secret, another id");
+  assert.equal(await F.foundingEmailHash("janedoe@gmail.com", undefined), null, "no secret, no id");
+  assert.equal(await F.foundingEmailHash("janedoe@gmail.com", "short"), null);
 });
 
 test("founding: housekeeping drops holds after the offer, and deleted accounts' hashes a year later", async () => {
@@ -462,7 +509,7 @@ test("founding webhook: a completed founding checkout claims its place, once; a 
   const s = setup();
   s.user(4);
   s.raw.prepare("INSERT INTO billing_customers (user_id, customer_id, created_at) VALUES (4, 'cus_4', '2026-12-10T00:00:00Z')").run();
-  const hash = await F.foundingEmailHash("u4@example.com");
+  const hash = await F.foundingEmailHash("u4@example.com", SECRET);
   await F.holdFoundingPlace(s.env.DB, 4, hash, START);
   const founding = { id: "evt_f1", type: "checkout.session.completed", data: { object: { id: "cs_f", object: "checkout.session", mode: "subscription", customer: "cus_4", client_reference_id: "4", subscription: null, metadata: { uid: "4", founding: "1" } } } };
   assert.equal((await signedWebhook(s, founding)).status, 200);

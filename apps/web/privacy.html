@@ -99,7 +99,7 @@
     <ul>
       <li>Your Stripe customer id and subscription id.</li>
       <li>Your plan, whether you pay monthly or yearly, its status, when the current period ends and whether it's set to cancel.</li>
-      <li>If you ask for the Founding Pro price: a one-way hash of your account email (with any +tag removed, and dots removed for Gmail), your account id, when you started a founding checkout, how many times, and when the founding price was paid.</li>
+      <li>If you ask for the Founding Pro price: a keyed hash of your account email (with any +tag removed, and dots removed for Gmail), made with a secret only our server holds, your account id, when you started a founding checkout, how many times, and when the founding price was paid.</li>
     </ul>
     <p>We need these to turn Pro on and off, to answer questions about a payment, and to keep the 50 Founding Pro places to one per person.</p>
 

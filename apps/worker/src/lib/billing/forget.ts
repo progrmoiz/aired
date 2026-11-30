@@ -87,7 +87,8 @@ export async function deleteAccountRows(
     // Which upgrade prompts it saw and clicked (the anonymous totals stay).
     db.prepare('DELETE FROM upgrade_prompt_marks WHERE user_id = ?').bind(uid),
     // The Team waitlist: entries added or confirmed by the account, and any for its emails.
-    db.prepare(`DELETE FROM team_waitlist WHERE user_id = ? OR added_by = ?${byKey}`).bind(uid, uid, ...keys),
+    // A row someone else confirmed (user_id set) isn't removed just because this account added it.
+    db.prepare(`DELETE FROM team_waitlist WHERE user_id = ? OR (added_by = ? AND user_id IS NULL)${byKey}`).bind(uid, uid, ...keys),
     // Founding Pro: a hold goes; a claimed place keeps only its email hash and
     // dates, so it stays counted and the same inbox can't claim another.
     db.prepare('DELETE FROM founding_pro WHERE user_id = ? AND claimed_at IS NULL').bind(uid),

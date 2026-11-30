@@ -196,16 +196,16 @@ async function createCheckoutMaybeFounding(
   if (!wantFounding) return (await createCheckout(c.env, base)).url;
   const coupon = foundingCoupon(c.env);
   if (interval !== 'year' || coupon === null || !foundingOn(c.env, nowMs)) return null;
-  const hash = await foundingEmailHash(await accountEmail(c, user));
-  const heldAt = await holdFoundingPlace(c.env.DB, user.id, hash, nowMs);
-  if (heldAt === null) return null;
+  const hash = await foundingEmailHash(await accountEmail(c, user), c.env.SESSION_SECRET);
+  const hold = await holdFoundingPlace(c.env.DB, user.id, hash, nowMs);
+  if (hold === null) return null;
   try {
     const expiresAt = Math.floor((nowMs + FOUNDING_HOLD_MS) / 1000);
     const { url } = await createCheckout(c.env, { ...base, founding: { coupon, expiresAt } });
     console.log({ event: 'billing_founding_checkout', uid: user.id });
     return url;
   } catch (err) {
-    await releaseFoundingHold(c.env.DB, user.id, heldAt);
+    await releaseFoundingHold(c.env.DB, user.id, hold);
     const couponRefused = err instanceof StripeError && err.status === 400 && (err.param ?? '').startsWith('discounts');
     if (!couponRefused) throw err;
     console.error({ event: 'billing_founding_coupon_refused', uid: user.id, code: err.code, fix: 'check STRIPE_FOUNDING_COUPON names a live coupon' });
@@ -229,7 +229,7 @@ async function claimFoundingIfAny(c: Context<AppBindings>, evt: WebhookEvent): P
     return;
   }
   const email = (await c.env.DB.prepare('SELECT email FROM users WHERE id = ?').bind(uid).first<{ email: string | null }>())?.email ?? null;
-  await claimFoundingPlace(c.env.DB, uid, await foundingEmailHash(email), found.checkoutId, Date.now());
+  await claimFoundingPlace(c.env.DB, uid, await foundingEmailHash(email, c.env.SESSION_SECRET), found.checkoutId, Date.now());
   console.log({ event: 'billing_founding_claimed', uid, eventId: evt.id });
 }
 
@@ -282,7 +282,7 @@ billing.get('/status', async (c) => {
   let founding = null;
   try {
     const caller = user && !entitled ? { id: user.id, email: await accountEmail(c, user) } : null;
-    founding = await foundingState(c.env.DB, c.env, Date.now(), caller);
+    founding = await foundingState(c.env.DB, c.env, Date.now(), caller, c.env.SESSION_SECRET);
   } catch (err) {
     logBillingError('billing_founding_state_failed', user?.id ?? null, err);
   }

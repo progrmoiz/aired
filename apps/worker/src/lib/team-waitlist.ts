@@ -12,7 +12,8 @@
  *   Rows with user_id are the confirmed ones; the admin count shows them apart.
  * - Limits: the route puts the in-memory limiter in front (TIERS.waitlist, per
  *   network, so a rotating IPv6 /64 is one bucket); here, new rows are capped
- *   per domain and across everyone per day, inside the insert itself.
+ *   per domain (unconfirmed rows only; an owner signed in with the address
+ *   always gets through it) and across everyone per day, inside the insert itself.
  * - Deleted with the account (lib/billing/forget.ts), when Team launches, and
  *   after WAITLIST_KEEP_MS (housekeeping, pruneWaitlist).
  *
@@ -87,35 +88,41 @@ export async function joinWaitlist(
 ): Promise<'ok' | 'full'> {
   const domain = emailDomain(input.key);
   const cap = domainCap(domain);
+  // The owner of the address, signed in with it: confirmed, so the per-domain
+  // cap (which only guards against made-up addresses) doesn't apply to them.
+  const owner = caller !== null && caller.emailKey === input.key ? caller.id : null;
   const counts = await db
     .prepare(
       `SELECT (SELECT COUNT(*) FROM team_waitlist WHERE created_at > ?) AS everyone,
-              (SELECT COUNT(*) FROM team_waitlist WHERE domain = ? AND created_at > ?) AS this_domain`,
+              (SELECT COUNT(*) FROM team_waitlist WHERE domain = ? AND user_id IS NULL AND created_at > ?) AS this_domain`,
     )
     .bind(now - DAY, domain, now - DAY)
     .first<{ everyone: number; this_domain: number }>();
-  if (Number(counts?.everyone ?? 0) >= WAITLIST_PER_DAY || Number(counts?.this_domain ?? 0) >= cap) return 'full';
+  if (Number(counts?.everyone ?? 0) >= WAITLIST_PER_DAY) return 'full';
+  if (owner === null && Number(counts?.this_domain ?? 0) >= cap) return 'full';
 
-  const owner = caller !== null && caller.emailKey === input.key ? caller.id : null;
   const res = await db
     .prepare(
       `INSERT INTO team_waitlist (email_key, email, domain, user_id, added_by, editors, created_at)
        SELECT ?, ?, ?, ?, ?, ?, ?
        WHERE (SELECT COUNT(*) FROM team_waitlist WHERE created_at > ?) < ?
-         AND (SELECT COUNT(*) FROM team_waitlist WHERE domain = ? AND created_at > ?) < ?
+         AND (? = 1 OR (SELECT COUNT(*) FROM team_waitlist WHERE domain = ? AND user_id IS NULL AND created_at > ?) < ?)
        ON CONFLICT (email_key) DO NOTHING`,
     )
     .bind(
-      input.key, input.email, domain, owner, caller?.id ?? null, input.editors, now,
+      // added_by only for someone else's address: the owner's own row is theirs by user_id.
+      input.key, input.email, domain, owner, owner === null ? (caller?.id ?? null) : null, input.editors, now,
       now - DAY, WAITLIST_PER_DAY,
-      domain, now - DAY, cap,
+      owner === null ? 0 : 1, domain, now - DAY, cap,
     )
     .run();
   if (Number(res.meta?.changes ?? 0) > 0) return 'ok';
-  // Already listed (or a parallel request filled the cap a moment ago): only its owner changes it.
+  // Already listed (or a parallel request filled the cap a moment ago): only
+  // its owner changes it, and confirming it takes it out of the hands of
+  // whoever added it (added_by cleared, so their account deletion leaves it).
   if (owner !== null) {
     await db
-      .prepare('UPDATE team_waitlist SET user_id = ?, editors = COALESCE(?, editors) WHERE email_key = ?')
+      .prepare('UPDATE team_waitlist SET user_id = ?, added_by = NULL, editors = COALESCE(?, editors) WHERE email_key = ?')
       .bind(owner, input.editors, input.key)
       .run();
   }

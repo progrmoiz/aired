@@ -26,9 +26,12 @@
  *   paid the founding price, so they count.
  * - Places taken = claimed rows + holds younger than FOUNDING_HOLD_MS.
  *
- * No runtime imports beyond lib/email-key.ts, so tests run the real SQL over node:sqlite.
+ * Imports only lib/email-key.ts, so tests run the real SQL over node:sqlite.
  */
 import { emailKey, emailKeyHash } from './email-key.ts';
+
+/** A hold this attempt took, and the hold it replaced (null when there was none), to put back on failure. */
+export type FoundingHold = { heldAt: number; previous: number | null };
 
 /** How many founding places there are. */
 export const FOUNDING_CAP = 50;
@@ -80,10 +83,18 @@ export function foundingOn(env: FoundingEnv, now: number): boolean {
   return env.BILLING_ENABLED === '1' && !!env.STRIPE_PRICE_YEARLY && foundingCoupon(env) !== null && now < FOUNDING_ENDS_AT;
 }
 
-/** The founding id of an account email: the hash of its key, or null when there's no usable email. */
-export async function foundingEmailHash(email: string | null | undefined): Promise<string | null> {
+/**
+ * The founding id of an account email: the keyed hash of its key (HMAC with
+ * the server secret), or null when there's no usable email or secret.
+ */
+export async function foundingEmailHash(email: string | null | undefined, secret: string | undefined): Promise<string | null> {
   const key = emailKey(email);
-  return key === null ? null : emailKeyHash(key);
+  if (key === null || typeof secret !== 'string') return null;
+  try {
+    return await emailKeyHash(secret, key);
+  } catch {
+    return null;
+  }
 }
 
 /** Places taken: claimed, plus holds still inside their checkout's lifetime. */
@@ -111,11 +122,12 @@ export async function foundingState(
   env: FoundingEnv,
   now: number,
   caller: { id: number; email: string | null } | null,
+  secret?: string,
 ): Promise<FoundingState | null> {
   if (!foundingOn(env, now)) return null;
   const left = Math.max(0, FOUNDING_CAP - (await foundingTaken(db, now)));
   if (left === 0) return null;
-  const eligible = caller !== null && (await canHold(db, caller.id, await foundingEmailHash(caller.email)));
+  const eligible = caller !== null && (await canHold(db, caller.id, await foundingEmailHash(caller.email, secret)));
   return {
     price: FOUNDING_PRICE_USD,
     renews: FOUNDING_RENEWS_USD,
@@ -131,10 +143,17 @@ export async function foundingState(
  * granted when the places taken by everyone else are under the cap, this
  * inbox hasn't claimed one, belongs to no other account, and hasn't used up
  * FOUNDING_MAX_HOLDS. Holding again refreshes the hold and counts a try.
- * Returns the hold's id (its held_at) to release it with, or null.
+ * Returns the hold (with the one it replaced) to release it with, or null.
  */
-export async function holdFoundingPlace(db: D1Database, uid: number, emailHash: string | null, now: number): Promise<number | null> {
+export async function holdFoundingPlace(db: D1Database, uid: number, emailHash: string | null, now: number): Promise<FoundingHold | null> {
   if (emailHash === null) return null;
+  // The hold this one would replace, to put back if this attempt fails. A
+  // parallel attempt by the same account can slip in between; then release
+  // finds a different held_at and leaves that one alone.
+  const before = await db
+    .prepare('SELECT held_at FROM founding_pro WHERE email_hash = ? AND user_id = ? AND claimed_at IS NULL')
+    .bind(emailHash, uid)
+    .first<{ held_at: number }>();
   const res = await db
     .prepare(
       `INSERT INTO founding_pro (email_hash, user_id, held_at, holds)
@@ -148,18 +167,20 @@ export async function holdFoundingPlace(db: D1Database, uid: number, emailHash: 
     )
     .bind(emailHash, uid, now, emailHash, now - FOUNDING_HOLD_MS, FOUNDING_CAP, uid, emailHash, FOUNDING_MAX_HOLDS)
     .run();
-  return Number(res.meta?.changes ?? 0) > 0 ? now : null;
+  return Number(res.meta?.changes ?? 0) > 0 ? { heldAt: now, previous: before ? Number(before.held_at) : null } : null;
 }
 
 /**
  * Give back the hold one checkout attempt took (its Stripe session couldn't
- * be created). Only that attempt's hold: a newer one from another request is
- * left alone, and the try still counts toward FOUNDING_MAX_HOLDS.
+ * be created): put back the hold it replaced, so an earlier session that can
+ * still be paid keeps its place (or none, when there was none). Only that
+ * attempt's hold: a newer one from another request is left alone, and the
+ * try still counts toward FOUNDING_MAX_HOLDS.
  */
-export async function releaseFoundingHold(db: D1Database, uid: number, heldAt: number): Promise<void> {
+export async function releaseFoundingHold(db: D1Database, uid: number, hold: FoundingHold): Promise<void> {
   await db
-    .prepare('UPDATE founding_pro SET held_at = 0 WHERE user_id = ? AND held_at = ? AND claimed_at IS NULL')
-    .bind(uid, heldAt)
+    .prepare('UPDATE founding_pro SET held_at = ? WHERE user_id = ? AND held_at = ? AND claimed_at IS NULL')
+    .bind(hold.previous ?? 0, uid, hold.heldAt)
     .run();
 }
 
