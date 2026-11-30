@@ -470,6 +470,8 @@ export async function refreshDomain(db: D1Database, cfg: SaasConfig, row: Domain
       .run();
     let cf: CfHostname;
     try {
+      // Written first, so a hostname this call leaves behind is known to be aired's (reconcileOrphans).
+      await db.prepare("INSERT INTO custom_hostname_ledger (hostname, created_at) VALUES (?, ?) ON CONFLICT (hostname) DO UPDATE SET created_at = excluded.created_at").bind(row.hostname, now).run();
       cf = await createCustomHostname(cfg, row.hostname, deps.fetcher);
     } catch (err) {
       // Let go of the hostname, to try again later. A duplicate is an orphan the cron's reconcile removes.
@@ -487,7 +489,9 @@ export async function refreshDomain(db: D1Database, cfg: SaasConfig, row: Domain
       .run()
       .catch(() => ({ meta: { changes: 0 } }));
     if (saved.meta.changes !== 1) {
-      await deleteCustomHostname(cfg, cf.id, deps.fetcher).catch((err) => console.error("orphan custom hostname delete failed", { id: cf.id, err: String(err) }));
+      if (await deleteCustomHostname(cfg, cf.id, deps.fetcher).then(() => true, (err) => (console.error("orphan custom hostname delete failed", { id: cf.id, err: String(err) }), false))) {
+        await forgetHostname(db, row.hostname);
+      }
       await db.prepare("UPDATE custom_domains SET verified_at = NULL WHERE id = ? AND cf_id IS NULL").bind(row.id).run().catch(() => undefined);
       return (await rowById(db, row.id)) ?? { ...row, status: "removing" };
     }
@@ -558,8 +562,18 @@ async function finishRemoval(db: D1Database, cfg: SaasConfig | null, row: Pick<D
       return false;
     }
   }
-  await db.prepare("DELETE FROM custom_domains WHERE id = ? AND status = 'removing'").bind(row.id).run();
+  const gone = await db.prepare("DELETE FROM custom_domains WHERE id = ? AND status = 'removing' RETURNING hostname").bind(row.id).first<{ hostname: string }>();
+  if (row.cfId !== null && gone !== null) await forgetHostname(db, gone.hostname);
   return true;
+}
+
+/** Off the ledger once aired deleted it at Cloudflare, unless another row holds it there now. */
+async function forgetHostname(db: D1Database, hostname: string): Promise<void> {
+  await db
+    .prepare("DELETE FROM custom_hostname_ledger WHERE hostname = ? AND NOT EXISTS (SELECT 1 FROM custom_domains WHERE hostname = ? AND (cf_id IS NOT NULL OR verified_at IS NOT NULL))")
+    .bind(hostname, hostname)
+    .run()
+    .catch(() => undefined);
 }
 
 /**
@@ -659,6 +673,21 @@ export async function runDomainChecks(db: D1Database, cfg: SaasConfig | null, no
     else await db.prepare("UPDATE custom_domains SET checked_at = ? WHERE id = ?").bind(now, r.id).run();
   }
 
+  // Suspended domains whose Cloudflare delete failed: try again, so they stop routing here.
+  const suspended = await db
+    .prepare("SELECT id, cf_id FROM custom_domains WHERE status = 'suspended' AND cf_id IS NOT NULL LIMIT ?")
+    .bind(batch)
+    .all<{ id: string; cf_id: string }>();
+  for (const r of suspended.results) {
+    try {
+      await deleteCustomHostname(cfg, r.cf_id, deps.fetcher);
+      await db.prepare("UPDATE custom_domains SET cf_id = NULL WHERE id = ? AND status = 'suspended' AND cf_id = ?").bind(r.id, r.cf_id).run();
+      out.removed++;
+    } catch (err) {
+      console.error("suspended custom hostname delete failed", { id: r.id, err: String(err) });
+    }
+  }
+
   const due = await db
     .prepare(
       `SELECT ${COLUMNS} FROM custom_domains
@@ -695,9 +724,9 @@ export async function runDomainChecks(db: D1Database, cfg: SaasConfig | null, no
 /**
  * Cloudflare hostnames no row knows about (a crash between Cloudflare's
  * answer and D1, say) block their name for good. One page of the zone's
- * custom hostnames a run, in turn: any not created in the last 30 minutes
- * whose id no row holds, and whose name no row is adding right now, is
- * deleted. Every custom hostname on the zone is aired's (setup notes).
+ * custom hostnames a run, in turn: any aired created (custom_hostname_ledger),
+ * not in the last 30 minutes, whose id no row holds and whose name no row is
+ * adding right now, is deleted. Hostnames someone added by hand are never touched.
  */
 export async function reconcileOrphans(db: D1Database, cfg: SaasConfig, now: number, fetcher?: typeof fetch): Promise<number> {
   const state = await db.prepare("SELECT cursor FROM sweep_state WHERE name = 'custom_hostnames'").first<{ cursor: string | null }>();
@@ -706,6 +735,9 @@ export async function reconcileOrphans(db: D1Database, cfg: SaasConfig, now: num
   let deleted = 0;
   for (const h of hostnames) {
     if (h.createdAt === null || now - h.createdAt < 30 * 60_000) continue;
+    // Only hostnames aired itself asked for; never one an operator added to the zone.
+    const ours = await db.prepare("SELECT 1 AS x FROM custom_hostname_ledger WHERE hostname = ?").bind(h.hostname).first<{ x: number }>();
+    if (ours === null) continue;
     const known = await db
       .prepare("SELECT 1 AS x FROM custom_domains WHERE cf_id = ? OR (hostname = ? AND cf_id IS NULL AND verified_at IS NOT NULL)")
       .bind(h.id, h.hostname)
@@ -713,6 +745,7 @@ export async function reconcileOrphans(db: D1Database, cfg: SaasConfig, now: num
     if (known !== null) continue;
     try {
       await deleteCustomHostname(cfg, h.id, fetcher);
+      await forgetHostname(db, h.hostname);
       deleted++;
       console.error("orphan custom hostname deleted", { hostname: h.hostname });
     } catch (err) {

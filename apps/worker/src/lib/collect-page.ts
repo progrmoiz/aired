@@ -39,6 +39,8 @@ export async function dataLayerFor(opts: {
   cookie: string | undefined;
   nowMs: number;
   known?: KnownViewer;
+  /** Where the page itself opens (lib/pages-origin.ts pageBase). Default: origin. */
+  pageOrigin?: string;
 }): Promise<DataLayerPage | null> {
   if (!usesDataLayer(opts.html)) return null;
   // No owner (nobody could read the data), or no secret to sign with: saving stays off.
@@ -58,7 +60,7 @@ export async function dataLayerFor(opts: {
   else viewer = { id: anon, kind: "anonymous", email: null, name: null };
   const dbToken = await mintDbToken(opts.secret, opts.id, viewer, nowSec + (viewer.kind === "anonymous" ? DB_TOKEN_SECONDS : DB_NAMED_TOKEN_SECONDS), gate);
   return {
-    script: collectRuntime({ enabled: true, origin: opts.origin, id: opts.id, token, viewer: anon, db: { token: dbToken, viewer } }),
+    script: collectRuntime({ enabled: true, origin: opts.origin, id: opts.id, token, viewer: anon, db: { token: dbToken, viewer }, ...(opts.pageOrigin !== undefined ? { pageOrigin: opts.pageOrigin } : {}) }),
     setCookie: existing === null ? viewerCookieHeader(cookie, VIEWER_COOKIE_SECONDS) : null,
     dbToken,
     viewer,

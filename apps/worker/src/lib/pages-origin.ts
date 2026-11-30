@@ -5,8 +5,9 @@
  * domain and sets PAGES_ORIGIN (docs/plan/pages-domain-setup.md).
  *
  * When on:
- *   - aired.sh/p/<id> and /embed/<id> (GET/HEAD) answer 301 to the same
- *     path on PAGES_ORIGIN, so every link ever shared keeps working.
+ *   - aired.sh/p/<id> and /embed/<id> (GET/HEAD) redirect to the same path
+ *     on PAGES_ORIGIN (302 until PAGES_REDIRECT_PERMANENT=1, then 301), so
+ *     every link ever shared keeps working.
  *   - PAGES_ORIGIN serves only the page itself and what the page needs on
  *     its own origin: the viewer, embeds, the PIN and "only these people"
  *     gates, the install-as-app files and viewer downloads. Anything else
@@ -20,7 +21,7 @@
  */
 import { siteOrigin } from "./origin.ts";
 
-export type PagesEnv = { PAGES_ORIGIN?: string; SITE_ORIGIN?: string };
+export type PagesEnv = { PAGES_ORIGIN?: string; SITE_ORIGIN?: string; PAGES_REDIRECT_PERMANENT?: string };
 
 const siteOf = (env: PagesEnv) => siteOrigin(env);
 
@@ -40,9 +41,15 @@ export function pagesOriginConfig(env: PagesEnv): { origin: string; host: string
   const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname.endsWith(".localhost");
   if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return null;
   if (u.username !== "" || u.password !== "" || (u.pathname !== "/" && u.pathname !== "") || u.search !== "" || u.hash !== "") return null;
-  if (u.host === new URL(siteOf(env)).host) return null;
+  // Never the site's host, a host under it or over it, or anything under aired.sh: pages must not
+  // share a site (and so its cookies) with the dashboard and the API.
+  const site = new URL(siteOf(env)).hostname.toLowerCase();
+  const host = u.hostname.toLowerCase();
+  if (isUnder(host, site) || isUnder(site, host) || isUnder(host, "aired.sh")) return null;
   return { origin: u.origin, host: u.host };
 }
+
+const isUnder = (host: string, zone: string): boolean => host === zone || host.endsWith(`.${zone}`);
 
 /** Where page links point: PAGES_ORIGIN when on, else `fallback` (the site's origin). */
 export function pageBase(env: PagesEnv, fallback: string): string {
@@ -59,17 +66,27 @@ export function isPagesHost(req: Request, env: PagesEnv): boolean {
 }
 
 const ID = "[A-Za-z0-9_-]{1,64}";
-/** GET/HEAD paths the pages origin serves. */
+/**
+ * GET/HEAD paths the pages origin serves: the page, its embed, its app files,
+ * viewer downloads, each person's own data source page (routes/viewer-sources.ts),
+ * the "save as you" hand-over from aired.sh (routes/page-db.ts) and the data
+ * source sign-in callback for those people (routes/source-connect.ts).
+ */
 const PAGE_GETS = new RegExp(
-  `^/(?:p/${ID}/?|embed/${ID}|p/${ID}/(?:app|manifest\\.webmanifest|sw\\.js|icon-(?:180|192|512)(?:-maskable)?\\.png|pdf|png|pptx|source(?:/[^/]{1,200})?))$`,
+  `^/(?:p/${ID}/?|embed/${ID}|p/${ID}/(?:app|manifest\\.webmanifest|sw\\.js|icon-(?:180|192|512)(?:-maskable)?\\.png|pdf|png|pptx|source(?:/[^/]{1,200})?|as-me/accept)|connect/mcp/callback/ocl_[A-Za-z0-9_-]{12})$`,
 );
-/** POST paths: the PIN and "only these people" gates, whose cookies live on the page's origin. */
-const PAGE_POSTS = new RegExp(`^/p/${ID}/(?:verify-pin|access/send|access/verify)$`);
+/** POST paths: the PIN and "only these people" gates, and a person's own data source page, whose cookies live on the page's origin. */
+const PAGE_POSTS = new RegExp(`^/p/${ID}/(?:verify-pin|access/send|access/verify|source/[a-z][a-z0-9_]{0,39})$`);
 /** What aired.sh redirects to the pages origin: the page and its embed. */
 const MOVED = new RegExp(`^/(?:p/${ID}/?|embed/${ID})$`);
 
-/** aired's own credentials, never accepted on the pages origin. */
-const SITE_COOKIES = new Set(["aired_session", "aired_workos_sid", "aired_oauth_state"]);
+/**
+ * aired's own credentials, never accepted on the pages origin.
+ * KEEP THIS IN STEP: any new cookie that signs someone in to aired (lib/cookies.ts),
+ * and any new credential header (pagesHostDecision deletes Authorization,
+ * aired-Session and X-Admin-Token), must be added here too, or pages could see it.
+ */
+export const SITE_COOKIES = new Set(["aired_session", "aired_workos_sid", "aired_oauth_state"]);
 
 export type PagesHostDecision = { kind: "serve"; request: Request } | { kind: "redirect"; location: string } | { kind: "not_found" };
 
@@ -113,9 +130,16 @@ export function movedPageLocation(req: Request, env: PagesEnv): string | null {
   return MOVED.test(url.pathname) ? `${cfg.origin}${url.pathname}${url.search}` : null;
 }
 
-/** A 301 that every cache may keep. */
-export function permanentRedirect(location: string): Response {
-  return new Response(null, { status: 301, headers: { Location: location, "Cache-Control": "public, max-age=3600", "Referrer-Policy": "no-referrer" } });
+/**
+ * aired.sh → the pages origin. A 302 that nothing caches while the move may
+ * still be undone (turning PAGES_ORIGIN off then can't leave browsers looping
+ * between the two). Once the switch is final, set PAGES_REDIRECT_PERMANENT=1
+ * for a cacheable 301 that also moves search ranking over.
+ */
+export function movedRedirect(location: string, env: PagesEnv): Response {
+  return env.PAGES_REDIRECT_PERMANENT === "1"
+    ? new Response(null, { status: 301, headers: { Location: location, "Cache-Control": "public, max-age=86400", "Referrer-Policy": "no-referrer" } })
+    : new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 }
 
 /** The pages domain aired would use; requests for it while PAGES_ORIGIN is off go back to the site. */

@@ -61,6 +61,15 @@ CREATE INDEX custom_domains_user ON custom_domains (user_id) WHERE user_id IS NO
 CREATE INDEX custom_domains_check ON custom_domains (status, checked_at);
 CREATE INDEX custom_domains_cf ON custom_domains (cf_id) WHERE cf_id IS NOT NULL;
 
+-- Every hostname aired asked Cloudflare to create, written before the call.
+-- The hourly reconcile (lib/custom-domains.ts reconcileOrphans) only ever
+-- deletes Cloudflare hostnames listed here that no domain holds, never one
+-- someone added to the zone by hand. A row goes once aired deleted it there.
+CREATE TABLE custom_hostname_ledger (
+  hostname TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
+
 -- Paths on a domain that show a page: share.yourco.com/<path> -> page.
 CREATE TABLE custom_domain_paths (
   domain_id TEXT NOT NULL,

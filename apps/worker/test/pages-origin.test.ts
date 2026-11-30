@@ -21,7 +21,14 @@ test("off unless PAGES_ORIGIN is a bare https origin on another host", () => {
   }
   assert.deepEqual(po.pagesOriginConfig(ON), { origin: "https://aired.page", host: "aired.page" });
   assert.deepEqual(po.pagesOriginConfig({ ...ON, PAGES_ORIGIN: "https://AIRED.page/" }), { origin: "https://aired.page", host: "aired.page" });
-  assert.deepEqual(po.pagesOriginConfig({ SITE_ORIGIN: "http://localhost:8787", PAGES_ORIGIN: "http://pages.localhost:8787" })?.host, "pages.localhost:8787", "local dev");
+  assert.deepEqual(po.pagesOriginConfig({ SITE_ORIGIN: "http://localhost:8787", PAGES_ORIGIN: "http://127.0.0.1:8788" })?.host, "127.0.0.1:8788", "local dev");
+  // Never the site, under it or over it, or under aired.sh: pages must not share a site with the dashboard.
+  for (const [site, pages] of [
+    [SITE, "https://pages.aired.sh"], [SITE, "https://x.y.aired.sh"], ["https://app.example.com", "https://example.com"],
+    ["https://example.com", "https://pages.example.com"], ["http://localhost:8787", "http://pages.localhost:8787"], ["https://staging.example.org", "https://aired.sh"],
+  ] as const) {
+    assert.equal(po.pagesOriginConfig({ SITE_ORIGIN: site, PAGES_ORIGIN: pages }), null, `${site} / ${pages}`);
+  }
   assert.equal(po.pageBase({}, SITE), SITE);
   assert.equal(po.pageBase(ON, SITE), "https://aired.page");
 });
@@ -51,10 +58,16 @@ test("on: aired.sh page links redirect to the pages origin, path and query kept;
     ["/embed/abc123", "https://aired.page/embed/abc123"],
   ] as const) {
     const { res, seen } = await send(`${SITE}${path}`);
-    assert.equal(res.status, 301, path);
+    // A 302 nothing caches while the move can still be undone, so turning it off can't loop.
+    assert.equal(res.status, 302, path);
+    assert.equal(res.headers.get("Cache-Control"), "no-store");
     assert.equal(res.headers.get("Location"), want, path);
     assert.equal(seen, null);
   }
+  // Once final: a cacheable 301.
+  const final = await send(`${SITE}/p/abc123`, {}, { ...ON, PAGES_REDIRECT_PERMANENT: "1" });
+  assert.equal(final.res.status, 301);
+  assert.match(final.res.headers.get("Cache-Control")!, /max-age/);
   // The owner's views, downloads, gates of open tabs and the rest of the site stay on aired.sh.
   for (const path of ["/p/abc123/presenter", "/p/abc123/pdf", "/p/abc123/as-me", "/dashboard", "/api/me", "/", "/docs"]) {
     const { res } = await send(`${SITE}${path}`);
@@ -149,4 +162,54 @@ test("off again: aired.page links go back to the same path on aired.sh, so turni
   assert.equal(res.headers.get("Location"), `${SITE}/p/abc123?r=x`);
   assert.equal(seen, null);
   assert.equal((await send("https://aired.page//evil.com", {}, { SITE_ORIGIN: SITE })).res.headers.get("Location"), `${SITE}/evil.com`);
+});
+
+test("on: each person's own data source page takes its form from the pages origin, and their sign-in callback is sent on there", async () => {
+  const { Hono } = await import("hono");
+  const { fakeD1 } = await import("./helpers/d1.ts");
+  const { fakeKv } = await import("./helpers/api-app.ts");
+  const { viewerSources, VIEWER_STATE_PREFIX } = await import("../src/routes/viewer-sources.ts");
+  const { sourceConnect } = await import("../src/routes/source-connect.ts");
+  const app = new Hono();
+  app.use("*", async (c, next) => { c.set("user" as never, null as never); c.set("requestId" as never, "t" as never); await next(); });
+  app.route("/", sourceConnect);
+  app.route("/", viewerSources);
+  const env = { ...ON, DB: fakeD1().db, PAGES_KV: fakeKv(), SESSION_SECRET: "s".repeat(40) };
+  const ctx = { waitUntil() {}, passThroughOnException() {} };
+  const go = (url: string, init: RequestInit = {}, e: Record<string, unknown> = env) =>
+    app.fetch(new Request(url, { ...init, headers: { "CF-Connecting-IP": "203.0.113.9", ...(init.headers ?? {}) } }), e as never, ctx as never);
+
+  // The form: aired's own origins pass the Origin check (then the page lookup decides); anything else, never.
+  const form = { method: "POST", body: "nonce=x&action=refresh", headers: { "Content-Type": "application/x-www-form-urlencoded" } };
+  for (const origin of ["https://aired.page", SITE]) {
+    assert.notEqual((await go("https://aired.page/p/abc123/source/tickets", { ...form, headers: { ...form.headers, Origin: origin } })).status, 403, origin);
+  }
+  for (const origin of ["null", "https://evil.example", "https://pages.aired.page"]) {
+    assert.equal((await go("https://aired.page/p/abc123/source/tickets", { ...form, headers: { ...form.headers, Origin: origin } })).status, 403, origin);
+  }
+
+  // A person's sign-in coming back to aired.sh goes on to the pages origin, path and query kept, before its state is used.
+  const state = `${VIEWER_STATE_PREFIX}${"a".repeat(43)}`;
+  const back = await go(`${SITE}/connect/mcp/callback/ocl_abcdefghijkl?state=${state}&code=xyz`);
+  assert.equal(back.status, 302);
+  assert.equal(back.headers.get("Location"), `https://aired.page/connect/mcp/callback/ocl_abcdefghijkl?state=${state}&code=xyz`);
+  // Arriving on the pages origin it's handled there (no flow in this test: expired), never sent round again.
+  assert.notEqual((await go(`https://aired.page/connect/mcp/callback/ocl_abcdefghijkl?state=${state}&code=xyz`)).status, 302);
+  // An owner's sign-in, or with the pages origin off: handled on aired.sh as before.
+  assert.notEqual((await go(`${SITE}/connect/mcp/callback/ocl_abcdefghijkl?state=${"b".repeat(43)}&code=xyz`)).status, 302);
+  assert.notEqual((await go(`${SITE}/connect/mcp/callback/ocl_abcdefghijkl?state=${state}&code=xyz`, {}, { ...env, PAGES_ORIGIN: undefined })).status, 302);
+  // And the pages origin lets these through.
+  for (const [method, path] of [["GET", "/p/abc123/source/tickets"], ["POST", "/p/abc123/source/tickets"], ["GET", "/connect/mcp/callback/ocl_abcdefghijkl"], ["GET", "/p/abc123/as-me/accept"]] as const) {
+    assert.equal(po.pagesHostDecision(new Request(`https://aired.page${path}`, { method, ...(method === "POST" ? { body: "x" } : {}) }), ON).kind, "serve", `${method} ${path}`);
+  }
+  assert.equal(po.pagesHostDecision(new Request("https://aired.page/connect/mcp/own"), ON).kind, "redirect", "an owner's own-client callback stays on aired.sh");
+});
+
+test("the code keeps the credential list in step: lib/cookies.ts's sign-in cookies are all in SITE_COOKIES", async () => {
+  const { readFileSync } = await import("node:fs");
+  const cookies = readFileSync(new URL("../src/lib/cookies.ts", import.meta.url), "utf8");
+  const names = [...cookies.matchAll(/_COOKIE_NAME = '([a-z_]+)'/g)].map((m) => m[1]!);
+  assert.ok(names.length >= 3);
+  for (const n of names) assert.ok(po.SITE_COOKIES.has(n), `${n} must be stripped on the pages origin`);
+  assert.match(readFileSync(new URL("../src/lib/pages-origin.ts", import.meta.url), "utf8"), /KEEP THIS IN STEP/);
 });

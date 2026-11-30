@@ -180,6 +180,8 @@ export type Env = {
    * e.g. https://aired.page. Unset: pages stay at aired.sh/p/<id>.
    */
   PAGES_ORIGIN?: string;
+  /** "1" once the move to PAGES_ORIGIN is final: aired.sh page links answer a cacheable 301 instead of a 302. */
+  PAGES_REDIRECT_PERMANENT?: string;
 };
 
 export type AppBindings = {

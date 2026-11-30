@@ -9,7 +9,7 @@ import { viewEvent, viewerCountry } from "../lib/view-event.ts";
 import { SANDBOX_SHIM, injectEarlyScript } from "../lib/sandbox-shim.js";
 import { injectAiredBar } from "../lib/aired-bar.js";
 import { siteOrigin } from "../lib/origin.ts";
-import { pageBase } from "../lib/pages-origin.ts";
+import { pageBase, pagesOriginConfig } from "../lib/pages-origin.ts";
 import { versionFromEtag } from "../lib/og-shot.js";
 import { imageVersion } from "../lib/thumbnail.ts";
 import { getEntitlements } from "../lib/entitlements.js";
@@ -29,7 +29,7 @@ import { servedKind, viewerDownloadLinks } from "../lib/export-formats.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
 import { liveChannelFor } from "../lib/live-channel.ts";
 import { pushToRoom } from "../lib/room-push.ts";
-import { consentCookieName, verifyConsentCookie } from "../lib/viewer-identity.ts";
+import { consentCookieName, consentCookieUser, verifyConsentCookie } from "../lib/viewer-identity.ts";
 import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
 import { openBeaconForRequest } from "./opens.ts";
@@ -41,7 +41,7 @@ import { dataPanelFor } from "../lib/data-panel.ts";
 import { refreshStaleOnOpen } from "../lib/source-runner.ts";
 import { appHeadTags, appLook, applyOfflineHeaders, installRefusal, offlineMark, ownerNamed, standaloneNotice } from "../lib/app-install.ts";
 import { stripAuthorAppTags } from "../lib/app-tags.ts";
-import { loadUserRecord } from "../lib/user-record.ts";
+import { loadUserRecord, signedInUser } from "../lib/user-record.ts";
 import { isGithubId } from "../lib/user-link.ts";
 import { iconLetter } from "../lib/app-icon.ts";
 import type { Context } from "hono";
@@ -244,12 +244,20 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   else if (viewerUser && metadata.ownerId !== null && usesDataLayer(html)) {
     const agreed = await verifyConsentCookie(c.env.SESSION_SECRET, id, viewerUser.id, getCookie(c, consentCookieName(id)), Math.floor(now / 1000)).catch(() => false);
     if (agreed) known = { kind: "aired", userId: viewerUser.id, name: viewerUser.name ?? viewerUser.login, email: viewerUser.email };
+  } else if (!viewerUser && !custom && pagesOriginConfig(c.env) !== null && metadata.ownerId !== null && usesDataLayer(html)) {
+    // On the pages origin there's no aired session: the cookie aired.sh handed over names the account (routes/page-db.ts).
+    const uid = await consentCookieUser(c.env.SESSION_SECRET, id, getCookie(c, consentCookieName(id)), Math.floor(now / 1000)).catch(() => null);
+    const rec = uid === null ? null : await loadUserRecord(c.env.PAGES_KV, uid).catch(() => null);
+    if (rec !== null) {
+      const u = signedInUser(rec);
+      known = { kind: "aired", userId: u.id, name: u.name ?? u.login, email: u.email };
+    }
   }
 
   // window.aired for pages that use the data layer (lib/collect-page.ts):
   // a per-viewer token, so the response is never cached.
   const dataLayer = await dataLayerFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMaterial(metadata.pin, metadata.access, entries), html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMaterial(metadata.pin, metadata.access, entries), html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known, pageOrigin: pageBase(c.env, siteOrigin(c.env)),
   });
   if (dataLayer !== null) {
     headers.set("Cache-Control", "private, no-store");

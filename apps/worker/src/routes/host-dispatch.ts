@@ -1,6 +1,6 @@
 import type { Env } from "../types.js";
 import { customHostOf, serveCustomHost } from "./custom-host.ts";
-import { isPagesHost, movedPageLocation, pagesHostDecision, pagesHostWhileOff, permanentRedirect } from "../lib/pages-origin.ts";
+import { isPagesHost, movedPageLocation, pagesHostDecision, pagesHostWhileOff, movedRedirect } from "../lib/pages-origin.ts";
 
 type AppFetch = (req: Request, env: Env, ctx: ExecutionContext) => Response | Promise<Response>;
 
@@ -23,6 +23,6 @@ export function dispatch(req: Request, env: Env, ctx: ExecutionContext, appFetch
   if (off !== null) return new Response(null, { status: 302, headers: { Location: off, "Cache-Control": "no-store" } });
   if (customHostOf(req, env) !== null) return serveCustomHost(req, env, ctx);
   const moved = movedPageLocation(req, env);
-  if (moved !== null) return permanentRedirect(moved);
+  if (moved !== null) return movedRedirect(moved, env);
   return appFetch(req, env, ctx);
 }

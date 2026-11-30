@@ -801,3 +801,46 @@ test("spoofed hosts: the custom-domain router never reaches the API or dashboard
   // And with a Host of aired's own, index.ts never sends it here in the first place.
   for (const h of ["aired.test", "x.workers.dev", "localhost"]) assert.equal(customHostOf(new Request(`https://${h}/api/me`), { SITE_ORIGIN: SITE }), null, h);
 });
+
+test("orphans: the reconcile never deletes a hostname aired didn't create, however old", async () => {
+  const t = await apiSetup();
+  try {
+    const old = new Date(NOW - 30 * DAY).toISOString();
+    t.fake.hostnames.set("manual", { id: "manual", hostname: "status.partner.com", status: "active", created_at: old, ssl: { status: "active" } });
+    assert.equal(await dom.reconcileOrphans(t.env.DB, CFG, NOW, t.fake.fetcher), 0);
+    assert.ok(t.fake.hostnames.has("manual"));
+    // One aired created (on the ledger) and no row holds: removed, and off the ledger.
+    t.raw.prepare("INSERT INTO custom_hostname_ledger (hostname, created_at) VALUES ('lost.acme.com', 1)").run();
+    t.fake.hostnames.set("lost", { id: "lost", hostname: "lost.acme.com", status: "pending", created_at: old, ssl: { status: "initializing" } });
+    assert.equal(await dom.reconcileOrphans(t.env.DB, CFG, NOW, t.fake.fetcher), 1);
+    assert.deepEqual([...t.fake.hostnames.keys()], ["manual"]);
+    assert.equal(t.count("custom_hostname_ledger"), 0);
+    // A live domain is on the ledger while it lives, and off it once removed.
+    await t.live(PRO, "share.acme.com");
+    assert.equal(t.count("custom_hostname_ledger"), 1);
+    await t.call("/api/domains/share.acme.com", { method: "DELETE", headers: t.as(PRO) });
+    assert.equal(t.count("custom_hostname_ledger"), 0);
+  } finally {
+    t.restore();
+  }
+});
+
+test("suspended: if Cloudflare's delete failed, the cron retries it until the hostname is gone", async () => {
+  const t = await apiSetup();
+  try {
+    await t.live(PRO, "share.acme.com");
+    t.fake.setDown(true);
+    const res = await t.post("/api/admin/domains/share.acme.com/suspend", { reason: "phishing" }, { "X-Admin-Token": ADMIN });
+    assert.equal(((await res.json()) as { cloudflare_removed: boolean }).cloudflare_removed, false);
+    assert.ok(t.row("share.acme.com", PRO)!.cf_id, "still at Cloudflare");
+    await dom.runDomainChecks(t.env.DB, CFG, NOW, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.ok(t.row("share.acme.com", PRO)!.cf_id, "Cloudflare still down");
+    t.fake.setDown(false);
+    await dom.runDomainChecks(t.env.DB, CFG, NOW + 60_000, { fetcher: t.fake.fetcher, reconcile: false });
+    assert.equal(t.row("share.acme.com", PRO)!.cf_id, null);
+    assert.equal(t.row("share.acme.com", PRO)!.status, "suspended");
+    assert.equal(t.fake.hostnames.size, 0);
+  } finally {
+    t.restore();
+  }
+});

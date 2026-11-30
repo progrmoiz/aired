@@ -1,3 +1,5 @@
+import { pagesOriginConfig } from "../lib/pages-origin.ts";
+import { VIEWER_STATE_PREFIX } from "./viewer-sources.ts";
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { rateLimit } from "../middleware/rate-limit.js";
@@ -88,6 +90,12 @@ async function connected(c: Context<AppBindings>, row: ConnectionRow, flow: Flow
 async function callback(c: Context<AppBindings>, ref: string | null): Promise<Response> {
   const state = c.req.query("state") ?? "";
   if (!/^[A-Za-z0-9_-]{20,200}$/.test(state)) return page(c, 400, "That sign-in link isn't complete", "<p>Start connecting the server again from the dashboard or with <b>aired source connect</b>.</p>");
+  // A person's own sign-in started on the pages origin (lib/pages-origin.ts): their browser's
+  // cookie is there, so the code goes on there, before the one-use state is taken. Same path.
+  const pages = pagesOriginConfig(c.env);
+  if (pages !== null && ref !== null && state.startsWith(VIEWER_STATE_PREFIX) && new URL(c.req.url).host !== pages.host) {
+    return new Response(null, { status: 302, headers: { Location: `${pages.origin}${c.req.path}${new URL(c.req.url).search}`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+  }
   const now = Date.now();
   const row = await takeFlow(c.env.DB, await sha256Hex(state), now);
   if (row === null) return page(c, 410, "This sign-in has expired or was already used", "<p>Start connecting the server again from the dashboard or with <b>aired source connect</b>.</p>");
