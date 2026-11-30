@@ -85,27 +85,29 @@ function peopleInserts(db: D1Database, roomId: string, entries: readonly string[
 }
 
 /**
- * A new room with its items and list, in one batch, only while the owner has
- * fewer than `maxRooms` (counted in the same statement, so two creates at
- * once can't both pass the limit). False when the limit was reached.
+ * A new room, only while the owner has fewer than `maxRooms` (counted in the
+ * same statement, so two creates at once can't both pass the limit), then
+ * its items and list. False when the limit was reached. If the items can't
+ * be written the room goes again and the error is thrown.
  */
 export async function createRoom(db: D1Database, room: RoomRow, pageIds: readonly string[], people: readonly string[], maxRooms: number): Promise<boolean> {
-  const results = await db.batch([
-    db
-      .prepare(
-        `INSERT INTO rooms (id, owner_id, name, access, pin_hash, allow_download, expires_at, gate_v, created_at, updated_at)
-         SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE (SELECT COUNT(*) FROM rooms WHERE owner_id = ? AND deleted_at IS NULL) < ?`,
-      )
-      .bind(room.id, room.ownerId, room.name, room.access, room.pinHash, room.allowDownload ? 1 : 0, room.expiresAt, room.createdAt, room.updatedAt, room.ownerId, maxRooms),
-    ...itemInserts(db, room.id, pageIds, room.createdAt),
-    ...peopleInserts(db, room.id, people, room.createdAt),
-  ]);
-  const inserted = (results[0]?.meta?.changes ?? 0) === 1;
-  if (!inserted) {
-    // The limit was reached: nothing of this id may stay.
-    await db.batch([db.prepare("DELETE FROM room_items WHERE room_id = ?").bind(room.id), db.prepare("DELETE FROM room_people WHERE room_id = ?").bind(room.id)]);
+  const inserted = await db
+    .prepare(
+      `INSERT INTO rooms (id, owner_id, name, access, pin_hash, allow_download, expires_at, gate_v, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE (SELECT COUNT(*) FROM rooms WHERE owner_id = ? AND deleted_at IS NULL) < ?`,
+    )
+    .bind(room.id, room.ownerId, room.name, room.access, room.pinHash, room.allowDownload ? 1 : 0, room.expiresAt, room.createdAt, room.updatedAt, room.ownerId, maxRooms)
+    .run();
+  if ((inserted.meta?.changes ?? 0) !== 1) return false;
+  const rest = [...itemInserts(db, room.id, pageIds, room.createdAt), ...peopleInserts(db, room.id, people, room.createdAt)];
+  if (rest.length === 0) return true;
+  try {
+    await db.batch(rest);
+  } catch (err) {
+    await db.batch([db.prepare("DELETE FROM room_items WHERE room_id = ?").bind(room.id), db.prepare("DELETE FROM room_people WHERE room_id = ?").bind(room.id), db.prepare("DELETE FROM rooms WHERE id = ?").bind(room.id)]).catch(() => {});
+    throw err;
   }
-  return inserted;
+  return true;
 }
 
 export type RoomChange = {
@@ -122,8 +124,25 @@ export type RoomChange = {
   bumpGate?: boolean;
 };
 
-/** Apply a change to the owner's room in one batch. False when the room is gone. */
+/**
+ * Apply a change to the owner's room. The item and people lists go first
+ * (one batch each way, so a visitor never sees half of an old list), then
+ * the room row with its new gate: a list that shrank is checked on every
+ * visit anyway, so nobody taken off gets in between the two. The caller has
+ * checked the room is the owner's. False when the room is gone.
+ */
 export async function updateRoom(db: D1Database, id: string, ownerId: number, change: RoomChange, now: number): Promise<boolean> {
+  const lists: D1PreparedStatement[] = [];
+  const mine = "EXISTS (SELECT 1 FROM rooms WHERE id = ? AND owner_id = ? AND deleted_at IS NULL)";
+  if (change.items !== undefined) {
+    lists.push(db.prepare(`DELETE FROM room_items WHERE room_id = ? AND ${mine}`).bind(id, id, ownerId));
+    lists.push(...itemInserts(db, id, change.items, now));
+  }
+  if (change.people !== undefined) {
+    lists.push(db.prepare(`DELETE FROM room_people WHERE room_id = ? AND ${mine}`).bind(id, id, ownerId));
+    lists.push(...peopleInserts(db, id, change.people, now));
+  }
+  if (lists.length > 0) await db.batch(lists);
   const sets: string[] = ["updated_at = ?"];
   const args: unknown[] = [now];
   if (change.name !== undefined) { sets.push("name = ?"); args.push(change.name); }
@@ -132,17 +151,8 @@ export async function updateRoom(db: D1Database, id: string, ownerId: number, ch
   if (change.allowDownload !== undefined) { sets.push("allow_download = ?"); args.push(change.allowDownload ? 1 : 0); }
   if (change.expiresAt !== undefined) { sets.push("expires_at = ?"); args.push(change.expiresAt); }
   if (change.bumpGate === true) sets.push("gate_v = gate_v + 1");
-  const stmts: D1PreparedStatement[] = [db.prepare(`UPDATE rooms SET ${sets.join(", ")} WHERE id = ? AND owner_id = ? AND deleted_at IS NULL`).bind(...args, id, ownerId)];
-  if (change.items !== undefined) {
-    stmts.push(db.prepare("DELETE FROM room_items WHERE room_id = ? AND EXISTS (SELECT 1 FROM rooms WHERE id = ? AND owner_id = ? AND deleted_at IS NULL)").bind(id, id, ownerId));
-    stmts.push(...itemInserts(db, id, change.items, now));
-  }
-  if (change.people !== undefined) {
-    stmts.push(db.prepare("DELETE FROM room_people WHERE room_id = ?").bind(id));
-    stmts.push(...peopleInserts(db, id, change.people, now));
-  }
-  const results = await db.batch(stmts);
-  return (results[0]?.meta?.changes ?? 0) === 1;
+  const r = await db.prepare(`UPDATE rooms SET ${sets.join(", ")} WHERE id = ? AND owner_id = ? AND deleted_at IS NULL`).bind(...args, id, ownerId).run();
+  return (r.meta?.changes ?? 0) === 1;
 }
 
 /** The room's item ids in order, as stored (whatever state their pages are in). */
@@ -203,14 +213,15 @@ export async function getRoomPeople(db: D1Database, roomId: string): Promise<str
 
 /** Delete the owner's room: marked first (so nothing opens through it), then its items, list, visits and codes. */
 export async function deleteRoom(db: D1Database, id: string, ownerId: number, now: number, codeSubject: string): Promise<boolean> {
-  const results = await db.batch([
-    db.prepare("UPDATE rooms SET deleted_at = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").bind(now, now, id, ownerId),
-    db.prepare("DELETE FROM room_items WHERE room_id = ? AND EXISTS (SELECT 1 FROM rooms WHERE id = ? AND owner_id = ?)").bind(id, id, ownerId),
-    db.prepare("DELETE FROM room_people WHERE room_id = ? AND EXISTS (SELECT 1 FROM rooms WHERE id = ? AND owner_id = ?)").bind(id, id, ownerId),
+  const r = await db.prepare("UPDATE rooms SET deleted_at = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND deleted_at IS NULL").bind(now, now, id, ownerId).run();
+  if ((r.meta?.changes ?? 0) !== 1) return false;
+  await db.batch([
+    db.prepare("DELETE FROM room_items WHERE room_id = ?").bind(id),
+    db.prepare("DELETE FROM room_people WHERE room_id = ?").bind(id),
     db.prepare("DELETE FROM room_views WHERE room_id = ? AND owner_id = ?").bind(id, ownerId),
     db.prepare("DELETE FROM access_codes WHERE page_id = ?").bind(codeSubject),
   ]);
-  return (results[0]?.meta?.changes ?? 0) === 1;
+  return true;
 }
 
 /** Whether this room load has written anything yet (its first beacon takes from the daily budgets). */
