@@ -12,7 +12,7 @@ import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { getEntitlements } from "../lib/entitlements.js";
 import { isEmail, normalizeEmail, onList, fromEntries } from "../lib/access-list.ts";
 import { ACCESS_COOKIE_SECONDS, ACCESS_RATE_LIMITS, CODE_MAX_ATTEMPTS, CODE_TTL_MS } from "../lib/access-limits.ts";
-import { accessCookieName, accessCookieValue, cleanCode, codeHash, emailKey, newCode, verifyAccessCookie } from "../lib/access-code.ts";
+import { accessCookieName, accessCookieValue, cleanCode, codeHash, emailKey, newCode, ownerAccessCookieName, ownerAccessCookieValue, verifyAccessCookie, verifyOwnerAccessCookie } from "../lib/access-code.ts";
 import { durableUsed, getAccessEntries, listVisitors, putCode, recordVisit, useCode } from "../lib/access-store.ts";
 import { accessCodeEmail, emailSenderFor } from "../lib/email-sender.ts";
 import { accessGatePage, gateHeaders, newNonce } from "../lib/access-page.ts";
@@ -176,9 +176,11 @@ access.post("/p/:id/access/verify", async (c) => {
   }
 
   let allowed = false;
+  let ownerId: number | null = null;
   try {
     const key = await emailKey(c.env.SESSION_SECRET, email);
     const page = await restrictedPage(c.env.PAGES_KV, id);
+    ownerId = page?.ownerId ?? null;
     const result = page === null ? "none" : await useCode(c.env.DB, id, key, await codeHash(c.env.SESSION_SECRET, id, key, code), now, CODE_MAX_ATTEMPTS);
     if (result === "ok") {
       // Still on the list: the owner may have taken them off since the code went out.
@@ -200,16 +202,23 @@ access.post("/p/:id/access/verify", async (c) => {
   // Lax, not Strict: the link is usually opened from an email or chat app,
   // and a Strict cookie isn't sent on that first navigation.
   c.header("Set-Cookie", `${accessCookieName(id)}=${value}; Path=/p/${id}; HttpOnly; Secure; SameSite=Lax; Max-Age=${ACCESS_COOKIE_SECONDS}`);
+  // And this owner's other "only these people" pages, while the email stays on their lists.
+  if (ownerId !== null) {
+    const ownerValue = await ownerAccessCookieValue(c.env.SESSION_SECRET, ownerId, email, expSec);
+    c.header("Set-Cookie", `${ownerAccessCookieName(ownerId)}=${ownerValue}; Path=/p/; HttpOnly; Secure; SameSite=Lax; Max-Age=${ACCESS_COOKIE_SECONDS}`, { append: true });
+  }
   c.header("Cache-Control", "no-store");
   return c.json({ ok: true });
 });
 
 /**
  * The viewer's check for an "only these people" page. The signed-in owner
- * always gets in (and isn't logged). Anyone else needs an `acc_<id>` cookie
- * for an email that is on the list as it is now. Returns the visitor's
- * email (null for the owner), or the response to send instead: the gate,
- * or a 503 when the list can't be read (fail closed).
+ * always gets in (and isn't logged). Anyone else needs an `acc_<id>` cookie,
+ * or the owner-wide `acco_<owner>` one from a code on another of this
+ * owner's pages, for an email that is on this page's list as it is now.
+ * No new code is asked for then, but the list is read on every visit.
+ * Returns the visitor's email (null for the owner), or the response to send
+ * instead: the gate, or a 503 when the list can't be read (fail closed).
  */
 export async function accessGate(
   c: Context<AppBindings>,
@@ -221,8 +230,10 @@ export async function accessGate(
   const user = c.get("user");
   const isOwner = user !== null && user !== undefined && ownerId !== null && user.id === ownerId;
   if (!isOwner && (ownerId === null || !c.env.SESSION_SECRET)) return gate();
-  const email = isOwner ? null : await verifyAccessCookie(c.env.SESSION_SECRET, id, getCookie(c, accessCookieName(id)), Math.floor(Date.now() / 1000));
-  if (!isOwner && email === null) return gate();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const pageEmail = isOwner ? null : await verifyAccessCookie(c.env.SESSION_SECRET, id, getCookie(c, accessCookieName(id)), nowSec);
+  const ownerEmail = isOwner || ownerId === null ? null : await verifyOwnerAccessCookie(c.env.SESSION_SECRET, ownerId, getCookie(c, ownerAccessCookieName(ownerId)), nowSec);
+  if (!isOwner && pageEmail === null && ownerEmail === null) return gate();
   // The list, as it is now: who may come in, and what the page's data-layer tokens are tied to.
   let entries: string[];
   try {
@@ -234,10 +245,13 @@ export async function accessGate(
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "Retry-After": "30" },
     });
   }
-  if (email !== null && !onList(email, entries)) {
+  if (isOwner) return { email: null, entries };
+  const email = [pageEmail, ownerEmail].find((e): e is string => e !== null && onList(e, entries)) ?? null;
+  if (email === null) {
     const res = gate();
-    // The cookie is no good any more: take it away.
-    res.headers.append("Set-Cookie", `${accessCookieName(id)}=; Path=/p/${id}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
+    // This page's cookie is no good any more: take it away. The owner-wide
+    // one stays, since it may still open the owner's other pages.
+    if (pageEmail !== null) res.headers.append("Set-Cookie", `${accessCookieName(id)}=; Path=/p/${id}; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
     return res;
   }
   return { email, entries };

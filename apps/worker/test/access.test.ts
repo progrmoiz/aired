@@ -258,9 +258,16 @@ async function setup(opts: { email?: boolean } = {}) {
     await send(id, email);
     const res = await verify(id, email, lastCode()!);
     assert.equal(res.status, 200);
-    return res.headers.get("Set-Cookie")!.split(";")[0]!;
+    return res.headers.getSetCookie()[0]!.split(";")[0]!;
   };
-  return { db, raw, env, kv, mail, fetch, jsonReq, share, send, verify, lastCode, signInAs };
+  /** The owner-wide cookie the same code hands out. */
+  const ownerCookieFor = async (id: string, email: string) => {
+    await send(id, email);
+    const res = await verify(id, email, lastCode()!);
+    assert.equal(res.status, 200);
+    return res.headers.getSetCookie().find((c) => c.startsWith("acco_"))!.split(";")[0]!;
+  };
+  return { db, raw, env, kv, mail, fetch, jsonReq, share, send, verify, lastCode, signInAs, ownerCookieFor };
 }
 
 const body = async (res: Response) => (await res.json()) as Record<string, any>;
@@ -318,9 +325,10 @@ test("email, then code, then the page: a listed person gets in for 30 days", asy
   const code = t.lastCode()!;
   const ok = await t.verify("report", "alice@client.com", `${code.slice(0, 3)} ${code.slice(3)}`);
   assert.equal(ok.status, 200);
-  const cookie = ok.headers.get("Set-Cookie")!;
-  assert.match(cookie, /^acc_report=\d+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+; Path=\/p\/report; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/);
-  const page = await t.fetch("/p/report", { headers: { Cookie: cookie.split(";")[0]! } });
+  const [cookie, ownerCookie] = ok.headers.getSetCookie();
+  assert.match(cookie!, /^acc_report=\d+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+; Path=\/p\/report; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/);
+  assert.match(ownerCookie!, /^acco_7=\d+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+; Path=\/p\/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000$/);
+  const page = await t.fetch("/p/report", { headers: { Cookie: cookie!.split(";")[0]! } });
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Secret numbers/);
   assert.equal(page.headers.get("Cache-Control"), "private, no-store");
@@ -420,6 +428,55 @@ test("the cookie is scoped to one page", async () => {
   const swapped = cookie.replace("acc_report=", "acc_other=");
   assert.match(await (await t.fetch("/p/other", { headers: { Cookie: swapped } })).text(), /This page is private/);
   assert.match(await (await t.fetch("/p/report", { headers: { Cookie: cookie } })).text(), /Secret numbers/);
+});
+
+test("a code on one page remembers the browser on the same owner's other pages, without a new code", async () => {
+  const t = await setup();
+  await t.share("report", { mode: "people", emails: ["alice@client.com"] });
+  await t.share("other", { mode: "people", emails: ["alice@client.com"] });
+  const owner = await t.ownerCookieFor("report", "alice@client.com");
+  const mails = t.mail.length;
+  const res = await t.fetch("/p/other", { headers: { Cookie: owner } });
+  assert.match(await res.text(), /Secret numbers/);
+  assert.equal(t.mail.length, mails, "no new code was sent");
+  // The visit is logged under the remembered email.
+  const log = await body(await t.fetch("/api/pages/other/access", { user: 7 }));
+  assert.deepEqual((log.visitors as Array<{ email: string }>).map((v) => v.email), ["alice@client.com"]);
+});
+
+test("the owner-wide cookie still needs the email on this page's list, now, and is bound to its owner and email", async () => {
+  const t = await setup();
+  await t.share("report", { mode: "people", emails: ["alice@client.com", "bob@client.com"] });
+  await t.share("other", { mode: "people", emails: ["bob@client.com"] });
+  const owner = await t.ownerCookieFor("report", "alice@client.com");
+  // Not on the other page's list: the gate, and the cookie is kept for the pages she is on.
+  const res = await t.fetch("/p/other", { headers: { Cookie: owner } });
+  assert.match(await res.text(), /This page is private/);
+  assert.ok(!(res.headers.get("Set-Cookie") ?? "").includes("acco_7=;"));
+  // Taken off the list she got it on: locked out there too, with no new code asked.
+  await t.share("report", { mode: "people", emails: ["bob@client.com"] });
+  assert.match(await (await t.fetch("/p/report", { headers: { Cookie: owner } })).text(), /This page is private/);
+  // Another owner's page: the cookie names owner 7, so it's no use for owner 8's.
+  (t.env as Record<string, unknown>).BILLING_ENABLED = undefined;
+  await t.share("theirs", { mode: "people", emails: ["alice@client.com"] }, 8);
+  assert.match(await (await t.fetch("/p/theirs", { headers: { Cookie: owner.replace("acco_7=", "acco_8=") } })).text(), /This page is private/);
+  // Edited email or expiry: the MAC doesn't match.
+  const [, exp, , mac] = /^acco_7=(\d+)\.([^.]+)\.(.+)$/.exec(owner)!;
+  const bob = Buffer.from("bob@client.com").toString("base64url");
+  await t.share("report", { mode: "people", emails: ["alice@client.com", "bob@client.com"] });
+  assert.match(await (await t.fetch("/p/report", { headers: { Cookie: `acco_7=${exp}.${bob}.${mac}` } })).text(), /This page is private/);
+  assert.match(await (await t.fetch("/p/report", { headers: { Cookie: owner.replace(/=\d+\./, `=${Number(exp) + 1}.`) } })).text(), /This page is private/);
+  assert.match(await (await t.fetch("/p/report", { headers: { Cookie: owner } })).text(), /Secret numbers/, "back on the list: in again");
+});
+
+test("an expired owner-wide cookie opens nothing", async () => {
+  const { ownerAccessCookieValue, verifyOwnerAccessCookie } = await import("../src/lib/access-code.ts");
+  const now = Math.floor(Date.now() / 1000);
+  const v = await ownerAccessCookieValue(SECRET, 7, "alice@client.com", now + 60);
+  assert.equal(await verifyOwnerAccessCookie(SECRET, 7, v, now), "alice@client.com");
+  assert.equal(await verifyOwnerAccessCookie(SECRET, 7, v, now + 61), null);
+  assert.equal(await verifyOwnerAccessCookie(SECRET, 8, v, now), null);
+  assert.equal(await verifyOwnerAccessCookie("another-secret-0123456789", 7, v, now), null);
 });
 
 test("taking someone off the list locks them out on their next visit and clears the cookie", async () => {

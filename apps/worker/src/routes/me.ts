@@ -21,9 +21,9 @@ import { billingEnabled, getEntitlements, isEntitled } from '../lib/entitlements
 import { getCustomerId, getSubscription } from '../lib/billing/store.js';
 import { blocksAccountDeletion, deleteAccountRows } from '../lib/billing/forget.js';
 import { deleteRemovedVersions, removeOwnerVersionsStatement } from '../lib/page-versions.ts';
-import { identityEmails } from '../lib/users.js';
+import { identityEmails, workosUserIds } from '../lib/users.js';
 import { revokeMcpGrants } from './mcp-oauth.js';
-import { workosEnabled, workosLogoutUrl } from '../lib/workos.js';
+import { endWorkosSession, revokeAllWorkosSessions, workosEnabled } from '../lib/workos.js';
 import { listActiveSubscriptions } from '../lib/billing/stripe.js';
 import { isMissingCustomer } from '../lib/billing/stripe-shapes.js';
 import type { StoredSubscription } from '../lib/billing/store.js';
@@ -514,15 +514,41 @@ me.post('/sign-out-everywhere', requireWebSession, requireCsrfHeader, async (c) 
     return c.json({ error: 'Could not sign out everywhere. Please try again.' }, 503);
   }
   clearSessionCookie(c);
-  // End this browser's AuthKit session too, as sign-out does.
   const workosSession = readWorkosSessionCookie(c);
   if (workosSession !== null) clearWorkosSessionCookie(c);
-  return c.json(
-    workosSession !== null && workosEnabled(c.env)
-      ? { ok: true, redirect: workosLogoutUrl(c.env, workosSession) }
-      : { ok: true },
-  );
+  return c.json({ ok: true, ...(await endEveryWorkosSession(c.env, userId, workosSession)) });
 });
+
+export const WORKOS_UNREACHABLE =
+  'You’re signed out of aired everywhere, but WorkOS (which aired uses for sign-in) couldn’t be reached to end its sign-in on your other devices. If a device is lost, sign out everywhere again in a few minutes.';
+
+/**
+ * Sign out everywhere and account deletion: end every AuthKit session of
+ * this account, on every device, or AuthKit would sign a lost device
+ * straight back in with a new aired session. aired's own sessions are
+ * already retired by then. If WorkOS can't be reached, the reply says so;
+ * this browser's session then ends the old way (WorkOS's logout page).
+ */
+async function endEveryWorkosSession(
+  env: AppBindings['Bindings'],
+  userId: number,
+  thisBrowser: string | null,
+  ids?: string[] | null,
+): Promise<{ redirect?: string; warning?: string }> {
+  if (!workosEnabled(env)) return {};
+  // `ids`: already read (account deletion reads them before the rows go; null if that read failed).
+  let workosIds: string[] | null = ids === undefined ? null : ids;
+  if (ids === undefined) {
+    try {
+      workosIds = await workosUserIds(env.DB, userId);
+    } catch (err) {
+      console.error('Failed to read WorkOS identities:', err);
+    }
+  }
+  const all = workosIds === null ? { ok: false } : await revokeAllWorkosSessions(env, workosIds);
+  if (all.ok) return {};
+  return { warning: WORKOS_UNREACHABLE, ...(thisBrowser !== null ? await endWorkosSession(env, thisBrowser) : {}) };
+}
 
 // DELETE /api/me — delete the authenticated user's account
 me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
@@ -574,6 +600,13 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     linkedEmails = await identityEmails(c.env.DB, userId);
   } catch (err) {
     console.error('Failed to read identity emails during account deletion:', err);
+  }
+  // And its WorkOS user ids, to end their sessions on every device below.
+  let linkedWorkosIds: string[] | null = null;
+  try {
+    linkedWorkosIds = await workosUserIds(c.env.DB, userId);
+  } catch (err) {
+    console.error('Failed to read WorkOS identities during account deletion:', err);
   }
   // Every other session (other browsers, CLI tokens) and MCP connection of
   // this account stops working, not just the one making this request. First,
@@ -696,18 +729,14 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     console.error('Failed to delete user record:', err);
   }
 
-  // Step 3: Clear session cookie, and end the AuthKit session too (as sign-out
-  // does), or the next Log in in this browser signs straight back in.
+  // Step 3: Clear session cookie, and end the account's AuthKit sessions on
+  // every device, or AuthKit would sign one straight back in.
   clearSessionCookie(c);
   const workosSession = readWorkosSessionCookie(c);
   if (workosSession !== null) clearWorkosSessionCookie(c);
 
   // Step 4: Return immediately
-  const response = c.json(
-    workosSession !== null && workosEnabled(c.env)
-      ? { ok: true, redirect: workosLogoutUrl(c.env, workosSession) }
-      : { ok: true },
-  );
+  const response = c.json({ ok: true, ...(await endEveryWorkosSession(c.env, userId, workosSession, linkedWorkosIds)) });
 
   // Step 5: waitUntil — bring the released pages' KV records in line, and
   // delete this account's keys in the retired KV owner and project indexes.

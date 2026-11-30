@@ -1,7 +1,7 @@
-// The avatar and its menu: account, plan, AI tools, the theme, sign out.
+// The avatar and its menu: account, plan, AI tools, the theme, sign out (here or everywhere).
 // Used by the real dashboard and the mockups (which pass no handlers).
 import { useState } from 'react'
-import { CompassIcon, CreditCardIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MoonIcon, PlugIcon, SunIcon, UserIcon } from 'lucide-react'
+import { CompassIcon, CreditCardIcon, KeyRoundIcon, LogOutIcon, MonitorIcon, MonitorSmartphoneIcon, MoonIcon, PlugIcon, SunIcon, UserIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem,
@@ -15,9 +15,11 @@ export function UserBadge({ initial, className }: { initial: string; className?:
   return <span aria-hidden="true" className={cn('grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-(--aired-avatar-from) to-(--aired-avatar-to) text-sm font-medium text-(--aired-avatar-text)', className)}>{initial}</span>
 }
 
-export function AccountMenu({ name, plan, initial, defaultOpen, theme, onTheme, onSignOut, onSetup }: {
+export function AccountMenu({ name, plan, initial, defaultOpen, theme, onTheme, onSignOut, onSignOutEverywhere, onSetup }: {
   name: string; plan: string; initial: string; defaultOpen?: boolean
   theme?: ThemePref; onTheme?: (t: ThemePref) => void; onSignOut?: () => Promise<void> | void
+  /** Opens the "sign out on every device" confirmation. */
+  onSignOutEverywhere?: () => void
   /** Reopens the first-run "How do you make pages?" step. */
   onSetup?: () => void
 }) {
@@ -50,6 +52,7 @@ export function AccountMenu({ name, plan, initial, defaultOpen, theme, onTheme, 
         <DropdownMenuItem disabled={signingOut} onClick={async () => { if (!onSignOut) return; setSigningOut(true); try { await onSignOut() } finally { setSigningOut(false) } }}>
           <LogOutIcon />{signingOut ? 'Signing out…' : 'Sign out'}
         </DropdownMenuItem>
+        {onSignOutEverywhere && <DropdownMenuItem disabled={signingOut} onClick={onSignOutEverywhere}><MonitorSmartphoneIcon />Sign out everywhere…</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   )

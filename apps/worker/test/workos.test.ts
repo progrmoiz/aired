@@ -81,7 +81,7 @@ test("every Log in link and signed-out redirect goes through /auth/login", () =>
 
 test("a GitHub sign-in through WorkOS whose GitHub id can't be read may only reach an existing account", () => {
   const workos = readFileSync(new URL("../src/routes/auth-workos.ts", import.meta.url), "utf8");
-  assert.match(workos, /if \(!auth\.result\.providerAccessToken\) \{[\s\S]*?githubUnreadable = true;/);
+  assert.match(workos, /if \(!result\.providerAccessToken\) \{[\s\S]*?githubUnreadable = true;/);
   assert.match(workos, /requireExisting: githubUnreadable,/);
   assert.match(workos, /if \(err instanceof NoExistingAccountError\) return failed\(c, 'github_unavailable'\);/);
 });
@@ -98,7 +98,8 @@ test("signing out of aired also ends the AuthKit session", () => {
   assert.equal(url.searchParams.get("session_id"), "session_9");
   assert.equal(url.searchParams.get("return_to"), "https://aired.sh/");
   const auth = readFileSync(new URL("../src/routes/auth.ts", import.meta.url), "utf8");
-  assert.match(auth, /if \(workosEnabled\(c\.env\)\) return c\.json\(\{ ok: true, redirect: workosLogoutUrl\(c\.env, workosSession\) \}\);/);
+  // Revoked from the server so the browser stays on aired; the logout URL is the fallback (lib/workos.ts endWorkosSession, test/signin.test.ts).
+  assert.match(auth, /if \(workosEnabled\(c\.env\)\) return c\.json\(\{ ok: true, \.\.\.\(await endWorkosSession\(c\.env, workosSession\)\) \}\);/);
   const dash = readFileSync(new URL("../../dashboard/src/lib/api.ts", import.meta.url), "utf8");
   assert.match(dash, /\/\^https:\\\/\\\/api\\\.workos\\\.com\\\/\/\.test\(data\.redirect\)/, "the dashboard only follows WorkOS logout URLs");
 });

@@ -4,13 +4,14 @@ import { kvKeys, generateOpaqueId, CLI_SESSION_MAX_AGE_SECONDS } from '@aired/co
 import { signSession } from './jwt.js';
 import { setSessionCookie, clearOAuthStateCookie } from './cookies.js';
 import { isAllowedReturn } from './return-path.js';
+import { SHORT_WEB_SESSION_SECONDS, WEB_SESSION_SECONDS } from './session-lifetime.ts';
 
 export { isAllowedReturn };
 
 /**
- * The end of every sign-in (GitHub or WorkOS): mint the session and hand it
- * to the browser (cookie, then the return path) or to the CLI (one-time code
- * on its localhost port).
+ * The end of every sign-in (GitHub, WorkOS AuthKit, the CLI's Continue as): mint the
+ * session and hand it to the browser (cookie, then the return path) or to
+ * the CLI (one-time code on its localhost port).
  */
 
 /** Constant-time string comparison to prevent timing attacks. */
@@ -21,52 +22,83 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-export type AuthState = { port?: number; client_state?: string; return?: string };
+/**
+ * What a sign-in was started for. `remember` false: a short session for a
+ * shared computer (lib/session-lifetime.ts); missing means remembered.
+ */
+export type AuthState = { port?: number; client_state?: string; return?: string; remember?: boolean };
 
-export async function finishSignIn(
+export type SignedInAccount = { id: number; login: string; email: string | null; name: string | null };
+
+/**
+ * Mint what a finished sign-in hands out and say where the browser goes.
+ *
+ * Website sign-ins get the session cookie. CLI sign-ins (a port) get a
+ * one-time code on localhost for a 365-day CLI token; the browser that just
+ * signed in also gets the website cookie (unless `keepWebSession`, when it
+ * already has one), so the dashboard and connecting an AI app afterwards
+ * need no second sign-in.
+ */
+export async function completeSignIn(
   c: Context<AppBindings>,
-  user: { id: number; login: string; email: string | null; name: string | null },
+  user: SignedInAccount,
   authState: AuthState,
-): Promise<Response> {
-  // CLI flow (port present) gets a long-lived, non-rotating token; the web
-  // cookie keeps the default sliding 30-day lifetime.
+  opts: {
+    keepWebSession?: boolean;
+    /**
+     * When the person actually signed in, if not just now: "Continue as"
+     * mints a CLI token from an existing website session, and the token
+     * keeps that session's sign-in time so sign-out-everywhere retires it.
+     */
+    authTime?: number;
+  } = {},
+): Promise<{ ok: true; location: string } | { ok: false }> {
   const isCliFlow = typeof authState.port === 'number';
+  const remember = authState.remember !== false;
+  const claims = { sub: user.id, login: user.login, email: user.email, name: user.name };
 
-  let jwt: string;
+  let webJwt: string | null = null;
   try {
-    jwt = await signSession(
-      { sub: user.id, login: user.login, email: user.email, name: user.name },
-      c.env.SESSION_SECRET,
-      isCliFlow ? CLI_SESSION_MAX_AGE_SECONDS : undefined,
-      { kind: isCliFlow ? 'cli' : 'web' },
-    );
+    if (!opts.keepWebSession) {
+      webJwt = await signSession(claims, c.env.SESSION_SECRET, remember ? WEB_SESSION_SECONDS : SHORT_WEB_SESSION_SECONDS, { kind: 'web', remember });
+    }
   } catch (err) {
     console.error('Failed to mint JWT:', err);
-    return c.redirect('/?login_failed=1', 302);
+    return { ok: false };
   }
 
   clearOAuthStateCookie(c);
 
   if (isCliFlow) {
+    let cliJwt: string;
+    try {
+      cliJwt = await signSession(claims, c.env.SESSION_SECRET, CLI_SESSION_MAX_AGE_SECONDS, {
+        kind: 'cli',
+        ...(typeof opts.authTime === 'number' ? { authTime: opts.authTime } : {}),
+      });
+    } catch (err) {
+      console.error('Failed to mint CLI JWT:', err);
+      return { ok: false };
+    }
     const cliCode = generateOpaqueId();
     const clientState = authState.client_state ?? '';
     try {
-      await c.env.PAGES_KV.put(
-        kvKeys.cliCode(cliCode),
-        JSON.stringify({ jwt, client_state: clientState }),
-        { expirationTtl: 60 },
-      );
+      await c.env.PAGES_KV.put(kvKeys.cliCode(cliCode), JSON.stringify({ jwt: cliJwt, client_state: clientState }), { expirationTtl: 60 });
     } catch (err) {
       console.error('Failed to write cli_code KV:', err);
-      return c.redirect('/?login_failed=1', 302);
+      return { ok: false };
     }
-    return c.redirect(
-      `http://localhost:${authState.port}/?code=${encodeURIComponent(cliCode)}&state=${encodeURIComponent(clientState)}`,
-      302,
-    );
+    if (webJwt !== null) setSessionCookie(c, webJwt, remember);
+    return { ok: true, location: `http://localhost:${authState.port}/?code=${encodeURIComponent(cliCode)}&state=${encodeURIComponent(clientState)}` };
   }
 
-  setSessionCookie(c, jwt);
+  if (webJwt !== null) setSessionCookie(c, webJwt, remember);
   const returnPath = isAllowedReturn(authState.return ?? '') ? (authState.return ?? '/dashboard') : '/dashboard';
-  return c.redirect(returnPath, 302);
+  return { ok: true, location: returnPath };
+}
+
+/** completeSignIn as a redirect: the browser goes on, or back to the home page's failure note. */
+export async function finishSignIn(c: Context<AppBindings>, user: SignedInAccount, authState: AuthState): Promise<Response> {
+  const done = await completeSignIn(c, user, authState);
+  return c.redirect(done.ok ? done.location : '/?login_failed=1', 302);
 }

@@ -4,9 +4,10 @@ import { API_KEY_PREFIX, AUTH_HEADER, hashToHex, kvKeys, parseApiKey, redactNore
 import { findActiveKey, lastUsedDue, touchKey } from '../lib/api-keys.js';
 import { bearerToken } from '../lib/page-token.js';
 import { verifySession, signSession, shouldReissue } from '../lib/jwt.js';
-import { readSessionCookie, setSessionCookie } from '../lib/cookies.js';
+import { readSessionCookie, readWorkosSessionCookie, setSessionCookie, setWorkosSessionCookie } from '../lib/cookies.js';
 import { loadUserRecord, signedInUser } from '../lib/user-record.js';
 import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
+import { MAX_RENEW_AGE_SECONDS, WEB_SESSION_SECONDS } from '../lib/session-lifetime.ts';
 
 /**
  * Auth middleware.
@@ -22,7 +23,7 @@ import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
  *   2. if not ok → anonymous
  *   3. KV revoked_jti check
  *   4. SESSION_VALID_SINCE check (isNaN guard)
- *   5. shouldReissue → on reissue: revoke old jti, mint new, set cookie if web
+ *   5. shouldReissue (remembered web sessions, daily) → revoke old jti, mint new, set cookie
  *   6. single post-verification block: set user and jti
  */
 export async function authMiddleware(
@@ -77,9 +78,13 @@ export async function authMiddleware(
 
   let claims = result.claims;
 
-  // Step 3: KV revocation check
+  // Step 3: KV revocation check. Sign-out writes '1' (ended now). A renewal
+  // writes the time its grace ends (Unix ms): requests already in flight with
+  // the old token, sent alongside the one that renewed it, still work for a
+  // few seconds instead of failing, and don't renew it again.
   const revoked = await c.env.PAGES_KV.get(kvKeys.revokedJti(claims.jti));
-  if (revoked !== null) {
+  const inRenewalGrace = revoked !== null && revokedGraceActive(revoked, Date.now());
+  if (revoked !== null && !inRenewalGrace) {
     setAnonymous();
     await next();
     return;
@@ -120,44 +125,46 @@ export async function authMiddleware(
   const isWebSession = isWebContext && claims.kind === 'web';
 
   const now = Date.now();
-  if (isWebSession && shouldReissue(claims, now)) {
+  if (isWebSession && !inRenewalGrace && shouldReissue(claims, now)) {
     const oldJti = claims.jti;
     const oldExp = claims.exp;
     const nowSeconds = Math.floor(now / 1000);
     const remainingTtl = oldExp - nowSeconds;
 
-    // Revoke the old JTI
-    if (remainingTtl > 0) {
-      try {
-        await c.env.PAGES_KV.put(
-          kvKeys.revokedJti(oldJti),
-          '1',
-          { expirationTtl: remainingTtl },
-        );
-      } catch (err) {
-        console.error('Failed to write revoked_jti on reissue:', err);
-      }
-    }
-
-    // Mint new JWT
+    // Mint the new token first; only once it exists is the old one retired.
     try {
       const newJwt = await signSession(
         { sub: claims.sub, login: claims.login, email: claims.email, name: claims.name },
         c.env.SESSION_SECRET,
-        undefined,
-        { kind: 'web', authTime: claims.authTime },
+        renewedLifetime(claims.authTime, nowSeconds),
+        { kind: 'web', authTime: claims.authTime, remember: true },
       );
+      const newResult = await verifySession(newJwt, c.env.SESSION_SECRET);
+      if (!newResult.ok) throw new Error(`reissued token failed to verify: ${newResult.reason}`);
+
+      // Retire the old JTI after a short grace (see step 3). The marker names
+      // its successor, so a sign-out sent with the old cookie during the grace
+      // ends the new token too (routes/auth.ts). KV's minimum TTL is 60 s.
+      if (remainingTtl > 0) {
+        try {
+          await c.env.PAGES_KV.put(
+            kvKeys.revokedJti(oldJti),
+            `${now + RENEWAL_GRACE_MS}.${newResult.claims.jti}`,
+            { expirationTtl: Math.max(60, remainingTtl) },
+          );
+        } catch (err) {
+          console.error('Failed to write revoked_jti on reissue:', err);
+        }
+      }
 
       // If web context (cookie was present), set new cookie
       if (isWebContext) {
         setSessionCookie(c, newJwt);
+        // An AuthKit session id rides along, so sign-out can still end it.
+        const workosSid = readWorkosSessionCookie(c);
+        if (workosSid !== null && /^[A-Za-z0-9_]{1,128}$/.test(workosSid)) setWorkosSessionCookie(c, workosSid);
       }
-
-      // Update claims from new token
-      const newResult = await verifySession(newJwt, c.env.SESSION_SECRET);
-      if (newResult.ok) {
-        claims = newResult.claims;
-      }
+      claims = newResult.claims;
     } catch (err) {
       console.error('Failed to reissue JWT:', err);
       // Continue with old claims
@@ -178,6 +185,34 @@ export async function authMiddleware(
   c.set('via', isWebSession ? 'cookie' : 'cli');
 
   await next();
+}
+
+/** How long a renewed web session lasts: 90 days, but never past a year after the real sign-in. */
+export function renewedLifetime(authTime: number, nowSeconds: number): number {
+  return Math.max(1, Math.min(WEB_SESSION_SECONDS, authTime + MAX_RENEW_AGE_SECONDS - nowSeconds));
+}
+
+/** After a renewal the old token keeps working this long, for requests already in flight. */
+export const RENEWAL_GRACE_MS = 10_000;
+
+/**
+ * A revoked_jti value written by a renewal: `<grace end, Unix ms>.<new jti>`.
+ * Sign-out's value is '1' and matches neither helper.
+ */
+const RENEWAL_MARKER = /^(\d{13})\.([0-9a-f-]{36})$/;
+
+/** Whether this marker is a renewal's grace that hasn't ended yet. */
+export function revokedGraceActive(value: string, nowMs: number): boolean {
+  const m = RENEWAL_MARKER.exec(value);
+  if (m === null) return false;
+  const until = Number(m[1]);
+  return nowMs < until && until - nowMs <= RENEWAL_GRACE_MS;
+}
+
+/** The token a renewal replaced this one with, if the marker says. Sign-out revokes it too. */
+export function renewalSuccessor(value: string | null): string | null {
+  const m = value === null ? null : RENEWAL_MARKER.exec(value);
+  return m === null ? null : m[2]!;
 }
 
 /** Sign in as the account an MCP OAuth token was issued to (already validated by the /mcp route). */

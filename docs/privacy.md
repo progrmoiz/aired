@@ -19,7 +19,7 @@ OAuth scopes are limited to `read:user` and `user:email`. We do not request any 
 
 **CLI:** Session is stored in `~/.config/aired/session.json`, created with mode `0o600` (owner-read-only). Other users on the same machine cannot read it.
 
-Sessions expire after 30 days of inactivity.
+Website sessions expire after 90 days without use (or when the browser closes, if "Keep me signed in" is unticked), and stop renewing a year after sign-in.
 
 ## account deletion
 

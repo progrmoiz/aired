@@ -6,6 +6,7 @@ import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
 import { getToken, listTokens, replaceToken } from '../core/store.js'
 import { getSession } from '../core/session.js'
 import { claimPage, claimBatch } from '../core/client.js'
+import { tokensForServer } from '../core/auto-claim.js'
 
 export function makeClaimCommand(globalOpts: () => GlobalOpts): Command {
   const cmd = new Command('claim')
@@ -23,8 +24,9 @@ export function makeClaimCommand(globalOpts: () => GlobalOpts): Command {
       }
 
       if (cmdOpts.all === true) {
-        // Claim all local tokens
-        const tokens = listTokens()
+        // Claim the local tokens for pages on this server only: a token
+        // never goes to another origin than the one its page lives on.
+        const tokens = tokensForServer(listTokens(), baseUrl)
         if (tokens.length === 0) {
           process.stdout.write('No local tokens to claim.\n')
           return
@@ -41,9 +43,11 @@ export function makeClaimCommand(globalOpts: () => GlobalOpts): Command {
 
           try {
             const result = await claimBatch(baseUrl, session.jwt, items)
-            // Claiming retires the old tokens; store the new ones right away.
+            // Claiming retires the old tokens; store the new ones right away,
+            // for the ids this request sent and nothing else.
+            const sent = new Set(chunk.map((t) => t.id))
             for (const [claimedId, newToken] of Object.entries(result.tokens ?? {})) {
-              replaceToken(claimedId, newToken)
+              if (sent.has(claimedId) && typeof newToken === 'string' && newToken.startsWith('at_')) replaceToken(claimedId, newToken)
             }
             const chunkFailedIds = result.failed.map((f) => (typeof f === 'string' ? f : f.id))
             totalClaimed += result.claimed.length

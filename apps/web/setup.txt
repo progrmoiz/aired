@@ -8,7 +8,7 @@ Set up aired (https://aired.sh) so you can publish web pages for me as links any
 
 3. Sign me in, so the pages go to my aired account:
    npx -y aired@latest login --device
-   (@latest makes sure you get the current version, even if an older one is installed.) It opens a page in my browser and prints a link and a short code, then waits up to 15 minutes for me to approve. If your terminal only shows output when a command finishes, run it in the background and read its output. Show me the link and the code, and ask me to check the code matches and click Approve. If I don't have an aired account yet, that page lets me make one with my email.
+   (@latest makes sure you get the current version, even if an older one is installed.) It opens a page in my browser and prints a link and a short code, then waits up to 15 minutes for me to approve. If your terminal only shows output when a command finishes, run it in the background and read its output. Show me the link and the code, and ask me to check the code matches and click Approve. If I'm already signed in to aired.sh in that browser, Approve is the only click; if not, that page lets me sign in or make an account. Any pages you published from this computer before signing in move into my account.
 
 4. Check it worked: run `npx -y aired@latest whoami`. It should say who I'm signed in as.
 
@@ -18,6 +18,6 @@ Set up aired (https://aired.sh) so you can publish web pages for me as links any
 
 6. Give me the link, and tell me that from now on I can ask you to "publish this as a link" for any page you make. My pages are listed at https://aired.sh/dashboard.
 
-7. Ask me if I also want aired in my other AI apps (Claude Desktop, Cursor, VS Code, Windsurf, Codex, Gemini CLI). If I do, run `npx -y aired@latest setup --dry-run`, show me what it would change, and once I agree run `npx -y aired@latest setup --yes`. It only adds aired: every other server stays, and each file it changes is saved as a .bak first.
+7. Ask me if I also want aired in my other AI apps (Claude Desktop, Cursor, VS Code, Windsurf, Codex, Gemini CLI). If I do, run `npx -y aired@latest setup --dry-run`, show me what it would change, and once I agree run `npx -y aired@latest setup --yes`. It only adds aired: every other server stays, and each file it changes is saved as a .bak first. Connecting aired inside Claude or ChatGPT uses the same aired sign-in, so I'll only need to choose Allow.
 
 If a step fails, show me the error and try once more. More help: https://aired.sh/docs

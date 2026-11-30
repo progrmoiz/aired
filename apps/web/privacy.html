@@ -137,7 +137,7 @@
       <li><strong>The publisher's list</strong>: the addresses and domains they typed. Only the publisher sees it. We use it only to decide who may open the page and who to send a code to. Visitors aren't told who else is on it, and the page answers the same whether or not your email is on it.</li>
       <li><strong>The code email</strong>. If your email is on the list, we send one email with the code, from aired, through our email provider (below). It doesn't name the page's title. We never send anything else to that address: no newsletters, no reminders, no tracking pixels. If your email isn't on the list, we send nothing and keep nothing beyond the rate-limit hashes below.</li>
       <li><strong>The code itself</strong>, only as a one-way hash, tied to a scrambled form of your email (not the address). It works once and for 10 minutes, then it's deleted.</li>
-      <li><strong>An <code>acc_&lt;page id&gt;</code> cookie</strong> once your code is right, holding your email and a signature, so you don't need a new code each visit. It's only sent to that page and lasts 30 days. If the publisher takes you off the list, it stops working.</li>
+      <li><strong>An <code>acc_&lt;page id&gt;</code> cookie</strong> once your code is right, holding your email and a signature, so you don't need a new code each visit. It's only sent to that page and lasts 30 days. If the publisher takes you off the list, it stops working. A second cookie, <code>acco_&lt;publisher id&gt;</code>, lets you open that publisher's other pages shared with your email without a new code, for 30 days; each visit still checks you're on the page's list.</li>
       <li><strong>Who opened it</strong>: for the publisher, which listed email opened the page, when first and last, and how many times. That's the only place your email shows up for them beyond their own list. It isn't shared with other visitors or anyone else.</li>
       <li><strong>One-way hashes of your email and network address</strong>, to limit how often codes can be asked for and tried. They're kept for up to a day.</li>
     </ul>
@@ -183,13 +183,15 @@
       <table>
         <thead><tr><th>Cookie</th><th>What it does</th><th>How long</th></tr></thead>
         <tbody>
-          <tr><td><code>aired_session</code></td><td>Keeps you signed in. Your browser's scripts can't read it.</td><td>30 days, renewed as you use aired</td></tr>
+          <tr><td><code>aired_session</code></td><td>Keeps you signed in. Your browser's scripts can't read it.</td><td>90 days, renewed as you use aired (until you close the browser if you untick “Keep me signed in”)</td></tr>
           <tr><td><code>aired_oauth_state</code></td><td>Protects the sign-in step from forgery.</td><td>10 minutes</td></tr>
-          <tr><td><code>aired_workos_sid</code></td><td>Lets signing out of aired sign you out of WorkOS too.</td><td>30 days</td></tr>
+          <tr><td><code>aired_signin</code></td><td>Remembers what a sign-in you started is for (the page to return to, or the CLI on your computer). Only sent to aired's sign-in addresses.</td><td>15 minutes</td></tr>
+          <tr><td><code>aired_workos_sid</code></td><td>Lets signing out of aired sign you out of WorkOS too.</td><td>As long as you stay signed in (90 days, renewed as you use aired)</td></tr>
           <tr><td><code>__Host-oauth-consent-…</code></td><td>Only while you connect an app over MCP: ties the Allow button to your browser so another site can't press it for you.</td><td>10 minutes</td></tr>
           <tr><td><code>aired_v</code></td><td>Only on pages that save what visitors enter: a random id that lets the page show you your own entries when you come back. Your browser's scripts can't read it, and pages get a different id from it on every page.</td><td>1 year</td></tr>
           <tr><td><code>pin_&lt;page id&gt;</code></td><td>Shows you entered that page's PIN, so you don't have to type it again. It doesn't contain the PIN. Only sent to that page.</td><td>1 hour</td></tr>
           <tr><td><code>acc_&lt;page id&gt;</code></td><td>Only on pages shared with named people: shows you entered a right code for your email, so you don't need a new one each visit. It holds your email and a signature, your browser's scripts can't read it, and it's only sent to that page.</td><td>30 days</td></tr>
+          <tr><td><code>acco_&lt;publisher id&gt;</code></td><td>Set with <code>acc_&lt;page id&gt;</code>: lets you open the same publisher's other pages that are shared with your email without a new code. It holds your email and a signature, your browser's scripts can't read it, and each visit still checks you're on that page's list.</td><td>30 days</td></tr>
         </tbody>
       </table>
     </div>

@@ -66,6 +66,17 @@ export function AccountView({ user }: { user: User | null }) {
 
 function SignOutEverywhere() {
   const [open, setOpen] = useState(false)
+  return (
+    <>
+      <div><Button variant="outline" size="lg" onClick={() => setOpen(true)}><LogOutIcon />Sign out everywhere…</Button></div>
+      <SignOutEverywhereDialog open={open} onOpenChange={setOpen} />
+    </>
+  )
+}
+
+/** The "sign out everywhere" confirmation, shared by the account page and the account menu. */
+export function SignOutEverywhereDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const setOpen = onOpenChange
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -91,7 +102,6 @@ function SignOutEverywhere() {
 
   return (
     <>
-      <div><Button variant="outline" size="lg" onClick={() => setOpen(true)}><LogOutIcon />Sign out everywhere…</Button></div>
       <AlertDialog open={open} onOpenChange={change}>
         <AlertDialogContent>
           <AlertDialogHeader>

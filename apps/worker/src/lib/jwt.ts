@@ -2,11 +2,10 @@ import { SignJWT, jwtVerify } from 'jose';
 import { SESSION_MAX_AGE_SECONDS } from '@aired/core';
 import { generateOpaqueId, isValidUUID } from '@aired/core';
 import type { JwtClaims } from '@aired/core';
-
-const SEVEN_DAYS_SECONDS = 7 * 24 * 60 * 60;
+import { MAX_RENEW_AGE_SECONDS, REISSUE_AFTER_SECONDS, WEB_SESSION_SECONDS } from './session-lifetime.ts';
 
 /**
- * 'web': the website's session cookie (30 days, sliding). 'cli': a CLI token
+ * 'web': the website's session cookie (90 days, sliding; lib/session-lifetime.ts). 'cli': a CLI token
  * (365 days). Only a 'web' token in the cookie counts as the website
  * (requireWebSession); a CLI token can't be promoted by sending it as a cookie.
  */
@@ -17,6 +16,8 @@ export type SessionClaims = JwtClaims & {
   kind: SessionKind;
   /** When the person actually signed in (Unix seconds), kept across reissues. Per-account revocation compares against it. */
   authTime: number;
+  /** "Keep me signed in": false for a short session on a shared computer, which never renews. */
+  remember: boolean;
 };
 
 function secretKey(secret: string): Uint8Array {
@@ -30,12 +31,12 @@ function secretKey(secret: string): Uint8Array {
 export async function signSession(
   claims: Omit<JwtClaims, 'iat' | 'exp' | 'jti' | 'v'>,
   secret: string,
-  maxAgeSeconds: number = SESSION_MAX_AGE_SECONDS,
-  opts: { kind?: SessionKind; authTime?: number } = {},
+  maxAgeSeconds: number = WEB_SESSION_SECONDS,
+  opts: { kind?: SessionKind; authTime?: number; remember?: boolean } = {},
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const jti = generateOpaqueId();
-  const kind: SessionKind = opts.kind ?? (maxAgeSeconds > SESSION_MAX_AGE_SECONDS ? 'cli' : 'web');
+  const kind: SessionKind = opts.kind ?? (maxAgeSeconds > WEB_SESSION_SECONDS ? 'cli' : 'web');
 
   return new SignJWT({
     sub: String(claims.sub),
@@ -46,6 +47,7 @@ export async function signSession(
     v: 1,
     kind,
     auth_time: opts.authTime ?? now,
+    ...(opts.remember === false ? { rm: 0 } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt(now)
@@ -137,6 +139,7 @@ export async function verifySession(
       v: 1,
       kind,
       authTime,
+      remember: payload['rm'] !== 0,
     };
 
     return { ok: true, claims };
@@ -147,11 +150,14 @@ export async function verifySession(
 }
 
 /**
- * Return true when the token is in its sliding-reissue window:
- * more than 7 days old AND not yet expired.
+ * Return true when a remembered web token should be renewed: more than a
+ * day old, not yet expired, and the person signed in less than a year ago.
+ * Short sessions (remember: false) never renew.
  */
-export function shouldReissue(claims: JwtClaims, now: number): boolean {
+export function shouldReissue(claims: JwtClaims & { remember?: boolean; authTime?: number }, now: number): boolean {
+  if (claims.remember === false) return false;
   const nowSeconds = Math.floor(now / 1000);
   const ageSeconds = nowSeconds - claims.iat;
-  return ageSeconds > SEVEN_DAYS_SECONDS && nowSeconds < claims.exp;
+  if (typeof claims.authTime === 'number' && nowSeconds - claims.authTime > MAX_RENEW_AGE_SECONDS) return false;
+  return ageSeconds > REISSUE_AFTER_SECONDS && nowSeconds < claims.exp;
 }

@@ -24,13 +24,13 @@ import {
   requestDeviceCode,
   pollDeviceToken,
 } from '../lib/github.js';
-import { requireAuth } from '../middleware/auth.js';
+import { renewalSuccessor, requireAuth } from '../middleware/auth.js';
 import { requireCsrfHeader } from '../middleware/csrf.js';
 import { rateLimit } from '../middleware/rate-limit.js';
 import { TIERS } from '../lib/rate-limit-tiers.js';
 import { resolveGithubSignIn } from '../lib/resolve-user.js';
 import { constantTimeEqual, finishSignIn, isAllowedReturn, type AuthState } from '../lib/sign-in.js';
-import { workosEnabled, workosLogoutUrl } from '../lib/workos.js';
+import { endWorkosSession, workosEnabled } from '../lib/workos.js';
 import { siteOrigin } from '../lib/billing/webhook-plan.js';
 import { startWorkosSignIn } from './auth-workos.js';
 import { pollNativeDevice } from './auth-device.js';
@@ -263,36 +263,33 @@ auth.post('/cli/exchange', rateLimit(TIERS.oauth_init), async (c) => {
 auth.post('/logout', requireAuth, requireCsrfHeader, async (c) => {
   const jti = c.get('jti');
 
-  if (jti !== null) {
-    // Re-read the token to get exp for TTL calculation
-    const rawToken = readSessionCookie(c) ?? c.req.header(AUTH_HEADER) ?? '';
-    if (rawToken) {
-      const result = await verifySession(rawToken, c.env.SESSION_SECRET);
-      if (result.ok) {
-        const nowSeconds = Math.floor(Date.now() / 1000);
-        const remainingTtl = result.claims.exp - nowSeconds;
-        if (remainingTtl > 0) {
-          try {
-            await c.env.PAGES_KV.put(
-              kvKeys.revokedJti(jti),
-              '1',
-              { expirationTtl: remainingTtl },
-            );
-          } catch (err) {
-            console.error('Failed to write revoked_jti on logout:', err);
-          }
-        }
-      }
+  // Revoke this session's token, the cookie's token if the request renewed
+  // it, and the token a renewal handed out in their place (a sign-out sent
+  // with the old cookie during the renewal's grace): none of them outlive it.
+  const rawToken = readSessionCookie(c) ?? c.req.header(AUTH_HEADER) ?? '';
+  const presented = rawToken ? await verifySession(rawToken, c.env.SESSION_SECRET) : null;
+  const ids = new Set<string>();
+  if (jti !== null) ids.add(jti);
+  if (presented?.ok) ids.add(presented.claims.jti);
+  try {
+    for (const id of [...ids]) {
+      const successor = renewalSuccessor(await c.env.PAGES_KV.get(kvKeys.revokedJti(id)));
+      if (successor !== null) ids.add(successor);
     }
+    // Kept as long as any token can live (a CLI token: 365 days), so none outlives its marker.
+    for (const id of ids) await c.env.PAGES_KV.put(kvKeys.revokedJti(id), '1', { expirationTtl: CLI_SESSION_MAX_AGE_SECONDS });
+  } catch (err) {
+    console.error('Failed to write revoked_jti on logout:', err);
   }
 
   clearSessionCookie(c);
-  // Signed in through AuthKit: the browser also has to end the WorkOS session,
-  // or the next "Log in" signs straight back in as the same person.
+  // Signed in through AuthKit: its session has to end too, or the next "Log
+  // in" signs straight back in as the same person. Revoked from here, so
+  // the browser stays on aired (WorkOS's logout page only if that fails).
   const workosSession = readWorkosSessionCookie(c);
   if (workosSession !== null) {
     clearWorkosSessionCookie(c);
-    if (workosEnabled(c.env)) return c.json({ ok: true, redirect: workosLogoutUrl(c.env, workosSession) });
+    if (workosEnabled(c.env)) return c.json({ ok: true, ...(await endWorkosSession(c.env, workosSession)) });
   }
   return c.json({ ok: true });
 });

@@ -111,3 +111,48 @@ export async function verifyAccessCookie(
   }
   return sameBytes(given, await cookieMac(secret, pageId, email, expSec)) ? email : null;
 }
+
+/**
+ * "Remember me on this person's pages": after a right code, the browser
+ * also gets `acco_<owner id>`, Path /p/, holding `<expiry>.<email>.<MAC>`
+ * over the owner id, the email and the expiry. On another of that owner's
+ * "only these people" pages it stands in for a code, but only for an email
+ * that is on that page's list as it is now (routes/access.ts accessGate),
+ * so the owner taking someone off a list still locks them out. The MAC
+ * names the owner, so it opens nothing of anyone else's.
+ */
+export const ownerAccessCookieName = (ownerId: number) => `acco_${ownerId}`;
+
+async function ownerCookieMac(secret: string, ownerId: number, email: string, expSec: number): Promise<Uint8Array> {
+  return mac(secret, `aired-access-owner-cookie:v1:${ownerId}:${expSec}:${email}`);
+}
+
+export async function ownerAccessCookieValue(secret: string, ownerId: number, email: string, expSec: number): Promise<string> {
+  return `${expSec}.${b64url(enc.encode(email))}.${b64url(await ownerCookieMac(secret, ownerId, email, expSec))}`;
+}
+
+/** The email an `acco_<owner>` cookie was given to, if valid and unexpired for this owner; else null. */
+export async function verifyOwnerAccessCookie(
+  secret: string,
+  ownerId: number,
+  cookie: string | null | undefined,
+  nowSec: number,
+): Promise<string | null> {
+  if (!cookie || cookie.length > 1024) return null;
+  const parts = cookie.split(".");
+  if (parts.length !== 3) return null;
+  const [expPart, emailPart, macPart] = parts as [string, string, string];
+  if (!/^\d{1,12}$/.test(expPart)) return null;
+  const expSec = Number(expPart);
+  if (expSec <= nowSec) return null;
+  const emailBytes = fromB64url(emailPart);
+  const given = fromB64url(macPart);
+  if (emailBytes === null || given === null) return null;
+  let email: string;
+  try {
+    email = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(emailBytes);
+  } catch {
+    return null;
+  }
+  return sameBytes(given, await ownerCookieMac(secret, ownerId, email, expSec)) ? email : null;
+}
