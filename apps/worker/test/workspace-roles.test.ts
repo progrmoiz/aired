@@ -25,6 +25,8 @@ const TABLE: Record<Permission, Role[]> = {
   "pages.create": ["owner", "admin", "member"],
   "pages.manage_all": ["owner", "admin"],
   "pages.view_workspace": ["owner", "admin", "member", "viewer"],
+  "domains.manage": ["owner"],
+  "sso.manage": ["owner"],
 };
 
 test("every role × permission matches the decided table", () => {

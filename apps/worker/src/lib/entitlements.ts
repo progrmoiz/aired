@@ -136,7 +136,7 @@ async function workspaceEntitlements(env: EntitlementsEnv, workspaceId: number):
   if (!teamPlanEnabled(env) || env.DB === undefined) return entitlementsFor(null, new Date());
   try {
     const row = await env.DB.prepare('SELECT plan FROM workspaces WHERE id = ? AND deleted_at IS NULL').bind(workspaceId).first<{ plan: string }>();
-    return row !== null && row.plan === 'team' ? teamEntitlements() : entitlementsFor(null, new Date());
+    return row !== null && (row.plan === 'team' || row.plan === 'business') ? teamEntitlements() : entitlementsFor(null, new Date());
   } catch {
     return entitlementsFor(null, new Date());
   }

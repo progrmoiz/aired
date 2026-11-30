@@ -1,0 +1,386 @@
+import { setupApi, errorOf } from "./helpers/api-app.ts";
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
+
+/**
+ * Business features of team workspaces (Phases 12–14) through the real
+ * routes on real SQLite: company domains (DNS TXT verify, ask/auto join),
+ * the audit log and its CSV export, SSO through WorkOS (portal, sign-in
+ * callback, "require SSO") and directory sync (SCIM) webhooks. WorkOS and
+ * DNS-over-HTTPS are stubbed at fetch.
+ */
+
+const { authSso } = await import("../src/routes/auth-sso.ts");
+const { resetRateLimitsForTests } = await import("../src/middleware/rate-limit.ts");
+const { levelOn } = await import("../src/lib/workspace-access.ts");
+const { verifyWebhook, parseDirectoryEvent } = await import("../src/lib/workos-sso.ts");
+const { txtValues } = await import("../src/lib/dns-verify.ts");
+const { csvCell } = await import("../src/lib/business-store.ts");
+const { verifySession } = await import("../src/lib/jwt.ts");
+
+const OWNER = 1, ADMIN = 2, MEMBER = 3, VIEWER = 4, OUTSIDER = 9;
+const ORG = "org_01ACME";
+type S = ReturnType<typeof setupApi>;
+const as = (id: number, extra: Record<string, string> = {}) => ({ "X-Test-User": String(id), "X-Test-Via": "cli", ...extra });
+const inWs = (id: number, ws: string, extra: Record<string, string> = {}) => as(id, { "X-Aired-Workspace": ws, ...extra });
+const json = async (r: Response): Promise<any> => r.json();
+
+// fetch stubs: DNS TXT answers by name, and WorkOS endpoints.
+const realFetch = globalThis.fetch;
+let txt: Record<string, string[]> = {};
+let workos: { profile?: Record<string, unknown>; orgs: number; portals: string[] } = { orgs: 0, portals: [] };
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = new URL(String(input));
+  if (url.hostname === "cloudflare-dns.com") {
+    const answers = txt[url.searchParams.get("name") ?? ""];
+    return new Response(JSON.stringify(answers ? { Status: 0, Answer: answers.map((v) => ({ type: 16, data: `"${v}"` })) } : { Status: 3 }), { headers: { "Content-Type": "application/dns-json" } });
+  }
+  if (url.hostname === "workos.test") {
+    if (url.pathname === "/organizations") { workos.orgs++; return Response.json({ id: ORG }); }
+    if (url.pathname === "/portal/generate_link") { workos.portals.push(String(init?.body)); return Response.json({ link: "https://setup.workos.com/portal/abc" }); }
+    if (url.pathname === "/sso/token") return workos.profile ? Response.json({ profile: workos.profile }) : new Response("no", { status: 400 });
+  }
+  return realFetch(input, init);
+}) as typeof fetch;
+afterEach(() => { txt = {}; workos = { orgs: 0, portals: [] }; });
+
+function setup(): S {
+  resetRateLimitsForTests();
+  const s = setupApi({ routes: (app) => app.route("/auth", authSso as never) });
+  Object.assign(s.env, {
+    SITE_ORIGIN: "https://aired.sh", EMAIL_MODE: "log", TEAM_PLAN_ENABLED: "1", ADMIN_TOKEN: "a".repeat(40),
+    SSO_ENABLED: "1", WORKOS_CLIENT_ID: "client_x", WORKOS_API_KEY: "sk_test_x", WORKOS_API_BASE: "https://workos.test", WORKOS_WEBHOOK_SECRET: "whsec_test",
+  });
+  for (let id = 1; id <= 12; id++) s.raw.prepare("INSERT INTO users (id, email, name, login, created_at) VALUES (?, ?, ?, ?, '2026-12-01')").run(id, `u${id}@acme.com`, `User ${id}`, `u${id}`);
+  return s;
+}
+
+async function team(s: S, plan = "business", addons: string[] = []) {
+  const ws = (await json(await s.post("/api/workspaces", { name: "Acme" }, as(OWNER)))).id as string;
+  const id = Number(ws.slice(3));
+  for (const [u, role] of [[ADMIN, "admin"], [MEMBER, "member"], [VIEWER, "viewer"]] as const) {
+    const inv = await json(await s.post(`/api/workspaces/${ws}/invites`, { role }, as(OWNER)));
+    assert.equal((await s.post("/api/workspaces/invites/accept", { token: new URL(inv.url).hash.slice(6) }, as(u))).status, 200);
+  }
+  s.raw.prepare("UPDATE workspaces SET plan = ?, addons = ? WHERE id = ?").run(plan, JSON.stringify(addons), id);
+  return { ws, id };
+}
+
+async function verifiedDomain(s: S, ws: string, domain = "acme.com") {
+  const d = await json(await s.post(`/api/workspaces/${ws}/domains`, { domain }, as(OWNER)));
+  txt[d.record.name] = [d.record.value];
+  const v = await s.post(`/api/workspaces/${ws}/domains/${domain}/verify`, {}, as(OWNER));
+  assert.equal(v.status, 200, await v.clone().text());
+  return d;
+}
+
+const verifiedIdentity = (s: S, user: number, email: string) =>
+  s.raw.prepare("INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('workos', ?, ?, ?, 1, '2026-12-01')").run(`wu_${user}_${email}`, user, email);
+
+test("everything here is off with the switch, and needs Business; domains and SSO are the Owner's", async () => {
+  const s = setup();
+  const { ws } = await team(s, "team");
+  assert.equal((await s.call(`/api/workspaces/${ws}/domains`, { headers: as(OWNER) })).status, 402, "Team isn't Business");
+  assert.equal((await s.call(`/api/workspaces/${ws}/audit`, { headers: as(OWNER) })).status, 402);
+  s.raw.prepare("UPDATE workspaces SET plan = 'business'").run();
+  assert.equal((await s.call(`/api/workspaces/${ws}/domains`, { headers: as(ADMIN) })).status, 200, "Admins can look");
+  assert.equal((await s.post(`/api/workspaces/${ws}/domains`, { domain: "acme.com" }, as(ADMIN))).status, 403, "only Owners add domains");
+  assert.equal((await s.call(`/api/workspaces/${ws}/domains`, { headers: as(MEMBER) })).status, 403);
+  assert.equal((await s.call(`/api/workspaces/${ws}/audit`, { headers: as(MEMBER) })).status, 403);
+  assert.equal((await s.call(`/api/workspaces/${ws}/domains`, { headers: as(OUTSIDER) })).status, 404, "strangers can't tell it exists");
+  assert.equal((await s.post(`/api/workspaces/${ws}/domains`, { domain: "acme.com" }, { "X-Test-User": String(OWNER), "X-Test-Key-Workspace": ws.slice(3) })).status, 403, "API keys can't");
+  delete (s.env as Record<string, unknown>).TEAM_PLAN_ENABLED;
+  assert.equal((await s.call(`/api/workspaces/${ws}/domains`, { headers: as(OWNER) })).status, 404);
+  assert.equal((await s.call(`/api/workspaces/${ws}/audit`, { headers: as(OWNER) })).status, 404);
+  assert.deepEqual((await json(await s.call("/api/workspaces/joinable", { headers: as(OWNER) }))).workspaces, []);
+});
+
+test("domains: verified by a DNS TXT record; one workspace holds a domain verified; public email domains refused", async () => {
+  const s = setup();
+  const { ws } = await team(s);
+  assert.equal((await s.post(`/api/workspaces/${ws}/domains`, { domain: "gmail.com" }, as(OWNER))).status, 400);
+  assert.equal((await s.post(`/api/workspaces/${ws}/domains`, { domain: "not a domain" }, as(OWNER))).status, 400);
+  const d = await json(await s.post(`/api/workspaces/${ws}/domains`, { domain: "Acme.COM" }, as(OWNER)));
+  assert.equal(d.domain, "acme.com");
+  assert.equal(d.record.name, "_aired-verify.acme.com");
+  assert.match(d.record.value, /^aired-verify=[A-Za-z0-9_-]{32}$/);
+  assert.equal(d.verified, false);
+  // No record yet.
+  assert.equal((await s.post(`/api/workspaces/${ws}/domains/acme.com/verify`, {}, as(OWNER))).status, 422);
+  // Joining needs a verified domain.
+  assert.equal((await s.post(`/api/workspaces/${ws}/domains/acme.com`, { join_mode: "auto" }, as(OWNER), "PATCH")).status, 409);
+  // A wrong value isn't enough.
+  txt[d.record.name] = ["aired-verify=somethingelse"];
+  assert.equal((await s.post(`/api/workspaces/${ws}/domains/acme.com/verify`, {}, as(OWNER))).status, 422);
+  txt[d.record.name] = ["v=spf1 -all", d.record.value];
+  const v = await json(await s.post(`/api/workspaces/${ws}/domains/acme.com/verify`, {}, as(OWNER)));
+  assert.equal(v.verified, true);
+  // Another workspace may claim it (no squatting), but never verify it while Acme holds it.
+  const other = (await json(await s.post("/api/workspaces", { name: "Other" }, as(OUTSIDER)))).id as string;
+  s.raw.prepare("UPDATE workspaces SET plan = 'business' WHERE id = ?").run(Number(other.slice(3)));
+  const od = await json(await s.post(`/api/workspaces/${other}/domains`, { domain: "acme.com" }, as(OUTSIDER)));
+  txt[od.record.name] = [d.record.value, od.record.value];
+  const taken = await s.post(`/api/workspaces/${other}/domains/acme.com/verify`, {}, as(OUTSIDER));
+  assert.equal(taken.status, 409);
+  assert.equal((await errorOf(taken)).code, "domain_taken");
+  // The audit log has it.
+  const audit = await json(await s.call(`/api/workspaces/${ws}/audit?action=domain`, { headers: as(OWNER) }));
+  assert.deepEqual(audit.events.map((e: any) => e.action).sort(), ["domain.added", "domain.check_failed", "domain.check_failed", "domain.verified"]);
+});
+
+test("joining by domain: only with a verified address; auto joins at the domain's role; request waits for an Admin", async () => {
+  const s = setup();
+  const { ws, id } = await team(s);
+  await verifiedDomain(s, ws);
+  // Not on yet.
+  verifiedIdentity(s, 10, "kim@acme.com");
+  assert.deepEqual((await json(await s.call("/api/workspaces/joinable", { headers: as(10) }))).workspaces, []);
+  assert.equal((await s.post(`/api/workspaces/${ws}/domains/acme.com`, { join_mode: "auto", join_role: "viewer" }, as(OWNER), "PATCH")).status, 200);
+  const j = await json(await s.call("/api/workspaces/joinable", { headers: as(10) }));
+  assert.deepEqual(j.workspaces.map((w: any) => [w.slug, w.mode, w.role]), [["acme", "auto", "viewer"]]);
+  // An unverified address at the domain doesn't count (the session email isn't enough either).
+  s.raw.prepare("INSERT INTO identities (provider, subject, user_id, email, email_verified, created_at) VALUES ('workos', 'x', 11, 'lee@acme.com', 0, '2026-12-01')").run();
+  assert.deepEqual((await json(await s.call("/api/workspaces/joinable", { headers: as(11, { "X-Test-Email": "lee@acme.com" }) }))).workspaces, []);
+  assert.equal((await s.post(`/api/workspaces/${ws}/join`, {}, as(11, { "X-Test-Email": "lee@acme.com" }))).status, 404);
+  // Auto-join.
+  const joined = await json(await s.post(`/api/workspaces/${ws}/join`, {}, as(10)));
+  assert.equal(joined.joined, true);
+  assert.equal((s.raw.prepare("SELECT role, source FROM workspace_members WHERE workspace_id = ? AND user_id = 10").get(id) as any).source, "domain");
+  // Ask to join: an Admin approves.
+  await s.post(`/api/workspaces/${ws}/domains/acme.com`, { join_mode: "request", join_role: "viewer" }, as(OWNER), "PATCH");
+  verifiedIdentity(s, 12, "sam@acme.com");
+  const asked = await json(await s.post(`/api/workspaces/${ws}/join`, {}, as(12)));
+  assert.deepEqual([asked.joined, asked.requested], [false, true]);
+  assert.equal((await s.call(`/api/workspaces/${ws}/requests`, { headers: as(MEMBER) })).status, 403);
+  const reqs = await json(await s.call(`/api/workspaces/${ws}/requests`, { headers: as(ADMIN) }));
+  assert.deepEqual(reqs.requests.map((r: any) => r.email), ["sam@acme.com"]);
+  assert.equal((await s.post(`/api/workspaces/${ws}/requests/12`, { approve: true, role: "member" }, as(ADMIN))).status, 200);
+  assert.equal((s.raw.prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = 12").get(id) as any).role, "member");
+  assert.equal((await s.post(`/api/workspaces/${ws}/requests/12`, { approve: true }, as(ADMIN))).status, 404, "decided once");
+});
+
+test("a domain whose TXT record went away stops letting people in on the next join", async () => {
+  const s = setup();
+  const { ws } = await team(s);
+  const d = await verifiedDomain(s, ws);
+  await s.post(`/api/workspaces/${ws}/domains/acme.com`, { join_mode: "auto", join_role: "viewer" }, as(OWNER), "PATCH");
+  verifiedIdentity(s, 10, "kim@acme.com");
+  // A day later, the record is gone.
+  s.raw.prepare("UPDATE workspace_domains SET last_checked_at = 1").run();
+  delete txt[d.record.name];
+  assert.equal((await s.post(`/api/workspaces/${ws}/join`, {}, as(10))).status, 404);
+  const row = s.raw.prepare("SELECT verified_at, join_mode FROM workspace_domains").get() as any;
+  assert.deepEqual([row.verified_at, row.join_mode], [null, "off"]);
+});
+
+test("audit log: Owners and Admins page and filter it; the CSV export can't carry spreadsheet formulas", async () => {
+  const s = setup();
+  const { ws } = await team(s);
+  await s.post("/api/publish", { html: "<h1>Board</h1>", title: "Board" }, inWs(MEMBER, ws));
+  s.raw.prepare("UPDATE users SET name = '=HYPERLINK(\"https://evil.test\",\"x\")' WHERE id = ?").run(ADMIN);
+  await s.post(`/api/workspaces/${ws}/groups`, { name: "Design" }, as(ADMIN));
+  const all = await json(await s.call(`/api/workspaces/${ws}/audit?limit=200`, { headers: as(ADMIN) }));
+  const actions = all.events.map((e: any) => e.action);
+  for (const a of ["workspace.created", "member.invited", "invite.accepted", "page.published", "group.created"]) assert.ok(actions.includes(a), a);
+  // Newest first, and paging works.
+  const first = await json(await s.call(`/api/workspaces/${ws}/audit?limit=2`, { headers: as(OWNER) }));
+  assert.equal(first.events.length, 2);
+  const second = await json(await s.call(`/api/workspaces/${ws}/audit?limit=2&before=${first.next}`, { headers: as(OWNER) }));
+  assert.ok(second.events[0].id < first.events[1].id);
+  // A prefix filter.
+  const members = await json(await s.call(`/api/workspaces/${ws}/audit?action=member`, { headers: as(OWNER) }));
+  assert.ok(members.events.every((e: any) => e.action.startsWith("member.")));
+  assert.equal((await s.call(`/api/workspaces/${ws}/audit?action=x%25`, { headers: as(OWNER) })).status, 400, "no SQL wildcards");
+  // CSV.
+  const csv = await s.call(`/api/workspaces/${ws}/audit/export`, { headers: as(OWNER) });
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get("Content-Type") ?? "", /^text\/csv/);
+  assert.match(csv.headers.get("Content-Disposition") ?? "", /attachment; filename="aired-audit-acme\.csv"/);
+  const body = await csv.text();
+  assert.match(body, /^"time","actor_id","actor","action"/);
+  assert.match(body, /"'=HYPERLINK\(""https:\/\/evil\.test"",""x""\)"/, "a formula is kept as text");
+  assert.equal(csvCell("-1+1"), `"'-1+1"`);
+  assert.equal(csvCell({ a: 1 }), `"{""a"":1}"`);
+  // Another workspace's log is out of reach.
+  const other = (await json(await s.post("/api/workspaces", { name: "Other" }, as(OUTSIDER)))).id;
+  assert.equal((await s.call(`/api/workspaces/${other}/audit`, { headers: as(OWNER) })).status, 404);
+});
+
+test("SSO setup: needs the add-on and a verified domain; makes the WorkOS organization once and hands back a portal link", async () => {
+  const s = setup();
+  const { ws, id } = await team(s);
+  const portal = () => s.post(`/api/workspaces/${ws}/sso/portal`, { intent: "sso" }, as(OWNER));
+  assert.equal((await portal()).status, 402, "no add-on");
+  s.raw.prepare(`UPDATE workspaces SET addons = '["sso"]' WHERE id = ?`).run(id);
+  assert.equal((await errorOf(await portal())).code, "domain_required");
+  await verifiedDomain(s, ws);
+  assert.equal((await s.post(`/api/workspaces/${ws}/sso/portal`, { intent: "sso" }, as(ADMIN))).status, 403, "Owners only");
+  const r = await json(await portal());
+  assert.equal(r.url, "https://setup.workos.com/portal/abc");
+  await portal();
+  assert.equal(workos.orgs, 1, "one organization");
+  assert.equal((await s.post(`/api/workspaces/${ws}/sso/portal`, { intent: "dsync" }, as(OWNER))).status, 402, "SCIM is its own add-on");
+  const st = await json(await s.call(`/api/workspaces/${ws}/sso`, { headers: as(ADMIN) }));
+  assert.deepEqual([st.available, st.configured, st.scim_available], [true, true, false]);
+  delete (s.env as Record<string, unknown>).SSO_ENABLED;
+  assert.equal((await portal()).status, 404);
+});
+
+async function ssoReady(s: S, opts: { jit?: boolean; enforce?: boolean; scim?: boolean } = {}) {
+  const t = await team(s, "business", opts.scim ? ["sso", "scim"] : ["sso"]);
+  await verifiedDomain(s, t.ws);
+  await s.post(`/api/workspaces/${t.ws}/sso/portal`, { intent: "sso" }, as(OWNER));
+  await s.post(`/api/workspaces/${t.ws}/sso`, { jit: opts.jit ?? true, enforce: opts.enforce ?? false, default_role: "viewer" }, as(OWNER), "PATCH");
+  return t;
+}
+
+async function ssoSignIn(s: S, profile: Record<string, unknown>) {
+  const start = await s.call("/auth/sso/start?workspace=acme");
+  assert.equal(start.status, 302);
+  const to = new URL(start.headers.get("Location")!);
+  assert.equal(to.origin + to.pathname, "https://workos.test/sso/authorize");
+  assert.equal(to.searchParams.get("organization"), ORG);
+  const state = to.searchParams.get("state")!;
+  const cookie = (start.headers.get("Set-Cookie") ?? "").split(";")[0]!;
+  workos.profile = profile;
+  return s.call(`/auth/sso/callback?code=c1&state=${state}`, { headers: { Cookie: cookie } });
+}
+
+test("SSO sign-in: only the workspace's organization, only addresses at its verified domains; JIT joins at the default role", async () => {
+  const s = setup();
+  const { id } = await ssoReady(s);
+  const base = { id: "prof_1", email: "dana@acme.com", organization_id: ORG, connection_id: "conn_1", first_name: "Dana", last_name: "Cole" };
+  // Another organization's profile can't sign in here.
+  let r = await ssoSignIn(s, { ...base, organization_id: "org_OTHER" });
+  assert.match(r.headers.get("Location")!, /error=sso_organization/);
+  // An address outside the verified domains can't either, even from the right IdP.
+  r = await ssoSignIn(s, { ...base, email: "ceo@evil.com" });
+  assert.match(r.headers.get("Location")!, /error=sso_domain/);
+  // A wrong state never gets to WorkOS.
+  const bad = await s.call("/auth/sso/callback?code=c1&state=nope", { headers: { Cookie: "aired_oauth_state=nope2" } });
+  assert.match(bad.headers.get("Location")!, /error=sso_state/);
+  // The real thing: a new account, JIT member at the default role, a session that carries the organization.
+  r = await ssoSignIn(s, base);
+  assert.equal(r.status, 302);
+  assert.equal(r.headers.get("Location"), "/dashboard");
+  const session = /aired_session=([^;]+)/.exec(r.headers.get("Set-Cookie") ?? "")![1]!;
+  const claims = await verifySession(session, s.env.SESSION_SECRET);
+  assert.ok(claims.ok && claims.claims.sso === ORG);
+  const uid = (s.raw.prepare("SELECT user_id FROM identities WHERE provider = 'sso'").get() as any).user_id;
+  const m = s.raw.prepare("SELECT role, source FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(id, uid) as any;
+  assert.deepEqual([m.role, m.source], ["viewer", "sso_jit"]);
+  // An existing account with that verified address is the one signed in, not a second account.
+  verifiedIdentity(s, 10, "kim@acme.com");
+  await ssoSignIn(s, { ...base, id: "prof_2", email: "kim@acme.com" });
+  assert.equal((s.raw.prepare("SELECT user_id FROM identities WHERE provider = 'sso' AND subject = ?").get(`${ORG}:prof_2`) as any).user_id, 10);
+});
+
+test("SSO sign-in without JIT: only people already in the team, or provisioned by the directory", async () => {
+  const s = setup();
+  await ssoReady(s, { jit: false });
+  const r = await ssoSignIn(s, { id: "prof_9", email: "new@acme.com", organization_id: ORG, connection_id: "conn_1" });
+  assert.match(r.headers.get("Location")!, /error=sso_not_member/);
+});
+
+test("require SSO: members must come through the company sign-in; Owners and API keys are exempt", async () => {
+  const s = setup();
+  const { ws, id } = await ssoReady(s, { enforce: true });
+  const page = (await json(await s.post("/api/publish", { html: "<h1>x</h1>" }, inWs(OWNER, ws)))).id;
+  await s.post(`/api/pages/${page}/shares`, { to: "workspace", level: "edit" }, as(OWNER));
+  const pub = await s.post("/api/publish", { html: "<h1>y</h1>" }, inWs(MEMBER, ws));
+  assert.equal(pub.status, 403);
+  const e = await errorOf(pub);
+  assert.equal(e.code, "sso_required");
+  assert.equal(e.sign_in_url, "/auth/sso/start?workspace=acme");
+  assert.equal((await s.call(`/api/workspaces/${ws}/members`, { headers: as(MEMBER) })).status, 403);
+  assert.equal((await s.post(`/api/pages/${page}`, { html: "<h1>z</h1>" }, as(MEMBER), "PUT")).status, 403);
+  // Through SSO: fine.
+  assert.equal((await s.post("/api/publish", { html: "<h1>y</h1>" }, inWs(MEMBER, ws, { "X-Test-Sso": ORG }))).status, 200);
+  assert.equal((await s.post(`/api/pages/${page}`, { html: "<h1>z</h1>" }, as(MEMBER, { "X-Test-Sso": ORG }), "PUT")).status, 200);
+  // Another organization's SSO doesn't count.
+  assert.equal((await s.post(`/api/pages/${page}`, { html: "<h1>z</h1>" }, as(MEMBER, { "X-Test-Sso": "org_OTHER" }), "PUT")).status, 403);
+  // Owners break glass; team keys keep working.
+  assert.equal((await s.post("/api/publish", { html: "<h1>o</h1>" }, inWs(OWNER, ws))).status, 200);
+  assert.equal((await s.post("/api/publish", { html: "<h1>k</h1>" }, { "X-Test-User": String(MEMBER), "X-Test-Key-Workspace": String(id) })).status, 200);
+  assert.equal(await levelOn(s.env as never, { id: MEMBER, email: null }, { id: page, ownerId: -id }), null);
+  assert.equal(await levelOn(s.env as never, { id: MEMBER, email: null, ssoOrg: ORG }, { id: page, ownerId: -id }), "edit");
+  // Dropping the add-on can't lock the team out.
+  s.raw.prepare(`UPDATE workspaces SET addons = '[]' WHERE id = ?`).run(id);
+  assert.equal(await levelOn(s.env as never, { id: MEMBER, email: null }, { id: page, ownerId: -id }), "edit");
+});
+
+async function signed(body: unknown, secret = "whsec_test", t = Date.now()) {
+  const raw = JSON.stringify(body);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${t}.${raw}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return { raw, header: `t=${t}, v1=${mac}` };
+}
+const hook = async (s: S, body: unknown, opts: { secret?: string; t?: number } = {}) => {
+  const { raw, header } = await signed(body, opts.secret, opts.t);
+  return s.call("/api/workos/webhook", { method: "POST", body: raw, headers: { "Content-Type": "application/json", "WorkOS-Signature": header } });
+};
+
+test("directory sync: signed webhooks only; provisions, locks, deprovisions at once, and syncs groups", async () => {
+  const s = setup();
+  const { ws, id } = await ssoReady(s, { scim: true });
+  // Unsigned, wrongly signed or stale: refused.
+  assert.equal((await s.call("/api/workos/webhook", { method: "POST", body: "{}" })).status, 401);
+  assert.equal((await hook(s, { event: "dsync.activated", data: {} }, { secret: "wrong" })).status, 401);
+  assert.equal((await hook(s, { event: "dsync.activated", data: {} }, { t: Date.now() - 10 * 60 * 1000 })).status, 401);
+  // The directory connects.
+  assert.equal((await hook(s, { event: "dsync.activated", data: { id: "dir_1", organization_id: ORG } })).status, 200);
+  // A directory user with an existing account becomes a member the directory owns.
+  verifiedIdentity(s, 10, "kim@acme.com");
+  await hook(s, { event: "dsync.user.created", data: { id: "du_1", directory_id: "dir_1", emails: [{ primary: true, value: "Kim@Acme.com" }], state: "active" } });
+  const m = s.raw.prepare("SELECT role, source, status FROM workspace_members WHERE workspace_id = ? AND user_id = 10").get(id) as any;
+  assert.deepEqual([m.role, m.source, m.status], ["viewer", "scim", "active"]);
+  assert.equal((await errorOf(await s.post(`/api/workspaces/${ws}/members/10`, { role: "member" }, as(OWNER), "PATCH"))).code, "directory_managed");
+  assert.equal((await s.call(`/api/workspaces/${ws}/members/10`, { method: "DELETE", headers: as(OWNER) })).status, 409);
+  // Groups from the directory are read-only here.
+  await hook(s, { event: "dsync.group.created", data: { id: "dg_1", directory_id: "dir_1", name: "Design" } });
+  await hook(s, { event: "dsync.group.user_added", data: { directory_id: "dir_1", group: { id: "dg_1" }, user: { id: "du_1" } } });
+  const groups = await json(await s.call(`/api/workspaces/${ws}/groups`, { headers: as(OWNER) }));
+  assert.deepEqual(groups.groups.map((g: any) => [g.name, g.synced, g.members]), [["Design", true, [10]]]);
+  assert.equal((await s.post(`/api/workspaces/${ws}/groups/${groups.groups[0].id}/members`, { user_id: MEMBER }, as(OWNER))).status, 409);
+  // Someone with no account yet waits, and their first SSO sign-in links them.
+  await hook(s, { event: "dsync.user.created", data: { id: "du_2", directory_id: "dir_1", email: "newbie@acme.com", state: "active" } });
+  assert.equal((s.raw.prepare("SELECT user_id FROM workspace_scim_users WHERE directory_user_id = 'du_2'").get() as any).user_id, null);
+  await hook(s, { event: "dsync.group.user_added", data: { directory_id: "dir_1", group: { id: "dg_1" }, user: { id: "du_2" } } });
+  await s.post(`/api/workspaces/${ws}/sso`, { jit: false }, as(OWNER), "PATCH");
+  const r = await ssoSignIn(s, { id: "prof_n", email: "newbie@acme.com", organization_id: ORG, connection_id: "conn_1" });
+  assert.equal(r.headers.get("Location"), "/dashboard", "provisioned by the directory, so no JIT needed");
+  const newbie = (s.raw.prepare("SELECT user_id FROM workspace_scim_users WHERE directory_user_id = 'du_2'").get() as any).user_id;
+  assert.ok(newbie);
+  assert.equal((s.raw.prepare("SELECT source FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(id, newbie) as any).source, "scim");
+  assert.equal((s.raw.prepare("SELECT count(*) AS n FROM workspace_group_members WHERE user_id = ?").get(newbie) as any).n, 1, "pending group applied");
+  // Deprovisioned: out at once, keys revoked.
+  s.raw.prepare("INSERT INTO api_keys (id, user_id, name, prefix, key_hash, created_at, workspace_id) VALUES ('key_k', 10, 'ci', 'p', 'h', 1, ?)").run(String(id));
+  await hook(s, { event: "dsync.user.deleted", data: { id: "du_1", directory_id: "dir_1", email: "kim@acme.com", state: "inactive" } });
+  assert.equal((s.raw.prepare("SELECT status FROM workspace_members WHERE workspace_id = ? AND user_id = 10").get(id) as any).status, "removed");
+  assert.ok((s.raw.prepare("SELECT revoked_at FROM api_keys WHERE id = 'key_k'").get() as any).revoked_at !== null);
+  // Disconnecting the directory hands its members and groups back to aired.
+  await hook(s, { event: "dsync.deleted", data: { id: "dir_1", organization_id: ORG } });
+  assert.equal((s.raw.prepare("SELECT source FROM workspace_members WHERE workspace_id = ? AND user_id = ?").get(id, newbie) as any).source, "invite");
+  assert.equal((await s.post(`/api/workspaces/${ws}/groups/${groups.groups[0].id}/members`, { user_id: MEMBER }, as(OWNER))).status, 200);
+});
+
+test("directory events for a workspace without the SCIM add-on change nothing", async () => {
+  const s = setup();
+  const { id } = await ssoReady(s);
+  await hook(s, { event: "dsync.activated", data: { id: "dir_1", organization_id: ORG } });
+  verifiedIdentity(s, 10, "kim@acme.com");
+  const r = await json(await hook(s, { event: "dsync.user.created", data: { id: "du_1", directory_id: "dir_1", email: "kim@acme.com", state: "active" } }));
+  assert.equal(r.skipped, true);
+  assert.equal(s.raw.prepare("SELECT 1 FROM workspace_members WHERE workspace_id = ? AND user_id = 10").get(id), undefined);
+});
+
+test("parsers: TXT chunks, webhook signatures, directory events", async () => {
+  assert.deepEqual(txtValues({ Answer: [{ type: 16, data: '"aired-verify=" "abc"' }, { type: 5, data: "x" }] }), ["aired-verify=abc"]);
+  const { raw, header } = await signed({ a: 1 });
+  assert.equal(await verifyWebhook("whsec_test", header, raw), true);
+  assert.equal(await verifyWebhook("whsec_test", header, raw + " "), false);
+  assert.equal(await verifyWebhook("whsec_test", undefined, raw), false);
+  assert.equal(await verifyWebhook("", header, raw), false);
+  assert.deepEqual(parseDirectoryEvent({ event: "dsync.user.updated", data: { id: "u", directory_id: "d", email: "A@B.co", state: "suspended" } }), { kind: "user", directoryId: "d", userId: "u", email: "a@b.co", active: false });
+  assert.deepEqual(parseDirectoryEvent({ event: "user.created", data: {} }), { kind: "ignore" });
+});

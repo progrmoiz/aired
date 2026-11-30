@@ -34,6 +34,7 @@ import { dashboard } from "./routes/dashboard.js";
 import { upgrade } from "./routes/billing.js";
 import { allowedMethods, mountApi, mountMixed } from "./routes/api-table.ts";
 import { authWorkos } from "./routes/auth-workos.js";
+import { authSso } from "./routes/auth-sso.ts";
 import { authDevice, devicePage } from "./routes/auth-device.js";
 import { corsMiddleware } from "./middleware/cors.js";
 import { authMiddleware } from "./middleware/auth.js";
@@ -192,6 +193,7 @@ app.route("/", og);
 // Mount auth routes (WorkOS first: /auth/login and /auth/workos/callback;
 // then aired's device sign-in: POST /auth/device and /auth/device/approve)
 app.route("/auth", authWorkos);
+app.route("/auth", authSso);
 app.route("/auth", authDevice);
 app.route("/auth", auth);
 

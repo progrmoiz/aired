@@ -39,6 +39,7 @@ import {
 } from "../lib/pages-service.ts";
 import { idempotentPublish } from "../middleware/idempotency.ts";
 import { pageActor } from "../lib/workspace-access.ts";
+import { auditStatement } from "../lib/workspace-store.ts";
 import { verifyToken, parseMetadata, hashToHex, parseBody, publishBody, updateBody } from "@aired/core";
 
 const api = new Hono<AppBindings>();
@@ -149,6 +150,13 @@ api.delete("/pages/:id", requireCsrfHeader, async (c) => {
     return apiError(c, 503, "unavailable", "Could not delete this page. Please try again.");
   }
 
+  // A team page's deletion goes in its workspace's audit log.
+  if (page.row.ownerId !== null && page.row.ownerId < 0) {
+    c.executionCtx.waitUntil(
+      auditStatement(c.env.DB, { workspaceId: -page.row.ownerId, at: Date.now(), actorId: deleteUser?.id ?? null, action: "page.deleted", targetType: "page", targetId: id, detail: { via: authorized && deleteUser !== null && token === null ? "member" : "update_token" } })
+        .run().then(() => undefined).catch((err: unknown) => console.error("audit write failed", { id, err: String(err) })),
+    );
+  }
   return c.json({ ok: true });
 });
 

@@ -14,9 +14,10 @@ import { isEmail, normalizeEmail } from '../lib/access-list.ts';
 import { listKeysInWorkspace, revokeWorkspaceKey } from '../lib/api-keys.ts';
 import { pageFor, readJson } from '../lib/pages-service.ts';
 import { PageGone, setPageOptions } from '../lib/page-write.ts';
+import { groupIsSynced, memberSource } from '../lib/business-store.ts';
 import { clearAccessList } from '../lib/access-store.ts';
 import { pruneViewersOffList } from '../lib/viewer-sources.ts';
-import { callerLevel, keyWorkspaceOf, pageWorkspace, resolveMembership, workspaceKey } from '../lib/workspace-access.ts';
+import { callerLevel, keyWorkspaceOf, pageWorkspace, resolveMembership, ssoRequiredError, workspaceKey } from '../lib/workspace-access.ts';
 import {
   acceptInvite,
   addGroupMember,
@@ -45,6 +46,7 @@ import {
   sharesOf,
   slugify,
   activeRole,
+  auditStatement,
   invitesByInviterToday,
   INVITES_PER_INVITER_PER_DAY,
   reserveEmailSend,
@@ -92,6 +94,9 @@ const notFound = (c: C) => apiError(c, 404, 'workspace_not_found', "No such work
 const off = (c: C) => apiError(c, 404, 'team_disabled', "Team workspaces aren't open yet. Join the waitlist at /teams.");
 const forbidden = (c: C, message: string) => apiError(c, 403, 'role_forbidden', message);
 
+/** Members and groups the company's directory (SCIM) manages are changed there, not in aired. */
+const directoryOwned = (c: C) => apiError(c, 409, 'directory_managed', "Your company's directory manages this. Change it there; aired follows within a minute.");
+
 /** A person (not an API key) is required to change a workspace. */
 function personRequired(c: C): Response | null {
   return c.get('via') === 'key' ? apiError(c, 403, 'key_forbidden', "API keys can't manage workspaces. Sign in (aired login or the dashboard) to do this.") : null;
@@ -106,11 +111,13 @@ async function memberOf(c: C): Promise<{ ws: Workspace; role: MemberRole } | Res
   const user = c.get('user')!;
   let found;
   try {
-    found = await resolveMembership(c.env, c.req.param('ws') ?? '', user.id);
+    found = await resolveMembership(c.env, c.req.param('ws') ?? '', user.id, keyWorkspaceOf(c) !== undefined ? null : (c.get('ssoOrg') ?? null));
   } catch (err) {
     return unavailable(c, err, 'workspace lookup');
   }
   if (found === null) return notFound(c);
+  // Keys are exempt from "require SSO" (see lib/workspace-access.ts levelOn).
+  if (found.ssoRequired && keyWorkspaceOf(c) === undefined) return ssoRequiredError(c, found.workspace);
   const keyWs = keyWorkspaceOf(c);
   if (keyWs !== undefined && keyWs !== found.workspace.id) return notFound(c);
   return { ws: found.workspace, role: found.role };
@@ -342,6 +349,7 @@ workspaces.patch('/workspaces/:ws/members/:userId', requireCsrfHeader, async (c)
     if (targetRole === null) return apiError(c, 404, 'not_found', 'No such member.');
     const ok = canChangeMember({ actorId: user.id, actorRole: m.role, targetId: target, targetRole, primaryOwnerId: m.ws.primaryOwnerId, change: { kind: 'role', to } });
     if (!ok.ok) return forbidden(c, ok.reason);
+    if ((await memberSource(c.env.DB, m.ws.id, target)) === 'scim') return directoryOwned(c);
     const res = await changeRole(c.env.DB, m.ws.id, target, to, user.id, Date.now());
     if (res === 'last_owner') return apiError(c, 409, 'last_owner', 'A workspace needs at least one Owner.');
     if (res === 'seats') return apiError(c, 402, 'seat_limit', 'Every editor seat is taken. Add a seat, or make someone a Viewer first.', { limit: 'seats' });
@@ -366,6 +374,7 @@ workspaces.delete('/workspaces/:ws/members/:userId', requireCsrfHeader, async (c
     if (targetRole === null) return apiError(c, 404, 'not_found', 'No such member.');
     const ok = canChangeMember({ actorId: user.id, actorRole: m.role, targetId: target, targetRole, primaryOwnerId: m.ws.primaryOwnerId, change: { kind: 'remove' } });
     if (!ok.ok) return forbidden(c, target === user.id ? 'To leave, use POST /api/workspaces/:ws/leave.' : ok.reason);
+    if ((await memberSource(c.env.DB, m.ws.id, target)) === 'scim') return directoryOwned(c);
     const res = await removeMember(c.env.DB, m.ws.id, target, user.id, Date.now());
     if (res === 'last_owner') return apiError(c, 409, 'last_owner', 'A workspace needs at least one Owner.');
     if (res === 'not_found') return apiError(c, 404, 'not_found', 'No such member.');
@@ -517,7 +526,7 @@ workspaces.get('/workspaces/:ws/groups', async (c) => {
   const m = await needing(c, 'members.list', "You can't see this workspace's groups.");
   if (m instanceof Response) return m;
   try {
-    return c.json({ groups: (await listGroups(c.env.DB, m.ws.id)).map((g) => ({ id: g.id, name: g.name, members: g.members })) });
+    return c.json({ groups: (await listGroups(c.env.DB, m.ws.id)).map((g) => ({ id: g.id, name: g.name, members: g.members, synced: g.source === 'scim' })) });
   } catch (err) {
     return unavailable(c, err, 'group list');
   }
@@ -554,6 +563,7 @@ workspaces.delete('/workspaces/:ws/groups/:groupId', requireCsrfHeader, async (c
   const m = await needing(c, 'groups.manage', 'Only Owners and Admins can delete groups.');
   if (m instanceof Response) return m;
   const gid = groupIdParam(c);
+  if (gid !== null && (await groupIsSynced(c.env.DB, gid).catch(() => true))) return directoryOwned(c);
   try {
     return gid !== null && (await deleteGroup(c.env.DB, m.ws.id, gid, c.get('user')!.id, Date.now())) ? c.json({ ok: true }) : apiError(c, 404, 'not_found', 'No such group.');
   } catch (err) {
@@ -571,6 +581,7 @@ workspaces.post('/workspaces/:ws/groups/:groupId/members', requireCsrfHeader, as
   if (json instanceof Response) return json;
   const uid = Number((json.body as Record<string, unknown> | null)?.user_id);
   if (gid === null || !Number.isSafeInteger(uid) || uid <= 0) return apiError(c, 400, 'invalid_input', 'Send user_id: a member of this workspace.', { field: 'user_id' });
+  if (await groupIsSynced(c.env.DB, gid).catch(() => true)) return directoryOwned(c);
   try {
     return (await addGroupMember(c.env.DB, m.ws.id, gid, uid, c.get('user')!.id, Date.now()))
       ? c.json({ ok: true })
@@ -587,6 +598,7 @@ workspaces.delete('/workspaces/:ws/groups/:groupId/members/:userId', requireCsrf
   if (m instanceof Response) return m;
   const gid = groupIdParam(c);
   const uid = userIdParam(c);
+  if (gid !== null && (await groupIsSynced(c.env.DB, gid).catch(() => true))) return directoryOwned(c);
   try {
     return gid !== null && uid !== null && (await removeGroupMember(c.env.DB, m.ws.id, gid, uid, c.get('user')!.id, Date.now()))
       ? c.json({ ok: true })
@@ -810,6 +822,9 @@ workspaces.put('/pages/:id/general-access', requireCsrfHeader, async (c) => {
       // Out of "only these people": the list and live codes go, and viewers' own connections with them.
       await clearAccessList(c.env.DB, page.row.id).catch((err) => console.error('access list clear failed', { id: page.row.id, err: String(err) }));
       await pruneViewersOffList(c.env, page.row.id).catch((err) => console.error('viewer source prune failed', { id: page.row.id, err: String(err) }));
+    }
+    if (s.workspaceId !== null) {
+      await auditStatement(c.env.DB, { workspaceId: s.workspaceId, at: now, actorId: c.get('user')!.id, action: 'page.access_changed', targetType: 'page', targetId: page.row.id, detail: { general_access: want } }).run().catch(() => undefined);
     }
     return c.json({ ok: true, general_access: want });
   } catch (err) {

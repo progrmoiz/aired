@@ -4,6 +4,8 @@ import { teamPlanEnabled } from './entitlements.ts';
 import { apiError } from './errors.ts';
 import { activeRole, getWorkspace, getWorkspaceBySlug, groupIdsOf, sharesOf, type Workspace } from './workspace-store.ts';
 import { atLeast, can, effectiveLevel, type Level, type MemberRole } from './workspace-roles.ts';
+import { enforcedSsoOrg } from './business-store.ts';
+import { ssoEnabled } from './workos-sso.ts';
 
 /**
  * The one place that decides who may act on a team page or in a team
@@ -53,15 +55,38 @@ export function parseWorkspaceRef(raw: string | null | undefined): { kind: 'pers
   return null;
 }
 
-/** A team workspace by reference, if the person is an active member: else null (a stranger can't tell "no such team" from "not yours"). */
-export async function resolveMembership(env: Pick<Env, 'DB'>, ref: string, userId: number): Promise<{ workspace: Workspace; role: MemberRole } | null> {
+/**
+ * A team workspace by reference, if the person is an active member: else
+ * null (a stranger can't tell "no such team" from "not yours"). When the
+ * workspace requires SSO and this session didn't come through it, the answer
+ * says so (ssoRequired); Owners always get in (break-glass).
+ */
+export async function resolveMembership(
+  env: Pick<Env, 'DB' | 'SSO_ENABLED' | 'WORKOS_CLIENT_ID' | 'WORKOS_API_KEY'>,
+  ref: string,
+  userId: number,
+  ssoOrg: string | null = null,
+): Promise<{ workspace: Workspace; role: MemberRole; ssoRequired?: true } | null> {
   const parsed = parseWorkspaceRef(ref);
   if (parsed === null || parsed.kind === 'personal') return null;
   const ws = parsed.kind === 'id' ? await getWorkspace(env.DB, parsed.id) : await getWorkspaceBySlug(env.DB, parsed.slug);
   if (ws === null) return null;
   const role = await activeRole(env.DB, ws.id, userId);
-  return role === null ? null : { workspace: ws, role };
+  if (role === null) return null;
+  if (await ssoBlocks(env, ws.id, role, ssoOrg)) return { workspace: ws, role, ssoRequired: true };
+  return { workspace: ws, role };
 }
+
+/** Whether "require SSO" keeps this session out of the workspace: on, not an Owner, and not signed in through its organization. */
+export async function ssoBlocks(env: Pick<Env, 'DB' | 'SSO_ENABLED' | 'WORKOS_CLIENT_ID' | 'WORKOS_API_KEY'>, workspaceId: number, role: MemberRole, ssoOrg: string | null | undefined): Promise<boolean> {
+  if (role === 'owner' || !ssoEnabled(env)) return false;
+  const org = await enforcedSsoOrg(env.DB, workspaceId);
+  return org !== null && org !== ssoOrg;
+}
+
+/** The answer for a session that has to sign in with the workspace's SSO first. */
+export const ssoRequiredError = (c: C, ws: Workspace) =>
+  apiError(c, 403, 'sso_required', `${ws.name} requires signing in with your company account.`, { sign_in_url: `/auth/sso/start?workspace=${encodeURIComponent(ws.slug)}` });
 
 const actingMemo = new WeakMap<object, Promise<Acting | Response>>();
 
@@ -109,9 +134,10 @@ async function resolveActing(c: C): Promise<Acting | Response> {
   }
   if (asked.kind === 'personal') return { kind: 'personal' };
   if (!teamPlanEnabled(c.env)) return apiError(c, 403, 'team_disabled', "Team workspaces aren't open yet.");
-  const found = await resolveMembership(c.env, header!, user.id);
+  const found = await resolveMembership(c.env, header!, user.id, c.get('ssoOrg') ?? null);
   if (found === null) return apiError(c, 404, 'workspace_not_found', "No such workspace, or you aren't a member of it.");
-  return { kind: 'team', ...found };
+  if (found.ssoRequired) return ssoRequiredError(c, found.workspace);
+  return { kind: 'team', workspace: found.workspace, role: found.role };
 }
 
 const keyScopeError = (c: C) => apiError(c, 403, 'key_scope', "This API key belongs to another workspace. It can only act in its own.");
@@ -135,8 +161,8 @@ export const pageWorkspace = (ownerId: number | null): number | null => (ownerId
  * and the page's shares. Throws on a D1 error (callers fail closed).
  */
 export async function levelOn(
-  env: Pick<Env, 'DB' | 'TEAM_PLAN_ENABLED'>,
-  caller: { id: number; email: string | null; keyWorkspace?: number },
+  env: Pick<Env, 'DB' | 'TEAM_PLAN_ENABLED' | 'SSO_ENABLED' | 'WORKOS_CLIENT_ID' | 'WORKOS_API_KEY'>,
+  caller: { id: number; email: string | null; keyWorkspace?: number; ssoOrg?: string | null },
   page: PageRef,
   now = Date.now(),
 ): Promise<Level | null> {
@@ -155,6 +181,10 @@ export async function levelOn(
   if (ws === null && page.ownerId === caller.id) return 'full';
   const role = ws === null ? null : await activeRole(env.DB, ws, caller.id);
   if (caller.keyWorkspace !== undefined && role === null) return null;
+  // "Require SSO": a session that didn't come through the company's sign-in
+  // gets nothing on the workspace's pages (Owners excepted). API keys are
+  // exempt; Owners and Admins revoke them, and the directory's removals do.
+  if (ws !== null && role !== null && caller.keyWorkspace === undefined && (await ssoBlocks(env, ws, role, caller.ssoOrg))) return null;
   const [groupIds, grants] = await Promise.all([
     ws !== null && role !== null ? groupIdsOf(env.DB, ws, caller.id) : Promise.resolve([]),
     caller.keyWorkspace !== undefined && role !== null && (role === 'owner' || role === 'admin') ? Promise.resolve([]) : sharesOf(env.DB, page.id),
@@ -176,7 +206,7 @@ export async function callerLevel(c: C, page: PageRef): Promise<Level | null> {
   const user = c.get('user');
   if (user === null || user === undefined) return null;
   const keyWorkspace = keyWorkspaceOf(c);
-  return levelOn(c.env, { id: user.id, email: user.email, ...(keyWorkspace !== undefined ? { keyWorkspace } : {}) }, page);
+  return levelOn(c.env, { id: user.id, email: user.email, ssoOrg: c.get('ssoOrg') ?? null, ...(keyWorkspace !== undefined ? { keyWorkspace } : {}) }, page);
 }
 
 /**

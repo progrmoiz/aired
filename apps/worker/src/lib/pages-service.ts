@@ -38,6 +38,7 @@ import { logoUrl } from "./brand-kit.ts";
 import { brandAsk, type BrandAsk, type ContentBrand } from "./page-content.ts";
 import { tokenVarsFor } from "./design-system.ts";
 import { pageActor, publishOwner } from "./workspace-access.ts";
+import { auditStatement } from "./workspace-store.ts";
 import type { Level } from "./workspace-roles.ts";
 
 /**
@@ -400,6 +401,13 @@ export async function createFromPublish(
     }
   }
 
+  // A team page's publish goes in its workspace's audit log (lib/workspace-store.ts).
+  if (owner.ownerId !== null && owner.ownerId < 0) {
+    c.executionCtx.waitUntil(
+      auditStatement(c.env.DB, { workspaceId: -owner.ownerId, at: now.getTime(), actorId: user?.id ?? null, action: "page.published", targetType: "page", targetId: id, detail: prepared.title !== null ? { title: prepared.title } : undefined })
+        .run().then(() => undefined).catch((err: unknown) => console.error("audit write failed", { id, err: String(err) })),
+    );
+  }
   // The publish counter and the link-preview screenshot, after the response (lib/og-render.ts).
   c.executionCtx.waitUntil(
     (async () => {

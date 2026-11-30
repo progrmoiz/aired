@@ -60,6 +60,9 @@ export function setupApi(extra: { routes?: (app: InstanceType<typeof Hono>) => v
     // An API key's workspace (0: personal), as authMiddleware sets it from the key row.
     const keyWs = c.req.header("X-Test-Key-Workspace");
     if (keyWs !== undefined) c.set("keyWorkspace", Number(keyWs));
+    // A session that signed in through a workspace's SSO (its WorkOS organization).
+    const sso = c.req.header("X-Test-Sso");
+    if (sso !== undefined) c.set("ssoOrg", sso);
     c.set("jti", null);
     c.set("requestId", "test");
     await next();

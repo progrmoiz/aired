@@ -26,18 +26,21 @@ export type Permission =
   | 'tokens.manage_all'
   | 'pages.create'
   | 'pages.manage_all'
-  | 'pages.view_workspace';
+  | 'pages.view_workspace'
+  | 'domains.manage'
+  | 'sso.manage';
 
 const ALL: readonly Permission[] = [
   'workspace.billing', 'workspace.delete', 'workspace.settings', 'members.list', 'members.invite', 'members.manage',
   'groups.manage', 'audit.read', 'tokens.manage_all', 'pages.create', 'pages.manage_all', 'pages.view_workspace',
+  'domains.manage', 'sso.manage',
 ];
 
 const BUNDLES: Record<Role, ReadonlySet<Permission>> = {
   // Everything: billing, plan, delete or transfer the workspace, manage owners.
   owner: new Set(ALL),
-  // Members, invites, groups, roles up to Admin, audit log, anyone's tokens. No billing or deletion.
-  admin: new Set(ALL.filter((p) => p !== 'workspace.billing' && p !== 'workspace.delete')),
+  // Members, invites, groups, roles up to Admin, audit log, anyone's tokens. No billing, deletion, domains or SSO.
+  admin: new Set(ALL.filter((p) => p !== 'workspace.billing' && p !== 'workspace.delete' && p !== 'domains.manage' && p !== 'sso.manage')),
   // Publish, update and delete their own pages; share within policy; invite (the default policy).
   member: new Set<Permission>(['members.list', 'members.invite', 'pages.create', 'pages.view_workspace']),
   // Open pages shared with the workspace or with them, and comment. Can't publish.

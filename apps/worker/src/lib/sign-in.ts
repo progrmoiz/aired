@@ -51,6 +51,8 @@ export async function completeSignIn(
      * keeps that session's sign-in time so sign-out-everywhere retires it.
      */
     authTime?: number;
+    /** The WorkOS organization, for a sign-in through a workspace's SSO. */
+    sso?: string;
   } = {},
 ): Promise<{ ok: true; location: string } | { ok: false }> {
   const isCliFlow = typeof authState.port === 'number';
@@ -60,7 +62,7 @@ export async function completeSignIn(
   let webJwt: string | null = null;
   try {
     if (!opts.keepWebSession) {
-      webJwt = await signSession(claims, c.env.SESSION_SECRET, remember ? WEB_SESSION_SECONDS : SHORT_WEB_SESSION_SECONDS, { kind: 'web', remember });
+      webJwt = await signSession(claims, c.env.SESSION_SECRET, remember ? WEB_SESSION_SECONDS : SHORT_WEB_SESSION_SECONDS, { kind: 'web', remember, ...(opts.sso ? { sso: opts.sso } : {}) });
     }
   } catch (err) {
     console.error('Failed to mint JWT:', err);
@@ -75,6 +77,7 @@ export async function completeSignIn(
       cliJwt = await signSession(claims, c.env.SESSION_SECRET, CLI_SESSION_MAX_AGE_SECONDS, {
         kind: 'cli',
         ...(typeof opts.authTime === 'number' ? { authTime: opts.authTime } : {}),
+        ...(opts.sso ? { sso: opts.sso } : {}),
       });
     } catch (err) {
       console.error('Failed to mint CLI JWT:', err);

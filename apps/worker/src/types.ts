@@ -50,6 +50,16 @@ export type Env = {
    * ids below (not created in Stripe yet).
    */
   TEAM_PLAN_ENABLED?: string;
+  /**
+   * "1" turns on company sign-in (SSO) and directory sync (SCIM) through WorkOS
+   * for team workspaces (routes/business.ts, routes/auth-sso.ts). Also needs
+   * TEAM_PLAN_ENABLED and the WorkOS keys, and per workspace the Business plan
+   * with the "sso" (or "scim") add-on. Off by default: each company's
+   * connection costs $125/month at WorkOS.
+   */
+  SSO_ENABLED?: string;
+  /** WorkOS Directory Sync webhook signing secret (WorkOS dashboard → Webhooks). */
+  WORKOS_WEBHOOK_SECRET?: string;
   /** Stripe price id: Team, $49/month flat for 5 editors (price_…). Not created yet. */
   STRIPE_PRICE_TEAM_MONTHLY?: string;
   /** Stripe price id: Team, $39/month billed yearly ($468) for 5 editors (price_…). Not created yet. */
@@ -204,6 +214,8 @@ export type AppBindings = {
      * (lib/workspace-access.ts). Unset for every other caller.
      */
     keyWorkspace?: number | null;
+    /** The WorkOS organization a session signed in through (SSO), or null/unset. */
+    ssoOrg?: string | null;
     /** This request's id for log lines (middleware/request-id.ts). */
     requestId: string;
   };

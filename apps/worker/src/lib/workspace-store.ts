@@ -18,13 +18,23 @@ export type Workspace = {
   extraSeats: number;
   primaryOwnerId: number;
   createdAt: number;
+  /** Paid add-ons ('sso', 'scim'), set by billing or the operator. */
+  addons: Addon[];
 };
 
-type WsRow = { id: number; slug: string; name: string; plan: string; extra_seats: number; primary_owner_id: number; created_at: number };
+type WsRow = { id: number; slug: string; name: string; plan: string; extra_seats: number; primary_owner_id: number; created_at: number; addons: string | null };
+function parseAddons(raw: string | null): Addon[] {
+  try {
+    const v: unknown = raw === null ? [] : JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((a): a is Addon => a === 'sso' || a === 'scim') : [];
+  } catch {
+    return [];
+  }
+}
 const fromWs = (r: WsRow): Workspace => ({
-  id: r.id, slug: r.slug, name: r.name, plan: r.plan, extraSeats: r.extra_seats, primaryOwnerId: r.primary_owner_id, createdAt: r.created_at,
+  id: r.id, slug: r.slug, name: r.name, plan: r.plan, extraSeats: r.extra_seats, primaryOwnerId: r.primary_owner_id, createdAt: r.created_at, addons: parseAddons(r.addons),
 });
-const WS_COLUMNS = 'id, slug, name, plan, extra_seats, primary_owner_id, created_at';
+const WS_COLUMNS = 'id, slug, name, plan, extra_seats, primary_owner_id, created_at, addons';
 
 /** Seats a workspace can fill, as SQL: 5 plus extra_seats. */
 const SEAT_LIMIT_SQL = `(${INCLUDED_EDITORS} + (SELECT extra_seats FROM workspaces WHERE id = ?))`;
@@ -105,7 +115,8 @@ export async function deleteWorkspace(db: D1Database, id: number, actorId: numbe
   return true;
 }
 
-export type WorkspacePlan = 'pending' | 'team' | 'lapsed';
+export type WorkspacePlan = 'pending' | 'team' | 'business' | 'lapsed';
+export type Addon = 'sso' | 'scim';
 
 /**
  * The workspace's plan and bought seats. Called only by billing (the signed
@@ -115,7 +126,7 @@ export type WorkspacePlan = 'pending' | 'team' | 'lapsed';
 export async function setWorkspacePlan(
   db: D1Database,
   id: number,
-  change: { plan: WorkspacePlan; interval?: 'month' | 'year' | null; extraSeats?: number },
+  change: { plan: WorkspacePlan; interval?: 'month' | 'year' | null; extraSeats?: number; addons?: Addon[] },
   actor: string,
   now: number,
 ): Promise<boolean> {
@@ -123,6 +134,7 @@ export async function setWorkspacePlan(
   const args: unknown[] = [change.plan];
   if (change.interval !== undefined) { sets.push('billing_interval = ?'); args.push(change.interval); }
   if (change.extraSeats !== undefined) { sets.push('extra_seats = ?'); args.push(Math.max(0, Math.floor(change.extraSeats))); }
+  if (change.addons !== undefined) { sets.push('addons = ?'); args.push(JSON.stringify([...new Set(change.addons)].sort())); }
   const res = await db.prepare(`UPDATE workspaces SET ${sets.join(', ')} WHERE id = ? AND deleted_at IS NULL`).bind(...args, id).run();
   if (res.meta.changes !== 1) return false;
   await auditStatement(db, { workspaceId: id, at: now, actorId: null, action: 'workspace.plan_changed', detail: { ...change, by: actor } }).run();
@@ -146,7 +158,7 @@ export type MyWorkspace = Workspace & { role: MemberRole };
 /** Every live team workspace the person is an active member of, by name. */
 export async function listMyWorkspaces(db: D1Database, userId: number): Promise<MyWorkspace[]> {
   const { results } = await db
-    .prepare(`SELECT w.id, w.slug, w.name, w.plan, w.extra_seats, w.primary_owner_id, w.created_at, m.role
+    .prepare(`SELECT w.id, w.slug, w.name, w.plan, w.extra_seats, w.primary_owner_id, w.created_at, w.addons, m.role
       FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
       WHERE m.user_id = ? AND m.status = 'active' AND w.deleted_at IS NULL ORDER BY w.name COLLATE NOCASE, w.id`)
     .bind(userId)
@@ -394,17 +406,17 @@ export async function acceptInvite(db: D1Database, tokenHash: string, user: { id
 
 // ---- Groups ----------------------------------------------------------------
 
-export type Group = { id: number; name: string; members: number[] };
+export type Group = { id: number; name: string; members: number[]; source: 'manual' | 'scim' };
 
 export async function listGroups(db: D1Database, workspaceId: number): Promise<Group[]> {
   const { results } = await db
-    .prepare(`SELECT g.id, g.name, (SELECT json_group_array(gm.user_id) FROM workspace_group_members gm
+    .prepare(`SELECT g.id, g.name, g.source, (SELECT json_group_array(gm.user_id) FROM workspace_group_members gm
         JOIN workspace_members m ON m.user_id = gm.user_id AND m.workspace_id = g.workspace_id AND m.status = 'active'
         WHERE gm.group_id = g.id) AS members
       FROM workspace_groups g WHERE g.workspace_id = ? ORDER BY g.name`)
     .bind(workspaceId)
-    .all<{ id: number; name: string; members: string }>();
-  return results.map((r) => ({ id: r.id, name: r.name, members: (JSON.parse(r.members) as number[]).filter((n) => typeof n === 'number') }));
+    .all<{ id: number; name: string; members: string; source: string }>();
+  return results.map((r) => ({ id: r.id, name: r.name, members: (JSON.parse(r.members) as number[]).filter((n) => typeof n === 'number'), source: r.source === 'scim' ? 'scim' : 'manual' }));
 }
 
 export async function getGroup(db: D1Database, workspaceId: number, groupId: number): Promise<{ id: number; name: string } | null> {

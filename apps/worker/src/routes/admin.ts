@@ -120,7 +120,7 @@ admin.get("/publish-sources", async (c) => {
   });
 });
 
-// POST /api/admin/workspaces/:id/plan {plan: "team"|"pending"|"lapsed", extra_seats?}
+// POST /api/admin/workspaces/:id/plan {plan: "team"|"business"|"pending"|"lapsed", extra_seats?, addons?: ["sso","scim"]}
 // — the operator turns a waitlist pilot's Team plan on or off by hand until
 // Team checkout exists. Members can't reach this (ADMIN_TOKEN only).
 admin.post("/workspaces/:id/plan", async (c) => {
@@ -133,10 +133,12 @@ admin.post("/workspaces/:id/plan", async (c) => {
   }
   const plan = body.plan;
   if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: "No such workspace" }, 404);
-  if (plan !== "team" && plan !== "pending" && plan !== "lapsed") return c.json({ error: 'plan must be "team", "pending" or "lapsed"' }, 400);
+  if (plan !== "team" && plan !== "business" && plan !== "pending" && plan !== "lapsed") return c.json({ error: 'plan must be "team", "business", "pending" or "lapsed"' }, 400);
   const seats = body.extra_seats;
   if (seats !== undefined && (typeof seats !== "number" || !Number.isInteger(seats) || seats < 0 || seats > 1000)) return c.json({ error: "extra_seats must be 0 to 1000" }, 400);
-  const ok = await setWorkspacePlan(c.env.DB, id, { plan, ...(seats !== undefined ? { extraSeats: seats } : {}) }, "admin", Date.now());
+  const addons = body.addons;
+  if (addons !== undefined && (!Array.isArray(addons) || !addons.every((a) => a === "sso" || a === "scim"))) return c.json({ error: 'addons must be a list of "sso" and "scim"' }, 400);
+  const ok = await setWorkspacePlan(c.env.DB, id, { plan, ...(seats !== undefined ? { extraSeats: seats } : {}), ...(addons !== undefined ? { addons: addons as Array<"sso" | "scim"> } : {}) }, "admin", Date.now());
   if (!ok) return c.json({ error: "No such workspace" }, 404);
   log("info", "admin_workspace_plan", { workspaceId: id, plan });
   return c.json({ ok: true, plan });

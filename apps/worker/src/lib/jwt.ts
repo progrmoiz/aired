@@ -18,6 +18,8 @@ export type SessionClaims = JwtClaims & {
   authTime: number;
   /** "Keep me signed in": false for a short session on a shared computer, which never renews. */
   remember: boolean;
+  /** The WorkOS organization this session signed in through (SSO), or absent (lib/workspace-access.ts "require SSO"). */
+  sso?: string;
 };
 
 function secretKey(secret: string): Uint8Array {
@@ -32,7 +34,7 @@ export async function signSession(
   claims: Omit<JwtClaims, 'iat' | 'exp' | 'jti' | 'v'>,
   secret: string,
   maxAgeSeconds: number = WEB_SESSION_SECONDS,
-  opts: { kind?: SessionKind; authTime?: number; remember?: boolean } = {},
+  opts: { kind?: SessionKind; authTime?: number; remember?: boolean; sso?: string } = {},
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const jti = generateOpaqueId();
@@ -48,6 +50,7 @@ export async function signSession(
     kind,
     auth_time: opts.authTime ?? now,
     ...(opts.remember === false ? { rm: 0 } : {}),
+    ...(opts.sso ? { sso: opts.sso } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt(now)
@@ -140,6 +143,7 @@ export async function verifySession(
       kind,
       authTime,
       remember: payload['rm'] !== 0,
+      ...(typeof payload['sso'] === 'string' && /^org_[A-Za-z0-9]{1,64}$/.test(payload['sso']) ? { sso: payload['sso'] } : {}),
     };
 
     return { ok: true, claims };

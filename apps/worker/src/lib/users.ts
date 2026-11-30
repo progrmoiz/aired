@@ -5,7 +5,8 @@
  * through WorkOS get ids from the users sequence, which starts at 10^12.
  */
 
-export type IdentityProvider = 'github' | 'workos';
+/** 'sso': a workspace's company sign-in (routes/auth-sso.ts), subject `<organization>:<profile id>`. */
+export type IdentityProvider = 'github' | 'workos' | 'sso';
 
 export async function findIdentityUser(
   db: D1Database,

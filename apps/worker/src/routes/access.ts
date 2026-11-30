@@ -269,7 +269,7 @@ async function signedInViewer(c: Context<AppBindings>, id: string, ownerId: numb
   const user = c.get("user");
   if (user === null || user === undefined || c.get("via") === "key" || !teamPlanEnabled(c.env)) return false;
   try {
-    return (await levelOn(c.env, { id: user.id, email: user.email }, { id, ownerId, createdBy })) !== null;
+    return (await levelOn(c.env, { id: user.id, email: user.email, ssoOrg: c.get("ssoOrg") ?? null }, { id, ownerId, createdBy })) !== null;
   } catch (err) {
     console.error("page access lookup failed at the gate", { id, err: String(err) });
     return false;

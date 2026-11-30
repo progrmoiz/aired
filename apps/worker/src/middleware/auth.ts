@@ -138,7 +138,7 @@ export async function authMiddleware(
         { sub: claims.sub, login: claims.login, email: claims.email, name: claims.name },
         c.env.SESSION_SECRET,
         renewedLifetime(claims.authTime, nowSeconds),
-        { kind: 'web', authTime: claims.authTime, remember: true },
+        { kind: 'web', authTime: claims.authTime, remember: true, ...(claims.sso ? { sso: claims.sso } : {}) },
       );
       const newResult = await verifySession(newJwt, c.env.SESSION_SECRET);
       if (!newResult.ok) throw new Error(`reissued token failed to verify: ${newResult.reason}`);
@@ -181,6 +181,8 @@ export async function authMiddleware(
   });
   c.set('jti', claims.jti);
   c.set('authTime', claims.authTime);
+  // The company sign-in (SSO) this session came through, for "require SSO".
+  c.set('ssoOrg', claims.sso ?? null);
   // The website and the CLI are different callers: only the website can
   // manage keys, billing or the account (requireWebSession).
   c.set('via', isWebSession ? 'cookie' : 'cli');
