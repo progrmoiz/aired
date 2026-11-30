@@ -248,9 +248,111 @@ const COMMENT_OPERATIONS: Record<string, Op> = {
   },
 };
 
+// "See who opened it" (routes/opens.ts): recipient links, opens and alerts.
+const RECIPIENT_LINK = obj(
+  {
+    id: str("The link's id, also the ?r= part of its URL (12 letters and digits)."),
+    name: str("What you called it, like Acme – Sarah."),
+    url: str("The link to send: the page's URL with ?r=<id>."),
+    created_at: str(),
+    revoked_at: nullable(str("When it was turned off. A turned-off link still opens the page but no longer counts.")),
+  },
+  ["id", "name", "url", "created_at", "revoked_at"],
+);
+const OPEN_ALERT = obj(
+  {
+    recipient: nullable(str("null for the whole page, else l:<link id> or e:<email>.")),
+    mode: { type: "string", enum: ["first", "every"] },
+    digest: bool("At most one email for the page an hour."),
+    fired_at: nullable(str("For a first-open alert: when it fired.")),
+  },
+  ["recipient", "mode", "digest", "fired_at"],
+);
+const OPENS_AUTH: Auth[] = ["apiKey", "cliSession", "session"];
+
+const OPENS_OPERATIONS: Record<string, Op> = {
+  "GET /api/pages/:id/opens": {
+    summary: "Who opened one of your pages",
+    description:
+      "Opens are page loads that ran in a real browser and stayed visible about 1.5 seconds: link previews, bots, email scanners and you don't count. " +
+      "Totals (opens, visits, first and last open) on every plan; per-recipient visits, time on page, countries, devices and slides as the plan allows (plan says which; the rest is null). " +
+      "Kept 90 days. No IP addresses. Signed-in owner only; someone else's page is a 404.",
+    tags: ["Opens"],
+    auth: OPENS_AUTH,
+    query: [{ name: "days", schema: { type: "integer", enum: [7, 30, 90] }, description: "How far back (default 90)." }],
+    ok: {
+      description: "The report.",
+      schema: obj({
+        id: str(),
+        days: int(),
+        plan: looseObject("Which parts this plan shows: per_recipient, time_on_page, slides, links_per_page, every_visit_alerts, recipient_alerts."),
+        totals: looseObject("opens, visits, recipients, first_opened_at, last_opened_at, total_seconds, average_visit_seconds, countries, devices, others."),
+        recipients: nullable(arr(looseObject("A recipient: key, kind (link or email), name, link_id, revoked, first_opened_at, last_opened_at, opens, visits, total_seconds, slides, visit_list."))),
+        links: arr(looseObject("A recipient link with opens and last_opened_at (null when the plan hides them).")),
+        alerts: arr(OPEN_ALERT),
+        alert_email: nullable(str("Where alerts go: the account's email.")),
+        upgrade_url: nullable(str()),
+      }, ["id", "days", "plan", "totals", "recipients", "links", "alerts", "alert_email"]),
+    },
+    errors: [400, 401, 404, 429, 503],
+  },
+  "GET /api/pages/:id/links": {
+    summary: "List a page's recipient links",
+    tags: ["Opens"],
+    auth: OPENS_AUTH,
+    ok: { description: "The links, oldest first.", schema: obj({ id: str(), links: arr(RECIPIENT_LINK), limit: int("Links the page can have on this plan; 0 means Pro only.") }, ["id", "links", "limit"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "POST /api/pages/:id/links": {
+    summary: "Make a recipient link",
+    description: "A named link for one person (/p/<id>?r=<link id>): it opens the same page and records opens under that name. Pro by default (402 plan_limit, limit recipient_links).",
+    tags: ["Opens"],
+    auth: OPENS_AUTH,
+    body: obj({ name: str("1 to 80 characters, one line.") }, ["name"]),
+    ok: { status: 201, description: "The new link.", schema: RECIPIENT_LINK },
+    errors: [400, 401, 402, 404, 409, 429, 503],
+  },
+  "PATCH /api/pages/:id/links/:link": {
+    summary: "Rename a recipient link",
+    tags: ["Opens"],
+    auth: OPENS_AUTH,
+    body: obj({ name: str("1 to 80 characters, one line.") }, ["name"]),
+    ok: { description: "The link.", schema: RECIPIENT_LINK },
+    errors: [400, 401, 404, 429, 503],
+  },
+  "DELETE /api/pages/:id/links/:link": {
+    summary: "Turn off a recipient link",
+    description: "It keeps its history and still opens the page (the page id is in it, so blocking it wouldn't protect anything), but stops counting opens and sending alerts. Use a PIN or \"only these people\" to control access.",
+    tags: ["Opens"],
+    auth: OPENS_AUTH,
+    ok: { description: "The link, with revoked_at.", schema: RECIPIENT_LINK },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/pages/:id/alerts": {
+    summary: "A page's open alerts",
+    tags: ["Opens"],
+    auth: OPENS_AUTH,
+    ok: { description: "The alerts.", schema: obj({ id: str(), alerts: arr(OPEN_ALERT), alert_email: nullable(str()) }, ["id", "alerts", "alert_email"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "PUT /api/pages/:id/alerts": {
+    summary: "Set an open alert",
+    description:
+      "Email me when it's opened: mode first (once, on the first open after you set it), every (each new visit) or off. recipient narrows it to one recipient link id or confirmed email. " +
+      "digest (whole page) sends at most one email an hour. Emails go to your account's email only, wait until the visit is over (so they can say how long), and are capped per page and per day. " +
+      "Free: first, whole page. every and recipient need Pro (402 plan_limit, limit open_alerts).",
+    tags: ["Opens"],
+    auth: OPENS_AUTH,
+    body: obj({ mode: { type: "string", enum: ["off", "first", "every"] }, digest: bool(), recipient: str("A recipient link id or an email address.") }, ["mode"]),
+    ok: { description: "The page's alerts now.", schema: obj({ id: str(), alerts: arr(OPEN_ALERT), alert_email: nullable(str()) }, ["id", "alerts", "alert_email"]) },
+    errors: [400, 401, 402, 404, 409, 422, 429, 503],
+  },
+};
+
 /** Every public /api operation, by "METHOD /api/path" with Hono's :params. */
 const OPERATIONS: Record<string, Op> = {
   ...COMMENT_OPERATIONS,
+  ...OPENS_OPERATIONS,
   "POST /api/publish": {
     summary: "Publish a page",
     description:
@@ -1199,7 +1301,7 @@ export function openApiDocument(origin: string): Schema {
     },
     servers: [{ url: origin }],
     externalDocs: { url: `${origin}/docs#api` },
-    tags: ["Pages", "History", "Data", "Sources", "Comments", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
+    tags: ["Pages", "History", "Data", "Sources", "Comments", "Opens", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
     paths,
     components: {
       securitySchemes: {

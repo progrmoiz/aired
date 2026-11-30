@@ -1,6 +1,7 @@
 import { COLLECT_LIMITS, type CollectLimits } from './collect-limits.ts';
 import { ACCESS_LIMITS, type AccessLimits } from './access-limits.ts';
 import { DB_LIMITS, type DbLimits } from './db-limits.ts';
+import { OPEN_LIMITS, type OpenLimits } from './open-limits.ts';
 
 export type Plan = 'free' | 'pro';
 
@@ -20,6 +21,8 @@ export type Entitlements = {
   access: AccessLimits;
   /** Page data API limits: aired.db, sockets, datasets (lib/db-limits.ts). */
   db: DbLimits;
+  /** "See who opened it": recipient links, detail and alerts (lib/open-limits.ts). */
+  opens: OpenLimits;
 };
 
 export const FREE_MAX_BYTES = 2 * 1024 * 1024;
@@ -41,8 +44,8 @@ export function upgradeUrl(origin: string, ref: string): string {
 
 const PAID_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
-const FREE: Entitlements = { plan: 'free', badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free };
-const PRO: Entitlements = { plan: 'pro', badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro };
+const FREE: Entitlements = { plan: 'free', badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free };
+const PRO: Entitlements = { plan: 'pro', badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro };
 
 export function isEntitled(state: SubscriptionState | null, now: Date): boolean {
   if (!state || !PAID_STATUSES.has(state.status) || !state.currentPeriodEnd) return false;
@@ -57,7 +60,7 @@ export function entitlementsFor(state: SubscriptionState | null, now: Date): Ent
 
 /** Body of the 402 a signed-in user gets when a free-plan limit blocks the request. */
 export function planLimitError(
-  limit: 'page_size' | 'publish_rate' | 'analytics' | 'slide_analytics' | 'responses' | 'live_data' | 'page_db' | 'access_people' | 'access_domains',
+  limit: 'page_size' | 'publish_rate' | 'analytics' | 'slide_analytics' | 'responses' | 'live_data' | 'page_db' | 'access_people' | 'access_domains' | 'recipient_links' | 'open_alerts' | 'open_details',
   origin: string,
   ref?: string,
 ): { error: string; code: 'plan_limit'; limit: string; upgrade_url: string } {

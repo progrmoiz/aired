@@ -30,6 +30,7 @@ import { pushToRoom } from "../lib/room-push.ts";
 import { consentCookieName, verifyConsentCookie } from "../lib/viewer-identity.ts";
 import type { KnownViewer } from "../lib/collect-page.ts";
 import { slideBeaconFor } from "../lib/slide-beacon.ts";
+import { openBeaconForRequest } from "./opens.ts";
 import { commentPanelFor } from "../lib/comment-panel.ts";
 import { commentCounts } from "../lib/comments-store.ts";
 import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
@@ -285,6 +286,18 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Different for the owner than for everyone else: no shared cache keeps it.
   if (slideBeacon !== "") headers.set("Cache-Control", "private, no-store");
 
+  // Who opened it (routes/opens.ts): an owned page opened by anyone but its
+  // owner or a bot reports an open once it has been on screen a moment,
+  // under the visitor's confirmed email or recipient link (?r=) if any.
+  const openBeacon = await openBeaconForRequest(c, {
+    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
+  }).catch((err) => {
+    console.error("open beacon failed", { id, err: String(err) });
+    return { script: "", recipient: false };
+  });
+  // A token per page load: no cache may hand one load's beacon to another.
+  if (openBeacon.script !== "") headers.set("Cache-Control", "private, no-store");
+
   // Comments (lib/comment-panel.ts): the owner turned them on. A token tied
   // to the gate, naming the owner when it's them looking; never anyone else.
   const commentPanel = await commentPanelFor({
@@ -336,7 +349,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + commentPanel + dataPanel,
+      SANDBOX_SHIM + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

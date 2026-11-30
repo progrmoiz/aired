@@ -22,6 +22,7 @@ function d1() {
   db.exec(migration("0023_dashboard_basics.sql"));
   db.exec(migration("0025_data_sources.sql"));
   db.exec(migration("0028_source_connections.sql"));
+  db.exec(migration("0029_recipient_opens.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {

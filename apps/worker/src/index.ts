@@ -9,6 +9,9 @@ import { runDueSources } from "./lib/source-runner.ts";
 import { pruneSources } from "./lib/source-store.ts";
 import { pruneConnections } from "./lib/source-connections.ts";
 import { pageDb } from "./routes/page-db.ts";
+import { openBeacon } from "./routes/opens.ts";
+import { pruneOpens } from "./lib/opens-store.ts";
+import { runOpenAlerts } from "./lib/open-alerts.ts";
 import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
@@ -210,6 +213,9 @@ mountMixed(app);
 // The Data panel and its downloads (routes/data-panel.ts), before the data
 // layer so its 16 KB body cap doesn't apply to a table being downloaded.
 app.route("/", dataPanel);
+// The open beacon (POST /c/:id/open, routes/opens.ts), with its own body cap
+// and CORS headers, before the data layer's /c/* routes.
+app.route("/", openBeacon);
 // aired.db, datasets, the live channel's socket and "save as you"
 // (routes/page-db.ts), before collect's catch-all for /c/:id/:op.
 app.route("/", pageDb);
@@ -341,7 +347,9 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const sources = await pruneSources(env.DB, now);
   // MCP sign-ins that were started and never finished.
   const connections = await pruneConnections(env.DB, now);
-  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections });
+  // Opens past 90 days, and recipient links, opens and alerts of pages that are gone or changed owner.
+  const opens = await pruneOpens(env.DB, now);
+  log("info", "housekeeping", { rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens });
 }
 
 /**
@@ -368,6 +376,8 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["backup", runBackup],
     ["housekeeping", runHousekeeping],
     ["data_sources", runDataSources],
+    // "Email me when it's opened": visits that have gone quiet (lib/open-alerts.ts).
+    ["open_alerts", (e) => runOpenAlerts(e).then(() => undefined)],
     // Link-preview screenshots put off by a burst of updates (lib/og-render.ts).
     ["og_shots_due", (e) => runDueShots(e, parseMetadata).then(() => undefined)],
   ];

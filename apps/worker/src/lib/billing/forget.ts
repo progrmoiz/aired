@@ -40,6 +40,11 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM access_codes WHERE page_id IN (SELECT page_id FROM page_access WHERE owner_id = ?)').bind(uid),
     db.prepare('DELETE FROM page_access WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM access_log WHERE owner_id = ?').bind(uid),
+    // Recipient links, who opened the account's pages, open alerts and queued alerts.
+    db.prepare('DELETE FROM recipient_links WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM page_opens WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM open_alerts WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM open_alert_queue WHERE owner_id = ?').bind(uid),
     // Data sources: their encrypted tokens, run history and page settings.
     db.prepare('DELETE FROM page_sources WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM source_runs WHERE owner_id = ?').bind(uid),

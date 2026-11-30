@@ -22,6 +22,7 @@ import { pdf } from "./pdf.ts";
 import { exportsRouter } from "./exports.ts";
 import { access } from "./access.ts";
 import { library } from "./library.ts";
+import { opensApi } from "./opens.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -45,6 +46,8 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api/me", me],
   ["/api", pageTools],
   ["/api", slides],
+  // "See who opened it": opens, recipient links and alerts (routes/opens.ts).
+  ["/api", opensApi],
   ["/api", comments],
   ["/api", responses],
   ["/api", sources],
