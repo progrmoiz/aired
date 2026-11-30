@@ -72,6 +72,7 @@ test("me.ts: claims go through runClaim on the row; account deletion releases pa
   assert.doesNotMatch(code, /releaseClaimsForOwner|mirrorClaim|indexForOwner|indexPage/);
   // Lists and project counts come from D1, not the KV indexes.
   assert.match(code, /listOwnerPages\(c\.env\.DB, ownerId, filter, cursor, limit, Date\.now\(\)\)/);
-  assert.match(code, /listOwnerProjects\(c\.env\.DB, user\.id, Date\.now\(\)\)/);
+  // The acting workspace's projects: yours, or a team's (owner -id).
+  assert.match(code, /listOwnerProjects\(c\.env\.DB, acting\.kind === 'team' \? -acting\.workspace\.id : user\.id, Date\.now\(\)\)/);
   assert.doesNotMatch(code, /listPagesForOwner|listProjectsForOwner|claimedIds/);
 });
