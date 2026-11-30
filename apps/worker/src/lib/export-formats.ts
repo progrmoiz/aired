@@ -1,6 +1,7 @@
 import { versionFromEtag } from "./og-shot.ts";
 import { FOOTER_TEXT, PDF_GRANT_TTL_SECONDS, pdfFilename, pdfViewerGrant, viewerPdfAllowed, type PdfPage } from "./pdf-export.ts";
 import { slideNotes, splitFrontMatter, splitSlides, takeComments } from "./deck.ts";
+import { beforeFirst, beforeLast } from "./html-tags.ts";
 
 /**
  * Exports besides PDF: a PNG of a page or of a deck's slides (one, or all
@@ -294,11 +295,12 @@ html.aired-idle,html.aired-idle *{cursor:auto!important}
 .aired-export-foot{display:block;clear:both;margin:0;padding:18px 16px;text-align:center;color:#8a8a90;background:transparent;font:500 12px/1 -apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif}`;
 
 function intoHead(html: string, tag: string): string {
-  return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${tag}</head>`) : tag + html;
+  return beforeFirst(html, "</head>", tag) ?? tag + html;
 }
 
+/** Before the last </body> (lastIndexOf, not a quadratic (?![\s\S]*<\/body>) lookahead). */
 function beforeBodyEnd(html: string, markup: string): string {
-  return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${markup}</body>`) : html + markup;
+  return beforeLast(html, "</body>", markup) ?? html + markup;
 }
 
 /**

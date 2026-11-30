@@ -8,6 +8,9 @@
  * when the real ones throw, so pages keep working. Data lasts until the tab
  * reloads.
  */
+
+import { openTagEnd } from "./html-tags.ts";
+
 export const SANDBOX_SHIM = `<script>(function(){
 function mem(){var d=Object.create(null);return{
 getItem:function(k){k=String(k);return k in d?d[k]:null},
@@ -32,12 +35,16 @@ if((m&&+m[1]<=0)||(x&&Date.parse(x[1])<=Date.now()))delete jar[k];else jar[k]=va
  * before the doctype, which would switch the page into quirks mode.
  */
 export function injectEarlyScript(html: string, script: string): string {
-  for (const pattern of [/<head(?:\s[^>]*)?>/i, /<html(?:\s[^>]*)?>/i, /^\s*<!doctype[^>]*>/i]) {
-    const match = pattern.exec(html);
-    if (match) {
-      const end = match.index + match[0].length;
-      return html.slice(0, end) + script + html.slice(end);
-    }
+  // indexOf scans (lib/html-tags.ts), not /<head(?:\s[^>]*)?>/: that rescans the rest
+  // of the page for every unclosed "<head ", which is quadratic and runs on every view.
+  for (const end of [openTagEnd(html, "head"), openTagEnd(html, "html"), doctypeEnd(html)]) {
+    if (end !== -1) return html.slice(0, end) + script + html.slice(end);
   }
   return script + html;
+}
+
+/** Where a leading <!doctype …> ends, as /^\s*<!doctype[^>]*>/i finds it (anchored, so linear); -1 when there's none. */
+function doctypeEnd(html: string): number {
+  const m = /^\s*<!doctype[^>]*>/i.exec(html);
+  return m === null ? -1 : m[0].length;
 }

@@ -139,3 +139,137 @@ test("no <tag[^>]*> regex reads untrusted page HTML in the server", () => {
   const core = readFileSync(new URL("../../../packages/core/src/validate.ts", import.meta.url), "utf8");
   assert.doesNotMatch(core.split("\n").filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join("\n"), /<title\[\^>\]\*/);
 });
+
+// --- Second round: edits that run on every view, and deck parsing at publish ---------------
+
+const { injectEarlyScript } = await import("../src/lib/sandbox-shim.ts");
+const { injectDeckRuntime, parseHtmlDeck, stripNotes, topLevelSections } = await import("../src/lib/deck.ts");
+const { detectSpam } = await import("../src/lib/spam.ts");
+const { replaceElements, replaceTags, replaceOpenTags, openTagEnd, beforeLast } = await import("../src/lib/html-tags.ts");
+
+test("the early script: a page of repeated <head or <html stays fast on every view, and lands where it did", () => {
+  // At 300 KB of "<head " the old /<head(?:\s[^>]*)?>/ took 6.9 s.
+  for (const unit of ["<head ", "<html ", "<head x", "<HEAD\t"]) fast(`injectEarlyScript ${unit}`, () => injectEarlyScript(crafted(unit), "<s>"));
+  const old = (html: string, script: string) => {
+    for (const p of [/<head(?:\s[^>]*)?>/i, /<html(?:\s[^>]*)?>/i, /^\s*<!doctype[^>]*>/i]) {
+      const m = p.exec(html);
+      if (m) return html.slice(0, m.index + m[0].length) + script + html.slice(m.index + m[0].length);
+    }
+    return script + html;
+  };
+  for (const html of [
+    "<!doctype html><html lang=en><head><title>x</title></head><body></body></html>",
+    "<!DOCTYPE html><HTML><HEAD data-x='1'>",
+    "<header>not a head</header><head>",
+    "<html><body>no head</body></html>",
+    "  <!doctype html><p>only a doctype</p>",
+    "<p>nothing at all</p>",
+    "<head",
+    "<head\n>",
+    "İİ<head>after long lowercase</head>",
+  ]) assert.equal(injectEarlyScript(html, "<s>"), old(html, "<s>"), html);
+});
+
+test("before the last </body> and the first </head>: fast, and the same place as the lookahead regex", () => {
+  const html = crafted("</body>");
+  fast("injectDeckRuntime </body>", () => injectDeckRuntime(html));
+  fast("beforeLast", () => beforeLast(html, "</body>", "x"));
+  const old = (h: string, m: string) => (/<\/body>/i.test(h) ? h.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${m}</body>`) : h + m);
+  for (const h of ["<body>a</body>", "<body>a</body><script>'</body>'</script></body>", "no body", "</body></body>"]) {
+    assert.equal(beforeLast(h, "</body>", "M") ?? h + "M", old(h, "M"), h);
+  }
+  // The same place for an upper-case tag, which now keeps its own case (the regex rewrote it).
+  assert.equal(beforeLast("<p></p></BODY>", "</body>", "M"), "<p></p>M</BODY>");
+});
+
+test("deck parsing: crafted unclosed <script, <section, <aside and comments stay fast", () => {
+  // About 1.3 s each on 140 KB before.
+  for (const unit of ["<script ", "<section ", "<aside ", "<aside class=notes>", "<!--", "<style>x</script>", "<section><!--", "<"]) {
+    fast(`topLevelSections ${unit}`, () => topLevelSections(crafted(unit)));
+    fast(`stripNotes ${unit}`, () => stripNotes(crafted(unit)));
+  }
+  fast("parseHtmlDeck notes", () => parseHtmlDeck("<section>" + crafted("<aside class=notes>") + "</section>"));
+  fast("parseHtmlDeck many slides", () => parseHtmlDeck(crafted("<!-- c --><section><h1>t</h1><aside class=notes>n</aside></section>")));
+  for (const unit of ["<", "<script", "<li ", "<br", "a" + " ".repeat(1000) + "b", "<style>"]) fast(`htmlText ${unit.slice(0, 8)}`, () => htmlText(crafted(unit)));
+});
+
+test("deck parsing: same slides, notes and titles as the old regexes on ordinary decks", () => {
+  const oldOpaque = (html: string) => [...html.matchAll(/<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi)].map((m) => [m.index!, m.index! + m[0].length] as [number, number]);
+  const oldSections = (html: string) => {
+    const skip = oldOpaque(html);
+    const out: Array<[number, number]> = [];
+    let depth = 0, start = -1;
+    for (const m of html.matchAll(/<(\/?)section\b[^>]*>/gi)) {
+      if (skip.some(([a, b]) => m.index! >= a && m.index! < b)) continue;
+      if (m[1] === "") { if (depth === 0) start = m.index!; depth++; } else if (depth > 0) { depth--; if (depth === 0) out.push([start, m.index! + m[0].length]); }
+    }
+    return out;
+  };
+  const NOTES = /<aside\b[^>]*\bclass\s*=\s*(?:"[^"]*\bnotes\b[^"]*"|'[^']*\bnotes\b[^']*'|notes\b)[^>]*>([\s\S]*?)<\/aside\s*>/gi;
+  const oldStrip = (html: string) => { let out = html; for (let i = 0; i < 10; i++) { const n = out.replace(NOTES, ""); if (n === out) break; out = n; } return out; };
+  const decks = [
+    `<!doctype html><meta name="aired" content="deck"><section><h1>One</h1><aside class="notes">Say <b>hi</b></aside></section><section><h2 class=x>Two</h2><p>body</p><aside class='slide notes'>second</aside></section>`,
+    `<section>a<section>nested</section>b</section><SECTION>c</SECTION >`,
+    `<script>var s = "<section>no</section>";</script><section>yes</section><!-- <section>commented</section> --><textarea><section></textarea><section>two</section>`,
+    `<template><section>t</section></template><style>section{}</style><section>s</section><!-- unclosed <section>`,
+    `<section><aside class=notes>outer <aside>inner</aside> tail</aside></section><aside class="notes">loose</aside><aside class="sidebar">kept</aside>`,
+    `<section data-class="notes"><aside data-class="notes">counted by the old regex too</aside></section><sections>not a section</sections>`,
+    `<section><ul><li>one<li class=x>two</ul><br/>end&amp;more   \n\n\n\nlast</section>`,
+    `<section><aside class="notes">never closed</section>`,
+  ];
+  for (const html of decks) {
+    assert.deepEqual(topLevelSections(html), oldSections(html), html);
+    assert.equal(stripNotes(html), oldStrip(html), html);
+    const deck = parseHtmlDeck(html);
+    const oldNotes = oldSections(html).map(([a, b]) => [...html.slice(a, b).matchAll(NOTES)].map((m) => oldText(m[1]!)).filter((n) => n !== "").join("\n\n"));
+    assert.deepEqual(deck.notes, oldNotes, html);
+  }
+});
+
+/** htmlText as it was, for comparing. */
+function oldText(html: string): string {
+  const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+  const decode = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e: string) => {
+    if (e[0] === "#") { const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all; }
+    return named[e.toLowerCase()] ?? all;
+  });
+  return decode(html.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h[1-6]|tr|blockquote|pre)\s*>/gi, "\n").replace(/<li\b[^>]*>/gi, "- ").replace(/<[^>]*>/g, ""))
+    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+test("htmlText: same text as before", () => {
+  for (const html of [
+    "<p>One</p><p>Two &amp; three</p>",
+    "<ul><li>a</li><li class=x>b</li></ul>",
+    "<style>p{}</style><script>alert('<p>')</script>text<br>next<BR/>last",
+    "<style>a</script>b</style>c<script>d</style>e</script>f",
+    "keep < this and > that",
+    "<b>x</b>  \t\nline   \n\n\n\nend",
+    "<script>never closed <p>x</p>",
+    "a<>b<<c>d",
+  ]) assert.equal(htmlText(html), oldText(html), html);
+});
+
+test("the shared element and tag scans match the regexes they replace", () => {
+  const cases = ["<script>a</script>b<SCRIPT x>c</script >d", "<scripts>x</scripts>", "<script>open", "<a><b>", "a<>b", "<<x>", "<li>1<li x>2<lix>3", "<li"];
+  for (const h of cases) {
+    assert.equal(replaceElements(h, ["script", "style"], ""), h.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, ""), h);
+    assert.equal(replaceTags(h, ""), h.replace(/<[^>]*>/g, ""), h);
+    assert.equal(replaceTags(h, " ", true), h.replace(/<[^>]+>/g, " "), h);
+    assert.equal(replaceOpenTags(h, "li", "- "), h.replace(/<li\b[^>]*>/gi, "- "), h);
+  }
+  assert.equal(openTagEnd("<header><head>", "head"), 14);
+  // The spam check reads visible text in one pass too.
+  fast("detectSpam <script", () => detectSpam(crafted("<script "), null));
+  fast("detectSpam <style", () => detectSpam(crafted("<style>"), null));
+});
+
+test("no per-view or deck regex rescans the rest of the page", () => {
+  for (const file of ["lib/sandbox-shim.ts", "lib/deck.ts", "lib/pdf-export.ts", "lib/export-formats.ts", "lib/spam.ts"]) {
+    const src = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+    const code = src.split("\n").filter((l) => !/^\s*(\*|\/\/|\/\*)/.test(l)).join("\n");
+    assert.doesNotMatch(code, /\(\?!\[\\s\\S\]\*/, `${file}: a lookahead over the rest of the page`);
+    assert.doesNotMatch(code, /<(head|html|section|aside|li|script|style)\\b\[\^>\]\*|<(head|html)\(\?:\\s\[\^>\]\*\)/, `${file}: a [^>]* tag regex`);
+    assert.doesNotMatch(code, /\.replace\(\/<\[\^>\]\*?\+?>\//, `${file}: a <[^>]*> tag strip`);
+  }
+});

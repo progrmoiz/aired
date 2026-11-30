@@ -11,6 +11,8 @@
  *   3. its title names a gambling site and its body reads like a promotion.
  */
 
+import { replaceElements, replaceTags } from "./html-tags.ts";
+
 export type SpamVerdict = { spam: false } | { spam: true; reason: string };
 
 /** Host fragments that only gambling sites use. */
@@ -62,12 +64,9 @@ function externalLinks(html: string): Link[] {
   return links;
 }
 
+/** The page's text. One pass each (lib/html-tags.ts): the lazy regexes rescanned the page for every unclosed "<script". */
 function visibleText(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ");
+  return replaceTags(replaceElements(replaceElements(html, "script", " "), "style", " "), " ", true).replace(/\s+/g, " ");
 }
 
 export function detectSpam(html: string, title: string | null): SpamVerdict {

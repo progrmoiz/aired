@@ -1,6 +1,7 @@
 import { dailyBudgetMs, versionFromEtag } from "./og-shot.ts";
 import { laneCapMs, type BudgetLane } from "./browser-budget.ts";
 import { SLIDE_HEIGHT, SLIDE_WIDTH, topLevelSections } from "./deck.ts";
+import { beforeFirst, beforeLast } from "./html-tags.ts";
 
 /**
  * PDF export: the rules, kept apart from the browser work (renderPdf in
@@ -271,11 +272,12 @@ function notesPage(slide: number, total: number, title: string | null, text: str
 }
 
 function intoHead(html: string, tag: string): string {
-  return /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${tag}</head>`) : tag + html;
+  return beforeFirst(html, "</head>", tag) ?? tag + html;
 }
 
+/** Before the last </body> (lastIndexOf, not a quadratic (?![\s\S]*<\/body>) lookahead). */
 function beforeBodyEnd(html: string, markup: string): string {
-  return /<\/body>/i.test(html) ? html.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${markup}</body>`) : html + markup;
+  return beforeLast(html, "</body>", markup) ?? html + markup;
 }
 
 /**

@@ -20,7 +20,7 @@
  * slide 3. It only uses what the page sandbox already allows.
  */
 
-import { tagsIn } from "./html-tags.ts";
+import { asciiLower, beforeFirst, beforeLast, closeTagEnd, replaceElements, replaceOpenTags, replaceTags, tagsIn } from "./html-tags.ts";
 
 /** The logical slide size; slides are scaled to fit the window. */
 export const SLIDE_WIDTH = 1280;
@@ -165,46 +165,95 @@ export function htmlIsDeck(html: string): boolean {
   return false;
 }
 
-/** Ranges of <script>, <style>, <textarea> and comments, where tags don't count. */
+// The scans below take a deck anyone can publish, so they stay linear in its
+// size: indexOf, never a [^>]* or lazy regex that rescans the rest of the
+// page for every unclosed "<script", "<section" or "<aside" (quadratic).
+
+const OPAQUE = ["script", "style", "textarea", "template"];
+const isWordChar = (ch: string | undefined) => ch !== undefined && /\w/.test(ch);
+
+/**
+ * Ranges of <script>, <style>, <textarea>, <template> and comments, where
+ * tags don't count, sorted and not overlapping. As
+ * /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi
+ * finds them: an unclosed one runs to the end.
+ */
 function opaqueRanges(html: string): Array<[number, number]> {
+  const lower = asciiLower(html);
   const ranges: Array<[number, number]> = [];
-  const re = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
-  for (const m of html.matchAll(re)) ranges.push([m.index!, m.index! + m[0].length]);
+  // Once no ">" is left, no element can open any more (comments still can).
+  let noGt = false;
+  for (let i = 0; (i = lower.indexOf("<", i)) !== -1; ) {
+    if (lower.startsWith("<!--", i)) {
+      const close = lower.indexOf("-->", i + 4);
+      const end = close === -1 ? lower.length : close + 3;
+      ranges.push([i, end]);
+      i = end;
+      continue;
+    }
+    const name = noGt ? undefined : OPAQUE.find((n) => lower.startsWith(n, i + 1) && !isWordChar(lower[i + 1 + n.length]));
+    if (name === undefined) { i++; continue; }
+    const gt = lower.indexOf(">", i + 1 + name.length);
+    if (gt === -1) { noGt = true; i++; continue; }
+    const close = closeTagEnd(lower, name, gt + 1);
+    const end = close === null ? lower.length : close.end;
+    ranges.push([i, end]);
+    i = end;
+  }
   return ranges;
 }
-
-const inside = (ranges: Array<[number, number]>, i: number) => ranges.some(([a, b]) => i >= a && i < b);
 
 /** [start, end) of each top-level <section> in HTML, outer tags included. */
 export function topLevelSections(html: string): Array<[number, number]> {
   const skip = opaqueRanges(html);
+  const lower = asciiLower(html);
   const out: Array<[number, number]> = [];
   let depth = 0;
   let start = -1;
-  for (const m of html.matchAll(/<(\/?)section\b[^>]*>/gi)) {
-    if (inside(skip, m.index!)) continue;
-    if (m[1] === "") {
-      if (depth === 0) start = m.index!;
-      depth++;
-    } else if (depth > 0) {
-      depth--;
-      if (depth === 0) out.push([start, m.index! + m[0].length]);
+  // Tags come in order and the ranges are sorted, so one pointer walks them (not a search per tag).
+  let r = 0;
+  for (let i = 0; (i = lower.indexOf("<", i)) !== -1; ) {
+    const closing = lower[i + 1] === "/";
+    const at = i + (closing ? 2 : 1);
+    if (!lower.startsWith("section", at) || isWordChar(lower[at + 7])) { i++; continue; }
+    const gt = lower.indexOf(">", at + 7);
+    // No ">" left: no later tag can end either.
+    if (gt === -1) break;
+    while (r < skip.length && skip[r]![1] <= i) r++;
+    const skipped = r < skip.length && skip[r]![0] <= i;
+    if (!skipped) {
+      if (!closing) {
+        if (depth === 0) start = i;
+        depth++;
+      } else if (depth > 0) {
+        depth--;
+        if (depth === 0) out.push([start, gt + 1]);
+      }
     }
+    i = gt + 1;
   }
   return out.slice(0, MAX_SLIDES);
 }
 
 /** HTML as plain text: tags out, block ends as line breaks, the common entities decoded. */
 export function htmlText(html: string): string {
-  return decodeEntities(
-    html
-      .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|li|h[1-6]|tr|blockquote|pre)\s*>/gi, "\n")
-      .replace(/<li\b[^>]*>/gi, "- ")
-      .replace(/<[^>]*>/g, ""),
-  )
-    .replace(/[ \t]+\n/g, "\n")
+  // Elements, <li> and tags go in one pass each (lib/html-tags.ts): the regexes
+  // rescanned the rest of the text for every unclosed "<script", "<li" or "<".
+  const noCode = replaceElements(html, ["script", "style"], "");
+  const lines = replaceOpenTags(
+    noCode.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li|h[1-6]|tr|blockquote|pre)\s*>/gi, "\n"),
+    "li",
+    "- ",
+  );
+  // Spaces and tabs at the end of each line, trimmed by hand ([ \t]+\n rescans every run of spaces).
+  return decodeEntities(replaceTags(lines, ""))
+    .split("\n")
+    .map((line) => {
+      let end = line.length;
+      while (end > 0 && (line[end - 1] === " " || line[end - 1] === "\t")) end--;
+      return line.slice(0, end);
+    })
+    .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -220,8 +269,42 @@ function decodeEntities(s: string): string {
   });
 }
 
-/** <aside class="... notes ...">…</aside>, anywhere. */
-const NOTES_ASIDE = /<aside\b[^>]*\bclass\s*=\s*(?:"[^"]*\bnotes\b[^"]*"|'[^']*\bnotes\b[^']*'|notes\b)[^>]*>([\s\S]*?)<\/aside\s*>/gi;
+/** An <aside> opening tag whose class names "notes" (checked on the one tag, so it stays linear). */
+const NOTES_CLASS = /\bclass\s*=\s*(?:"[^"]*\bnotes\b[^"]*"|'[^']*\bnotes\b[^']*'|notes\b)/i;
+
+/**
+ * Every <aside class="... notes ...">…</aside>, left to right and not
+ * overlapping: from the opening tag to the first </aside> after it, as
+ * /<aside\b[^>]*\bclass…notes…[^>]*>([\s\S]*?)<\/aside\s*>/gi matched them,
+ * in one pass. `inner` is the content between the tags.
+ */
+function notesAsides(html: string): Array<{ start: number; end: number; inner: string }> {
+  const lower = asciiLower(html);
+  const out: Array<{ start: number; end: number; inner: string }> = [];
+  for (let i = 0; (i = lower.indexOf("<aside", i)) !== -1; ) {
+    if (isWordChar(lower[i + 6])) { i += 6; continue; }
+    const gt = lower.indexOf(">", i + 6);
+    if (gt === -1) break;
+    if (!NOTES_CLASS.test(html.slice(i + 6, gt))) { i = gt + 1; continue; }
+    const close = closeTagEnd(lower, "aside", gt + 1);
+    // No </aside> left: no later notes aside can close either.
+    if (close === null) break;
+    out.push({ start: i, end: close.end, inner: html.slice(gt + 1, close.start) });
+    i = close.end;
+  }
+  return out;
+}
+
+/** `html` without the given ranges. */
+function cut(html: string, ranges: Array<{ start: number; end: number }>): string {
+  let out = "";
+  let last = 0;
+  for (const r of ranges) {
+    out += html.slice(last, r.start);
+    last = r.end;
+  }
+  return out + html.slice(last);
+}
 
 /** The first heading's text in a piece of HTML, for slide titles. */
 export function firstHeading(html: string): string | null {
@@ -284,10 +367,10 @@ export function parseHtmlDeck(html: string): HtmlDeck {
   const titles: Array<string | null> = [];
   for (const [i, [a, b]] of sections.entries()) {
     const part = html.slice(a, b);
-    const found: string[] = [];
-    for (const m of part.matchAll(NOTES_ASIDE)) found.push(htmlText(m[1]!));
+    const asides = notesAsides(part);
+    const found = asides.map((a) => htmlText(a.inner));
     notes[i] = capNote(found.filter((n) => n !== "").join("\n\n"));
-    titles.push(firstHeading(part.replace(NOTES_ASIDE, "")));
+    titles.push(firstHeading(cut(part, asides)));
   }
   return { html: stripNotes(html), notes, titles };
 }
@@ -296,7 +379,7 @@ export function parseHtmlDeck(html: string): HtmlDeck {
 export function stripNotes(html: string): string {
   let out = html;
   for (let i = 0; i < 10; i++) {
-    const next = out.replace(NOTES_ASIDE, "");
+    const next = cut(out, notesAsides(out));
     if (next === out) break;
     out = next;
   }
@@ -307,9 +390,9 @@ export function stripNotes(html: string): string {
 export function injectDeckRuntime(html: string): string {
   const css = `<style id="aired-deck-css">${DECK_RUNTIME_CSS}</style>`;
   const js = `<script id="aired-deck-js">${DECK_RUNTIME_JS}</script>`;
-  let out = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, `${css}</head>`) : css + html;
-  out = /<\/body>/i.test(out) ? out.replace(/<\/body>(?![\s\S]*<\/body>)/i, `${js}</body>`) : out + js;
-  return out;
+  // indexOf / lastIndexOf, not a (?![\s\S]*<\/body>) lookahead that rescans the page for every </body>.
+  const out = beforeFirst(html, "</head>", css) ?? css + html;
+  return beforeLast(out, "</body>", js) ?? out + js;
 }
 
 /**
