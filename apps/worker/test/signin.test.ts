@@ -14,10 +14,9 @@ const { requireCsrfHeader } = await import("../src/middleware/csrf.ts");
 const { authWorkos } = await import("../src/routes/auth-workos.ts");
 const { auth } = await import("../src/routes/auth.ts");
 const { signSession, verifySession, shouldReissue } = await import("../src/lib/jwt.ts");
-const { SIGNIN_LIMITS, BAD_CODE_MESSAGE, SENT_MESSAGE, NEW_CODE_MESSAGE, CODE_WRONG_TRIES, codesPerDay, signInNetwork, redactEmails, signInEmailKey } = await import("../src/lib/email-signin.ts");
 const { WEB_SESSION_SECONDS, SHORT_WEB_SESSION_SECONDS } = await import("../src/lib/session-lifetime.ts");
 const { cleanIntent } = await import("../src/lib/signin-intent.ts");
-const { purposeFor, signInPage, COPY } = await import("../src/lib/sign-in-page.ts");
+const { purposeFor, signInPage, COPY, WORKOS_NOTE } = await import("../src/lib/sign-in-page.ts");
 
 const SECRET = "test-secret-for-signin-0123456789abcdef";
 const ORIGIN = "https://aired.sh";
@@ -38,7 +37,7 @@ type WorkosCall = { path: string; body: Record<string, unknown>; headers: Header
 function fakeWorkos() {
   const calls: WorkosCall[] = [];
   const codes = new Map<string, string>();
-  const state = { down: false, hang: false, nextCodeUser: { id: "user_google", email: "kim@example.com", method: "GoogleOAuth", token: null as string | null } };
+  const state = { down: false, hang: false, revokeFails: false, nextCodeUser: { id: "user_google", email: "kim@example.com", method: "GoogleOAuth", token: null as string | null } };
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -50,6 +49,9 @@ function fakeWorkos() {
     calls.push({ path: url.pathname, body, headers: new Headers(init?.headers) });
     if (state.hang) return new Promise<Response>(() => {});
     if (state.down) return new Response("down", { status: 503 });
+    if (url.pathname === "/user_management/sessions/revoke") {
+      return state.revokeFails ? new Response("no", { status: 500 }) : new Response(null, { status: 204 });
+    }
     if (url.pathname === "/user_management/magic_auth") {
       const code = String(100000 + calls.length).slice(0, 6);
       codes.set(String(body.email), code);
@@ -131,26 +133,26 @@ function setup(envExtra: Record<string, unknown> = {}) {
 const sha256b64url = async (s: string) =>
   Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))).toString("base64url");
 
-/** Page → Google → back with a code. Returns the callback's response. */
-async function googleSignIn(s: ReturnType<typeof setup>, startQuery = "") {
-  const start = await s.get(`/auth/start/google${startQuery}`);
+/** Page → AuthKit → back with a code. Returns the callback's response. */
+async function authkitSignIn(s: ReturnType<typeof setup>, startQuery = "") {
+  const start = await s.get(`/auth/start${startQuery}`);
   assert.equal(start.status, 302);
   const to = new URL(start.headers.get("Location")!);
   return s.get(`/auth/workos/callback?code=good-code&state=${to.searchParams.get("state")}`);
 }
 
-test("the sign-in page is aired's own: Google, GitHub and email, with plain copy", async () => {
+test("the sign-in page: plain copy, one Sign in button to AuthKit, and keep me signed in", async () => {
   const w = fakeWorkos();
   try {
     const s = setup();
     const res = await s.get("/auth/login?return=/dashboard");
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.match(html, /Continue with Google/);
-    assert.match(html, /Continue with GitHub/);
-    assert.match(html, /Email me a code/);
+    assert.match(html, /id="go" href="\/auth\/start">Sign in<\/a>/);
+    assert.match(html, /Keep me signed in on this device/);
     assert.match(html, /Sign in to see your pages and analytics\. Publishing never needs an account\./);
-    assert.ok(!html.includes("authkit.app"), "never the hosted page's domain");
+    assert.ok(html.includes(WORKOS_NOTE), "says why the next screen is on WorkOS");
+    assert.ok(!/Continue with Google|Continue with GitHub|Email me a code|id="email"/.test(html), "no provider buttons or email codes on aired");
     assert.match(res.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
     assert.match(res.headers.get("Content-Security-Policy") ?? "", /script-src 'nonce-/);
     const cookie = res.headers.getSetCookie().find((c) => c.startsWith("aired_signin="))!;
@@ -172,24 +174,22 @@ test("every purpose says what's happening", () => {
   assert.equal(purposeFor({ return: "/upgrade?interval=year" }), "upgrade");
   assert.equal(purposeFor({ return: "/dashboard" }), "dashboard");
   for (const p of Object.keys(COPY) as Array<keyof typeof COPY>) {
-    const html = signInPage({ purpose: p, workos: true, returnPath: "/dashboard", nonce: "n", error: null });
+    const html = signInPage({ purpose: p, nonce: "n", error: null });
     assert.ok(html.includes(COPY[p].title.replace(/'/g, "&#39;")), p);
   }
-  const off = signInPage({ purpose: "dashboard", workos: false, returnPath: "/dashboard", nonce: "n" });
-  assert.ok(!off.includes('id="email-form"') && !off.includes("/auth/start/") && off.includes("/auth/github?return=%2Fdashboard"));
-  const err = signInPage({ purpose: "dashboard", workos: true, returnPath: "/", nonce: "n", error: "<script>" });
+  const err = signInPage({ purpose: "dashboard", nonce: "n", error: "<script>" });
   assert.ok(!err.includes("<script>alert") && err.includes("Something went wrong signing in"), "unknown error codes get the generic line, never echoed");
 });
 
-test("Google goes straight to the provider with state and a PKCE challenge, and the callback sends the verifier", async () => {
+test("Sign in goes to AuthKit with state and a PKCE challenge, and the callback sends the verifier", async () => {
   const w = fakeWorkos();
   try {
     const s = setup();
     await s.get("/auth/login?return=/dashboard");
-    const start = await s.get("/auth/start/google");
+    const start = await s.get("/auth/start");
     const to = new URL(start.headers.get("Location")!);
     assert.equal(to.origin + to.pathname, "https://api.workos.com/user_management/authorize");
-    assert.equal(to.searchParams.get("provider"), "GoogleOAuth");
+    assert.equal(to.searchParams.get("provider"), "authkit");
     assert.equal(to.searchParams.get("code_challenge_method"), "S256");
     assert.equal(to.searchParams.get("redirect_uri"), `${ORIGIN}/auth/workos/callback`);
     const state = to.searchParams.get("state")!;
@@ -211,7 +211,6 @@ test("Google goes straight to the provider with state and a PKCE challenge, and 
     assert.match(session, /SameSite=Lax/);
     assert.ok(!/Domain=/i.test(session), "host-only");
     assert.ok(!s.jar.has("aired_signin"), "the intent is used up");
-    assert.ok(!s.jar.has("aired_workos_sid"), "no AuthKit session to end for a direct provider sign-in");
     // Fresh session, not the one the page was opened with (no fixation).
     const v = await verifySession(s.jar.get("aired_session"), SECRET);
     assert.ok(v.ok && v.claims.kind === "web" && v.claims.remember);
@@ -220,14 +219,14 @@ test("Google goes straight to the provider with state and a PKCE challenge, and 
   }
 });
 
-test("GitHub goes straight to the provider too, and its GitHub id links the account", async () => {
+test("a GitHub sign-in on AuthKit links the account by its GitHub id", async () => {
   const w = fakeWorkos();
   try {
     const s = setup();
     w.state.nextCodeUser = { id: "user_gh", email: "kim@example.com", method: "GitHubOAuth", token: "gho_x" };
-    const start = await s.get("/auth/start/github");
+    const start = await s.get("/auth/start");
     const to = new URL(start.headers.get("Location")!);
-    assert.equal(to.searchParams.get("provider"), "GitHubOAuth");
+    assert.equal(to.searchParams.get("provider"), "authkit");
     const back = await s.get(`/auth/workos/callback?code=good-code&state=${to.searchParams.get("state")}`);
     assert.equal(back.headers.get("Location"), "/dashboard");
     const row = s.d1.raw.prepare("SELECT user_id FROM identities WHERE provider = 'github' AND subject = '777'").get() as { user_id: number } | undefined;
@@ -241,7 +240,7 @@ test("the callback refuses a forged, missing, reused or GitHub-flow state, and a
   const w = fakeWorkos();
   try {
     const s = setup();
-    const start = await s.get("/auth/start/google");
+    const start = await s.get("/auth/start");
     const state = new URL(start.headers.get("Location")!).searchParams.get("state")!;
     const loc = async (p: string, h: Record<string, string> = {}) => (await s.get(p, h)).headers.get("Location");
     // Someone else's state in the URL (login CSRF): this browser's cookie doesn't match.
@@ -276,7 +275,7 @@ test("return paths: only the allow-list, whatever is put in the URL or the store
     ] as const) {
       const s = setup();
       await s.get(`/auth/login?return=${encodeURIComponent(ret)}`);
-      const back = await googleSignIn(s);
+      const back = await authkitSignIn(s);
       assert.equal(back.headers.get("Location"), want, ret);
     }
     // A tampered intent is cleaned the same way.
@@ -305,7 +304,7 @@ test("'keep me signed in' unticked: a browser-session cookie and a 12-hour token
   try {
     const s = setup();
     await s.get("/auth/login");
-    const back = await googleSignIn(s, "?remember=0");
+    const back = await authkitSignIn(s, "?remember=0");
     const cookie = back.headers.getSetCookie().find((c) => c.startsWith("aired_session="))!;
     assert.ok(!/Max-Age/i.test(cookie), "gone when the browser closes");
     const v = await verifySession(s.jar.get("aired_session"), SECRET);
@@ -327,7 +326,7 @@ test("the CLI: sign in on the page, the CLI gets its code and the browser stays 
     const page = await s.get("/auth/cli?port=50123&state=cli-state");
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Sign in the aired CLI/);
-    const back = await googleSignIn(s);
+    const back = await authkitSignIn(s);
     const to = new URL(back.headers.get("Location")!);
     assert.equal(to.origin, "http://localhost:50123");
     assert.equal(to.searchParams.get("state"), "cli-state");
@@ -368,246 +367,19 @@ test("the CLI with a website session already here: one click, bound to this brow
   assert.equal((await s.postJson("/auth/cli/continue", { t: token })).status, 400);
 });
 
-test("email codes: every address gets the same answer, and WorkOS is asked only after answering", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup();
-    await s.get("/auth/login");
-    const a = await s.postJson("/auth/email/send", { email: "Kim@Example.com" });
-    w.state.down = true; // WorkOS failing for the next address changes nothing in the answer
-    const b = await s.postJson("/auth/email/send", { email: "nobody@example.org" });
-    assert.equal(a.status, 200);
-    assert.equal(b.status, 200);
-    assert.deepEqual(await a.json(), { ok: true, message: SENT_MESSAGE });
-    assert.deepEqual(await b.json(), { ok: true, message: SENT_MESSAGE });
-    await s.settle();
-    assert.deepEqual(w.calls.map((c) => [c.path, c.body.email]), [["/user_management/magic_auth", "kim@example.com"], ["/user_management/magic_auth", "nobody@example.org"]]);
-    assert.equal(w.calls[0]!.headers.get("Authorization"), "Bearer sk_test_secret");
-    assert.equal((await s.postJson("/auth/email/send", { email: "not-an-email" })).status, 400);
-    // The answer never waits for WorkOS: it comes back while WorkOS hangs.
-    w.state.hang = true;
-    const c = await s.postJson("/auth/email/send", { email: "slow@example.com" });
-    assert.equal(c.status, 200);
-    assert.deepEqual(await c.json(), { ok: true, message: SENT_MESSAGE });
-  } finally {
-    w.restore();
-  }
-});
-
-test("email codes: send limits per network (IPv6 by /48) and per address on that network; the owner elsewhere still gets codes", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup();
-    for (let i = 0; i < SIGNIN_LIMITS.sendEmail.limit; i++) assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" })).status, 200);
-    assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" })).status, 429);
-    // That network can't keep the address locked out: Kim, elsewhere, still gets codes, as often as she likes within her own limits.
-    const kim = s.browser();
-    for (let i = 0; i < 3; i++) assert.equal((await kim.postJson("/auth/email/send", { email: "kim@example.com" }, { "CF-Connecting-IP": "198.51.100.1" })).status, 200);
-    // One /48 can't spray addresses by rotating /64s.
-    for (let i = 0; i < SIGNIN_LIMITS.sendNet.limit; i++) {
-      assert.equal((await s.postJson("/auth/email/send", { email: `p${i}@example.com` }, { "CF-Connecting-IP": `2001:db8:1:${i.toString(16)}::1` })).status, 200);
-    }
-    assert.equal((await s.postJson("/auth/email/send", { email: "fresh@example.com" }, { "CF-Connecting-IP": "2001:db8:1:ffff::9" })).status, 429, "same /48");
-    assert.equal((await s.postJson("/auth/email/send", { email: "fresh@example.com" }, { "CF-Connecting-IP": "2001:db8:2::9" })).status, 200, "another /48");
-  } finally {
-    w.restore();
-  }
-});
-
-test("email codes: a service-wide daily cap on code emails, with the same answer past it", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup({ SIGNIN_CODES_PER_DAY: "2" });
-    for (let i = 0; i < 3; i++) {
-      const res = await s.postJson("/auth/email/send", { email: `p${i}@example.com` }, { "CF-Connecting-IP": `198.51.100.${i}` });
-      assert.equal(res.status, 200);
-      assert.deepEqual(await res.json(), { ok: true, message: SENT_MESSAGE });
-    }
-    await s.settle();
-    assert.equal(w.calls.filter((c) => c.path === "/user_management/magic_auth").length, 2, "nothing asked of WorkOS past the cap");
-    assert.equal(codesPerDay(undefined), SIGNIN_LIMITS.sendGlobal.limit);
-    assert.equal(codesPerDay("junk"), SIGNIN_LIMITS.sendGlobal.limit);
-  } finally {
-    w.restore();
-  }
-});
-
-test("networks and logs: IPv6 groups by /48; email addresses are taken out of error text", () => {
-  assert.equal(signInNetwork("203.0.113.9"), "203.0.113.9");
-  assert.equal(signInNetwork("2001:db8:1:2::1"), "2001:db8:1::/48");
-  assert.equal(signInNetwork("2001:0db8:0001:ffff:aaaa::1"), "2001:db8:1::/48");
-  assert.equal(signInNetwork("::1"), "0:0:0::/48");
-  assert.equal(redactEmails("Error: WorkOS identity for kim@example.com is linked to another account"), "Error: WorkOS identity for <email> is linked to another account");
-  assert.equal(redactEmails('{"email":"a.b+c@x.co"}'), '{"email":"<email>"}');
-});
-
-test("email codes: other sites can't post to the email steps", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup();
-    assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { Origin: "https://evil.example" })).status, 403);
-    assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" }, { "Sec-Fetch-Site": "cross-site" })).status, 403);
-    assert.equal((await s.postJson("/auth/email/verify", { email: "kim@example.com", code: "123456" }, { "X-Aired-Request": "" })).status, 403);
-    assert.equal((await s.postJson("/auth/email/verify", { email: "kim@example.com", code: "123456" }, { "Content-Type": "text/plain" })).status, 403);
-    assert.equal(w.calls.length, 0);
-  } finally {
-    w.restore();
-  }
-});
-
-test("email codes: a right code signs in; wrong codes and unknown addresses get one answer", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup();
-    await s.get("/auth/login?return=/claim");
-    await s.postJson("/auth/email/send", { email: "kim@example.com" });
-    await s.settle();
-    const code = w.codes.get("kim@example.com")!;
-    const wrong = await s.postJson("/auth/email/verify", { email: "kim@example.com", code: code === "000000" ? "111111" : "000000" });
-    const stranger = await s.postJson("/auth/email/verify", { email: "never-asked@example.com", code: "123456" });
-    assert.equal(wrong.status, 400);
-    assert.equal(stranger.status, 400);
-    assert.deepEqual(await wrong.json(), { error: BAD_CODE_MESSAGE });
-    assert.deepEqual(await stranger.json(), { error: BAD_CODE_MESSAGE });
-    const ok = await s.postJson("/auth/email/verify", { email: "kim@example.com", code: `${code.slice(0, 3)} ${code.slice(3)}`, remember: true });
-    assert.equal(ok.status, 200);
-    assert.deepEqual(await ok.json(), { ok: true, redirect: "/claim" });
-    assert.ok(s.jar.has("aired_session"));
-    const magic = w.calls.find((c) => c.body.grant_type === "urn:workos:oauth:grant-type:magic-auth:code")!;
-    assert.equal(magic.body.ip_address, "203.0.113.9");
-  } finally {
-    w.restore();
-  }
-});
-
-test("email codes: only the browser that asked for a code can enter it", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup();
-    await s.postJson("/auth/email/send", { email: "kim@example.com" });
-    await s.settle();
-    const code = w.codes.get("kim@example.com")!;
-    const other = s.browser();
-    const before = w.calls.length;
-    const res = await other.postJson("/auth/email/verify", { email: "kim@example.com", code });
-    assert.equal(res.status, 400);
-    assert.deepEqual(await res.json(), { error: BAD_CODE_MESSAGE });
-    assert.equal(w.calls.length, before, "WorkOS isn't even asked");
-    assert.ok(!other.jar.has("aired_session"));
-    assert.equal((await s.postJson("/auth/email/verify", { email: "kim@example.com", code })).status, 200, "the asking browser can");
-  } finally {
-    w.restore();
-  }
-});
-
-test("email codes: six wrong answers use the code up; a new code starts the count again", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup();
-    await s.postJson("/auth/email/send", { email: "lee@example.com" });
-    await s.settle();
-    const right = w.codes.get("lee@example.com")!;
-    const wrongCode = right === "999999" ? "999998" : "999999";
-    for (let i = 0; i < CODE_WRONG_TRIES; i++) assert.equal((await s.postJson("/auth/email/verify", { email: "lee@example.com", code: wrongCode })).status, 400);
-    const used = await s.postJson("/auth/email/verify", { email: "lee@example.com", code: right });
-    assert.equal(used.status, 400, "even the right code, once six wrong ones were tried");
-    assert.deepEqual(await used.json(), { error: NEW_CODE_MESSAGE });
-    await s.postJson("/auth/email/send", { email: "lee@example.com" });
-    await s.settle();
-    assert.equal((await s.postJson("/auth/email/verify", { email: "lee@example.com", code: w.codes.get("lee@example.com")! })).status, 200);
-  } finally {
-    w.restore();
-  }
-});
-
-test("email codes: 60 wrong tries from one network at someone else's address leave its owner able to sign in", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup();
-    const attacker = s.browser();
-    const net = { "CF-Connecting-IP": "203.0.113.66" };
-    let wrongAnswers = 0;
-    let refused = 0;
-    await attacker.postJson("/auth/email/send", { email: "victim@example.com" }, net);
-    for (let i = 0; i < 60; i++) {
-      const res = await attacker.postJson("/auth/email/verify", { email: "victim@example.com", code: String(900000 + i) }, net);
-      const { error } = (await res.json()) as { error: string };
-      if (res.status === 429) refused++;
-      else {
-        assert.equal(res.status, 400);
-        wrongAnswers++;
-        if (error === NEW_CODE_MESSAGE) await attacker.postJson("/auth/email/send", { email: "victim@example.com" }, net);
-      }
-    }
-    assert.ok(!attacker.jar.has("aired_session"));
-    assert.ok(wrongAnswers <= SIGNIN_LIMITS.wrongNet.limit + CODE_WRONG_TRIES, `that network got ${wrongAnswers} wrong answers in`);
-    assert.ok(refused > 0, "and was stopped");
-    // The owner, from home, signs in as usual.
-    const owner = s.browser();
-    const home = { "CF-Connecting-IP": "198.51.100.20" };
-    assert.equal((await owner.postJson("/auth/email/send", { email: "victim@example.com" }, home)).status, 200);
-    await s.settle();
-    const ok = await owner.postJson("/auth/email/verify", { email: "victim@example.com", code: w.codes.get("victim@example.com")! }, home);
-    assert.equal(ok.status, 200);
-    assert.ok(owner.jar.has("aired_session"));
-  } finally {
-    w.restore();
-  }
-});
-
-test("email codes: wrong answers from many networks hit the address's daily cap; right answers don't count", async () => {
-  const w = fakeWorkos();
-  try {
-    const s = setup();
-    // Right answers never fill it: sign in a few times.
-    for (let i = 0; i < 3; i++) {
-      const b = s.browser();
-      await b.postJson("/auth/email/send", { email: "lee@example.com" }, { "CF-Connecting-IP": `198.51.100.${i}` });
-      await s.settle();
-      assert.equal((await b.postJson("/auth/email/verify", { email: "lee@example.com", code: w.codes.get("lee@example.com")! }, { "CF-Connecting-IP": `198.51.100.${i}` })).status, 200);
-    }
-    // Fill the daily wrong-answer cap directly, as many networks would.
-    const key = await signInEmailKey(SECRET, "lee@example.com");
-    s.d1.raw.prepare("INSERT INTO rate_limits (bucket, window_start, count, expires_at) VALUES (?, ?, ?, ?)").run(`si:wd:${key}`, Date.now(), SIGNIN_LIMITS.wrongDay.limit, Date.now() + 86_400_000);
-    const b = s.browser();
-    await b.postJson("/auth/email/send", { email: "lee@example.com" }, { "CF-Connecting-IP": "192.0.2.5" });
-    await s.settle();
-    assert.equal((await b.postJson("/auth/email/verify", { email: "lee@example.com", code: w.codes.get("lee@example.com")! }, { "CF-Connecting-IP": "192.0.2.5" })).status, 429);
-  } finally {
-    w.restore();
-  }
-});
-
-test("email codes: aired can send the code itself, from its own address", async () => {
-  const w = fakeWorkos();
-  try {
-    const sent: Array<{ to: string; subject: string; text?: string; from: unknown }> = [];
-    const s = setup({ MAGIC_AUTH_EMAIL: "aired", ACCESS_EMAIL: { async send(m: { to: string; subject: string; text?: string; from: unknown }) { sent.push(m); } }, EMAIL_FROM: "aired <hello@aired.sh>" });
-    await s.postJson("/auth/email/send", { email: "kim@example.com" });
-    await s.settle();
-    const code = w.codes.get("kim@example.com")!;
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0]!.to, "kim@example.com");
-    assert.match(sent[0]!.subject, new RegExp(`${code.slice(0, 3)} ${code.slice(3)} is your aired sign-in code`));
-    assert.deepEqual(sent[0]!.from, { email: "hello@aired.sh", name: "aired" });
-  } finally {
-    w.restore();
-  }
-});
-
 test("a failed attempt comes back to the page with a note, keeping what the sign-in was for", async () => {
   const w = fakeWorkos();
   try {
     const s = setup();
     await s.get("/auth/cli?port=50126&state=st");
-    const start = await s.get("/auth/start/google");
+    const start = await s.get("/auth/start");
     const state = new URL(start.headers.get("Location")!).searchParams.get("state")!;
     const back = await s.get(`/auth/workos/callback?code=bad&state=${state}`);
     assert.equal(back.headers.get("Location"), "/auth/login?error=1");
     const page = await (await s.get("/auth/login?error=1")).text();
     assert.match(page, /Something went wrong signing in/);
     assert.match(page, /Sign in the aired CLI/, "still the CLI's sign-in");
-    const again = await googleSignIn(s);
+    const again = await authkitSignIn(s);
     assert.equal(new URL(again.headers.get("Location")!).origin, "http://localhost:50126");
   } finally {
     w.restore();
@@ -618,7 +390,7 @@ test("with WorkOS off nothing changes: /auth/login hands over to GitHub and the 
   const s = setup({ WORKOS_CLIENT_ID: undefined, WORKOS_API_KEY: undefined });
   const res = await s.get("/auth/login?return=/claim");
   assert.equal(res.headers.get("Location"), "/auth/github?return=%2Fclaim");
-  assert.equal((await s.get("/auth/start/google")).headers.get("Location"), "/auth/login");
+  assert.equal((await s.get("/auth/start")).headers.get("Location"), "/auth/login");
   assert.equal((await s.postJson("/auth/email/send", { email: "kim@example.com" })).status, 404);
 });
 
@@ -679,7 +451,7 @@ test("Continue as keeps the website session's sign-in time, and a session signed
   assert.equal((await s.postJson("/auth/cli/continue", { t: t2 })).status, 400);
 });
 
-test("the AuthKit fallback: its session id is kept for sign-out (CLI sign-ins too); unticked, it's ended at once", async () => {
+test("the AuthKit session id is kept for sign-out (CLI sign-ins too); unticked, it's ended at once", async () => {
   const w = fakeWorkos();
   try {
     const sid = Buffer.from(JSON.stringify({ sid: "session_01ABC" })).toString("base64url");
@@ -696,14 +468,14 @@ test("the AuthKit fallback: its session id is kept for sign-out (CLI sign-ins to
     try {
       const s = setup();
       await s.get("/auth/cli?port=50140&state=st");
-      const start = await s.get("/auth/start/authkit");
+      const start = await s.get("/auth/start");
       assert.equal(new URL(start.headers.get("Location")!).searchParams.get("provider"), "authkit");
       await s.get(`/auth/workos/callback?code=good-code&state=${new URL(start.headers.get("Location")!).searchParams.get("state")}`);
       assert.equal(s.jar.get("aired_workos_sid"), "session_01ABC");
 
       const t = setup();
       await t.get("/auth/login");
-      const st = await t.get("/auth/start/authkit?remember=0");
+      const st = await t.get("/auth/start?remember=0");
       await t.get(`/auth/workos/callback?code=good-code&state=${new URL(st.headers.get("Location")!).searchParams.get("state")}`);
       await t.settle();
       assert.ok(!t.jar.has("aired_workos_sid"));
@@ -712,6 +484,31 @@ test("the AuthKit fallback: its session id is kept for sign-out (CLI sign-ins to
     } finally {
       globalThis.fetch = real;
     }
+  } finally {
+    w.restore();
+  }
+});
+
+test("signing out stays on aired: the AuthKit session is revoked from the server, WorkOS's logout page only if that fails", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setup();
+    s.env.PAGES_KV.m.set("user:42", JSON.stringify({ id: 42, login: "kim", email: "kim@example.com", name: "Kim", createdAt: "2026-01-01T00:00:00Z" }));
+    const signIn = async () => {
+      s.jar.set("aired_session", await signSession({ sub: 42, login: "kim", email: "kim@example.com", name: "Kim" }, SECRET, undefined, { kind: "web" }));
+      s.jar.set("aired_workos_sid", "session_01XYZ");
+    };
+    await signIn();
+    const out = await s.postJson("/auth/logout", {});
+    assert.equal(out.status, 200);
+    assert.deepEqual(await out.json(), { ok: true }, "no redirect: the browser stays on aired");
+    assert.equal(w.calls.find((c) => c.path === "/user_management/sessions/revoke")?.body.session_id, "session_01XYZ");
+    assert.ok(!s.jar.has("aired_session") && !s.jar.has("aired_workos_sid"));
+
+    w.state.revokeFails = true;
+    await signIn();
+    const fallback = (await (await s.postJson("/auth/logout", {})).json()) as { redirect?: string };
+    assert.ok(fallback.redirect?.startsWith("https://api.workos.com/user_management/sessions/logout?session_id=session_01XYZ"), "if WorkOS can't be told, the browser ends it on WorkOS's page");
   } finally {
     w.restore();
   }

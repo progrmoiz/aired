@@ -29,21 +29,13 @@ export function workosRedirectUri(env: WorkosEnv): string {
   return `${siteOrigin(env)}/auth/workos/callback`;
 }
 
-/**
- * Who WorkOS sends people to. GoogleOAuth and GitHubOAuth go straight to the
- * provider and skip AuthKit's hosted page; authkit is the hosted page, kept
- * as the fallback for the methods aired's own page doesn't offer (Microsoft,
- * Apple, passkeys).
- */
-export type WorkosProvider = 'GoogleOAuth' | 'GitHubOAuth' | 'authkit';
-
-/** The sign-in URL for this state. With a PKCE challenge, the code is useless without its verifier. */
-export function authorizeUrl(env: WorkosEnv, state: string, provider: WorkosProvider = 'authkit', codeChallenge?: string): string {
+/** AuthKit's hosted sign-in page for this state. With a PKCE challenge, the code is useless without its verifier. */
+export function authorizeUrl(env: WorkosEnv, state: string, codeChallenge?: string): string {
   const url = new URL(`${base(env)}/user_management/authorize`);
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', env.WORKOS_CLIENT_ID!.trim());
   url.searchParams.set('redirect_uri', workosRedirectUri(env));
-  url.searchParams.set('provider', provider);
+  url.searchParams.set('provider', 'authkit');
   url.searchParams.set('state', state);
   if (codeChallenge) {
     url.searchParams.set('code_challenge', codeChallenge);
@@ -71,7 +63,7 @@ export type WorkosAuthResult = {
   emailVerified: boolean;
   firstName: string | null;
   lastName: string | null;
-  /** e.g. "GitHubOAuth", "GoogleOAuth", "MagicAuth". */
+  /** How the person signed in on AuthKit, e.g. "GitHubOAuth", "GoogleOAuth", "MagicAuth". */
   authenticationMethod: string | null;
   /** The provider's access token, when "return OAuth tokens" is on for that connection. */
   providerAccessToken: string | null;
@@ -135,58 +127,10 @@ export async function authenticateWithCode(env: WorkosEnv, code: string, codeVer
 }
 
 /**
- * Check an email sign-in code (WorkOS Magic Auth). A wrong code, an expired
- * one and an address WorkOS never sent one to all come back 'rejected'.
- */
-export async function authenticateWithMagicAuth(
-  env: WorkosEnv,
-  email: string,
-  code: string,
-  meta: { ip?: string | null; userAgent?: string | null } = {},
-): Promise<AuthenticateOutcome> {
-  return authenticate(env, {
-    grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
-    email,
-    code,
-    ...(meta.ip ? { ip_address: meta.ip } : {}),
-    ...(meta.userAgent ? { user_agent: meta.userAgent.slice(0, 512) } : {}),
-  });
-}
-
-/**
- * Ask WorkOS for an email sign-in code (Magic Auth). WorkOS makes the user
- * if the address is new, and either emails the code itself (the default) or
- * leaves that to aired when its "send emails yourself" setting is on; the
- * code comes back in the answer either way. Never logs the code or address.
- */
-export async function createMagicAuth(
-  env: WorkosEnv,
-  email: string,
-): Promise<{ ok: true; code: string | null } | { ok: false; reason: 'rejected' | 'unavailable' }> {
-  let res: Response;
-  try {
-    res = await fetch(`${base(env)}/user_management/magic_auth`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${env.WORKOS_API_KEY!.trim()}` },
-      body: JSON.stringify({ email }),
-    });
-  } catch {
-    return { ok: false, reason: 'unavailable' };
-  }
-  if (res.status >= 500 || res.status === 429) return { ok: false, reason: 'unavailable' };
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
-    console.error(JSON.stringify({ event: 'workos_magic_auth_rejected', status: res.status, error: typeof body?.code === 'string' ? body.code : null }));
-    return { ok: false, reason: 'rejected' };
-  }
-  const data = (await res.json().catch(() => null)) as { code?: unknown } | null;
-  return { ok: true, code: typeof data?.code === 'string' && /^\d{6}$/.test(data.code) ? data.code : null };
-}
-
-/**
- * End a WorkOS session from the server. Used for an AuthKit sign-in on a
- * shared computer ("Keep me signed in" unticked): aired's cookie ends with
- * the browser, and nothing at WorkOS should outlive it. Best effort.
+ * End a WorkOS session from the server: on sign-out (so the browser stays
+ * on aired), and right after an AuthKit sign-in on a shared computer ("Keep
+ * me signed in" unticked), where aired's cookie ends with the browser and
+ * nothing at WorkOS should outlive it.
  */
 export async function revokeWorkosSession(env: WorkosEnv, sessionId: string): Promise<boolean> {
   try {
@@ -199,6 +143,17 @@ export async function revokeWorkosSession(env: WorkosEnv, sessionId: string): Pr
   } catch {
     return false;
   }
+}
+
+/**
+ * Sign-out's part: revoke the AuthKit session from the server, so the
+ * browser never leaves aired. Only if that fails does the answer carry
+ * WorkOS's logout URL for the browser to visit instead.
+ */
+export async function endWorkosSession(env: WorkosEnv, sessionId: string): Promise<{ redirect?: string }> {
+  if (await revokeWorkosSession(env, sessionId)) return {};
+  console.warn(JSON.stringify({ event: 'workos_session_revoke_failed' }));
+  return { redirect: workosLogoutUrl(env, sessionId) };
 }
 
 async function authenticate(env: WorkosEnv, grant: Record<string, string>): Promise<AuthenticateOutcome> {

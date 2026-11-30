@@ -75,14 +75,6 @@ export type Env = {
   WORKOS_API_KEY?: string;
   /** Local tests point this at a mock. */
   WORKOS_API_BASE?: string;
-  /**
-   * "aired": aired emails the sign-in code itself (lib/email-signin.ts),
-   * from EMAIL_FROM, once WorkOS's "send Magic Auth emails yourself" is on.
-   * Unset: WorkOS sends it, as it does by default.
-   */
-  MAGIC_AUTH_EMAIL?: string;
-  /** Sign-in code emails the whole service sends a day (lib/email-signin.ts). Default 3000. */
-  SIGNIN_CODES_PER_DAY?: string;
   /** Browser Rendering (wrangler.toml [browser]), for link-preview screenshots. Unset: cards only. */
   BROWSER?: Fetcher;
   /** Daily browser time for all browser work (screenshots, checks, PDFs), in seconds (lib/og-shot.ts). Default 2400; "0" turns it all off. */

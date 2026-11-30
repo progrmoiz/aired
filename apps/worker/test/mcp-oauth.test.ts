@@ -104,5 +104,5 @@ test("retired grants can't refresh, grants can't outlive their account, and dele
   assert.match(index, /found\.issuedAt === null \|\| found\.issuedAt \* 1000 < created - 60_000/);
   const me = src("src/routes/me.ts");
   assert.match(me, /if \(workosSession !== null\) clearWorkosSessionCookie\(c\);/);
-  assert.match(me, /\? \{ ok: true, redirect: workosLogoutUrl\(c\.env, workosSession\) \}/);
+  assert.match(me, /\? \{ ok: true, \.\.\.\(await endWorkosSession\(c\.env, workosSession\)\) \}/);
 });

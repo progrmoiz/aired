@@ -30,7 +30,7 @@ import { rateLimit } from '../middleware/rate-limit.js';
 import { TIERS } from '../lib/rate-limit-tiers.js';
 import { resolveGithubSignIn } from '../lib/resolve-user.js';
 import { constantTimeEqual, finishSignIn, isAllowedReturn, type AuthState } from '../lib/sign-in.js';
-import { workosEnabled, workosLogoutUrl } from '../lib/workos.js';
+import { endWorkosSession, workosEnabled } from '../lib/workos.js';
 import { siteOrigin } from '../lib/billing/webhook-plan.js';
 import { startWorkosSignIn } from './auth-workos.js';
 import { pollNativeDevice } from './auth-device.js';
@@ -287,12 +287,13 @@ auth.post('/logout', requireAuth, requireCsrfHeader, async (c) => {
   }
 
   clearSessionCookie(c);
-  // Signed in through AuthKit: the browser also has to end the WorkOS session,
-  // or the next "Log in" signs straight back in as the same person.
+  // Signed in through AuthKit: its session has to end too, or the next "Log
+  // in" signs straight back in as the same person. Revoked from here, so
+  // the browser stays on aired (WorkOS's logout page only if that fails).
   const workosSession = readWorkosSessionCookie(c);
   if (workosSession !== null) {
     clearWorkosSessionCookie(c);
-    if (workosEnabled(c.env)) return c.json({ ok: true, redirect: workosLogoutUrl(c.env, workosSession) });
+    if (workosEnabled(c.env)) return c.json({ ok: true, ...(await endWorkosSession(c.env, workosSession)) });
   }
   return c.json({ ok: true });
 });

@@ -18,13 +18,7 @@ const TTL_SECONDS = 15 * 60;
 const key = (id: string) => `signin:${id}`;
 const COOKIE_OPTS = { secure: true, httpOnly: true, sameSite: 'Lax' as const, path: '/auth' };
 
-/**
- * `pending`: the email code this browser asked for. Only this browser can
- * enter it (routes/auth-workos.ts /auth/email/verify), and `wrong` counts
- * its wrong answers; sending a new code starts again.
- */
-export type PendingCode = { key: string; wrong: number };
-export type SignInIntent = AuthState & { pending?: PendingCode };
+export type SignInIntent = AuthState;
 
 /** Only the fields a sign-in may carry, each checked. */
 export function cleanIntent(raw: unknown): SignInIntent | null {
@@ -38,23 +32,7 @@ export function cleanIntent(raw: unknown): SignInIntent | null {
   } else {
     out.return = typeof r.return === 'string' && isAllowedReturn(r.return) ? r.return : '/dashboard';
   }
-  const p = r.pending as Record<string, unknown> | undefined;
-  if (p && typeof p === 'object' && typeof p.key === 'string' && /^[0-9a-f]{32}$/.test(p.key) && Number.isInteger(p.wrong) && (p.wrong as number) >= 0) {
-    out.pending = { key: p.key, wrong: p.wrong as number };
-  }
   return out;
-}
-
-/** Rewrite this browser's intent (same id, fresh 15 minutes). False if KV couldn't be written. */
-export async function updateIntent(c: Context<AppBindings>, id: string, intent: SignInIntent): Promise<boolean> {
-  try {
-    await c.env.PAGES_KV.put(key(id), JSON.stringify(cleanIntent(intent) ?? { return: '/dashboard' }), { expirationTtl: TTL_SECONDS });
-  } catch (err) {
-    console.error('Failed to update sign-in intent:', err);
-    return false;
-  }
-  setCookie(c, SIGNIN_COOKIE, id, { ...COOKIE_OPTS, maxAge: TTL_SECONDS });
-  return true;
 }
 
 export async function createIntent(c: Context<AppBindings>, intent: SignInIntent): Promise<string | null> {

@@ -23,7 +23,7 @@ import { blocksAccountDeletion, deleteAccountRows } from '../lib/billing/forget.
 import { deleteRemovedVersions, removeOwnerVersionsStatement } from '../lib/page-versions.ts';
 import { identityEmails } from '../lib/users.js';
 import { revokeMcpGrants } from './mcp-oauth.js';
-import { workosEnabled, workosLogoutUrl } from '../lib/workos.js';
+import { endWorkosSession, workosEnabled } from '../lib/workos.js';
 import { listActiveSubscriptions } from '../lib/billing/stripe.js';
 import { isMissingCustomer } from '../lib/billing/stripe-shapes.js';
 import type { StoredSubscription } from '../lib/billing/store.js';
@@ -519,7 +519,7 @@ me.post('/sign-out-everywhere', requireWebSession, requireCsrfHeader, async (c) 
   if (workosSession !== null) clearWorkosSessionCookie(c);
   return c.json(
     workosSession !== null && workosEnabled(c.env)
-      ? { ok: true, redirect: workosLogoutUrl(c.env, workosSession) }
+      ? { ok: true, ...(await endWorkosSession(c.env, workosSession)) }
       : { ok: true },
   );
 });
@@ -705,7 +705,7 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
   // Step 4: Return immediately
   const response = c.json(
     workosSession !== null && workosEnabled(c.env)
-      ? { ok: true, redirect: workosLogoutUrl(c.env, workosSession) }
+      ? { ok: true, ...(await endWorkosSession(c.env, workosSession)) }
       : { ok: true },
   );
 
