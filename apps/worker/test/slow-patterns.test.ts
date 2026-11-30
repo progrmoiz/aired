@@ -41,6 +41,7 @@ const diff = await import("../src/lib/version-diff.ts");
 const md = await import("../src/lib/doc-render.ts");
 const { buildContent } = await import("../src/lib/page-content.ts");
 const { streamStop } = await import("../src/lib/source-mcp.ts");
+const { deviceOf } = await import("../src/lib/opens.ts");
 
 type Kind = "html" | "css" | "markdown" | "svg" | "text";
 
@@ -55,7 +56,7 @@ const UNITS: Record<Kind, string[]> = {
   css: ["/*", "url(", "url( ", "url(#a ", "@import ", "--x:", "--brand-", ":root{", "a{b:", "{", "'", '"', "\\", "rgb(", "#", "@media ", ";", " ", "font-family:", "var(--"],
   markdown: ["#", "# ", " #", "#\n", "---\n", "-", "*", "_", "`", "```", "[", "](", "<!--", "Note:", "|", ">", "\n", " ", "<", "![", "**a", "1. ", "title: x"],
   text: ["x", " ", "\n", "\r", "\r\n", "data: ", "\n\r", ":", "{"],
-  svg: ["<", "<svg ", "<!---->", "<!--", "<style>", "<script", "<rect style=\"fill:url(", "url(", "/*", "<![CDATA[", "<?", "&#", " "],
+  svg: ["<", "<svg ", "<!---->", "<!--", "<style>", "<script", "<rect style=\"fill:url(", "url(", "/*", "<![CDATA[", "<?", "&#", " ", "<!DOCTYPE [", "<a href=", "<x:script>"],
 };
 
 type Case = {
@@ -172,10 +173,16 @@ export const CASES: Case[] = [
   { name: "front matter line (publicMarkdown)", kind: "markdown", run: (s) => publicMarkdown(s, "doc"), wrap: FRONT_LINE, units: FRONT_UNITS },
   { name: "front matter line (cardTitle)", kind: "markdown", run: (s) => cardTitle({ markdown: s }), wrap: FRONT_LINE, units: FRONT_UNITS },
   { name: "front matter line (renderMarkdownPage)", kind: "markdown", run: (s) => md.renderMarkdownPage(s, { deck: true }), wrap: FRONT_LINE, units: FRONT_UNITS, opts: MARKDOWN_IT },
+  // A visitor's User-Agent header (every open beacon)
+  { name: "deviceOf (User-Agent)", kind: "text", run: (s) => deviceOf(s), units: ["Android ", "Android", "android Mobile ", "iPad"], opts: { sizes: [8 * 1024, 32 * 1024], floorMs: 5 } },
   // Text from other servers: an MCP server's event stream, fed in 64-byte chunks as it arrives
   { name: "streamStop (MCP event stream)", kind: "text", run: (s) => { const stop = streamStop(7); for (let i = 0; i < s.length; i += 64) stop(s.slice(i, i + 64)); }, wrap: (s) => `event: message\ndata: ${s}` },
   // Favicons fetched from sites aired signed (capped at 100 KB)
   { name: "sanitizeSvg (favicon)", kind: "svg", run: (s) => sanitizeSvg(s), opts: { sizes: [24 * 1024, 96 * 1024], floorMs: 10 } },
+  // One href (or handler) followed by a long run: the old href regex's \s* and [^"']* tried every split (22 s on 100 KB).
+  { name: "sanitizeSvg (favicon) attribute values", kind: "svg", run: (s) => sanitizeSvg(s), wrap: (s) => `<svg ${s}`, units: ['href="' , "href='", 'xlink:href="', 'onload="', "a=", " "].flatMap((u) => [u + " ", u]), opts: { sizes: [24 * 1024, 96 * 1024], floorMs: 10 } },
+  { name: "sanitizeSvg (favicon) one href then spaces", kind: "svg", run: (s) => sanitizeSvg(s), wrap: (s) => `<svg href="${s}`, units: [" ", "\t", "a "], opts: { sizes: [24 * 1024, 96 * 1024], floorMs: 10 } },
+  { name: "sanitizeSvg (favicon) one href='", kind: "svg", run: (s) => sanitizeSvg(s), wrap: (s) => `<svg href='${s}`, units: [" ", "\t"], opts: { sizes: [24 * 1024, 96 * 1024], floorMs: 10 } },
 ];
 
 for (const c of CASES) {

@@ -68,12 +68,40 @@ test("SVGs lose scripts, event handlers and outside links", () => {
   assert.doesNotMatch(clean, /script|onload|onclick|evil\.example|foreignObject/i);
   assert.match(clean, /href="#ok"/);
   assert.match(clean, /href="data:image\/png;base64,AA"/);
-  // Self-closed, unclosed and upper-case ones go too.
-  for (const svg of ['<svg><script href="x.js"/><circle r="1"/></svg>', "<svg><SCRIPT>alert(1)</Script ><circle r='1'/></svg>", "<svg><script>never closed<circle r='1'/></svg>", "<svg><foreignObject/><circle r='1'/></svg>"]) {
+  // Self-closed, upper-case and namespaced ones go too.
+  for (const svg of ['<svg><script href="x.js"/><circle r="1"/></svg>', "<svg><SCRIPT>alert(1)</Script ><circle r='1'/></svg>", "<svg><foreignObject/><circle r='1'/></svg>", "<svg><x:script>alert(1)</x:script><circle r='1'/></svg>", "<svg><svg:foreignObject><div>alert(1)</div></svg:foreignObject><circle r='1'/></svg>"]) {
     const out = sanitizeSvg(svg);
-    assert.doesNotMatch(out, /<script|<foreignObject|alert/i, svg);
+    assert.doesNotMatch(out, /script|foreignObject|alert/i, svg);
     assert.match(out, /<circle/, svg);
   }
+  // An unclosed one takes the rest of the file with it.
+  assert.equal(sanitizeSvg("<svg><script>never closed<circle r='1'/></svg>"), "<svg>");
+});
+
+test("SVG cleaning can't be tricked into rebuilding what it removed", () => {
+  const cases: Array<[string, RegExp]> = [
+    // Pieces around a removed tag join up if the tag is cut out with nothing in its place.
+    ["<svg><scr<script x>ipt>alert(1)</scr<script y>ipt></svg>", /<script/i],
+    ["<svg><foreign<foreignObject/>Object><p/></foreignObject></svg>", /<foreignObject/i],
+    // A handler hidden by a removed one, or quoted strangely.
+    ['<svg o onx="y"nload="alert(1)">', /\sonload|\son[a-z]+=/i],
+    ["<svg onload=alert(1)>", /onload/i],
+    ['<svg ONLOAD="x" xlink:onclick="y">', /onload|onclick/i],
+    // Links: unquoted, entity-encoded, spaced out, or through an animation.
+    ["<svg><a href=javascript:alert(1)><circle/></a></svg>", /javascript/i],
+    ['<svg><a xlink:href="&#106;avascript:alert(1)"><circle/></a></svg>', /avascript/i],
+    ['<svg><a href=" java\tscript:alert(1)"><circle/></a></svg>', /script/i],
+    ['<svg><a href="https://evil.example/"><circle/></a></svg>', /evil/],
+    ['<svg><image href="data:image/svg+xml;base64,PHN2Zz4="/></svg>', /svg\+xml/],
+    ['<svg><a><set attributeName="href" to="javascript:alert(1)"/><animate attributeName="xlink:href" values="https://evil.example"/></a></svg>', /javascript|evil|<set|<animate/i],
+    // Entities defined in a DOCTYPE could expand into markup.
+    ['<!DOCTYPE svg [<!ENTITY s "<script>alert(1)</script>">]><svg>&s;</svg>', /ENTITY|<script/i],
+  ];
+  for (const [svg, bad] of cases) assert.doesNotMatch(sanitizeSvg(svg), bad, `${svg} -> ${sanitizeSvg(svg)}`);
+  // What stays is rebuilt quoted and escaped, and ordinary icons survive.
+  assert.equal(sanitizeSvg(`<svg viewBox='0 0 1 1' data-x="a&quot;b"><path d="M0 0"/><use xlink:href="#p"/></svg>`), '<svg viewBox="0 0 1 1" data-x="a&quot;b"><path d="M0 0"/><use xlink:href="#p"/></svg>');
+  assert.equal(sanitizeSvg('<?xml version="1.0"?><!-- c --><svg><text>1 &lt; 2 > 0</text></svg>'), "<svg><text>1 &lt; 2 > 0</text></svg>");
+  assert.equal(sanitizeSvg("<svg>a < b</svg>"), "<svg>a &lt; b</svg>");
 });
 
 test("the size cap holds whether or not the server says how big it is", async () => {

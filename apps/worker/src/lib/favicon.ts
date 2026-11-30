@@ -16,7 +16,7 @@
  * Imports only import-free modules, so tests load it directly.
  */
 
-import { attr as tagAttr, replaceElements, replaceOpenTags, tagsIn } from './html-tags.ts';
+import { attr as tagAttr, tagsIn } from './html-tags.ts';
 
 export const ICON_MAX_BYTES = 100 * 1024;
 const HTML_MAX_BYTES = 256 * 1024;
@@ -151,21 +151,136 @@ export function sniffIcon(bytes: Uint8Array): IconType | null {
   return null;
 }
 
+/** Elements dropped with everything inside them, by local name (any namespace prefix). */
+const SVG_DROP = new Set(['script', 'foreignobject', 'iframe', 'embed', 'object', 'handler', 'listener']);
+const SVG_NAME = /^[A-Za-z_][\w.:-]*$/;
+
+/** Character references in an attribute value, decoded (numeric and the five XML names). */
+function decodeRefs(s: string): string {
+  return s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|amp|lt|gt|quot|apos);/gi, (_m, e: string) => {
+    const k = e.toLowerCase();
+    const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+    if (named[k] !== undefined) return named[k];
+    const n = k.startsWith('#x') ? Number.parseInt(k.slice(2), 16) : Number.parseInt(k.slice(1), 10);
+    return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : '';
+  });
+}
+
+const escAttr = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+
+/** A link an icon may keep: a fragment or an embedded raster image (not an SVG). */
+function safeLink(value: string): boolean {
+  const v = value.toLowerCase().replace(/[\s\u0000-\u001f]+/g, '');
+  return v.startsWith('#') || (v.startsWith('data:image/') && !v.startsWith('data:image/svg'));
+}
+
 /**
  * Remove what could run or load anything from an SVG. It's also served
  * under a CSP sandbox and as an <img>, where scripts never run; this is a
  * second layer.
+ *
+ * The file is read once, tag by tag (quotes respected), and every tag is
+ * written back rebuilt: names checked, values decoded and escaped, quoted.
+ * So pieces left around a removed part can't join into a new tag or
+ * attribute. Dropped: <script>, <foreignObject>, <iframe>, <embed>,
+ * <object> (any namespace prefix) with everything inside; event handler
+ * attributes (on*); href (any prefix) unless it is "#…" or a raster
+ * data:image/; any value holding javascript:; an <animate>/<set> aimed at
+ * an href; comments, processing instructions and DOCTYPEs (whose entities
+ * could expand into markup). An unterminated tag ends the file. Linear in
+ * the file's size: the regexes this replaces rescanned the rest of the file
+ * for every unclosed "<script" or every href followed by spaces.
  */
 export function sanitizeSvg(svg: string): string {
-  // Elements and leftover opening tags go with linear scans (lib/html-tags.ts):
-  // /<script[\s\S]*?<\/script\s*>/ and /<script[^>]*\/>/ rescanned the rest of
-  // the file for every unclosed "<script" (about a second on 100 KB).
-  // An opening tag with no close (or self-closed) is dropped too.
-  let out = replaceElements(svg, ['script', 'foreignobject'], '');
-  out = replaceOpenTags(replaceOpenTags(out, 'script', ''), 'foreignobject', '');
-  return out
-    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|xlink:href)\s*=\s*("|')\s*(?!#|data:image\/)[^"']*\2/gi, '');
+  const out: string[] = [];
+  let skipDepth = 0; // > 0 inside a dropped element
+  let skipName = '';
+  let i = 0;
+  while (i < svg.length) {
+    const lt = svg.indexOf('<', i);
+    if (skipDepth === 0) out.push(svg.slice(i, lt === -1 ? svg.length : lt));
+    if (lt === -1) break;
+    if (svg.startsWith('<!--', lt)) {
+      const end = svg.indexOf('-->', lt + 4);
+      i = end === -1 ? svg.length : end + 3;
+      continue;
+    }
+    if (svg.startsWith('<![CDATA[', lt)) {
+      const end = svg.indexOf(']]>', lt + 9);
+      const stop = end === -1 ? svg.length : end + 3;
+      if (skipDepth === 0 && end !== -1) out.push(svg.slice(lt, stop));
+      i = stop;
+      continue;
+    }
+    if (svg.startsWith('<?', lt)) {
+      const end = svg.indexOf('?>', lt + 2);
+      i = end === -1 ? svg.length : end + 2;
+      continue;
+    }
+    if (svg.startsWith('<!', lt)) {
+      // A DOCTYPE, with any [internal subset] (entity definitions) it carries.
+      const gt = svg.indexOf('>', lt);
+      const bracket = svg.indexOf('[', lt);
+      let end = gt;
+      if (bracket !== -1 && (gt === -1 || bracket < gt)) {
+        const close = svg.indexOf(']', bracket);
+        end = close === -1 ? -1 : svg.indexOf('>', close);
+      }
+      i = end === -1 ? svg.length : end + 1;
+      continue;
+    }
+    const next = svg[lt + 1];
+    if (next === undefined || !/[A-Za-z_/]/.test(next)) {
+      if (skipDepth === 0) out.push('&lt;');
+      i = lt + 1;
+      continue;
+    }
+    // A tag: find its end, outside quotes.
+    let j = lt + 1;
+    let quote = '';
+    for (; j < svg.length; j++) {
+      const ch = svg[j]!;
+      if (quote !== '') { if (ch === quote) quote = ''; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '>') break;
+    }
+    if (j >= svg.length) break; // an unterminated tag ends the file
+    const raw = svg.slice(lt + 1, j);
+    i = j + 1;
+    const closing = raw.startsWith('/');
+    const m = /^\/?\s*([A-Za-z_][\w.:-]*)/.exec(raw);
+    if (m === null) continue;
+    const name = m[1]!;
+    const local = name.toLowerCase().slice(name.lastIndexOf(':') + 1);
+    const selfClosing = !closing && raw.endsWith('/');
+    if (skipDepth > 0) {
+      if (local === skipName) {
+        if (closing) skipDepth--;
+        else if (!selfClosing) skipDepth++;
+      }
+      continue;
+    }
+    if (closing) { out.push(`</${name}>`); continue; }
+    const attrs: string[] = [];
+    let drop = SVG_DROP.has(local);
+    const body = raw.slice(m[0].length).replace(/\/$/, '');
+    for (const a of body.matchAll(/([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+      const an = a[1]!;
+      const anLocal = an.toLowerCase().slice(an.lastIndexOf(':') + 1);
+      if (!SVG_NAME.test(an) || anLocal.startsWith('on')) continue;
+      const value = decodeRefs(a[2] ?? a[3] ?? a[4] ?? '');
+      if (anLocal === 'href' && !safeLink(value)) continue;
+      if (value.toLowerCase().replace(/[\s\u0000-\u001f]+/g, '').includes('javascript:')) continue;
+      if ((local === 'animate' || local === 'set') && anLocal === 'attributename' && value.trim().toLowerCase().endsWith('href')) drop = true;
+      attrs.push(`${an}="${escAttr(value)}"`);
+    }
+    if (drop) {
+      if (!selfClosing) { skipDepth = 1; skipName = local; }
+      continue;
+    }
+    out.push(`<${name}${attrs.length > 0 ? ' ' + attrs.join(' ') : ''}${selfClosing ? '/' : ''}>`);
+  }
+  return out.join('');
 }
 
 /** Read at most `max` bytes; null when the body is bigger. */
