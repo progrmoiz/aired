@@ -74,16 +74,19 @@ function fakeR2() {
 type ProbeAnswers = Record<number, unknown>;
 
 function fakeBrowser(probe: ProbeAnswers = {}) {
-  const runs: Array<{ html: string; viewports: unknown[]; shots: number[]; evaluated: string[] }> = [];
+  const runs: Array<{ html: string; viewports: unknown[]; shots: number[]; evaluated: string[]; clips: unknown[]; isolated: number }> = [];
   let failWith: string | null = null;
+  let onShot: (() => Promise<void>) | null = null;
   return {
     runs,
     failNext(message: string) { failWith = message; },
+    /** Run this when the next screenshot is taken (to change the page mid-render). */
+    duringShot(f: () => Promise<void>) { onShot = f; },
     async launch() {
       if (failWith !== null) { const m = failWith; failWith = null; throw new Error(m); }
       const handlers: Record<string, (x: unknown) => void> = {};
       const mainFrame = {};
-      const run = { html: "", viewports: [] as unknown[], shots: [] as number[], evaluated: [] as string[] };
+      const run = { html: "", viewports: [] as unknown[], shots: [] as number[], evaluated: [] as string[], clips: [] as unknown[], isolated: 0 };
       runs.push(run);
       let slide = 1;
       const page = {
@@ -99,12 +102,28 @@ function fakeBrowser(probe: ProbeAnswers = {}) {
           run.evaluated.push(src);
           const show = /var n=(\d+),t0=/.exec(src);
           if (show) { slide = Number(show[1]); return true; }
-          const layout = /\)\((\d+)\)$/.exec(src);
-          if (layout && src.includes("loose text")) return probe[Number(layout[1])] ?? { simple: false, why: "media" };
-          if (src.includes("scrollHeight")) return 3000;
+          if (src.includes("loose text")) throw new Error("the probe must not run in the page's own world");
+          if (src.includes("scrollHeight")) return 30000;
           return true;
         },
-        async screenshot() {
+        // The layout probe runs in an isolated world, over CDP.
+        async createCDPSession() {
+          return {
+            async send(method: string, params: { expression?: string } = {}) {
+              if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+              if (method === "Page.createIsolatedWorld") { run.isolated++; return { executionContextId: 7 }; }
+              if (method === "Runtime.evaluate") {
+                run.evaluated.push(params.expression ?? "");
+                const n = /\)\((\d+)\)$/.exec(params.expression ?? "");
+                return { result: { value: probe[Number(n?.[1])] ?? { simple: false, why: "media" } } };
+              }
+              throw new Error(`unexpected ${method}`);
+            },
+          };
+        },
+        async screenshot(opts?: { clip?: unknown }) {
+          if (onShot) { const f = onShot; onShot = null; await f(); }
+          run.clips.push(opts?.clip ?? null);
           run.shots.push(slide);
           // A real PNG, made different per slide by a trailing marker (readers stop at IEND).
           const tail = new TextEncoder().encode(`slide:${slide}`);
@@ -329,6 +348,10 @@ test("PNG of a page: desktop or mobile, first screen or full, 1x or 2x; each kep
   await t.call("GET", "/p/open/png?width=mobile&scale=1&full=1");
   assert.deepEqual(t.browser.runs[1]!.viewports[0], { width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
   assert.ok(t.browser.runs[1]!.evaluated.some((e) => e.includes("scrollHeight")), "full page measures the page");
+  assert.deepEqual(t.browser.runs[1]!.clips[0], { x: 0, y: 0, width: 390, height: 15384 }, "a 30,000 px page stops at 6M device pixels (390 px wide at 1x)");
+  assert.equal(ef.maxFullHeightCss(1280, 2), 1171);
+  assert.equal(ef.maxFullHeightCss(1280, 1), 4687);
+  assert.equal(ef.maxFullHeightCss(100, 1), 16_000, "and never past Chrome's height limit");
   assert.match(t.browser.runs[1]!.html, /class="aired-export-foot"/, "a full page gets the line underneath");
   assert.match(t.browser.runs[0]!.html, /class="aired-export-mark"/, "the first screen gets the corner mark");
   assert.match(t.browser.runs[0]!.html, /id="aired-export-css"/);
@@ -450,6 +473,7 @@ test("PowerPoint, editable: simple slides become text boxes (bold, bullets, back
   assert.equal(out.cached, false);
   assert.deepEqual(t.browser.runs[0]!.shots, [2], "only the slide with an image is drawn as one");
   assert.ok(t.browser.runs[0]!.evaluated.filter((e) => e.includes("loose text")).length === 3, "every slide's layout read");
+  assert.equal(t.browser.runs[0]!.isolated, 1, "in one isolated world, out of the page's reach");
 
   const dl = await t.call("GET", new URL(String(out.download_url)).pathname + new URL(String(out.download_url)).search);
   assert.equal(dl.status, 200);
@@ -641,10 +665,11 @@ test("limits: exports share the PDFs' hourly cap per caller", async () => {
   assert.equal((await t.call("GET", "/p/open/source", { ip: "203.0.113.91" })).status, 200);
 });
 
-test("limits: a deck's render timeout grows with its slides and stops at two minutes; reservations follow it", () => {
-  assert.equal(ef.deckShotTimeoutMs(1, 2, false), 15_600);
-  assert.equal(ef.deckShotTimeoutMs(100, 2, true), 85_000);
-  assert.equal(ef.deckShotTimeoutMs(1000, 2, true), 120_000);
+test("limits: a deck's render timeout grows with its slides (100 at 2x fit) and stops at three minutes; reservations follow it", () => {
+  assert.equal(ef.deckShotTimeoutMs(1, 2, false), 16_300);
+  assert.equal(ef.deckShotTimeoutMs(1, 1, false), 15_800);
+  assert.equal(ef.deckShotTimeoutMs(ef.MAX_EXPORT_SLIDES, 2, true), 160_000);
+  assert.equal(ef.deckShotTimeoutMs(1000, 2, true), 180_000);
 });
 
 // --- The pieces -------------------------------------------------------------------------------------
@@ -779,4 +804,30 @@ test("the stored HTML prepared for a screenshot: aired's controls hidden, motion
   assert.match(out, /<div class="aired-export-mark">Made with aired · aired\.sh<\/div><\/body>/);
   assert.doesNotMatch(ef.shotHtml("<p>x</p>", { footer: false, full: true }), /aired-export-foot"/);
   assert.equal(shotsIn({ browser: fakeBrowser() }), 0);
+});
+
+test("a hostile deck can't make the layout huge: an oversized probe answer makes the slide a picture, and an oversized layout file is never read", async () => {
+  const huge = { ...SIMPLE_1, blocks: [{ ...SIMPLE_1.blocks[0], runs: [{ text: "x".repeat(300_000), color: "rgb(0, 0, 0)" }] }] };
+  const t = await setup({ user: kim, probe: { 1: huge, 3: SIMPLE_3 } });
+  const res = await t.call("POST", "/api/pages/deck/export", { body: { format: "pptx", mode: "editable" } });
+  assert.equal(res.status, 200);
+  assert.equal(((await res.json()) as { editable_slides: number }).editable_slides, 1, "slide 1 came back too big: a picture");
+  assert.deepEqual(t.browser.runs[0]!.shots, [1, 2]);
+  const key = [...t.r2.objects.keys()].find((k) => k.endsWith("/layout.json"))!;
+  assert.ok((t.r2.objects.get(key)!.body.byteLength) < 50_000, "what's kept is small");
+
+  // A layout file over the cap (written by anything) is ignored and drawn again.
+  await t.r2.put(key, JSON.stringify(["y".repeat(ef.MAX_LAYOUT_FILE_BYTES + 10)]));
+  const again = await t.call("POST", "/api/pages/deck/export", { body: { format: "pptx", mode: "editable" } });
+  assert.equal(again.status, 200);
+  assert.equal(t.browser.runs.length, 2, "read again from the deck, not the file");
+});
+
+test("a deck updated while its slides are drawn: the answer says try again, and nothing is left behind for the old version", async () => {
+  const t = await setup({ user: kim });
+  t.browser.duringShot(async () => { await t.r2.put("pages/deck/index.html", DECK_HTML.replace("Q3", "Q4")); });
+  const res = await t.call("POST", "/api/pages/deck/export", { body: { format: "png", slide: "all" } });
+  assert.equal(res.status, 503);
+  assert.match(((await res.json()) as { error: { message: string } }).error.message, /changed while exporting/);
+  assert.deepEqual([...t.r2.objects.keys()].filter((k) => k.startsWith(ef.exportPrefix("deck"))), []);
 });

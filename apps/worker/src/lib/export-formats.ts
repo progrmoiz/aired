@@ -100,18 +100,38 @@ export function slideOfKey(dir: string, key: string): number | null {
 
 // --- Limits ---------------------------------------------------------------------
 
-/** Most slides one image export (all slides, PowerPoint) draws: about a minute of browser time at 2x. */
+/** Most slides one image export (all slides, PowerPoint) draws: about two minutes of browser time at 2x. */
 export const MAX_EXPORT_SLIDES = 100;
 /** A full-page PNG stops at this many device pixels tall (Chrome's own limit is 16,384). */
 export const MAX_FULL_HEIGHT_DEVICE_PX = 16_000;
+/**
+ * …and at this many device pixels in all. A page of noise doesn't compress,
+ * and the screenshot arrives whole (base64, then decoded) before its size
+ * can be checked: 6M pixels is at most about 24 MB of PNG, which a Worker's
+ * 128 MB holds. Desktop: 4,687 CSS px tall at 1x, 1,171 at 2x.
+ */
+export const MAX_SHOT_DEVICE_PIXELS = 6_000_000;
+
+/** How tall (CSS px) a full-page shot may be at this width and scale. */
+export function maxFullHeightCss(widthCss: number, scale: Scale): number {
+  return Math.floor(Math.min(MAX_FULL_HEIGHT_DEVICE_PX / scale, MAX_SHOT_DEVICE_PIXELS / (widthCss * scale * scale)));
+}
 /** A PNG bigger than this isn't kept or sent. */
 export const MAX_PNG_BYTES = 30 * 1024 * 1024;
+/** What the layout probe may return for one slide, and a layout.json at most. */
+export const MAX_PROBE_BYTES = 256 * 1024;
+export const MAX_LAYOUT_FILE_BYTES = 4 * 1024 * 1024;
 
-/** Longest one browser run may take for a page, and for a deck of `slides` slides drawn. */
+/**
+ * Longest one browser run may take for a page, and for a deck of `slides`
+ * slides drawn. Measured with the remote browser: about 10 seconds to
+ * launch and draw the first slide, then about 1.2 seconds a slide at 2x
+ * (0.7 at 1x). These leave room over that, and 100 slides at 2x fit.
+ */
 export const PAGE_SHOT_TIMEOUT_MS = 30_000;
 export function deckShotTimeoutMs(slides: number, scale: Scale, layout: boolean): number {
-  const per = (scale === 2 ? 600 : 400) + (layout ? 100 : 0);
-  return Math.min(120_000, 15_000 + per * Math.max(1, slides));
+  const per = (scale === 2 ? 1300 : 800) + (layout ? 150 : 0);
+  return Math.min(180_000, 15_000 + per * Math.max(1, slides));
 }
 
 export const VIEWPORTS: Record<Width, { width: number; height: number; isMobile: boolean; hasTouch: boolean }> = {

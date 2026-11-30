@@ -127,11 +127,11 @@ export function renderDownloadMenu(links: DownloadLink[], standalone: boolean): 
   .__aired-dl > summary svg { width: 12px; height: 12px; flex: none; color: inherit; }
   .__aired-dl-menu { position: absolute; right: -10px; bottom: calc(100% + 12px); min-width: 168px; padding: 4px; border-radius: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px;
     background: rgba(22, 22, 26, 0.94); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); }
-  .__aired-dl-menu a { all: unset; cursor: pointer; display: block; padding: 8px 10px; border-radius: 6px; color: rgba(237, 237, 239, 0.9); font: 500 13px/1.2 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; white-space: nowrap; }
-  .__aired-dl-menu a:hover, .__aired-dl-menu a:focus-visible { background: rgba(255, 255, 255, 0.1); color: #fff; }
-  .is-light .__aired-dl-menu, #__aired-pdf .__aired-dl-menu { background: rgba(255, 255, 255, 0.97); border-color: rgba(10, 10, 11, 0.1); box-shadow: 0 10px 30px rgba(10, 10, 11, 0.12); }
-  .is-light .__aired-dl-menu a, #__aired-pdf .__aired-dl-menu a { color: rgba(10, 10, 11, 0.82); }
-  .is-light .__aired-dl-menu a:hover, .is-light .__aired-dl-menu a:focus-visible, #__aired-pdf .__aired-dl-menu a:hover, #__aired-pdf .__aired-dl-menu a:focus-visible { background: rgba(10, 10, 11, 0.06); color: #0a0a0b; }
+  :is(#__aired-bar, #__aired-pdf) .__aired-dl-menu a { all: unset; cursor: pointer; display: block; padding: 8px 10px; border-radius: 6px; color: rgba(237, 237, 239, 0.9); font: 500 13px/1.2 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; white-space: nowrap; }
+  :is(#__aired-bar, #__aired-pdf) .__aired-dl-menu a:hover, :is(#__aired-bar, #__aired-pdf) .__aired-dl-menu a:focus-visible { background: rgba(255, 255, 255, 0.1); color: #fff; outline: none; }
+  #__aired-bar.is-light .__aired-dl-menu, #__aired-pdf .__aired-dl-menu { background: rgba(255, 255, 255, 0.97); border-color: rgba(10, 10, 11, 0.1); box-shadow: 0 10px 30px rgba(10, 10, 11, 0.12); }
+  #__aired-bar.is-light .__aired-dl-menu a, #__aired-pdf .__aired-dl-menu a { color: rgba(10, 10, 11, 0.82); }
+  #__aired-bar.is-light .__aired-dl-menu a:hover, #__aired-bar.is-light .__aired-dl-menu a:focus-visible, #__aired-pdf .__aired-dl-menu a:hover, #__aired-pdf .__aired-dl-menu a:focus-visible { background: rgba(10, 10, 11, 0.06); color: #0a0a0b; }
   #__aired-bar .__aired-dl { margin-left: 8px; padding-left: 8px; border-left: 1px solid rgba(127, 127, 127, 0.35); }
   #__aired-pdf.__aired-dl { position: fixed; bottom: 14px; right: 14px; z-index: 2147483647; height: 28px; padding: 0 10px; border-radius: 8px; box-sizing: border-box; align-items: center;
     background: rgba(255, 255, 255, 0.9); color: rgba(10, 10, 11, 0.78); border: 1px solid rgba(10, 10, 11, 0.12); box-shadow: 0 1px 2px rgba(10, 10, 11, 0.06), 0 6px 20px rgba(10, 10, 11, 0.08); backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); }

@@ -103,7 +103,7 @@ if(els.length>60)return {simple:false,why:"size"};
 function runs(node,out,pre){for(var c=node.firstChild;c;c=c.nextSibling){
 if(c.nodeType===3){var el=c.parentElement,cs=getComputedStyle(el),tx=c.nodeValue;if(!/^pre/.test(cs.whiteSpace))tx=tx.replace(/\\s+/g," ");
 if(cs.textTransform==="uppercase")tx=tx.toUpperCase();else if(cs.textTransform==="lowercase")tx=tx.toLowerCase();
-if(tx==="")continue;var a=el.closest("a");
+if(tx==="")continue;if(out.length>=200)return;tx=tx.slice(0,4000);var a=el.closest("a");
 out.push({text:tx,bold:parseInt(cs.fontWeight,10)>=600,italic:cs.fontStyle!=="normal",underline:/underline/.test(cs.textDecorationLine),color:cs.color,size:parseFloat(cs.fontSize),font:cs.fontFamily,href:a&&s.contains(a)?a.href:null})}
 else if(c.nodeType===1){if(c.tagName==="BR"){out.push({br:true,text:""});continue}if(getComputedStyle(c).display==="none")continue;runs(c,out)}}}
 for(var m=0;m<els.length;m++){var e2=els[m];if(!shown(e2))continue;if(e2.querySelector(BLK))return {simple:false,why:"nested"};

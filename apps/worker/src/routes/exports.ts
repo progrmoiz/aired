@@ -16,6 +16,7 @@ import {
   CONTENT_TYPES,
   EXPORT_LINK_TTL_SECONDS,
   MAX_EXPORT_SLIDES,
+  MAX_LAYOUT_FILE_BYTES,
   MAX_PNG_BYTES,
   PAGE_SHOT_TIMEOUT_MS,
   deckShotTimeoutMs,
@@ -159,7 +160,8 @@ async function deckAssets(
   let layouts: SlideLayout[] | null = null;
   if (o.layout) {
     const kept = await c.env.PAGES_BUCKET.get(layoutKey(id, etag));
-    if (kept !== null) {
+    // Never read a layout file bigger than any this code writes.
+    if (kept !== null && kept.size <= MAX_LAYOUT_FILE_BYTES) {
       try {
         const raw: unknown = JSON.parse(await kept.text());
         if (Array.isArray(raw) && raw.length === total) layouts = raw.map(parseSlideLayout);
@@ -180,6 +182,7 @@ async function deckAssets(
   const drawn = o.layout && layouts === null ? total : missing.length;
   const t0 = Date.now();
   let bytesOut = 0;
+  const written: string[] = [];
   const raw = await renderDeck(
     c.env,
     id,
@@ -195,6 +198,7 @@ async function deckAssets(
         const crc = crc32(png);
         const key = slideKey(dir, n);
         await c.env.PAGES_BUCKET.put(key, png, { httpMetadata: { contentType: "image/png" }, customMetadata: { html: etag, crc: String(crc) } });
+        written.push(key);
         shots.set(n, { key, size: png.byteLength, crc });
         bytesOut += png.byteLength;
       },
@@ -204,11 +208,22 @@ async function deckAssets(
   );
   if (o.layout && layouts === null) {
     layouts = raw.map((r) => parseSlideLayout(r));
-    try {
-      await c.env.PAGES_BUCKET.put(layoutKey(id, etag), JSON.stringify(raw.map((r) => r ?? null)), { httpMetadata: { contentType: "application/json" }, customMetadata: { html: etag } });
-    } catch (err) {
-      console.error("export layout write failed", { id, err: String(err) });
+    const json = JSON.stringify(raw.map((r) => r ?? null));
+    if (json.length <= MAX_LAYOUT_FILE_BYTES) {
+      try {
+        await c.env.PAGES_BUCKET.put(layoutKey(id, etag), json, { httpMetadata: { contentType: "application/json" }, customMetadata: { html: etag } });
+        written.push(layoutKey(id, etag));
+      } catch (err) {
+        console.error("export layout write failed", { id, err: String(err) });
+      }
     }
+  }
+  // Updated or deleted while the browser ran (forgetShots ran before these
+  // writes): drop them rather than leave files for a version that's gone.
+  const now = await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`);
+  if (now === null || now.etag !== etag) {
+    if (written.length > 0) await c.env.PAGES_BUCKET.delete(written).catch(() => {});
+    throw new ExportError(503, "unavailable", "The page changed while exporting. Try again.");
   }
   console.log({ event: "export", id, what: o.layout ? "deck-layout" : "deck", scale: o.scale, slides: drawn, ms: Date.now() - t0, bytes: bytesOut });
   for (const n of need) if (!shots.has(n)) throw new ExportError(502, "export_failed", `Slide ${n} didn't draw. Try again.`);
