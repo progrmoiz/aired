@@ -535,3 +535,72 @@ test("serving: a domain stops when its owner's Pro lapses, and when it isn't ver
   t.raw.prepare("UPDATE custom_domains SET verified_at = 1, status = 'moved' WHERE id = 'dom_a'").run();
   assert.equal((await t.get("https://share.acme.com/q4")).status, 404);
 });
+
+// --- MCP tools ------------------------------------------------------------------------
+
+test("MCP: add_domain, list_domains, domain_status, set_domain_page and remove_domain go through the API as the signed-in account", async () => {
+  const { registerDomainTools } = await import("../src/lib/mcp-domains.ts");
+  const t = await apiSetup();
+  try {
+    type Json = Record<string, any>;
+    const tools = new Map<string, { config: Json; run: (args: Json) => Promise<Json> }>();
+    const server = { registerTool: (name: string, config: Json, run: (args: Json) => Promise<Json>) => void tools.set(name, { config, run }) };
+    let uid: number | null = null;
+    registerDomainTools(server as never, {
+      call: async (method, path, body) => {
+        const res = await t.call(path, { method, headers: { ...(uid === null ? {} : t.as(uid)), ...(body === undefined ? {} : { "Content-Type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+        return { status: res.status, body: await res.json() };
+      },
+      signedIn: () => uid !== null,
+      signInText: "Sign in",
+    });
+    assert.deepEqual([...tools.keys()], ["add_domain", "list_domains", "domain_status", "set_domain_page", "remove_domain"]);
+    assert.equal(tools.get("remove_domain")!.config.annotations.destructiveHint, true);
+    assert.match(tools.get("remove_domain")!.config.description, /Ask the user first/);
+    assert.equal((await tools.get("add_domain")!.run({ hostname: "share.acme.com" })).isError, true, "signed out");
+
+    uid = FREE;
+    const free = await tools.get("add_domain")!.run({ hostname: "share.acme.com" });
+    assert.equal(free.isError, true);
+    assert.match(free.content[0].text, /upgrade/i);
+
+    uid = PRO;
+    const added = await tools.get("add_domain")!.run({ hostname: "https://share.acme.com/" });
+    assert.equal(added.isError, undefined, JSON.stringify(added));
+    assert.equal(added.structuredContent.status, "pending");
+    assert.match(added.content[0].text, /CNAME "share\.acme\.com" -> "customers\.aired\.sh"/);
+    assert.match(added.content[0].text, /TXT "_cf-custom-hostname\.share\.acme\.com" -> "uuid-1"/);
+    const mapped = await tools.get("set_domain_page")!.run({ hostname: "share.acme.com", path: "Q4", page_id: "mine1" });
+    assert.equal(mapped.structuredContent.url, "https://share.acme.com/q4");
+    assert.equal((await tools.get("set_domain_page")!.run({ hostname: "share.acme.com", page_id: "mine1" })).structuredContent.path, null, "the root");
+    const status = await tools.get("domain_status")!.run({ hostname: "share.acme.com" });
+    assert.deepEqual(status.structuredContent.paths.map((p: Json) => p.path), ["q4"]);
+    assert.equal(status.structuredContent.default_page_id, "mine1");
+    assert.equal((await tools.get("set_domain_page")!.run({ hostname: "share.acme.com", path: "q4", page_id: null })).isError, undefined);
+    const list = await tools.get("list_domains")!.run({});
+    assert.equal(list.structuredContent.limit, 1);
+    assert.deepEqual(list.structuredContent.domains[0].paths, []);
+    // Another account sees none of it.
+    uid = OTHER_PRO;
+    assert.equal((await tools.get("domain_status")!.run({ hostname: "share.acme.com" })).isError, true);
+    assert.equal((await tools.get("remove_domain")!.run({ hostname: "share.acme.com" })).isError, true);
+    uid = PRO;
+    assert.equal((await tools.get("remove_domain")!.run({ hostname: "share.acme.com" })).structuredContent.removed, true);
+    assert.equal(t.fake.hostnames.size, 0);
+  } finally {
+    t.restore();
+  }
+  // Both servers register them.
+  for (const f of ["../src/routes/mcp.ts", "../../mcp/src/index.ts"]) assert.match(readFileSync(new URL(f, import.meta.url), "utf8"), /registerDomainTools\(server, \{ call: /, f);
+});
+
+test("add: if saving Cloudflare's answer fails, the hostname is deleted at Cloudflare too, so no orphan blocks the name", async () => {
+  const d1 = fakeD1();
+  const fake = fakeCloudflare();
+  const cfg = { zoneId: ZONE, token: SECRET_TOKEN, apiBase: "https://api.cloudflare.test", cnameTarget: "customers.aired.sh" };
+  d1.fail(/^UPDATE custom_domains SET cf_id/);
+  await assert.rejects(dom.addDomain(d1.db, cfg, PRO, "share.acme.com", 1, NOW, fake.fetcher));
+  d1.fail(null);
+  assert.equal(fake.hostnames.size, 0);
+  assert.equal((d1.raw.prepare("SELECT count(*) AS n FROM custom_domains").get() as { n: number }).n, 0);
+});

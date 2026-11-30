@@ -76,6 +76,9 @@ aired update abc123 dashboard-v2.html
 | `tokens` | List stored tokens |
 | `tokens prune` | Remove tokens for pages that no longer exist |
 | `doctor` | Run diagnostic checks |
+| `domain add <hostname>` | Pro: show your pages at your own subdomain, like `share.yourco.com`. Prints the CNAME and TXT records to add |
+| `domain status\|remove <hostname>` · `domain list` | Check a custom domain (live once DNS and the certificate are done), remove it, or list yours |
+| `domain map <hostname> <path> <id>` · `domain unmap` · `domain root <hostname> <id\|none>` | Which page opens at `https://<hostname>/<path>`, or at the root. Any page also opens at `https://<hostname>/<id>` |
 
 ### Publish Options
 
@@ -132,7 +135,7 @@ Spawn the MCP server for AI tool integration:
 aired --mcp
 ```
 
-This starts a stdio MCP server with `publish_html`, `get_page`, `set_options`, `list_versions`, `restore_version`, `check_page`, `export_pdf`, `get_template`, `get_responses`, `update_data` and `send_feedback`. Configure it in your AI tool's MCP settings, or `claude mcp add aired -- npx aired --mcp`, or let `aired setup` add it to every AI tool on the computer.
+This starts a stdio MCP server with `publish_html`, `get_page`, `set_options`, `list_versions`, `restore_version`, `check_page`, `export_pdf`, `get_template`, `get_responses`, `update_data`, `send_feedback` and the custom domain tools (`add_domain`, `list_domains`, `domain_status`, `set_domain_page`, `remove_domain`). Configure it in your AI tool's MCP settings, or `claude mcp add aired -- npx aired --mcp`, or let `aired setup` add it to every AI tool on the computer.
 
 ---
 

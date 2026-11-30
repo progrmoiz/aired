@@ -93,6 +93,7 @@ Anything else (a prototype, a chart, a game, a page from a build): this skill is
 - **A person:** `aired login` (browser), or `aired login --device` over SSH. `aired claim --all` moves pages published from this machine into the account.
 - **An agent or CI:** an API key from the dashboard (API keys) in `AIRED_API_KEY=aired_sk_...`. The CLI, `aired --mcp` and the HTTP API (`Authorization: Bearer aired_sk_...`) then act as that account.
 - **A remote MCP client:** `https://aired.sh/mcp/account` signs in when the client asks; `https://aired.sh/mcp` with the API key header works too.
+- **Custom domain (Pro):** pages can open at the user's own subdomain (`aired domain add share.yourco.com`, or `add_domain`); the user adds the two DNS records it prints. See references/cli.md.
 - A Free limit answers HTTP 402 with `code: "plan_limit"` and an `upgrade_url`. Give the link to the person; agents can't pay.
 
 ## Rules that trip agents up

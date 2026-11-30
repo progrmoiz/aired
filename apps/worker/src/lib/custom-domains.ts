@@ -379,10 +379,17 @@ export async function addDomain(db: D1Database, cfg: SaasConfig, userId: number,
   const records = recordsFor(cfg, hostname, cf);
   // Never active straight from the create call: the first check confirms the TXT record.
   const status = statusFrom("pending", cf) === "failed" ? "failed" : "pending";
-  await db
-    .prepare("UPDATE custom_domains SET cf_id = ?, status = ?, cf_status = ?, ssl_status = ?, records = ?, errors = ?, checked_at = ? WHERE id = ?")
-    .bind(cf.id, status, cf.status, cf.sslStatus, JSON.stringify(records), JSON.stringify(cf.errors), now, id)
-    .run();
+  try {
+    await db
+      .prepare("UPDATE custom_domains SET cf_id = ?, status = ?, cf_status = ?, ssl_status = ?, records = ?, errors = ?, checked_at = ? WHERE id = ?")
+      .bind(cf.id, status, cf.status, cf.sslStatus, JSON.stringify(records), JSON.stringify(cf.errors), now, id)
+      .run();
+  } catch (err) {
+    // Don't leave a hostname at Cloudflare that no row knows about: it would block the name for good.
+    await deleteCustomHostname(cfg, cf.id, fetcher).catch(() => undefined);
+    await db.prepare("DELETE FROM custom_domains WHERE id = ?").bind(id).run().catch(() => undefined);
+    throw err;
+  }
   const row = await db.prepare(`SELECT ${COLUMNS} FROM custom_domains WHERE id = ?`).bind(id).first<DbRow>();
   return { ok: true, domain: fromDb(row!) };
 }
