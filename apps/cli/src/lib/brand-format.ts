@@ -45,8 +45,22 @@ export type BrandFlags = {
 
 export const LOGO_MAX_BYTES = 100 * 1024
 
-/** A logo file as base64, checked for size before it's read. Throws with a sentence. */
+/** The first bytes of a PNG, JPEG, WebP or SVG (the API sniffs them again). */
+export function looksLikeImage(b: Buffer): boolean {
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return true
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return true
+  if (b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return true
+  const head = b.toString('utf8', 0, 4096).replace(/^\uFEFF/, '')
+  return /^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*(<!doctype svg[^>[]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)
+}
+
+/**
+ * A logo file as base64. Only an image is ever sent: an image extension,
+ * at most 100 KB (checked before reading), and image bytes, so a path to
+ * any other file is refused before it leaves the machine. Throws with a sentence.
+ */
 export function readLogoFile(path: string, read: (p: string) => Buffer = (p) => readFileSync(p), size: (p: string) => number = (p) => statSync(p).size): string {
+  if (!/\.(png|jpe?g|webp|svg)$/i.test(path)) throw new Error(`${path}: the logo must be a .png, .jpg, .webp or .svg file.`)
   let bytes: number
   try {
     bytes = size(path)
@@ -54,7 +68,9 @@ export function readLogoFile(path: string, read: (p: string) => Buffer = (p) => 
     throw new Error(`Can't read the logo file ${path}.`)
   }
   if (bytes > LOGO_MAX_BYTES) throw new Error(`${path} is ${Math.ceil(bytes / 1024)} KB; logos can be at most ${LOGO_MAX_BYTES / 1024} KB. Export a smaller PNG or an SVG.`)
-  return read(path).toString('base64')
+  const data = read(path)
+  if (!looksLikeImage(data)) throw new Error(`${path} isn't a PNG, JPEG, WebP or SVG image.`)
+  return data.toString('base64')
 }
 
 /**

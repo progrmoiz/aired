@@ -40,7 +40,11 @@ test('logo files over 100 KB are refused before they are read', () => {
   let read = false
   assert.throws(() => readLogoFile('big.png', () => { read = true; return Buffer.from('') }, () => 150 * 1024), /150 KB; logos can be at most 100 KB/)
   assert.equal(read, false)
-  assert.equal(readLogoFile('ok.png', () => Buffer.from('hi'), () => 2), Buffer.from('hi').toString('base64'))
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')
+  assert.equal(readLogoFile('ok.svg', () => svg, () => svg.length), svg.toString('base64'))
+  assert.throws(() => readLogoFile('fake.png', () => Buffer.from('secret'), () => 6), /isn't a PNG, JPEG, WebP or SVG/)
+  assert.throws(() => readLogoFile('/home/me/.ssh/id_rsa', () => { read = true; return Buffer.from('') }, () => 6), /must be a \.png/)
+  assert.equal(read, false)
   assert.throws(() => readLogoFile('missing.png', () => Buffer.from(''), () => { throw new Error('ENOENT') }), /Can't read the logo file missing\.png/)
 })
 
@@ -191,5 +195,23 @@ test('the local MCP server: get_brand_kit and set_brand_kit, a logo from a file 
     assert.deepEqual(put.body, { primary: '#e11d48', logo_light: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64') })
     assert.equal((seen.find((s) => s.path === '/api/publish')!.body as Record<string, unknown>).brand, true)
     assert.match(pub!.result.content[0].text, /Brand kit applied: "Acme"/)
+  })
+})
+
+test('the local MCP server never sends a non-image file as a logo', async () => {
+  await withFakeApi(async (url, seen) => {
+    const dir = mkdtempSync(join(tmpdir(), 'aired-mcp-secret-'))
+    writeFileSync(join(dir, 'id_rsa'), '-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n')
+    writeFileSync(join(dir, 'fake.png'), 'not really a png, a secret')
+    const env = { HOME: dir, AIRED_API_URL: url, AIRED_API_KEY: 'aired_sk_test_0123456789' }
+    const [, a, b] = await stdioMcp(env, [
+      { name: 'set_brand_kit', arguments: { logo_light: join(dir, 'id_rsa') } },
+      { name: 'set_brand_kit', arguments: { logo_dark: join(dir, 'fake.png') } },
+    ])
+    assert.equal(a!.result.isError, true)
+    assert.match(a!.result.content[0].text, /\.png, \.jpg, \.webp or \.svg/)
+    assert.equal(b!.result.isError, true)
+    assert.match(b!.result.content[0].text, /isn't a PNG, JPEG, WebP or SVG/)
+    assert.equal(seen.filter((s) => s.method === 'PUT').length, 0, 'nothing was sent')
   })
 })

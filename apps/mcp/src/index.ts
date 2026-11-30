@@ -275,8 +275,11 @@ async function publishHTML(
 
 /**
  * A logo for set_brand_kit: a data: URI or base64 passes through; anything
- * else is a local file path, read here (at most 100 KB; the API checks the
- * bytes themselves).
+ * else is a local file path, read here. Only an image file is ever sent:
+ * the extension must be .png, .jpg, .jpeg, .webp or .svg, it must be at
+ * most 100 KB, and its first bytes must be that kind of image (the API
+ * checks them again), so a path to any other file (a key, a config) is
+ * refused before a byte of it leaves this machine.
  */
 async function readLogoArg(value: string): Promise<string> {
   const v = value.trim();
@@ -288,12 +291,24 @@ async function readLogoArg(value: string): Promise<string> {
   } catch {
     size = null;
   }
-  if (size !== null) {
-    if (size > 100 * 1024) throw new Error(`The logo file is ${Math.ceil(size / 1024)} KB; the limit is 100 KB.`);
-    return (await readFile(v)).toString("base64");
+  if (size === null) {
+    if (/^[A-Za-z0-9+/\s]+={0,2}$/.test(v) && v.length >= 16) return v;
+    throw new Error(`Couldn't read the logo ${JSON.stringify(v.slice(0, 120))}: pass an image file path, base64 or a data: URI.`);
   }
-  if (/^[A-Za-z0-9+/\s]+={0,2}$/.test(v) && v.length >= 16) return v;
-  throw new Error(`Couldn't read the logo ${JSON.stringify(v.slice(0, 120))}: pass a file path, base64 or a data: URI.`);
+  if (!/\.(png|jpe?g|webp|svg)$/i.test(v)) throw new Error("The logo file must be a .png, .jpg, .webp or .svg image.");
+  if (size > 100 * 1024) throw new Error(`The logo file is ${Math.ceil(size / 1024)} KB; the limit is 100 KB.`);
+  const bytes = await readFile(v);
+  if (!looksLikeImage(bytes)) throw new Error("That file isn't a PNG, JPEG, WebP or SVG image, so it wasn't sent.");
+  return bytes.toString("base64");
+}
+
+/** The first bytes of a PNG, JPEG, WebP or SVG (the API sniffs them again, lib/brand-kit.ts sniffLogo). */
+function looksLikeImage(b: Buffer): boolean {
+  if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return true;
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return true;
+  if (b.length >= 12 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return true;
+  const head = b.toString("utf8", 0, 4096).replace(/^\uFEFF/, "");
+  return /^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*(<!doctype svg[^>[]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head);
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
