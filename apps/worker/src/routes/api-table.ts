@@ -29,6 +29,8 @@ import { upgradePrompts } from "./upgrade-prompts.ts";
 import { thumbnail } from "./thumbnail.ts";
 import { transfers } from "./transfers.ts";
 import { sites } from "./sites.ts";
+import { documentsApi } from "./documents.ts";
+import { roomsApi } from "./rooms.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -60,6 +62,9 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // Custom thumbnails (/api/pages/:id/thumbnail) and ownership transfers (/api/transfers...).
   ["/api", thumbnail],
   ["/api", transfers],
+  // PDF documents (/api/documents) and data rooms (/api/rooms...).
+  ["/api", documentsApi],
+  ["/api", roomsApi],
   ["/api", slides],
   // "See who opened it": opens, recipient links and alerts (routes/opens.ts).
   ["/api", opensApi],

@@ -45,6 +45,19 @@ Over MCP it's `export_pdf` with `id` (and `update_token` unless signed in as the
 
 To let viewers download it themselves, turn on downloads: `aired set <id> --allow-pdf`, or `set_options` with `allow_pdf: true`. The page then gets a Download menu (PDF, PNG, PowerPoint for decks, Markdown or HTML). It doesn't work on a page with a view limit.
 
+## Share an existing PDF, or a set of pages behind one link
+
+When the user already has a PDF (a deck, proposal or report), publish the file itself: it becomes a page shown page by page, and the owner sees which pages each person read.
+
+```bash
+aired publish deck.pdf --pin 4821         # signed in; --download lets viewers save the original
+aired update <id> deck-v2.pdf             # a new file behind the same link
+aired room create "Acme – Series A" --email --add <id>,<id>   # several pages and PDFs behind one link
+aired room <room id> activity             # who looked at what, and for how long
+```
+
+Over MCP it's `publish_document` with `pdf_base64` (or `file_path` on the local server), then `create_room`, `update_room` and `get_room_activity`. PowerPoint and Keynote files aren't taken: ask the user to export a PDF first. A PDF is public to anyone with the link unless it has a PIN or sits in a room that isn't public (those lock it to the room). A page keeps its own PIN inside a room, and a room never opens a page that isn't in it.
+
 ## Send it as an image, PowerPoint or Markdown
 
 ```bash

@@ -4,6 +4,7 @@ import { DB_LIMITS, type DbLimits } from './db-limits.ts';
 import { OPEN_LIMITS, type OpenLimits } from './open-limits.ts';
 import { DESIGN_SYSTEM_LIMITS, type DesignSystemLimits } from './design-limits.ts';
 import { SITE_LIMITS, type SiteLimits } from './site-limits.ts';
+import { DOC_LIMITS, ROOM_LIMITS, type DocLimits, type RoomLimits } from './doc-limits.ts';
 
 export type Plan = 'free' | 'pro';
 
@@ -33,6 +34,10 @@ export type Entitlements = {
   protectedPages: number | null;
   /** Multi-file sites: files and sizes (lib/site-limits.ts). */
   sites: SiteLimits;
+  /** PDF documents: size and pages shown (lib/doc-limits.ts). */
+  docs: DocLimits;
+  /** Data rooms: how many, and items per room (lib/doc-limits.ts). */
+  rooms: RoomLimits;
 };
 
 /** Free accounts: pages that never expire, and pages with a PIN (pricing study v2, 1 Dec 2026). */
@@ -58,8 +63,8 @@ export function upgradeUrl(origin: string, ref: string): string {
 
 const PAID_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
-const FREE: Entitlements = { plan: 'free', badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: FREE_LIVE_PAGES, protectedPages: FREE_PROTECTED_PAGES, sites: SITE_LIMITS.free };
-const PRO: Entitlements = { plan: 'pro', badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro };
+const FREE: Entitlements = { plan: 'free', badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: FREE_LIVE_PAGES, protectedPages: FREE_PROTECTED_PAGES, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free };
+const PRO: Entitlements = { plan: 'pro', badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro };
 
 export function isEntitled(state: SubscriptionState | null, now: Date): boolean {
   if (!state || !PAID_STATUSES.has(state.status) || !state.currentPeriodEnd) return false;
@@ -74,7 +79,7 @@ export function entitlementsFor(state: SubscriptionState | null, now: Date): Ent
 
 /** Body of the 402 a signed-in user gets when a free-plan limit blocks the request. */
 export function planLimitError(
-  limit: 'page_size' | 'publish_rate' | 'analytics' | 'slide_analytics' | 'responses' | 'live_data' | 'page_db' | 'access_people' | 'access_domains' | 'recipient_links' | 'open_alerts' | 'open_details' | 'design_systems' | 'live_pages' | 'protected_pages',
+  limit: 'page_size' | 'publish_rate' | 'analytics' | 'slide_analytics' | 'responses' | 'live_data' | 'page_db' | 'access_people' | 'access_domains' | 'recipient_links' | 'open_alerts' | 'open_details' | 'design_systems' | 'live_pages' | 'protected_pages' | 'document_size' | 'document_pages' | 'rooms' | 'room_items' | 'room_people',
   origin: string,
   ref?: string,
 ): { error: string; code: 'plan_limit'; limit: string; upgrade_url: string } {

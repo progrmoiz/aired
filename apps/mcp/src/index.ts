@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { readFileSync, statSync, accessSync, constants, realpathSync } from "node:fs";
 import { readFile, access } from "node:fs/promises";
 import { join, dirname, relative, isAbsolute } from "node:path";
+import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AUTH_HEADER, CSRF_HEADER } from "@aired/core";
@@ -102,6 +103,7 @@ import { registerBrandTools } from "../../worker/src/lib/mcp-brand.ts";
 import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
 import { registerOpensTools } from "../../worker/src/lib/mcp-opens.ts";
 import { registerSiteTool } from "../../worker/src/lib/mcp-site.ts";
+import { registerRoomTools } from "../../worker/src/lib/mcp-rooms.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
 import { SKILL_FILES } from "../../worker/src/lib/skill-files.ts";
 
@@ -295,6 +297,51 @@ async function publishHTML(
  * checks them again), so a path to any other file (a key, a config) is
  * refused before a byte of it leaves this machine.
  */
+/**
+ * The folder local files may come from: AIRED_MCP_ROOT if set, else the
+ * folder this server runs in. Not the whole disk or the home folder (an app
+ * that starts MCP servers there would otherwise let a prompt read ~/.ssh or
+ * ~/Documents): then files are refused until AIRED_MCP_ROOT names a folder.
+ */
+function fileRoot(): string {
+  const set = process.env.AIRED_MCP_ROOT?.trim();
+  if (set) return realpathSync(set);
+  const root = realpathSync(process.cwd());
+  let home = "";
+  try { home = realpathSync(homedir()); } catch { home = homedir(); }
+  if (root === "/" || root === home || /^[A-Za-z]:\\?$/.test(root)) {
+    throw new Error(`The aired MCP server is running in ${root}, so it won't read local files there. Start it in your project folder, set AIRED_MCP_ROOT to one, or pass the file as base64.`);
+  }
+  return root;
+}
+
+/**
+ * publish_document's file_path: a .pdf inside fileRoot()
+ * (after following links, so a prompt can't point it at ~/Desktop or ~/.ssh),
+ * at most 15 MB (what the API takes as base64), starting like a PDF.
+ */
+async function readPdfArg(path: string): Promise<{ base64: string; name: string }> {
+  const v = path.trim();
+  let real: string;
+  try {
+    real = realpathSync(v);
+    if (!statSync(real).isFile()) throw new Error("not a file");
+  } catch {
+    throw new Error(`Couldn't read ${JSON.stringify(v.slice(0, 120))}: pass the path of a .pdf file.`);
+  }
+  const root = fileRoot();
+  const rel = relative(root, real);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`The PDF must be inside ${root} (the folder the aired MCP server runs in). Copy it there, or pass it as pdf_base64.`);
+  }
+  if (!/\.pdf$/i.test(real)) throw new Error("The file must be a .pdf. Export slides or documents as PDF first.");
+  const size = statSync(real).size;
+  if (size > 15 * 1024 * 1024) throw new Error(`The PDF is ${Math.ceil(size / 1024 / 1024)} MB; through the MCP the limit is 15 MB. Use \`aired publish file.pdf\` for bigger ones (up to 50 MB on Pro).`);
+  const bytes = await readFile(real);
+  if (!bytes.subarray(0, 1024).toString("latin1").includes("%PDF-")) throw new Error("That file isn't a PDF, so it wasn't sent.");
+  return { base64: bytes.toString("base64"), name: real.split(/[\\/]/).pop() ?? "document.pdf" };
+}
+
 async function readLogoArg(value: string): Promise<string> {
   const v = value.trim();
   if (v.startsWith("data:")) return v;
@@ -311,7 +358,7 @@ async function readLogoArg(value: string): Promise<string> {
   }
   // Only files inside the folder this server runs in (the project), after
   // following links: a prompt can't point it at ~/Desktop or ~/.ssh.
-  const root = realpathSync(process.cwd());
+  const root = fileRoot();
   const real = realpathSync(v);
   const rel = relative(root, real);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
@@ -900,6 +947,8 @@ registerSiteTool(server, { call: apiCall, login: () => (signedIn() ? "" : null) 
 registerSourceTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // "See who opened it": recipient links and who opened a page.
 registerOpensTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
+// PDF documents and data rooms; a PDF can be a local file here.
+registerRoomTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readPdf: readPdfArg });
 // Brand kits: get_brand_kit and set_brand_kit; a logo can be a local file here.
 registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg });
 

@@ -794,7 +794,160 @@ const THUMB_TRANSFER_OPERATIONS: Record<string, Op> = {
   },
 };
 
+
+// PDF documents (routes/documents.ts) and data rooms (routes/rooms.ts).
+const ROOM_ID_PARAM = "The room id (12 letters and digits), from POST /api/rooms or GET /api/rooms.";
+const DOC_ANSWER = looseObject("The publish answer (id, url, update_token, expiresAt, version) plus kind: \"pdf\", bytes, pages (the upload's estimate, or null), file_name and allow_download.");
+const ROOM = obj(
+  {
+    id: str(ROOM_ID_PARAM),
+    name: str(),
+    url: str("The room's link, /r/<id>. Send this one."),
+    access: { type: "string", enum: ["public", "pin", "email", "people"] },
+    has_pin: bool(),
+    allow_download: bool("Downloads inside the room. Never turns on a page's own downloads, only off."),
+    expires_at: nullable(str()),
+    expired: bool(),
+    items: arr(obj({
+      id: str(), title: nullable(str()), kind: { type: "string", enum: ["pdf", "page"] }, pages: nullable(int()), url: str(),
+      own_access: { type: "string", enum: ["public", "pin", "people"], description: "The page's own rule at its plain link." },
+      room_only: bool("The page opens only through a room: its plain link refuses everyone but you."),
+      exposed: bool("Its plain link opens it with a looser rule than the room's."),
+    }, ["id", "kind", "url"])),
+    exposed_items: arr(str("Items anyone with their plain link can open without the room's rule. Lock them (room_only) or give them their own rule.")),
+    locked_outside_rooms: arr(str("After taking pages out or deleting a room: pages still locked to rooms but in none of yours. PUT /api/pages/:id/room-only {on:false} opens them again.")),
+    unavailable: arr(str("A page still in the list that's no longer live or yours: visitors don't see it.")),
+    people: obj({ emails: arr(str()), domains: arr(str()) }),
+    created_at: str(),
+    updated_at: str(),
+  },
+  ["id", "name", "url", "access", "allow_download", "items"],
+);
+const ROOM_BODY = obj({
+  name: str("1 to 120 characters."),
+  access: { type: "string", enum: ["public", "pin", "email", "people"], description: "public; pin (send pin); email (anyone, after a code to their address); people (only emails and domains, after a code)." },
+  pin: str("4 to 64 characters."),
+  emails: arr(str()),
+  domains: arr(str("Like @client.com.")),
+  allow_download: bool(),
+  ttl: int("Seconds until the room closes, 60 to 31536000."),
+  permanent: bool("No expiry."),
+  items: arr(str("Page ids, in order: the full list.")),
+  room_only: bool("Lock pages to rooms (their plain links open for nobody but you). On create: the pages added (default true unless access is public). On change: every item. New items added to a room that isn't public are locked by default."),
+});
+const ROOM_AUTH: Auth[] = ["apiKey", "cliSession", "session"];
+
+const DOC_ROOM_OPERATIONS: Record<string, Op> = {
+  "POST /api/documents": {
+    summary: "Upload a PDF as a page",
+    description:
+      "The PDF becomes a page that shows it one page at a time (pdf.js, in the visitor's browser), with every page setting: PIN, people, view limit, expiry, recipient links, opens and alerts. " +
+      "Which page each visit reached is on every plan; seconds per page and per person are Pro (the opens report's slides). " +
+      "Send the file as the raw body (Content-Type: application/pdf, settings in the query: title, project, ttl, permanent, reads, allow_download, name, room), as multipart/form-data (a file part and the same fields, plus pin), or as JSON with pdf_base64 (up to 15 MB). " +
+      "room puts it in one of your rooms; a room that isn't public locks it there (room_only). The page is public unless it has a PIN, a list or a room lock. " +
+      "allow_download shows a Download button; off is a deterrent, not a lock (the browser receives the file to draw it). " +
+      "Free: 10 MB and 50 pages; Pro: 50 MB and 300 pages (402 plan_limit, limit document_size or document_pages). 422 not_a_pdf for anything else: export slides as PDF first. Signed in only.",
+    tags: ["Pages"],
+    auth: ROOM_AUTH,
+    body: { type: "string", format: "binary", description: "The PDF (or multipart, or JSON {pdf_base64})." },
+    ok: { status: 201, description: "The document's page.", schema: DOC_ANSWER },
+    errors: [400, 401, 402, 413, 415, 422, 429, 503],
+  },
+  "PUT /api/documents/:id": {
+    summary: "Replace a document's PDF",
+    description: "A new file for the same link: settings, recipient links and opens stay; open tabs reload. Same body shapes as POST. Owner (signed in) or the update token in X-Update-Token or Authorization: Bearer (checked, with Content-Length against your plan, before the body is read). 409 not_a_document for a page that isn't one.",
+    tags: ["Pages"],
+    auth: ["updateToken", "apiKey", "cliSession", "session"],
+    body: { type: "string", format: "binary", description: "The PDF (or multipart, or JSON {pdf_base64})." },
+    ok: { description: "Replaced.", schema: DOC_ANSWER },
+    errors: [400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 503],
+  },
+  "GET /api/rooms": {
+    summary: "Your data rooms",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    ok: { description: "Newest first, with visits in the last 30 days and the plan's limits.", schema: looseObject("rooms (id, name, url, access, allow_download, items, expires_at, expired, created_at, visits_30d), limits (rooms, items, people), plan, upgrade_url.") },
+    errors: [401, 429, 503],
+  },
+  "POST /api/rooms": {
+    summary: "Make a data room",
+    description: "A named set of your pages and documents behind one link (/r/<id>) and one access rule. A page's own PIN, list, view limit and expiry still apply inside the room; the room never opens a page that isn't in it. Free: 1 room of 3 items; Pro: 100 rooms of 200 items (402 plan_limit, limit rooms, room_items or room_people).",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    body: ROOM_BODY,
+    ok: { status: 201, description: "The room.", schema: ROOM },
+    errors: [400, 401, 402, 404, 409, 415, 429, 503],
+  },
+  "GET /api/rooms/:id": {
+    summary: "One data room",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    ok: { description: "The room, its items and list.", schema: ROOM },
+    errors: [401, 404, 429, 503],
+  },
+  "PATCH /api/rooms/:id": {
+    summary: "Change a data room",
+    description: "Any of the fields; items is the full ordered list (to reorder, send it in the new order). Changing access, the PIN or the list signs everyone out of the room.",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    body: ROOM_BODY,
+    ok: { description: "The room.", schema: ROOM },
+    errors: [400, 401, 402, 404, 409, 415, 429, 503],
+  },
+  "DELETE /api/rooms/:id": {
+    summary: "Delete a data room",
+    description: "The link stops working and its activity goes. The pages in it stay.",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    ok: { description: "Deleted.", schema: obj({ ok: bool(), id: str() }) },
+    errors: [401, 404, 429, 503],
+  },
+  "POST /api/rooms/:id/items": {
+    summary: "Add a page to a room",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    body: obj({ page_id: str() }, ["page_id"]),
+    ok: { description: "The room.", schema: ROOM },
+    errors: [400, 401, 402, 404, 409, 415, 429, 503],
+  },
+  "DELETE /api/rooms/:id/items/:page": {
+    summary: "Take a page out of a room",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    ok: { description: "The room.", schema: ROOM },
+    errors: [401, 404, 429, 503],
+  },
+  "PATCH /api/rooms/:id/items/:page": {
+    summary: "Lock one item to rooms, or not",
+    description: "room_only true: the page's plain link refuses everyone but you; it opens only through a live room that holds it. false: its plain link works by its own rule again.",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    body: obj({ room_only: bool() }, ["room_only"]),
+    ok: { description: "The room.", schema: ROOM },
+    errors: [400, 401, 404, 415, 429, 503],
+  },
+  "PUT /api/pages/:id/room-only": {
+    summary: "Open a page only through rooms, or by its own rule",
+    description: "For any of your pages, in a room or not. A page stays locked when it leaves a room or its room is deleted; this is how you open it again.",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    body: obj({ on: bool() }, ["on"]),
+    ok: { description: "Saved.", schema: obj({ id: str(), room_only: bool() }, ["id", "room_only"]) },
+    errors: [400, 401, 404, 415, 429, 503],
+  },
+  "GET /api/rooms/:id/activity": {
+    summary: "Who looked at what in a room",
+    description: "Each person (a confirmed email) across the whole room, or each anonymous visit: visits, first and last time, seconds in all and per item; and each item's visits and seconds. Kept 90 days.",
+    tags: ["Rooms"],
+    auth: ROOM_AUTH,
+    query: [{ name: "days", schema: { type: "integer", enum: [7, 30, 90] }, description: "How far back (default 30)." }],
+    ok: { description: "The report.", schema: looseObject("id, name, days, totals (visits, people, total_seconds), items (id, title, visits, seconds), people (key, email, visits, first_at, last_at, total_seconds, items).") },
+    errors: [400, 401, 404, 429, 503],
+  },
+};
+
 const OPERATIONS: Record<string, Op> = {
+  ...DOC_ROOM_OPERATIONS,
   ...DS_OPERATIONS,
   ...COMMENT_OPERATIONS,
   ...OPENS_OPERATIONS,
@@ -1770,7 +1923,7 @@ export function openApiDocument(origin: string): Schema {
     },
     servers: [{ url: origin }],
     externalDocs: { url: `${origin}/docs#api` },
-    tags: ["Pages", "History", "Data", "Sources", "Comments", "Opens", "Brand", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
+    tags: ["Pages", "History", "Data", "Sources", "Comments", "Opens", "Rooms", "Brand", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
     paths,
     components: {
       securitySchemes: {

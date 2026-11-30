@@ -30,6 +30,8 @@ const LASTS = [
 ] as const
 
 const isHtmlFile = (f: File) => /\.html?$/i.test(f.name) || f.type === 'text/html'
+const isPdfFile = (f: File) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf'
+const needsPdfExport = (f: File) => /\.(pptx?|key|odp|docx?|pages)$/i.test(f.name)
 
 export function PublishZone({ size = 'compact', title, description, onPublished }: {
   size?: 'compact' | 'hero'; title: string; description: string; onPublished: () => void
@@ -41,6 +43,9 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
   const [open, setOpen] = useState(false)
   const [html, setHtml] = useState('')
   const [file, setFile] = useState<{ name: string; size: number } | null>(null)
+  /** A PDF to upload as a document page (POST /api/documents) instead of HTML. */
+  const [pdf, setPdf] = useState<File | null>(null)
+  const [download, setDownload] = useState(false)
   const [lasts, setLasts] = useState<string>('Never')
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
@@ -52,7 +57,7 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
   const [done, setDone] = useState<{ id: string; url: string } | null>(null)
 
   const start = (code: string, from: { name: string; size: number } | null, asSite: SiteUpload | null = null) => {
-    setSite(asSite); setHtml(code); setFile(from); setPin(''); setError(''); setNeedsPro(false); setLasts('Never'); setDone(null); setOpen(true)
+    setSite(asSite); setHtml(code); setFile(from); setPdf(null); setDownload(false); setPin(''); setError(''); setNeedsPro(false); setLasts('Never'); setDone(null); setOpen(true)
   }
 
   // The first-run step's "I'll paste the HTML myself" opens the paste dialog.
@@ -73,8 +78,10 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
 
   const takeFile = async (f: File | undefined) => {
     if (!f) return
+    if (needsPdfExport(f)) { toast.error('Export it as a PDF first (File › Export in PowerPoint, Keynote or Google Slides), then drop the PDF here.'); return }
+    if (isPdfFile(f)) { start('', { name: f.name, size: f.size }); setPdf(f); return }
     if (isZipFile(f)) { start('', null, { name: f.name, files: 0, bytes: f.size, zip: f }); return }
-    if (!isHtmlFile(f)) { toast.error('That isn’t an .html file, a .zip or a folder. Choose the page your AI made, or paste its code.'); return }
+    if (!isHtmlFile(f)) { toast.error('That isn’t an .html or .pdf file, a .zip or a folder. Choose the page your AI made, or paste its code.'); return }
     start(await f.text(), { name: f.name, size: f.size })
   }
 
@@ -96,7 +103,42 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
     onDrop: (e: DragEvent) => { e.preventDefault(); setDragging(false); const dt = e.dataTransfer; void takeSite(() => siteFromDrop(dt)) },
   }
 
+  /** A PDF as a document page: multipart, with the same expiry and PIN choices. */
+  const publishPdf = async (f: File) => {
+    const choice = LASTS.find((l) => l.label === lasts) ?? LASTS[0]
+    const form = new FormData()
+    form.append('file', f, f.name)
+    form.append('name', f.name)
+    if ('permanent' in choice.body) form.append('permanent', 'true')
+    else form.append('ttl', String(choice.body.ttl))
+    if (pin) form.append('pin', pin)
+    if (download) form.append('allow_download', 'true')
+    return fetch('/api/documents', { method: 'POST', body: form, credentials: 'same-origin', headers: { 'X-Aired-Request': '1' } })
+  }
+
   const publish = async () => {
+    if (pdf) {
+      setBusy(true); setError(''); setNeedsPro(false)
+      try {
+        const res = await publishPdf(pdf)
+        const data = await readJson(res)
+        if (!res.ok) {
+          if (data.code === 'plan_limit') {
+            setNeedsPro(true)
+            setError(typeof data.error === 'string' ? data.error : 'This PDF is bigger than the Free plan allows.')
+            return
+          }
+          setError(typeof data.error === 'string' ? data.error : `Could not upload (error ${res.status}).`)
+          return
+        }
+        if (typeof data.id === 'string' && typeof data.url === 'string') setDone({ id: data.id, url: data.url })
+      } catch {
+        setError('Could not reach aired. Check your connection and try again.')
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
     if (!site && !html.trim()) { setError('Paste the page’s HTML first.'); return }
     setBusy(true); setError(''); setNeedsPro(false)
     try {
@@ -152,7 +194,7 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
     <>
       <DropZone size={size} title={title} description={description} dragging={dragging} drop={drop} aiHref="#connect"
         onChoose={() => input.current?.click()} onChooseFolder={() => folderInput.current?.click()} onPaste={() => start('', null)} />
-      <input ref={input} type="file" accept=".html,.htm,text/html,.zip,application/zip" className="sr-only" tabIndex={-1} aria-hidden="true"
+      <input ref={input} type="file" accept=".html,.htm,text/html,.pdf,application/pdf,.zip,application/zip" className="sr-only" tabIndex={-1} aria-hidden="true"
         onChange={(e) => { void takeFile(e.target.files?.[0]); e.target.value = '' }} />
       <input ref={folderInput} type="file" className="sr-only" tabIndex={-1} aria-hidden="true"
         {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
@@ -162,8 +204,8 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
         <DialogContent className="gap-5 rounded-2xl p-6 shadow-pop sm:max-w-[560px]">
           {done ? <Published page={done} onClose={() => close(false)} /> : <>
           <DialogHeader>
-            <DialogTitle className="text-lg font-medium tracking-tight">{site ? 'Publish a site' : 'Publish a page'}</DialogTitle>
-            <DialogDescription>{site ? 'Every file under one link: it opens index.html, and its pages, styles and images load beside it.' : 'You get a link anyone can open, on any phone or laptop.'}</DialogDescription>
+            <DialogTitle className="text-lg font-medium tracking-tight">{pdf ? 'Publish a PDF' : site ? 'Publish a site' : 'Publish a page'}</DialogTitle>
+            <DialogDescription>{pdf ? 'It opens page by page on any phone or laptop, and you see which pages each person read.' : site ? 'Every file under one link: it opens index.html, and its pages, styles and images load beside it.' : 'You get a link anyone can open, on any phone or laptop.'}</DialogDescription>
           </DialogHeader>
 
           {site ? (
@@ -175,7 +217,7 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
             <div className="flex items-center gap-3 rounded-xl border border-hairline bg-tint px-3 py-2.5">
               <FileCodeIcon className="size-5 text-muted-foreground" />
               <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{file.name}</span><span className="text-xs text-subtle">{sizeWords(file.size)}</span></span>
-              <Button variant="ghost" size="sm" onClick={() => setFile(null)}>Edit the code</Button>
+              {!pdf && <Button variant="ghost" size="sm" onClick={() => setFile(null)}>Edit the code</Button>}
             </div>
           ) : (
             <div className="grid gap-1.5">
@@ -197,6 +239,16 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
             <Input id="publish-pin" inputMode="numeric" autoComplete="off" maxLength={20} value={pin} onChange={(e) => setPin(e.target.value.trim())} placeholder="No PIN" className="max-w-48" />
             <p className="text-xs text-subtle">People need it to open the page. Send it separately from the link.</p>
           </div>
+
+          {pdf && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-hairline px-3 py-2.5">
+              <input type="checkbox" className="mt-0.5 size-4 accent-foreground" checked={download} onChange={(e) => setDownload(e.target.checked)} />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">Let people download the PDF</span>
+                <span className="block text-xs text-subtle">Off: they can read it on the page but there’s no Download button.</span>
+              </span>
+            </label>
+          )}
 
           {error && (
             <p className="text-sm text-destructive" role="alert">

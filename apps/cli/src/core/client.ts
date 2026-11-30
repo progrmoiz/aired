@@ -1105,3 +1105,54 @@ export async function updateSite(
   const resp = await fetch(`${baseUrl}/api/pages/${encodeURIComponent(id)}/site`, { method: 'PUT', headers, body: zip as unknown as BodyInit })
   return handleResponse<PublishResult & { site?: SiteInfo }>(resp, 'Update')
 }
+
+/** POST /api/documents (or PUT /api/documents/:id): a PDF page's answer. */
+export type DocumentResult = {
+  id: string
+  url: string
+  update_token?: string
+  expiresAt: string | null
+  version?: number
+  kind: 'pdf'
+  bytes: number
+  pages: number | null
+  file_name: string
+  allow_download?: boolean
+  prompt?: { place: 'cli'; text: string; url: string }
+}
+
+/**
+ * Upload a PDF as a page (POST /api/documents), or a new file for one
+ * (`id`, PUT /api/documents/:id, with the stored update token if any), as
+ * multipart/form-data: the file plus string fields.
+ */
+export async function uploadDocument(
+  baseUrl: string,
+  bytes: Uint8Array,
+  fileName: string,
+  fields: Record<string, string>,
+  jwt: string | undefined,
+  replace: { id: string; token: string | null } | null = null,
+): Promise<DocumentResult> {
+  const form = new FormData()
+  form.append('file', new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' }), fileName)
+  form.append('name', fileName)
+  for (const [k, v] of Object.entries(fields)) form.append(k, v)
+  const headers = callerHeaders(jwt)
+  if (replace?.token) headers['X-Update-Token'] = replace.token
+  const path = replace === null ? '/api/documents' : `/api/documents/${encodeURIComponent(replace.id)}`
+  const resp = await fetch(`${baseUrl}${path}`, { method: replace === null ? 'POST' : 'PUT', headers, body: form })
+  if (resp.status === 402) {
+    let message = 'This PDF needs Pro'
+    let upgradeUrl: string | null = null
+    try {
+      const j = (await resp.json()) as { error?: { message?: string; upgrade_url?: string } }
+      message = j.error?.message ?? message
+      upgradeUrl = j.error?.upgrade_url ?? null
+    } catch {
+      // keep the default
+    }
+    throw Object.assign(new Error(upgradeUrl ? `${message} Upgrade: ${upgradeUrl}` : message), { status: 402, apiCode: 'plan_limit', upgradeUrl })
+  }
+  return handleResponse<DocumentResult>(resp, replace === null ? 'Upload' : 'Update')
+}

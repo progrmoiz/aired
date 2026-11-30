@@ -1,3 +1,4 @@
+import { roomRulesFor } from "./rooms.ts";
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
@@ -184,6 +185,12 @@ export async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage):
   if (row.access === "people") {
     const gate = await accessGate(c, row.id, row.ownerId);
     if (gate instanceof Response) return gate.status === 503 ? gate : false;
+  }
+  // Data rooms (routes/rooms.ts): a page locked to rooms, or in a room with
+  // downloads off, has no visitor exports. A D1 error refuses too.
+  if (row.ownerId !== null) {
+    const rules = await roomRulesFor(c, row.id).catch(() => ({ roomOnly: true, noDownload: true }));
+    if (rules.roomOnly || rules.noDownload) return false;
   }
   return true;
 }

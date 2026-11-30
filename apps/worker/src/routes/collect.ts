@@ -1,3 +1,4 @@
+import { lockedGateMaterial } from "../lib/room-lock.ts";
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { pageGate, usableSecret, verifySlideToken, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
@@ -33,7 +34,7 @@ import { underBurstLimit } from "../lib/burst-limit.js";
  */
 async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined): Promise<string> {
   const entries = access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-  return pageGate(c.env.SESSION_SECRET, id, gateMaterial(pin, access, entries));
+  return pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(pin, access, entries)));
 }
 
 /**

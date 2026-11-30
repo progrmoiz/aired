@@ -11,8 +11,9 @@ const toolsIn = (code: string) => [...code.matchAll(/registerTool\(\s*"(\w+)"/g)
 
 test("the docs name every MCP tool both servers register", () => {
   // get_template and the data source tools are registered from files both servers share.
-  const shared = [...toolsIn(read("apps/worker/src/lib/mcp-templates.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-site.ts"))];
+  const shared = [...toolsIn(read("apps/worker/src/lib/mcp-templates.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-site.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-rooms.ts"))];
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-site.ts")), ["publish_site"]);
+  assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-rooms.ts")), ["publish_document", "list_rooms", "create_room", "update_room", "get_room_activity"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ["get_brand_kit", "set_brand_kit", "list_design_systems", "get_design_system", "set_design_system", "import_design_system"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ["create_recipient_link", "list_recipient_links"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ["add_source", "list_sources", "refresh_source", "remove_source", "list_source_tools", "connect_source_server", "get_source_runs"]);

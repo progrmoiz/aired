@@ -40,6 +40,14 @@ npx aired file.html --json
 # Update same URL (anyone with the page open sees the new version within seconds)
 npx aired update <id> new-version.html
 
+# A PDF (deck, proposal, report) as a page shown page by page, with per-page tracking (signed in)
+npx aired deck.pdf
+npx aired update <id> deck-v2.pdf
+
+# A data room: pages and PDFs behind one link and one access rule, with who looked at what
+npx aired room create "Acme – Series A" --email --add <id>,<id>
+npx aired room <room id> activity
+
 # Your pages, and pick one up where you left off on any machine
 npx aired list
 npx aired pull <id>            # saves <id>.md or <id>.html
@@ -274,6 +282,24 @@ X-Update-Token: at_...        (or sign in as the owner)
 ```
 
 What was published: `format` (`markdown` or `html`), `source`, `kind`, a deck's `notes`, and the live `version`. Owner or update token only (`aired pull`).
+
+### Upload a PDF
+
+```
+POST /api/documents
+Content-Type: application/pdf        (or multipart/form-data with a `file` part, or JSON { pdf_base64 })
+```
+
+Signed in. The PDF becomes a page shown one page at a time (pdf.js in the visitor's browser), with every page setting, recipient links and opens; the opens report says which pages each visit reached and, on Pro, the seconds on each. Free: 10 MB and 50 pages; Pro: 50 MB and 300. `PUT /api/documents/:id` puts a new file behind the same link. See [PDF documents](https://aired.sh/docs#documents).
+
+### Data rooms
+
+```
+POST /api/rooms   { "name": "Acme – Series A", "access": "email", "items": ["<id>", "<id>"] }
+GET  /api/rooms/:id/activity
+```
+
+One link (`/r/<id>`) for a set of your pages and PDFs, with one rule: `public`, `pin`, `email` (any confirmed email) or `people` (listed emails and domains). Pages added to a room that isn't public are locked to rooms by default (`room_only`: their plain `/p/<id>` link opens only for you), a room never opens a page outside it, and a page keeps its own PIN or list inside it. Free: 1 room of 3 items; Pro: 100 rooms of 200. See [Data rooms](https://aired.sh/docs#rooms).
 
 ---
 

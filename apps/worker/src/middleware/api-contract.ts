@@ -7,6 +7,7 @@ import { apiError } from "../lib/errors.ts";
 import { BODY_LIMIT_BYTES, PAGE_BODY_LIMIT_BYTES } from "../lib/input-limits.ts";
 import { THUMB_LIMITS } from "../lib/thumbnail.ts";
 import { SITE_BODY_LIMIT_BYTES } from "../lib/site-limits.ts";
+import { DOC_MAX_BYTES } from "../lib/doc-limits.ts";
 
 /** Paths whose bodies carry page HTML. */
 const PAGE_BODY = /^\/(api\/publish|api\/pages\/[^/]+(?:\/data)?|mcp(\/account)?)$/;
@@ -17,6 +18,9 @@ const THUMB_BODY_LIMIT_BYTES = Math.ceil((THUMB_LIMITS.maxBytes * 4) / 3) + 64 *
 
 /** A multi-file site upload (routes/sites.ts): a zip up to Pro's site limit. */
 const SITE_BODY = /^\/api\/(?:sites|pages\/[^/]+\/site)$/;
+/** A PDF upload (routes/documents.ts): the largest plan's file, plus room for a multipart wrapper. */
+const DOC_BODY = /^\/api\/documents(?:\/[^/]+)?$/;
+const DOC_BODY_LIMIT_BYTES = DOC_MAX_BYTES + 1024 * 1024;
 
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -24,6 +28,7 @@ const tooLarge = (max: number) => (c: Context) =>
   apiError(c, 413, "payload_too_large", `Request body too large: the limit is ${Math.floor(max / 1_000_000)} MB.`);
 const pageBodyLimit = bodyLimit({ maxSize: PAGE_BODY_LIMIT_BYTES, onError: tooLarge(PAGE_BODY_LIMIT_BYTES) });
 const smallBodyLimit = bodyLimit({ maxSize: BODY_LIMIT_BYTES, onError: tooLarge(BODY_LIMIT_BYTES) });
+const docBodyLimit = bodyLimit({ maxSize: DOC_BODY_LIMIT_BYTES, onError: tooLarge(DOC_BODY_LIMIT_BYTES) });
 const thumbBodyLimit = bodyLimit({ maxSize: THUMB_BODY_LIMIT_BYTES, onError: tooLarge(THUMB_BODY_LIMIT_BYTES) });
 const siteBodyLimit = bodyLimit({ maxSize: SITE_BODY_LIMIT_BYTES, onError: tooLarge(SITE_BODY_LIMIT_BYTES) });
 
@@ -59,6 +64,7 @@ export function applyApiContract(app: Hono<AppBindings>, auth: MiddlewareHandler
     if (PAGE_BODY.test(path)) return pageBodyLimit(c, next);
     if (THUMB_BODY.test(path)) return thumbBodyLimit(c, next);
     if (SITE_BODY.test(path)) return siteBodyLimit(c, next);
+    if (DOC_BODY.test(path)) return docBodyLimit(c, next);
     if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/oauth/") || !READS.has(c.req.method)) {
       return smallBodyLimit(c, next);
     }

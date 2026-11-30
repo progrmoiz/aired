@@ -33,7 +33,8 @@ const MAX_PER_LOAD = 500;
 
 /** Whether served HTML is a deck: the viewer is stored with a deck's HTML at publish (lib/deck.ts injectDeckRuntime). */
 export function servedIsDeck(html: string): boolean {
-  return html.includes('<script id="aired-deck-js">');
+  // A PDF document's viewer (lib/documents.ts) shows one page at a time the same way: tracked like a deck.
+  return html.includes('<script id="aired-deck-js">') || html.includes('<script id="aired-doc-js">');
 }
 
 export function slideBeaconWanted(opts: { html: string; ownerId: number | null; viewerId: number | null; plan: "free" | "pro" }): boolean {
