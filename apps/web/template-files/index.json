@@ -1,0 +1,152 @@
+{
+  "templates": [
+    {
+      "name": "deck",
+      "title": "Slide deck",
+      "description": "A slide deck written in Markdown: one slide per --- section, with speaker notes.",
+      "category": "team",
+      "format": "markdown",
+      "deck": true,
+      "filename": "deck.md",
+      "preview": null
+    },
+    {
+      "name": "deck-html",
+      "title": "Slide deck",
+      "description": "A slide deck in HTML for custom layouts: each top-level <section> is a 1280×720 slide.",
+      "category": "sales",
+      "format": "html",
+      "deck": true,
+      "filename": "deck.html",
+      "preview": "/template-files/deck-html"
+    },
+    {
+      "name": "report",
+      "title": "Client report",
+      "description": "A monthly or project report: summary, a table of key numbers, what was done and what's next.",
+      "category": "clients",
+      "format": "markdown",
+      "deck": false,
+      "filename": "report.md",
+      "preview": null
+    },
+    {
+      "name": "one-pager",
+      "title": "One-pager",
+      "description": "A single-page product or project summary: headline, three numbers, what it does, who it's for, a call to action.",
+      "category": "sales",
+      "format": "html",
+      "deck": false,
+      "filename": "one-pager.html",
+      "preview": "/template-files/one-pager"
+    },
+    {
+      "name": "dashboard-live",
+      "title": "Live dashboard",
+      "description": "A dashboard whose numbers come from a live data source (a sheet, Airtable, Notion, GitHub, a database or a JSON/CSV URL) and refresh on their own.",
+      "category": "data",
+      "format": "html",
+      "deck": false,
+      "filename": "dashboard-live.html",
+      "preview": "/template-files/dashboard-live"
+    },
+    {
+      "name": "proposal",
+      "title": "Client proposal",
+      "description": "A proposal for a client: cover, their problem in their words, approach and timeline, deliverables, three priced packages, terms and a sign-off.",
+      "category": "clients",
+      "format": "html",
+      "deck": false,
+      "filename": "proposal.html",
+      "preview": "/template-files/proposal"
+    },
+    {
+      "name": "monthly-report",
+      "title": "Monthly client report",
+      "description": "A monthly report for a client: summary, four numbers with the change on last month, a chart, what was done and what's next.",
+      "category": "clients",
+      "format": "html",
+      "deck": false,
+      "filename": "monthly-report.html",
+      "preview": "/template-files/monthly-report"
+    },
+    {
+      "name": "pitch-deck",
+      "title": "Pitch deck",
+      "description": "An investor pitch deck as slides: problem, solution, product, market, model, traction, competition, team and the ask. Works in present mode.",
+      "category": "sales",
+      "format": "html",
+      "deck": true,
+      "filename": "pitch-deck.html",
+      "preview": "/template-files/pitch-deck"
+    },
+    {
+      "name": "invoice",
+      "title": "Invoice",
+      "description": "An invoice: from and to, number and dates, line items, subtotal, tax and total, payment details and notes. Prints cleanly to PDF.",
+      "category": "clients",
+      "format": "html",
+      "deck": false,
+      "filename": "invoice.html",
+      "preview": "/template-files/invoice"
+    },
+    {
+      "name": "launch-page",
+      "title": "Product launch page",
+      "description": "A launch landing page: hero with a call to action, feature grid, how it works in three steps, a testimonial, pricing teaser and FAQ.",
+      "category": "sales",
+      "format": "html",
+      "deck": false,
+      "filename": "launch-page.html",
+      "preview": "/template-files/launch-page"
+    },
+    {
+      "name": "event-invite",
+      "title": "Event invite with RSVP",
+      "description": "An event invite whose RSVP form saves replies to the page (aired.collect): details, agenda, an RSVP form, add-to-calendar.",
+      "category": "events",
+      "format": "html",
+      "deck": false,
+      "filename": "event-invite.html",
+      "preview": "/template-files/event-invite"
+    },
+    {
+      "name": "case-study",
+      "title": "Case study",
+      "description": "A customer case study: client and industry, three result numbers, the challenge, the solution, results with a quote, a timeline and a call to action.",
+      "category": "sales",
+      "format": "html",
+      "deck": false,
+      "filename": "case-study.html",
+      "preview": "/template-files/case-study"
+    },
+    {
+      "name": "team-update",
+      "title": "Weekly team update",
+      "description": "A weekly team update: highlights, a row of numbers, shipped, in progress and blocked, risks, shout-outs and next week's priorities.",
+      "category": "team",
+      "format": "html",
+      "deck": false,
+      "filename": "team-update.html",
+      "preview": "/template-files/team-update"
+    },
+    {
+      "name": "link-in-bio",
+      "title": "Link in bio",
+      "description": "A mobile-first \"link in bio\" page: avatar, name, a one-line bio, six big link buttons and social icons.",
+      "category": "personal",
+      "format": "html",
+      "deck": false,
+      "filename": "link-in-bio.html",
+      "preview": "/template-files/link-in-bio"
+    }
+  ],
+  "categories": {
+    "clients": "For clients",
+    "sales": "Sell and pitch",
+    "team": "Team updates",
+    "events": "Events",
+    "personal": "Personal",
+    "data": "Live data"
+  }
+}

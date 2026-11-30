@@ -31,6 +31,7 @@ import { PageThumb, forgetTile } from '@/components/page-thumb'
 import { PageCover } from '@/components/page-cover'
 import { PageTile } from '@/components/page-tile'
 import { PublishZone } from '@/components/publish-zone'
+import { TemplateGallery } from '@/components/template-gallery'
 import {
   DATES, FilterMenu, LibraryMenuItems, LibraryProvider, ProjectChipMenu, SharedPages, TYPES, byName, byUpdated, usePinKey, useShared,
   type DateFilter, type TypeFilter,
@@ -139,6 +140,7 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
       {ready && tab === 'mine' && all.length === 0 && (
         <>
           <EmptyPages onPublished={reload} />
+          <TemplateGallery />
           <p className="text-center text-sm text-subtle">Someone shared a page with you? <button type="button" className="text-foreground underline underline-offset-4" onClick={() => setTab('shared')}>See pages shared with you</button></p>
         </>
       )}
@@ -146,6 +148,7 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
       {ready && tab === 'mine' && all.length > 0 && (
         <>
           <PublishZone title="Drop a file or paste HTML" description="You get a link anyone can open, on any phone or laptop." onPublished={reload} />
+          <TemplateGallery />
           {isPro && <ViewsSummary />}
 
           <section id="pages-panel" role="tabpanel" aria-labelledby="tab-mine" className="grid min-w-0 gap-6">

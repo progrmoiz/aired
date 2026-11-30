@@ -5,6 +5,17 @@
  * so an agent can fill it in and publish without guessing at the format.
  */
 
+import { PROPOSAL_HTML } from "./starters/proposal.js";
+import { MONTHLY_REPORT_HTML } from "./starters/monthly-report.js";
+import { PITCH_DECK_HTML } from "./starters/pitch-deck.js";
+import { INVOICE_HTML } from "./starters/invoice.js";
+import { ONE_PAGER_HTML } from "./starters/one-pager.js";
+import { LAUNCH_PAGE_HTML } from "./starters/launch-page.js";
+import { EVENT_INVITE_HTML } from "./starters/event-invite.js";
+import { CASE_STUDY_HTML } from "./starters/case-study.js";
+import { TEAM_UPDATE_HTML } from "./starters/team-update.js";
+import { LINK_IN_BIO_HTML } from "./starters/link-in-bio.js";
+
 export type Template = {
   name: string;
   title: string;
@@ -18,6 +29,19 @@ export type Template = {
   /** How to fill it in, for agents. */
   rules: string[];
   content: string;
+  /** Where the template gallery (dashboard, aired.sh/templates) files it. */
+  category: TemplateCategory;
+};
+
+export type TemplateCategory = "clients" | "sales" | "team" | "events" | "personal" | "data";
+
+export const TEMPLATE_CATEGORIES: Record<TemplateCategory, string> = {
+  clients: "For clients",
+  sales: "Sell and pitch",
+  team: "Team updates",
+  events: "Events",
+  personal: "Personal",
+  data: "Live data",
 };
 
 const DECK_MD = `---
@@ -194,70 +218,6 @@ Website visits grew **18%** on October, mostly from search. Sign-ups followed, u
 Reply to this report or email hello@northwind.example.
 `;
 
-const ONE_PAGER_HTML = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Relay · one-pager</title>
-<style>
-  /* With brand: true, aired adds the brand kit's --brand-* variables and these pick them up; without, aired's own light and dark. */
-  :root { --bg: var(--brand-background, #ffffff); --text: var(--brand-text, #111113); --muted: var(--brand-muted, #52525b); --line: var(--brand-border, #e4e4e7); --soft: var(--brand-surface, #f4f4f5); --accent: var(--brand-primary, var(--text)); --on-accent: var(--brand-on-primary, var(--bg)); color-scheme: light; }
-  @media (prefers-color-scheme: dark) { :root:not(:has(#aired-brand)) { --bg: #0a0a0b; --text: #ededef; --muted: #a1a1a6; --line: #222225; --soft: #111113; color-scheme: dark; } }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--brand-font-body, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif); }
-  h1, h2 { font-family: var(--brand-font-heading, inherit); }
-  main { max-width: 760px; margin: 0 auto; padding: 72px 24px 96px; }
-  .eyebrow { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
-  h1 { font-size: clamp(34px, 6vw, 48px); font-weight: 500; letter-spacing: -0.03em; line-height: 1.1; margin: 12px 0 16px; }
-  .lede { font-size: 19px; color: var(--muted); margin: 0 0 40px; }
-  h2 { font-size: 22px; font-weight: 500; margin: 48px 0 12px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
-  .card { border: 1px solid var(--line); border-radius: calc(var(--brand-radius, 8px) * 1.5); padding: 18px; background: var(--soft); }
-  .card b { display: block; font-weight: 500; margin-bottom: 4px; }
-  .card p { margin: 0; color: var(--muted); font-size: 15px; }
-  .numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: center; }
-  .numbers b { display: block; font-size: 34px; font-weight: 500; letter-spacing: -0.02em; color: var(--accent); }
-  .numbers span { color: var(--muted); font-size: 14px; }
-  .cta { margin-top: 48px; padding: 24px; border: 1px solid var(--line); border-radius: calc(var(--brand-radius, 8px) * 1.5); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-  .cta a { background: var(--accent); color: var(--on-accent); text-decoration: none; padding: 10px 16px; border-radius: var(--brand-radius, 8px); font-weight: 500; }
-  @media (max-width: 560px) { .numbers { grid-template-columns: 1fr; } }
-</style>
-</head>
-<body>
-<main>
-  <div class="eyebrow">Product one-pager</div>
-  <h1>Relay: feedback on any page, in one place</h1>
-  <p class="lede">Send a link. Your client comments right on the page. You see every note, in order, with the version it was about.</p>
-
-  <div class="numbers">
-    <div><b>3×</b><span>faster sign-off</span></div>
-    <div><b>41%</b><span>fewer emails</span></div>
-    <div><b>2 min</b><span>to set up</span></div>
-  </div>
-
-  <h2>What it does</h2>
-  <div class="grid">
-    <div class="card"><b>Comments on the page</b><p>Click anywhere, leave a note. No account needed.</p></div>
-    <div class="card"><b>Every version kept</b><p>Notes stay with the version they were about.</p></div>
-    <div class="card"><b>One inbox</b><p>All feedback from every client, sorted.</p></div>
-  </div>
-
-  <h2>Who it's for</h2>
-  <p>Agencies and freelancers who send work to clients and wait for answers.</p>
-
-  <h2>Pricing</h2>
-  <p>Free for three projects. $12 a month for unlimited projects.</p>
-
-  <div class="cta">
-    <span>Want a walkthrough?</span>
-    <a href="mailto:hello@example.com">Book 15 minutes</a>
-  </div>
-</main>
-</body>
-</html>
-`;
-
 const DASHBOARD_LIVE_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -354,6 +314,7 @@ const COMMON = [
 export const TEMPLATES: Template[] = [
   {
     name: "deck",
+    category: "team",
     title: "Slide deck (Markdown)",
     description: "A slide deck written in Markdown: one slide per --- section, with speaker notes.",
     format: "markdown",
@@ -372,6 +333,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     name: "deck-html",
+    category: "sales",
     title: "Slide deck (HTML)",
     description: "A slide deck in HTML for custom layouts: each top-level <section> is a 1280×720 slide.",
     format: "html",
@@ -390,6 +352,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     name: "report",
+    category: "clients",
     title: "Client report (Markdown)",
     description: "A monthly or project report: summary, a table of key numbers, what was done and what's next.",
     format: "markdown",
@@ -409,15 +372,17 @@ export const TEMPLATES: Template[] = [
   },
   {
     name: "one-pager",
+    category: "sales",
     title: "One-pager (HTML)",
-    description: "A single-page product or project summary: headline, three numbers, what it does, a call to action.",
+    description: "A single-page product or project summary: headline, three numbers, what it does, who it's for, a call to action.",
     format: "html",
     deck: false,
     filename: "one-pager.html",
     rules: [
-      "One screen of reading: a headline, one-sentence lede, three numbers, three cards, and one call to action.",
-      "Self-contained HTML with inline CSS. It follows the reader's light or dark setting; keep both looking right.",
-      "Readable on a phone: no fixed widths.",
+      "One screen of reading: logo and name, headline, a one-sentence lede, two buttons, three numbers, three cards, who it's for, one quote and one closing call to action.",
+      "Keep the numbers short (3×, 41%, 2 min) so they fit side by side on a phone.",
+      "Mark the quote as a sample, or use a real one the person has permission to use.",
+      "Keep var(--brand-primary, …) and the other brand variables; don't hard-code colours. It follows the reader's light or dark setting.",
       "Publish with publish_html (html).",
       BRAND_HTML,
       ...COMMON,
@@ -426,6 +391,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     name: "dashboard-live",
+    category: "data",
     title: "Live dashboard (HTML)",
     description: "A dashboard whose numbers come from a live data source (a sheet, Airtable, Notion, GitHub, a database or a JSON/CSV URL) and refresh on their own.",
     format: "html",
@@ -442,13 +408,184 @@ export const TEMPLATES: Template[] = [
     ],
     content: DASHBOARD_LIVE_HTML,
   },
+  {
+    name: "proposal",
+    category: "clients",
+    title: 'Client proposal (HTML)',
+    description: 'A proposal for a client: cover, their problem in their words, approach and timeline, deliverables, three priced packages, terms and a sign-off.',
+    format: "html",
+    deck: false,
+    filename: "proposal.html",
+    rules: [
+      'Keep the order: cover, what you told us, approach, what you get, pricing, terms, next step. Replace the client, the sender, the dates and "valid until".',
+      '"What you told us" quotes the client\'s own words: use a real quote from the brief or call, or leave [client quote]. Never make one up.',
+      'Phases: change the week labels and the matching --from/--to numbers on the timeline bars together. The timeline has 8 columns; widen the grid if the project runs longer.',
+      'Pricing table: one column per package, exactly one "Recommended" badge and .rec column, and a <th scope="row"> on every row. Unknown prices or terms stay as [price] or [payment terms].',
+      'Self-contained HTML with inline CSS and SVG: no build step, nothing loaded from elsewhere. It works on phones and follows the reader\'s light or dark setting. Publish with publish_html (html).',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: PROPOSAL_HTML,
+  },
+  {
+    name: "monthly-report",
+    category: "clients",
+    title: 'Monthly client report (HTML)',
+    description: "A monthly report for a client: summary, four numbers with the change on last month, a chart, what was done and what's next.",
+    format: "html",
+    deck: false,
+    filename: "monthly-report.html",
+    rules: [
+      'Summary first: three or four plain sentences a busy client can read in 20 seconds. Keep exactly four number tiles.',
+      'Every change line says the direction in words ("Up 18% on October"). Use class good or bad by whether the change helps, not by its direction.',
+      'Chart: redraw the bars from the real numbers (height = value ÷ axis max × 180, y = 210 − height), and update the value labels, the <title> and the table under "Show the numbers as a table" to match.',
+      'Next steps keep their "Done" / "To do" text tags. Never invent numbers: write [number].',
+      'Self-contained HTML with inline CSS and SVG: no build step, nothing loaded from elsewhere. It works on phones and follows the reader\'s light or dark setting. Publish with publish_html (html).',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: MONTHLY_REPORT_HTML,
+  },
+  {
+    name: "pitch-deck",
+    category: "sales",
+    title: 'Pitch deck (HTML slides)',
+    description: 'An investor pitch deck as slides: problem, solution, product, market, model, traction, competition, team and the ask. Works in present mode.',
+    format: "html",
+    deck: true,
+    filename: "pitch-deck.html",
+    rules: [
+      'Keep <meta name="aired" content="deck">: each top-level <section> is one 1280 × 720 slide; aired scales it and adds the controls and present mode, so don\'t add your own.',
+      'One idea per slide: its own h2, a short label above it and at most 3–4 short lines, in big type.',
+      'Speaker notes go in <aside class="notes"> inside a slide. aired keeps them out of the public page; only the owner sees them in the speaker view (/presenter).',
+      'Redraw the traction line (the polyline points) and the market and funding figures from real data, or write [number]. Team cards use initials, not photos; real names only if the person gave them.',
+      'Publish with publish_html (html), deck: true. Link to one slide with #/N on the URL.',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: PITCH_DECK_HTML,
+  },
+  {
+    name: "invoice",
+    category: "clients",
+    title: 'Invoice (HTML)',
+    description: 'An invoice: from and to, number and dates, line items, subtotal, tax and total, payment details and notes. Prints cleanly to PDF.',
+    format: "html",
+    deck: false,
+    filename: "invoice.html",
+    rules: [
+      'Replace the sender, the client, the invoice number and the issue and due dates. The payment reference matches the invoice number.',
+      'Line items: quantity × rate = amount. Subtotal, tax and total must add up exactly, and the "Amount due" box repeats the total.',
+      'Never write real-looking bank or card details. Keep placeholders like [account number] unless the person gives the details for this invoice.',
+      'Keep the @media print block and the print button: the page is meant to be saved as a PDF (viewers can download it when the owner allows PDF downloads).',
+      'Self-contained HTML with inline CSS and SVG: no build step, nothing loaded from elsewhere. It works on phones and follows the reader\'s light or dark setting. Publish with publish_html (html).',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: INVOICE_HTML,
+  },
+  {
+    name: "launch-page",
+    category: "sales",
+    title: 'Product launch page (HTML)',
+    description: 'A launch landing page: hero with a call to action, feature grid, how it works in three steps, a testimonial, pricing teaser and FAQ.',
+    format: "html",
+    deck: false,
+    filename: "launch-page.html",
+    rules: [
+      'Hero: a headline of about six words, a two-sentence lede, a main and a second button, and one line of fine print.',
+      'Feature grid: 3 or 6 cards, each a short title and one sentence. Swap the inline SVG icons only for other inline SVGs.',
+      'How it works stays at three steps. The FAQ uses <details>/<summary> with 3–6 real questions.',
+      "Point buttons at real URLs or a mailto. Mark testimonials as samples unless they're real and approved.",
+      'Self-contained HTML with inline CSS and SVG: no build step, nothing loaded from elsewhere. It works on phones and follows the reader\'s light or dark setting. Publish with publish_html (html).',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: LAUNCH_PAGE_HTML,
+  },
+  {
+    name: "event-invite",
+    category: "events",
+    title: 'Event invite with RSVP (HTML)',
+    description: 'An event invite whose RSVP form saves replies to the page (aired.collect): details, agenda, an RSVP form, add-to-calendar.',
+    format: "html",
+    deck: false,
+    filename: "event-invite.html",
+    rules: [
+      'Update the event details in the page and in the EVENT object in the script (title, start and end as YYYYMMDDTHHMMSS, location, details, file name) so the calendar file matches.',
+      'Keep aired.collect.save(record, { key: "rsvp" }), aired.collect.mine() and the data-aired-notice element: replies are saved to the page, one per viewer (a second reply replaces the first). Read them with get_responses or aired data.',
+      'If you rename or add form fields, update fill(), the saved record and describe() too. Every field keeps its <label>.',
+      'Publish it signed in (an aired account) so it can collect replies. Keep the error messages by err.code and the "works once published on aired" fallback.',
+      'Self-contained HTML with inline CSS and SVG: no build step, nothing loaded from elsewhere. It works on phones and follows the reader\'s light or dark setting. Publish with publish_html (html).',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: EVENT_INVITE_HTML,
+  },
+  {
+    name: "case-study",
+    category: "sales",
+    title: 'Case study (HTML)',
+    description: 'A customer case study: client and industry, three result numbers, the challenge, the solution, results with a quote, a timeline and a call to action.',
+    format: "html",
+    deck: false,
+    filename: "case-study.html",
+    rules: [
+      'Header: the client, the industry and the project facts, then exactly three result numbers. Real figures only; otherwise write [number].',
+      'Sections in order: challenge, solution (three steps), results with one pull quote, timeline, closing call to action.',
+      'Quotes need real attribution and permission, or are marked as samples.',
+      'The timeline uses real months or phases, one line each.',
+      'Self-contained HTML with inline CSS and SVG: no build step, nothing loaded from elsewhere. It works on phones and follows the reader\'s light or dark setting. Publish with publish_html (html).',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: CASE_STUDY_HTML,
+  },
+  {
+    name: "team-update",
+    category: "team",
+    title: 'Weekly team update (HTML)',
+    description: "A weekly team update: highlights, a row of numbers, shipped, in progress and blocked, risks, shout-outs and next week's priorities.",
+    format: "html",
+    deck: false,
+    filename: "team-update.html",
+    rules: [
+      'Set "Week of", the team and the author. Two to four highlights, in full sentences.',
+      'Numbers row: 3–5 tiles, each with a change line in words.',
+      'Every item in shipped, in progress and blocked keeps its text tag (Done / In progress / Blocked); update the counts next to the headings.',
+      'Risks stay in the table with the level as a word. Shout-outs and priorities are specific and short.',
+      'Self-contained HTML with inline CSS and SVG: no build step, nothing loaded from elsewhere. It works on phones and follows the reader\'s light or dark setting. Publish with publish_html (html).',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: TEAM_UPDATE_HTML,
+  },
+  {
+    name: "link-in-bio",
+    category: "personal",
+    title: 'Link in bio (HTML)',
+    description: 'A mobile-first "link in bio" page: avatar, name, a one-line bio, six big link buttons and social icons.',
+    format: "html",
+    deck: false,
+    filename: "link-in-bio.html",
+    rules: [
+      'Replace the initials in the avatar SVG and its <title>, the name and the one-line bio. No external images.',
+      'Six link buttons; only the most important one gets class primary. Labels short enough for one line on a phone.',
+      "Social icons: keep each link's aria-label in sync with the network, and drop any network the person doesn't use.",
+      'Every link is a real URL or mailto the person gave. Never make up handles.',
+      'Self-contained HTML with inline CSS and SVG: no build step, nothing loaded from elsewhere. It works on phones and follows the reader\'s light or dark setting. Publish with publish_html (html).',
+      BRAND_HTML,
+      ...COMMON,
+    ],
+    content: LINK_IN_BIO_HTML,
+  },
 ];
 
 export const TEMPLATE_NAMES = TEMPLATES.map((t) => t.name) as [string, ...string[]];
 
 export function getTemplate(name: string): Template | null {
   const n = name.trim().toLowerCase();
-  return TEMPLATES.find((t) => t.name === n || t.name.replace("-", "") === n.replace(/[-_ ]/g, "")) ?? null;
+  return TEMPLATES.find((t) => t.name === n || t.name.replace(/-/g, "") === n.replace(/[-_ ]/g, "")) ?? null;
 }
 
 /**
