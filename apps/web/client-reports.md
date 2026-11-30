@@ -1,43 +1,43 @@
 # Send a client report and see who opened it
 
-**Publish the report on aired and give each person their own link. The dashboard then shows who opened it, when, for how long and which slides they read.** You can also get an email after each visit.
+**Publish the report on aired and give each person their own link. On Pro, the dashboard shows who opened it, when, for how long and which slides they read.** Any plan can email you when it's first opened.
 
 Source: https://aired.sh/client-reports
 
 ## How to do it
 
 1. **Publish the report** A file, a deck, or a page from Claude or ChatGPT.
-2. **Make a link per person** Every link opens the same page.
+2. **Make a link per person** Every link opens the same page. Pro.
 3. **See who opened it** On the dashboard, and by email after the visit.
 
 ## How to send a report you can track
 
 1. **Sign in and publish the report.** Drop the HTML file in the box above, or publish it from the command line or your AI tool. Opens are recorded for pages in an account, not for pages published without one.
 2. **Open the page in your dashboard.** Find the **Who opened it** card.
-3. **Make a link for each person.** Type a name like “Acme – Sarah” and press **Add link**. Copy the link and send it to Sarah.
-4. **Turn on the email.** Under **Email me when it's opened**, pick First open or Every visit.
-5. **Wait for the open.** When Sarah opens her link, the card shows her name, the time, how long the page was on screen and, for a deck, the slides she saw.
+3. **Make a link for each person (Pro).** Type a name like “Acme – Sarah” and press **Add link**. Copy the link and send it to Sarah.
+4. **Turn on the email.** Under **Email me when it's opened**, pick First open, or Every visit (Pro).
+5. **Wait for the open.** When Sarah opens her link, the card shows her name (on Pro), the time, how long the page was on screen and, for a deck, the slides she saw.
 
 ### From the command line
 
 ```
 npx aired login
 npx aired acme-october.html --permanent
-aired links k7Fq2mR9xa add "Acme – Sarah"
+npx aired links k7Fq2mR9xa add "Acme – Sarah"
 ✓ Acme – Sarah: https://aired.sh/p/k7Fq2mR9xa?r=Qp9qYwRe4dq8
 Send this link to them. See who opened it: aired opens k7Fq2mR9xa
-aired alerts k7Fq2mR9xa every
+npx aired alerts k7Fq2mR9xa every
 ```
 
-`aired opens <id>` prints the same report as the card. `aired links <id>` lists the links with their opens.
+`npx aired opens <id>` prints the same report as the card. `npx aired links <id>` lists the links with their opens. Recipient links and every-visit alerts need Pro.
 
 ### From Claude, ChatGPT or Cursor
 
-Connect aired to your AI app once (see [connect your AI app](https://aired.sh/connect)), then ask: “Publish this report to aired and make a recipient link for Sarah at Acme.” aired's connector has a tool for recipient links, and another that lists who opened the page.
+Connect aired to your AI app once (see [connect your AI app](https://aired.sh/connect)), then ask: “Publish this report to aired and make a recipient link for Sarah at Acme.” aired's connector has a tool for recipient links (Pro), and another that lists who opened the page.
 
 ## The email you get
 
-The email waits until the visit is over, up to about 30 minutes, so it can say how long it lasted. It goes only to your account's email. It has one link, to your dashboard, and no tracking pixels. This is a Pro alert:
+The email waits until the visit is over, up to about 30 minutes, so it can say how long it lasted. It goes only to your account's email. It links to your dashboard and the page, and has no tracking pixels. This is a Pro alert:
 
 *Subject:* Acme – Sarah opened “Acme – October SEO report”
 
@@ -63,14 +63,14 @@ An open is a real browser that had the page on screen for about a second and a h
 - Email security scanners, crawlers and AI fetchers
 - You, when you're signed in
 
-Opens within 30 minutes of each other are one visit. Time only counts while the tab is on screen. aired keeps no IP address, cookie or browser details. If the viewer's browser sends Do Not Track or Global Privacy Control, the open still counts under their link, but time, slides, country and device aren't kept. The [privacy policy](https://aired.sh/privacy) has the details.
+Opens within 30 minutes of each other are one visit. Time only counts while the tab is on screen. aired keeps no IP address, cookie or full browser string, only the device type. If the viewer's browser sends Do Not Track or Global Privacy Control, the open still counts under their link, but time, slides, country and device aren't kept. The [privacy policy](https://aired.sh/privacy) has the details.
 
 ## Keep the report private
 
 - **PIN.** Free on every page. Send the PIN in a separate message.
-- **Only these people.** Viewers type their email and get a 6-digit code. Free lists 3 people a page. Pro lists 500 people and 25 whole domains, like `@acme.com`. You see the email each person confirmed, so you don't need recipient links.
+- **Only these people.** Viewers type their email and get a 6-digit code. Free lists 3 people a page. Pro lists 500 people and 25 whole domains, like `@acme.com`. On Pro, you see the email each person confirmed, so you don't need recipient links.
 - **Expiry.** 1 hour, 1 day, 7 days, 30 days or never.
-- **View limit.** The page stops opening after a set number of views: `aired set <id> --reads 20`.
+- **View limit.** The page stops opening after a set number of views: `npx aired set <id> --reads 20`.
 
 A recipient link is not a password. If you turn one off, it stops counting, but it still opens the page. To control who can open a page, use a PIN, only these people or an expiry.
 
@@ -90,9 +90,9 @@ A recipient link is not a password. If you turn one off, it stops counting, but 
 | PDF, PowerPoint and PNG downloads | Yes | Yes, with a bigger daily allowance |
 | aired badge on your pages | Shown | Off |
 
-Pro is $9 a month billed yearly, or $12 month to month. Plans as set in aired on 30 November 2026; see [pricing](https://aired.sh/pricing). Opens are recorded the same way on both plans and kept for 90 days, so if you upgrade you also see who opened it before.
+Pro is $9 a month billed yearly, or $12 month to month. Plans as set in aired on 30 November 2026; see [pricing](https://aired.sh/pricing). Opens are recorded the same way on both plans and kept for 90 days. If you upgrade, you also see the detail (time, slides) of earlier opens, and who opened it if they came through a confirmed email.
 
-Sign in to make recipient links
+Get Pro to make recipient links
 
 Or publish now, no account
 
@@ -122,7 +122,7 @@ No. Link previews, email security scanners, crawlers and your own views are left
 
 ### What if my client forwards the link?
 
-Opens through a forwarded link are counted under the name on that link. Make a link for each person, or share the page with only these people, so you see the email each viewer confirmed.
+Opens through a forwarded link are counted under the name on that link. Make a link for each person, or share the page with only these people, so on Pro you see the email each viewer confirmed.
 
 ### Can aired track a PDF?
 
