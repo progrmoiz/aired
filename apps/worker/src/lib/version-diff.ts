@@ -26,6 +26,8 @@ export const DIFF_LIMITS = {
   maxBytes: 3_000_000,
   /** Visible-text blocks per side. */
   maxBlocks: 20_000,
+  /** Tags per side the reader walks; a page denser than this is too large to compare. */
+  maxTags: 100_000,
   /** Source lines per side. */
   maxLines: 30_000,
   /** Insertions + deletions one diff may find before it gives up. */
@@ -45,6 +47,25 @@ export const DIFF_LIMITS = {
   /** Unchanged lines shown around a change in the source view. */
   sourceContext: 3,
 } as const;
+
+/** Pages longer than this (either side, in characters) get no automatic summary when a version is made. */
+export const SUMMARY_MAX_CHARS = 1_000_000;
+
+/**
+ * A version's name as stored and shown: one line, trimmed; control,
+ * direction-flipping and zero-width characters gone, so a name can't
+ * break a line of agent text or reorder what a reader sees. Null when
+ * nothing is left. Shown as text everywhere, never as HTML.
+ */
+export function cleanMessage(message: unknown): string | null {
+  if (typeof message !== "string") return null;
+  const m = message
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+    .trim();
+  return m === "" ? null : m;
+}
 
 // --- Diff engine ----------------------------------------------------------------
 
@@ -198,8 +219,14 @@ const BLOCK_TAGS = new Set(
 );
 
 /** One attribute of one tag's text, decoded, or null. The tag is short, so this is cheap. */
-function attr(tag: string, name: string): string | null {
-  const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag);
+const ATTR_RE: Record<"src" | "alt" | "href", RegExp> = {
+  src: /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+  alt: /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+  href: /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
+};
+
+function attr(tag: string, name: "src" | "alt" | "href"): string | null {
+  const m = ATTR_RE[name].exec(tag);
   if (m === null) return null;
   const v = squash(m[1] ?? m[2] ?? m[3] ?? "");
   return v === "" ? null : v;
@@ -211,7 +238,7 @@ function attr(tag: string, name: string): string | null {
  * unclosed comment or script, thousands of "<" with no ">") stays linear.
  * Throws TooLarge past the size limit.
  */
-export function readPage(html: string): PageText {
+export function readPage(html: string, budget?: Budget): PageText {
   const src = shortenDataUris(html);
   if (src.length > DIFF_LIMITS.maxBytes) throw new TooLarge("page too large");
   const lower = src.toLowerCase();
@@ -232,7 +259,9 @@ export function readPage(html: string): PageText {
     text = "";
   };
   let i = 0;
+  let tags = 0;
   const len = src.length;
+  const isNameChar = (c: number) => (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 45;
   while (i < len) {
     const lt = src.indexOf("<", i);
     if (lt === -1) {
@@ -246,8 +275,15 @@ export function readPage(html: string): PageText {
       i = close + 3;
       continue;
     }
-    const m = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]{0,30})/.exec(src.slice(lt, lt + 34));
-    if (m === null) {
+    // The tag's name, read by hand: no regex or slice for every tag.
+    const closing = src.charCodeAt(lt + 1) === 47;
+    const nameStart = lt + (closing ? 2 : 1);
+    const first = src.charCodeAt(nameStart);
+    let nameEnd = nameStart;
+    if ((first >= 97 && first <= 122) || (first >= 65 && first <= 90)) {
+      while (nameEnd < len && nameEnd - nameStart < 31 && isNameChar(src.charCodeAt(nameEnd))) nameEnd++;
+    }
+    if (nameEnd === nameStart) {
       // "<" that doesn't open a tag ("a < b", "<!doctype", "<?xml"): text, or a declaration to skip.
       if (src[lt + 1] === "!" || src[lt + 1] === "?") {
         const gt = src.indexOf(">", lt);
@@ -261,11 +297,11 @@ export function readPage(html: string): PageText {
     }
     const gt = src.indexOf(">", lt);
     if (gt === -1) break; // an unfinished tag: nothing after it is shown
-    const tag = src.slice(lt, gt + 1);
-    const closing = m[1] === "/";
-    const name = m[2]!.toLowerCase();
+    if (++tags > DIFF_LIMITS.maxTags) throw new TooLarge("too many tags");
+    if (budget !== undefined && (tags & 1023) === 0) spend(budget, 20_000);
+    const name = lower.slice(nameStart, nameEnd);
     i = gt + 1;
-    if (!closing && HIDDEN.has(name) && !tag.endsWith("/>")) {
+    if (!closing && HIDDEN.has(name) && src.charCodeAt(gt - 1) !== 47) {
       const end = lower.indexOf(`</${name}`, i);
       if (name === "title" && title === null) title = squash(src.slice(i, end === -1 ? len : end)) || null;
       if (end === -1) break;
@@ -274,19 +310,24 @@ export function readPage(html: string): PageText {
       continue;
     }
     if (!closing && name === "img") {
-      const s = attr(tag, "src");
-      if (s !== null && images.length < 5_000) images.push(s);
-      const alt = attr(tag, "alt");
+      const tag = src.slice(lt, gt + 1);
+      if (images.length < 5_000) {
+        const s = attr(tag, "src");
+        if (s !== null) images.push(s);
+      }
+      const alt = tag.includes("alt") || tag.includes("ALT") ? attr(tag, "alt") : null;
       if (alt !== null) text += ` [image: ${alt}] `;
       continue;
     }
     if (!closing && name === "a") {
-      const h = attr(tag, "href");
-      if (h !== null && links.length < 5_000) links.push(h);
+      if (links.length < 5_000) {
+        const h = attr(src.slice(lt, gt + 1), "href");
+        if (h !== null) links.push(h);
+      }
     }
     if (!BLOCK_TAGS.has(name)) continue;
     flush();
-    heading = /^h[1-6]$/.test(name) && !closing;
+    heading = !closing && name.length === 2 && name.charCodeAt(0) === 104 && name.charCodeAt(1) >= 49 && name.charCodeAt(1) <= 54;
   }
   flush();
   return { title, blocks, headings, images, links };
@@ -364,8 +405,8 @@ function sectionOf(headings: boolean[]): number[] {
 type Compared = { a: PageText; b: PageText; ops: Op[]; stats: ChangeStats };
 
 function compareText(oldHtml: string, newHtml: string, budget: Budget): Compared {
-  const a = readPage(oldHtml);
-  const b = readPage(newHtml);
+  const a = readPage(oldHtml, budget);
+  const b = readPage(newHtml, budget);
   spend(budget, Math.floor((oldHtml.length + newHtml.length) / 64));
   const intern = interner();
   const ops = diffIds(intern(a.blocks), intern(b.blocks), DIFF_LIMITS.maxEdits, budget);
@@ -668,8 +709,21 @@ export function diffVersions(from: DiffSide, to: DiffSide, views: { text: boolea
 }
 
 /**
+ * Page text made safe to sit between diff marks: a backslash goes before
+ * every backslash and every mark ({+ +} [- -]), so page text can't forge a
+ * change or make an addition read as a removal.
+ */
+export function escapeMarks(s: string): string {
+  let out = s.replace(/\\/g, "\\\\");
+  // Twice: marks that overlap ("{+}") leave one behind after the first pass; a backslash never makes a new one.
+  for (let i = 0; i < 2; i++) out = out.replace(/\{\+|\+\}|\[-|-\]/g, (m) => `${m[0]}\\${m[1]}`);
+  return out;
+}
+
+/**
  * A diff as plain text, for an agent or a terminal: removed words in
- * [-…-], added ones in {+…+}, unchanged stretches shortened.
+ * [-…-], added ones in {+…+}, unchanged stretches shortened. Marks inside
+ * page text are escaped (escapeMarks).
  */
 export function diffAsText(d: VersionDiff, opts: { source?: boolean; maxChars?: number } = {}): string {
   const max = opts.maxChars ?? 12_000;
@@ -680,8 +734,8 @@ export function diffAsText(d: VersionDiff, opts: { source?: boolean; maxChars?: 
     else {
       for (const b of d.text.blocks) {
         if (b.op === "skip") lines.push(`… ${n(b.count, "unchanged block")} …`);
-        else if (b.op === "=") lines.push(b.text);
-        else lines.push(b.parts.map((p) => (p.op === "=" ? p.text : p.op === "+" ? `{+${p.text}+}` : `[-${p.text}-]`)).join(" "));
+        else if (b.op === "=") lines.push(escapeMarks(b.text));
+        else lines.push(b.parts.map((p) => (p.op === "=" ? escapeMarks(p.text) : p.op === "+" ? `{+${escapeMarks(p.text)}+}` : `[-${escapeMarks(p.text)}-]`)).join(" "));
       }
       if (d.text.truncated) lines.push("… (more changes not shown)");
     }

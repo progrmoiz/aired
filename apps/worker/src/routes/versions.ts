@@ -15,6 +15,7 @@ import {
   listVersions,
   nextVersionNumber,
   readVersionContent,
+  recordLiveRow,
   setVersionMessage,
   versionOut,
   type PageVersion,
@@ -179,7 +180,16 @@ versions.patch("/pages/:id/versions/:n", requireCsrfHeader, rateLimit(TIERS.page
   const message = cleanMessage(body.message);
   let v: PageVersion | null;
   try {
-    v = (await setVersionMessage(c.env.DB, page.row.id, n, message)) ? await getVersion(c.env.DB, page.row.id, n) : null;
+    let named = await setVersionMessage(c.env.DB, page.row.id, n, message);
+    if (!named) {
+      // The live version of a page published before history was kept has no row yet: add it, then name it.
+      const live = (await versionsOf(c, page))[0];
+      if (live !== undefined && live.current && live.version === n && (await getVersion(c.env.DB, page.row.id, n)) === null) {
+        await recordLiveRow(c.env.DB, page.row.id, { size: live.size, title: live.title, kind: live.kind });
+        named = await setVersionMessage(c.env.DB, page.row.id, n, message);
+      }
+    }
+    v = named ? await getVersion(c.env.DB, page.row.id, n) : null;
   } catch (err) {
     console.error("version name failed", { id: page.row.id, n, err });
     return historyUnavailable(c);

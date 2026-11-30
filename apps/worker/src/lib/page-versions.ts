@@ -1,6 +1,8 @@
 import { parseSidecar, sidecarKey, type DocSidecar, type PageKind } from "./page-content.ts";
 import { ALWAYS_KEEP, MOST_VERSIONS, PRUNE_BATCH, VERSION_LIMITS } from "./version-limits.ts";
-import { summarizeChange } from "./version-diff.ts";
+import { cleanMessage, summarizeChange, SUMMARY_MAX_CHARS } from "./version-diff.ts";
+
+export { cleanMessage };
 
 /**
  * Page history: D1 `page_versions` (migration 0016) and the copies in R2.
@@ -57,17 +59,6 @@ export function versionAuthor(input: {
   const actor: VersionActor = input.viaToken ? "token" : client === "mcp" ? "agent" : "owner";
   const message = cleanMessage(input.message);
   return { actor, client, message, ...(input.restoredFrom != null ? { restoredFrom: input.restoredFrom } : {}) };
-}
-
-/**
- * A version's name as stored: one line, control characters gone, trimmed;
- * null when nothing is left. Shown as text everywhere, never as HTML.
- */
-export function cleanMessage(message: unknown): string | null {
-  if (typeof message !== "string") return null;
-  // eslint-disable-next-line no-control-regex
-  const m = message.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
-  return m === "" ? null : m;
 }
 
 export type PageVersion = {
@@ -129,7 +120,8 @@ function fromDb(r: DbVersion): PageVersion {
     kind: r.kind === "doc" || r.kind === "deck" ? r.kind : "page",
     actor: (ACTORS.includes(r.actor) ? r.actor : "unknown") as VersionActor,
     client: r.client !== null && CLIENTS.includes(r.client) ? (r.client as VersionClient) : null,
-    message: r.message,
+    // Cleaned on the way out too: names saved before cleanMessage may hold newlines.
+    message: cleanMessage(r.message),
     summary: r.summary,
     restoredFrom: r.restored_from === null ? null : Number(r.restored_from),
     createdAt: r.created_at === null ? null : Number(r.created_at),
@@ -179,12 +171,23 @@ function liveRowStatement(
 /** What changed, for the new version's row; never throws (a failure just leaves it out). */
 function changeSummary(oldHtml: string | null, newHtml: string | null): string | null {
   if (oldHtml === null || newHtml === null) return null;
+  // Big pages get no summary, so an update never waits on a large comparison.
+  if (oldHtml.length > SUMMARY_MAX_CHARS || newHtml.length > SUMMARY_MAX_CHARS) return null;
   try {
     return summarizeChange(oldHtml, newHtml);
   } catch (err) {
     console.error({ event: "version_summary_failed", error: String(err) });
     return null;
   }
+}
+
+/**
+ * The live row of a page published before history was kept (it's listed
+ * from the page row until its first update), so it can be named now.
+ * Does nothing when a live row exists.
+ */
+export async function recordLiveRow(db: D1Database, pageId: string, c: ContentSummary): Promise<void> {
+  await liveRowStatement(db, pageId, c, UNKNOWN_AUTHOR, null).run();
 }
 
 /** A new page's first version (createPage). */

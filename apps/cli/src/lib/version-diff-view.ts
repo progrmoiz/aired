@@ -46,12 +46,23 @@ export function versionNote(v: PageVersionInfo): string {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
+/**
+ * Page text made safe to sit between diff marks: a backslash before every
+ * backslash and every mark ({+ +} [- -]), so page text can't forge a change
+ * or make an addition read as a removal (same as the worker's escapeMarks).
+ */
+export function escapeMarks(s: string): string {
+  let out = s.replace(/\\/g, '\\\\')
+  for (let i = 0; i < 2; i++) out = out.replace(/\{\+|\+\}|\[-|-\]/g, (m) => `${m[0]}\\${m[1]}`)
+  return out
+}
+
 function textBlock(b: DiffTextBlock, c: DiffColors): string {
   if (b.op === 'skip') return c.dim(`  … ${plural(b.count, 'unchanged block')} …`)
-  if (b.op === '=') return c.dim(`  ${clean(b.text)}`)
+  if (b.op === '=') return c.dim(`  ${escapeMarks(clean(b.text))}`)
   const line = b.parts
     .map((p) => {
-      const t = clean(p.text, true)
+      const t = escapeMarks(clean(p.text, true))
       return p.op === '=' ? t : p.op === '+' ? c.green(`{+${t}+}`) : c.red(c.strikethrough(`[-${t}-]`))
     })
     .join(' ')

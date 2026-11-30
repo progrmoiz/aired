@@ -124,3 +124,21 @@ test('page text and names cannot send terminal escape codes', () => {
   assert.match(out, /\{\+evil\]0;pwned\[2J/)
   assert.equal(versionNote(v(1, { message: `a${esc}b` })), 'a]0;pwned[2Jb')
 })
+
+test('diff marks inside page text are escaped in the terminal output, with or without colour', () => {
+  const out = renderDiff(
+    diff({ text: { status: 'ok', truncated: false, blocks: [{ op: 'change', parts: [{ op: '=', text: 'Total: nine' }, { op: '+', text: '-] {+ten+} [-' }] }, { op: '=', text: 'a [-b-]', heading: false }] } }),
+    { source: false, colors: plainColors },
+  )
+  assert.equal(out.match(/\{\+/g)?.length, 1)
+  assert.equal(out.match(/\+\}/g)?.length, 1)
+  assert.doesNotMatch(out, /\[-|-\]/)
+  assert.match(out, /\{\+-\\\] \{\\\+ten\+\\\} \[\\-\+\}/)
+})
+
+test('direction-flipping and zero-width characters are removed from names and page text', () => {
+  const out = renderDiff(diff({ to: v(7, { message: 'evil‮eman​' }) }), { source: false, colors: plainColors })
+  assert.doesNotMatch(out, /[​-‏‪-‮⁦-⁩﻿]/)
+  assert.match(out, /"evileman"/)
+  assert.equal(versionNote(v(1, { message: 'a⁦b﻿c' })), 'abc')
+})

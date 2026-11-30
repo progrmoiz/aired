@@ -243,7 +243,7 @@ export function HistoryView({ pageId, pages, onRestored }: { pageId: string; pag
                     onChange={(e) => setComparing({ ...comparing, from: Number(e.target.value) })}
                     className="h-7 rounded-md border border-input bg-background px-2 text-sm text-foreground"
                   >
-                    {history?.versions.filter((x) => x.version !== comparing.to.version).map((x) => (
+                    {history?.versions.filter((x) => x.version < comparing.to.version).map((x) => (
                       <option key={x.version} value={x.version}>Version {x.version}{x.current ? ' (live)' : ''}{x.message ? ` · ${x.message}` : ''}</option>
                     ))}
                   </select>
