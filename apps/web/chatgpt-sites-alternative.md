@@ -59,6 +59,8 @@ ChatGPT Sites details from OpenAI's help center article "Creating and managing C
 
 On ChatGPT Free or Go, there's no Sites at all. Ask ChatGPT for one HTML file in a code block and publish it here. See [share HTML from ChatGPT](https://aired.sh/share-chatgpt-html).
 
+Compare: [aired vs ChatGPT Sites →](https://aired.sh/aired-vs-chatgpt-sites)
+
 ## Questions
 
 ### When do ChatGPT Sites hosting charges start?

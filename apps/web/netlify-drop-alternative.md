@@ -46,6 +46,8 @@ That's fine for trying out a site you'll keep on Netlify. For sending one page t
 
 For a folder with an index.html plus CSS, scripts or images, run `npx aired ./folder`. It puts everything into one page. Want to see the page before you share it? Open it in the [HTML viewer](https://aired.sh/html-viewer) first.
 
+Compare: [aired vs Netlify Drop →](https://aired.sh/aired-vs-netlify-drop)
+
 ## Questions
 
 ### Is aired free, like Netlify Drop?
