@@ -1,5 +1,4 @@
 import { Hono, type Context } from "hono";
-import { setOf } from "../lib/site-store.ts";
 import type { AppBindings } from "../types.js";
 import { rateLimit } from "../middleware/rate-limit.js";
 import { requireCsrfHeader } from "../middleware/csrf.js";
@@ -285,9 +284,9 @@ versions.post("/pages/:id/versions/:n/restore", requireCsrfHeader, rateLimit(TIE
     console.error("restore logo copy failed", { id, n, err: String(err) });
     return historyUnavailable(c);
   }
-  // A multi-file site keeps its current files: the version brings back its index.html (lib/site-store.ts).
-  const liveSet = setOf(await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`).catch(() => null));
-  const { metadata, expiresAt, htmlEtag, version } = await updatePage(c.env, page, html, v.title, Date.now(), content.sidecar, author, liveSet !== null ? { set: liveSet } : null);
+  // A multi-file site keeps its files: the version brings back its index.html, pointing at whatever
+  // set is live when it's written (lib/page-write.ts), so a site update that lands meanwhile isn't undone.
+  const { metadata, expiresAt, htmlEtag, version } = await updatePage(c.env, page, html, v.title, Date.now(), content.sidecar, author, "live");
   c.executionCtx.waitUntil(refreshShot(c.env, id, metadata, html, htmlEtag, { replacing: true }));
   const origin = siteOrigin(c.env);
   return c.json({

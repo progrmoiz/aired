@@ -28,6 +28,8 @@ export interface SiteFolder {
   symlinks: string[]
   /** Paths left out because they look like secrets or project config. */
   secretLike: string[]
+  /** Git ignores the folder as a whole: it's a build output. */
+  buildOutput: boolean
 }
 
 /**
@@ -165,6 +167,7 @@ export async function collectSite(root: string, opts: { includeMaps?: boolean } 
   const files: SiteFile[] = []
   const symlinks: string[] = []
   const secrets: string[] = []
+  let buildOutput = false
   let seen = 0
   // Paths are matched as git sees them: from the repository's root.
   const gitRoot = gitRootOf(root)
@@ -181,6 +184,7 @@ export async function collectSite(root: string, opts: { includeMaps?: boolean } 
     }
     // A build output git ignores as a whole is what's being published: its ancestors' rules don't apply inside it.
     if (ignoredRoot) inherited = []
+    buildOutput = ignoredRoot
   } else if (gitRoot !== null) {
     inherited = excludeRules(gitRoot)
   }
@@ -213,7 +217,7 @@ export async function collectSite(root: string, opts: { includeMaps?: boolean } 
     }
   }
   await walk(root, inherited)
-  return { files, symlinks, secretLike: secrets }
+  return { files, symlinks, secretLike: secrets, buildOutput }
 }
 
 let CRC_TABLE: Uint32Array | null = null
@@ -300,6 +304,80 @@ export interface ZippedSite {
   secretLike?: string[]
   /** The paths that went in. */
   paths?: string[]
+  /** Git ignores the folder as a whole (a build output). */
+  buildOutput?: boolean
+  /** Files nothing reachable from index.html links to (unreferencedFiles). */
+  unreferenced?: string[]
+}
+
+/** Files a site has at its top without anything linking to them. */
+const IMPLIED = new Set(['favicon.ico', 'robots.txt', 'sitemap.xml', '404.html', 'humans.txt', 'apple-touch-icon.png', 'manifest.json', 'site.webmanifest'])
+
+const refPatterns = {
+  html: [/(?:src|href|poster|data|content)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/gi, /srcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi],
+  css: [/url\(\s*['"]?([^'")\s]+)/gi, /@import\s+['"]([^'"]+)['"]/gi],
+  js: [/(?:from|import)\s*\(?\s*['"]([^'"\n]+)['"]/g, /['"]([^'"\s]{1,200}\.(?:json|png|jpe?g|gif|svg|webp|avif|ico|mp3|wav|ogg|mp4|webm|woff2?|ttf|otf|css|m?js|html?|csv|txt|wasm|glb|gltf|riv|lottie))['"]/g],
+}
+
+/** The site paths a file links to, resolved from where the file is. */
+function refsOf(path: string, text: string): string[] {
+  const ext = (path.split('.').pop() ?? '').toLowerCase()
+  const kind = ext === 'html' || ext === 'htm' ? 'html' : ext === 'css' ? 'css' : ext === 'js' || ext === 'mjs' ? 'js' : null
+  if (kind === null) return []
+  const raw: string[] = []
+  const patterns = kind === 'html' ? [...refPatterns.html, ...refPatterns.css, ...refPatterns.js] : refPatterns[kind]
+  for (const re of patterns) {
+    for (const m of text.matchAll(re)) {
+      const v = m[1] ?? m[2] ?? m[3] ?? ''
+      if (re.source.startsWith('srcset')) raw.push(...v.split(',').map((c) => c.trim().split(/\s+/)[0] ?? ''))
+      else raw.push(v)
+    }
+  }
+  const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+  const out: string[] = []
+  for (const r of raw) {
+    const clean = r.trim().split(/[?#]/)[0] ?? ''
+    if (clean === '' || /^[a-z][a-z0-9+.-]*:/i.test(clean) || clean.startsWith('//')) continue
+    let decoded = clean
+    try {
+      decoded = decodeURI(clean)
+    } catch {
+      continue
+    }
+    const parts = (decoded.startsWith('/') ? decoded.slice(1) : dir === '' ? decoded : `${dir}/${decoded}`).split('/')
+    const stack: string[] = []
+    for (const p of parts) {
+      if (p === '' || p === '.') continue
+      if (p === '..') stack.pop()
+      else stack.push(p)
+    }
+    const joined = stack.join('/')
+    out.push(joined, joined === '' ? 'index.html' : `${joined}/index.html`, `${joined}.html`)
+  }
+  return out
+}
+
+/**
+ * Files nothing reachable from index.html links to: followed through pages,
+ * stylesheets and scripts (imports, and strings that name a file). A folder
+ * that isn't a build output and has these is likely more than the site.
+ */
+export function unreferencedFiles(files: Array<{ path: string; data: Uint8Array }>): string[] {
+  const byPath = new Map(files.map((f) => [f.path, f]))
+  const reached = new Set<string>(['index.html'])
+  const queue = ['index.html']
+  const dec = new TextDecoder()
+  while (queue.length > 0) {
+    const path = queue.shift()!
+    const f = byPath.get(path)
+    if (f === undefined) continue
+    for (const ref of refsOf(path, dec.decode(f.data))) {
+      if (!byPath.has(ref) || reached.has(ref)) continue
+      reached.add(ref)
+      queue.push(ref)
+    }
+  }
+  return files.map((f) => f.path).filter((p) => !reached.has(p) && !IMPLIED.has(p))
 }
 
 /** A folder zipped as a site. Throws when it has no index.html at its top. */
@@ -315,7 +393,16 @@ export async function zipFolder(dir: string, opts: { includeMaps?: boolean } = {
     bytes += data.length
     files.push({ path: f.path, data })
   }
-  return { zip: zipFiles(files), files: files.length, bytes, symlinks: site.symlinks, secretLike: site.secretLike, paths: files.map((f) => f.path) }
+  return {
+    zip: zipFiles(files),
+    files: files.length,
+    bytes,
+    symlinks: site.symlinks,
+    secretLike: site.secretLike,
+    paths: files.map((f) => f.path),
+    buildOutput: site.buildOutput,
+    unreferenced: unreferencedFiles(files),
+  }
 }
 
 /** Whether a path names a .zip file. */

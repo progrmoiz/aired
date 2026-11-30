@@ -19,6 +19,7 @@ import { ignoredPath, ignoredProjectPath } from '../core/watch-paths.js'
 import { createHash } from 'node:crypto'
 import { publishSite, updateSite } from '../core/client.js'
 import { zipFolder } from '../core/site-zip.js'
+import { guardSite } from '../lib/site-format.js'
 
 /** How long a file has to stay unchanged before it's sent: editors write in bursts. */
 const SETTLE_MS = 400
@@ -38,7 +39,8 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
     .option('--markdown', 'Treat the file as Markdown (automatic for .md files)')
     .option('--no-build', "For a project folder: don't build; watch its last build output instead (run your own build --watch)")
     .option('--bundle', 'For a folder: inline everything into one HTML page instead of publishing every file as a site')
-    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; brand?: boolean | string; markdown?: boolean; build?: boolean; bundle?: boolean }) => {
+    .option('-y, --yes', "For a folder that isn't a build output: publish files nothing in index.html links to without asking")
+    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; brand?: boolean | string; markdown?: boolean; build?: boolean; bundle?: boolean; yes?: boolean }) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
       let path = resolve(target)
@@ -76,12 +78,20 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
       const brand = brandOption(cmdOpts.brand)
       // A folder is a multi-file site (every file, core/site-zip.ts) unless --bundle.
       const siteMode = dir && cmdOpts.bundle !== true
+      let guarded = false
       const readZip = async (): Promise<Uint8Array> => {
         if (project !== null) {
           if (firstBuild) firstBuild = false
           else await buildProject(project, false)
         }
-        return (await zipFolder(outDir)).zip
+        const site = await zipFolder(outDir)
+        // Checked once, before the first upload; later saves send what the person already agreed to.
+        if (!guarded) {
+          guarded = true
+          if (!(await guardSite(site, outDir, { build: project !== null, yes: cmdOpts.yes === true, json: quiet }))) process.exit(0)
+        }
+        say(pc.dim(`Files: ${site.files} (${(site.paths ?? []).slice(0, 8).join(', ')}${site.files > 8 ? ', …' : ''})`))
+        return site.zip
       }
       type Payload = { kind: 'page'; content: PageContent; key: string } | { kind: 'site'; zip: Uint8Array; key: string }
       const readPayload = async (): Promise<Payload> => {

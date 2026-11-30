@@ -58,7 +58,12 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
  * is unpacked. Raw entries (folders and junk included) are capped too, so a
  * central directory of a million empty names is refused at once.
  */
-export function planZip(zip: Uint8Array, limits: SiteLimitsLike): { ok: true; plan: ZipPlan } | { ok: false; problem: SiteProblem } {
+export function planZip(
+  zip: Uint8Array,
+  limits: SiteLimitsLike,
+  /** requireIndex: false for a zip inside a site (a .lottie), which has no index.html. */
+  opts: { requireIndex?: boolean } = {},
+): { ok: true; plan: ZipPlan } | { ok: false; problem: SiteProblem } {
   if (zip.byteLength < 22) return fail("invalid_zip", "That isn't a zip file.");
   const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   // The end record is in the last 22 + 65,535 bytes (its comment can be that long).
@@ -164,7 +169,7 @@ export function planZip(zip: Uint8Array, limits: SiteLimitsLike): { ok: true; pl
     seen.add(path);
     files.push({ path, contentType: f.contentType, method: f.method, crc: f.crc, compressedSize: f.compressedSize, size: f.size, localOffset: f.localOffset });
   }
-  if (!seen.has("index.html")) return fail("missing_index", "A site needs an index.html at its top (or inside the one folder everything is in).");
+  if (opts.requireIndex !== false && !seen.has("index.html")) return fail("missing_index", "A site needs an index.html at its top (or inside the one folder everything is in).");
   return { ok: true, plan: { files, skipped, centralOffset: cdOffset } };
 }
 

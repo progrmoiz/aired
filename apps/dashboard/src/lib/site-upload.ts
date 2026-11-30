@@ -51,6 +51,12 @@ async function walk(entry: FileSystemEntry, prefix: string, out: Picked[], budge
     const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject))
     if (batch.length === 0) break
     for (const child of batch) {
+      // .gitignore files are read (and applied in zipPicked); every other dotfile stays out.
+      if (child.name === '.gitignore' && child.isFile) {
+        const file = await new Promise<File>((resolve, reject) => (child as FileSystemFileEntry).file(resolve, reject))
+        out.push({ path: `${prefix}${entry.name}/.gitignore`, file })
+        continue
+      }
       if (child.name.startsWith('.') || child.name === 'node_modules') continue
       await walk(child, `${prefix}${entry.name}/`, out, budget)
     }
@@ -82,8 +88,62 @@ export async function siteFromFolderInput(list: FileList): Promise<SiteUpload | 
   return zipPicked(name, picked)
 }
 
+type Rule = { re: RegExp; negate: boolean; dirOnly: boolean }
+
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+
+/** One .gitignore line as a rule for paths under `base` (the CLI's matcher, apps/cli/src/core/site-zip.ts). */
+function gitignoreRule(line: string, base: string): Rule | null {
+  let p = line.replace(/\r$/, '').replace(/\s+$/, '')
+  if (p === '' || p.startsWith('#')) return null
+  let negate = false
+  if (p.startsWith('!')) { negate = true; p = p.slice(1) }
+  let dirOnly = false
+  if (p.endsWith('/')) { dirOnly = true; p = p.slice(0, -1) }
+  if (p === '') return null
+  const anchored = p.includes('/')
+  if (p.startsWith('/')) p = p.slice(1)
+  let re = ''
+  for (let i = 0; i < p.length; i++) {
+    const c = p[i]!
+    if (c === '*' && p[i + 1] === '*' && (i === 0 || p[i - 1] === '/') && (p[i + 2] === '/' || i + 2 === p.length)) {
+      if (p[i + 2] === '/') { re += '(?:.*/)?'; i += 2 } else { re += '.*'; i += 1 }
+    } else if (c === '*') re += '[^/]*'
+    else if (c === '?') re += '[^/]'
+    else re += escapeRe(c)
+  }
+  const prefix = base === '' ? '' : escapeRe(base) + '/'
+  return { re: new RegExp(anchored ? `^${prefix}${re}$` : `^${prefix}(?:.*/)?${re}$`), negate, dirOnly }
+}
+
+/** Whether git would ignore a path: each folder above it, then the file, against every rule (shallow files first). */
+function gitIgnored(rules: Rule[], path: string): boolean {
+  const parts = path.split('/')
+  for (let i = 1; i <= parts.length; i++) {
+    const sub = parts.slice(0, i).join('/')
+    const isDir = i < parts.length
+    let ignored = false
+    for (const r of rules) {
+      if (r.dirOnly && !isDir) continue
+      if (r.re.test(sub)) ignored = !r.negate
+    }
+    if (ignored) return true
+  }
+  return false
+}
+
 async function zipPicked(name: string, picked: Picked[]): Promise<SiteUpload> {
-  const kept = picked.filter((p) => !skipped(p.path))
+  // The dropped folder's own .gitignore files, applied as git would.
+  const ignores = picked.filter((p) => p.path.split('/').pop() === '.gitignore').sort((a, b) => a.path.split('/').length - b.path.split('/').length)
+  const rules: Rule[] = []
+  for (const g of ignores) {
+    const base = g.path.split('/').slice(0, -1).join('/')
+    for (const line of (await g.file.text()).split('\n')) {
+      const r = gitignoreRule(line, base)
+      if (r !== null) rules.push(r)
+    }
+  }
+  const kept = picked.filter((p) => !skipped(p.path) && !(rules.length > 0 && gitIgnored(rules, p.path)))
   if (!kept.some((p) => p.path === 'index.html' || p.path.split('/').slice(1).join('/') === 'index.html')) {
     throw new Error(`There’s no index.html at the top of ${name}. A site needs one: it’s the page the link opens.`)
   }

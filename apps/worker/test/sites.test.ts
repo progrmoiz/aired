@@ -738,9 +738,6 @@ test("a view-limited site: the last view is still let in, then the site is gone"
   assert.equal(elsewhere.headers.get("Location"), `/p/${id}/about.html`);
   assert.equal((await t.fetch(`/p/${id}/`)).status, 410);
   assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403);
-  // The D1 count decides under the grant: past the limit, the grant stops too.
-  t.raw.prepare("UPDATE page_views SET count = 5 WHERE page_id = ?").run(id);
-  assert.equal((await t.fetch(`${loc}assets/app.css`, { headers: me })).status, 410);
 });
 
 test("updating replaces the whole set at once and removes the old one", async () => {
@@ -890,6 +887,8 @@ test("SVG, XML and PDF opened as a page download instead of rendering; loaded by
   assert.match(noHeaders.headers.get("Content-Disposition") ?? "", /^attachment/, "an old browser that says nothing: treated as opened");
   const asImage = await t.fetch(`/p/${id}/logo.svg`, { headers: { "Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors" } });
   assert.equal(asImage.headers.get("Content-Disposition"), null);
+  assert.equal(asImage.headers.get("Vary"), "Sec-Fetch-Dest, Sec-Fetch-Mode", "every SVG answer says it varies, not only the download");
+  assert.equal(opened.headers.get("Vary"), "Sec-Fetch-Dest, Sec-Fetch-Mode");
   assert.equal(asImage.headers.get("Content-Type"), "image/svg+xml");
   const fetched = await t.fetch(`/p/${id}/feed.xml`, { headers: { "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors" } });
   assert.equal(fetched.headers.get("Content-Disposition"), null);
@@ -977,4 +976,43 @@ test("duplicating a site that's over the caller's plan is refused before anythin
   const dup = await t.fetch(`/api/pages/${pro.body.id}/duplicate`, { method: "POST", user: 41, headers: { "Content-Type": "application/json" }, body: "{}" });
   assert.equal(dup.status, 402);
   assert.equal(t.r2.objects.size, before, "nothing copied");
+});
+
+test("a restore that lands during a site update keeps the set the page points at", async () => {
+  const t = await setup();
+  const first = await t.publishZip(makeZip(BASIC));
+  const id = first.body.id as string;
+  const oldSet = t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site!;
+  // Right after the update writes index.html, a restore points the page back at the old set.
+  const put = t.r2.put.bind(t.r2);
+  let raced = false;
+  t.r2.put = (async (key: string, v: string | Uint8Array, opts?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> }) => {
+    const r = await put(key, v, opts);
+    if (!raced && key === `pages/${id}/index.html` && opts?.customMetadata?.site !== oldSet) {
+      raced = true;
+      await put(key, "<h1>restored</h1>", { httpMetadata: { contentType: "text/html" }, customMetadata: { site: oldSet } });
+    }
+    return r;
+  }) as typeof t.r2.put;
+  const upd = await t.publishZip(makeZip([{ name: "index.html", data: "<h1>v2</h1>" }]), {}, { path: `/api/pages/${id}/site`, method: "PUT", headers: { "X-Update-Token": first.body.update_token } });
+  assert.equal(upd.status, 200);
+  assert.ok(raced);
+  assert.equal(t.r2.objects.get(`pages/${id}/index.html`)!.meta!.site, oldSet);
+  assert.ok(t.r2.objects.has(`pages/${id}/site/${oldSet}/assets/app.css`), "the set the page points at again isn't deleted");
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 200);
+});
+
+test("a .lottie's entries go through the same rules: a program inside refuses the upload", async () => {
+  const t = await setup();
+  const bad = makeZip([{ name: "manifest.json", data: "{}" }, { name: "payload.exe", data: "MZ" }]);
+  const res = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "anim.lottie", data: bad }]));
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error.code, "file_type_not_allowed");
+  assert.deepEqual([...t.r2.objects.keys()], []);
+  const climbing = makeZip([{ name: "../x.json", data: "{}" }]);
+  const res2 = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "anim.lottie", data: climbing }]));
+  assert.equal(res2.status, 400);
+  const good = makeZip([{ name: "manifest.json", data: "{}" }, { name: "animations/a.json", data: "{}" }, { name: "images/i.png", data: new Uint8Array([0x89, 0x50]) }]);
+  const ok = await t.publishZip(makeZip([{ name: "index.html", data: "x" }, { name: "anim.lottie", data: good }]));
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
 });

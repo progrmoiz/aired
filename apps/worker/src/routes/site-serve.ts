@@ -117,17 +117,6 @@ async function serveSite(c: C, next: Next, embed: boolean): Promise<Response | v
     }
     const net = await grantNetwork(c.env.SESSION_SECRET, meta, c.req.raw.headers);
     granted = await checkGrant(c.env.SESSION_SECRET, id, meta, { entries, net }, parsed.grant, nowSec);
-    // A view limit is checked against D1's count on every request under a grant, never the cached one.
-    if (granted && meta.reads !== null) {
-      let count: number | null;
-      try {
-        count = (await c.env.DB.prepare("SELECT count FROM page_views WHERE page_id = ?").bind(id).first<{ count: number }>())?.count ?? 0;
-      } catch (err) {
-        console.error("view count read failed for a site grant", { id, err: String(err) });
-        return plain(503, "This page can't be opened right now. Try again in a minute.");
-      }
-      if (count > meta.reads) return plain(410, "This page has reached its view limit.");
-    }
   }
   if (parsed.grant !== null) {
     // An old or wrong grant (or a site no longer gated): the same path without it, where the gate is.
@@ -215,11 +204,11 @@ async function serveFile(c: C, key: string, path: string, embed: boolean, gated:
     "Cache-Control": gated ? "private, no-cache" : "public, no-cache",
     ETag: obj.httpEtag,
   });
+  // These answer differently by how they were asked for: a cache mustn't hand the download to an <img>, or the reverse.
+  if (DOWNLOAD_WHEN_OPENED.has(extensionOf(path))) headers.set("Vary", "Sec-Fetch-Dest, Sec-Fetch-Mode");
   if (downloadOnly(path, c.req.header("Sec-Fetch-Dest"), c.req.header("Sec-Fetch-Mode"))) {
     const name = (path.slice(path.lastIndexOf("/") + 1) || "file").replace(/[^A-Za-z0-9._-]/g, "_");
     headers.set("Content-Disposition", `attachment; filename="${name}"`);
-    // Varies with how it was asked for: a cache mustn't hand the download to an <img>, or the reverse.
-    headers.set("Vary", "Sec-Fetch-Dest, Sec-Fetch-Mode");
   }
   if (!("body" in obj) || obj.body === null) return new Response(null, { status: 304, headers });
   const body = obj as R2ObjectBody;

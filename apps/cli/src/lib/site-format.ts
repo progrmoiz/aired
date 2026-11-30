@@ -31,18 +31,42 @@ export function siteLines(result: { site?: SiteInfo }, symlinks: string[], secre
   return lines
 }
 
+/** The files a site upload holds, for the JSON answer: their count and names (the first 200). */
+export function uploadedFiles(site: ZippedSite | null): { count: number; names: string[]; truncated: boolean } | undefined {
+  if (site === null || site.paths === undefined) return undefined
+  return { count: site.paths.length, names: site.paths.slice(0, 200), truncated: site.paths.length > 200 }
+}
+
+/** "index.html, about.html, … and 12 more": the files uploaded, always shown after a folder goes up. */
+export function filesLine(site: ZippedSite | null): string | null {
+  if (site === null || site.paths === undefined || site.paths.length === 0) return null
+  const shown = site.paths.slice(0, 10).join(', ')
+  return pc.dim('Files:   ') + shown + (site.paths.length > 10 ? `, … and ${site.paths.length - 10} more` : '')
+}
+
 /**
- * Before a folder that isn't a build output goes public: the files that
- * will be in it, and what was left out, then a yes/no. True without asking
- * when there's no terminal (agents pass the folder they mean to publish).
+ * Before a folder goes public. A build output (a project build, or a folder
+ * git ignores as a whole) goes up as it is. Any other folder: in a terminal,
+ * its files are listed (with those nothing in index.html links to) and the
+ * person says yes; with no terminal (agents, CI) it's refused when it has
+ * files nothing links to, unless --yes. Returns false when the person said
+ * no; throws the refusal.
  */
-export async function confirmSite(site: ZippedSite, dir: string): Promise<boolean> {
-  if (!isInteractive()) return true
+export async function guardSite(site: ZippedSite, dir: string, opts: { build: boolean; yes: boolean; json: boolean }): Promise<boolean> {
+  if (opts.build || site.buildOutput === true || opts.yes) return true
   const paths = site.paths ?? []
-  const shown = paths.slice(0, 15).map((x) => `  ${x}`).join('\n')
-  const more = paths.length > 15 ? `\n  … and ${paths.length - 15} more` : ''
-  const left = site.secretLike && site.secretLike.length > 0 ? `\n${pc.dim(`Left out (secrets or project config): ${site.secretLike.slice(0, 8).join(', ')}${site.secretLike.length > 8 ? ', …' : ''}`)}` : ''
-  process.stderr.write(`\nThese files in ${dir} will be public at one link:\n${shown}${more}${left}\n\n`)
-  const answer = await p.confirm({ message: `Publish these ${paths.length} files?`, initialValue: true })
-  return !p.isCancel(answer) && answer === true
+  const loose = site.unreferenced ?? []
+  if (isInteractive() && !opts.json) {
+    const shown = paths.slice(0, 15).map((x) => `  ${x}${loose.includes(x) ? pc.yellow('  (nothing links to it)') : ''}`).join('\n')
+    const more = paths.length > 15 ? `\n  … and ${paths.length - 15} more` : ''
+    const left = site.secretLike && site.secretLike.length > 0 ? `\n${pc.dim(`Left out (secrets or project config): ${site.secretLike.slice(0, 8).join(', ')}${site.secretLike.length > 8 ? ', …' : ''}`)}` : ''
+    process.stderr.write(`\nThese files in ${dir} will be public at one link:\n${shown}${more}${left}\n\n`)
+    const answer = await p.confirm({ message: `Publish these ${paths.length} files?`, initialValue: loose.length === 0 })
+    return !p.isCancel(answer) && answer === true
+  }
+  if (loose.length === 0) return true
+  throw new Error(
+    `${dir} isn't a build output and has ${loose.length} file${loose.length === 1 ? '' : 's'} nothing in index.html links to (${loose.slice(0, 8).join(', ')}${loose.length > 8 ? ', …' : ''}). ` +
+      'Publishing makes every file public. Publish just the site\'s folder, or pass --yes to publish them anyway.',
+  )
 }

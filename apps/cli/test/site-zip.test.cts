@@ -159,3 +159,38 @@ test('a build output git ignores as a whole is published as it is', async () => 
   const site = await collectSite(join(repo, 'dist'))
   assert.deepEqual(site.files.map((f) => f.path), ['assets/app.js', 'debug.log', 'index.html'])
 })
+
+test('unreferencedFiles follows pages, stylesheets and scripts from index.html', async () => {
+  const { unreferencedFiles } = await import('../src/core/site-zip.ts')
+  const e = new TextEncoder()
+  const f = (path: string, text: string) => ({ path, data: e.encode(text) })
+  const files = [
+    f('index.html', '<link rel=stylesheet href="css/app.css"><script type="module" src="./js/main.js"></script><a href="about">About</a><img srcset="img/a.png 1x, img/b.png 2x">'),
+    f('about.html', '<a href="../docs/">docs</a>'),
+    f('docs/index.html', '<p>docs</p>'),
+    f('css/app.css', '@font-face{src:url(../fonts/f.woff2)} @import "extra.css";'),
+    f('css/extra.css', ''),
+    f('fonts/f.woff2', ''),
+    f('js/main.js', "import { x } from './dep.js'; fetch('../data/list.json')"),
+    f('js/dep.js', ''),
+    f('data/list.json', '[]'),
+    f('img/a.png', ''),
+    f('img/b.png', ''),
+    f('favicon.ico', ''),
+    f('notes/todo.txt', 'private'),
+    f('drafts/old.html', 'old'),
+  ]
+  assert.deepEqual(unreferencedFiles(files), ['notes/todo.txt', 'drafts/old.html'])
+})
+
+test('a folder that is not a build output with loose files is refused without a terminal, unless --yes', async () => {
+  const { guardSite } = await import('../src/lib/site-format.ts')
+  const dir = folder({ 'index.html': '<a href="a.html">a</a>', 'a.html': 'a', 'notes.txt': 'private' })
+  const site = await zipFolder(dir)
+  assert.deepEqual(site.unreferenced, ['notes.txt'])
+  await assert.rejects(() => guardSite(site, dir, { build: false, yes: false, json: true }), /nothing in index\.html links to \(notes\.txt\).*--yes/)
+  assert.equal(await guardSite(site, dir, { build: false, yes: true, json: true }), true)
+  assert.equal(await guardSite(site, dir, { build: true, yes: false, json: true }), true, 'a build output goes up as it is')
+  const tidy = await zipFolder(folder({ 'index.html': '<a href="a.html">a</a>', 'a.html': 'a' }))
+  assert.equal(await guardSite(tidy, dir, { build: false, yes: false, json: true }), true)
+})

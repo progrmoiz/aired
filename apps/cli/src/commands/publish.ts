@@ -20,7 +20,7 @@ import { contentLines } from '../lib/content-lines.js'
 import { outputWarnings, resolveFolder, type FolderSource } from '../lib/build-flow.js'
 import { isZipPath, zipFolder, type ZippedSite } from '../core/site-zip.js'
 import { publishSite, type SiteInfo } from '../core/client.js'
-import { confirmSite, siteLines, siteSummary } from '../lib/site-format.js'
+import { filesLine, guardSite, siteLines, siteSummary, uploadedFiles } from '../lib/site-format.js'
 
 async function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -85,8 +85,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
             } else {
               // Every file, as a multi-file site (core/site-zip.ts).
               site = await withSpinner('Zipping folder...', () => zipFolder(folder.dir, { includeMaps: cmdOpts.includeMaps === true }), opts)
-              // A folder that isn't a build output: show what will be public, in a terminal, unless --yes.
-              if (folder.build === null && cmdOpts.yes !== true && !shouldOutputJson(opts) && !(await confirmSite(site, folder.dir))) process.exit(0)
+              // A folder that isn't a build output: show what will be public, or refuse loose files without --yes.
+              if (!(await guardSite(site, folder.dir, { build: folder.build !== null, yes: cmdOpts.yes === true, json: shouldOutputJson(opts) }))) process.exit(0)
             }
           } catch (err) {
             outputError({ code: 'VALIDATION', message: (err as Error).message }, opts)
@@ -210,7 +210,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
               }
             : null
         if (shouldOutputJson(opts)) {
-          process.stdout.write(JSON.stringify(build !== null ? { ...result, build } : result, null, 2) + '\n')
+          const uploaded = uploadedFiles(site)
+          process.stdout.write(JSON.stringify({ ...result, ...(build !== null ? { build } : {}), ...(uploaded !== undefined ? { uploaded } : {}) }, null, 2) + '\n')
         } else {
           process.stdout.write('\n')
           const asLogin = usingKey ? ' (via AIRED_API_KEY)' : jwt !== undefined && session !== null ? ` as @${session.user.login}` : ''
@@ -229,6 +230,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
           }
           for (const line of contentLines(result)) process.stdout.write(line + '\n')
           for (const line of siteLines(result as { site?: SiteInfo }, site?.symlinks ?? [], site?.secretLike ?? [])) process.stdout.write(line + "\n")
+          const files = filesLine(site)
+          if (files !== null) process.stdout.write(files + '\n')
           for (const w of warnings) process.stderr.write(pc.yellow(`Warning: ${w}`) + '\n')
           process.stdout.write('\n')
           if (site !== null && build === null) {

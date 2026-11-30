@@ -18,11 +18,11 @@
  *
  * The address-bar URL is a bearer link: anyone it's copied to can use it
  * until it expires. An hour for PIN and people-only sites, like the PDF
- * links a PIN page hands out. A view-limited site's grant lasts
- * VIEW_LIMIT_GRANT_SECONDS and is also bound to the visitor's network (a
- * keyed hash of the IP, never the IP), so a copied link doesn't hand out
- * uncounted views elsewhere; the site route also checks the D1 view count
- * on every request under it. Pages of a people-only site still check the
+ * links a PIN page hands out. A view limit is protected by two things: its
+ * grant lasts only VIEW_LIMIT_GRANT_SECONDS, and it's bound to the
+ * visitor's network (a keyed hash of the IP, never the IP), so a copied
+ * link doesn't hand out uncounted views on another network. Within those
+ * ten minutes on the same network, a copied link works. Pages of a people-only site still check the
  * visitor's own cookie on every page (top-level navigations carry it).
  *
  * No imports, so tests load it directly.

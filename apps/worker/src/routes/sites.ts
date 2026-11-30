@@ -148,6 +148,15 @@ function refuse(c: C, problem: SiteProblem, ent: Entitlements | null, fitsPro: (
 
 class SpamFound extends Error {}
 
+/** A file inside the site that isn't what it says: a .lottie whose zip holds what a site can't. */
+class BadFile extends Error {
+  readonly problem: SiteProblem;
+  constructor(problem: SiteProblem) {
+    super(problem.message);
+    this.problem = problem;
+  }
+}
+
 const dec = new TextDecoder();
 const enc = new TextEncoder();
 
@@ -162,6 +171,12 @@ function fileStore(writer: SetWriter, has: ReadonlySet<string>, limits: SiteLimi
     const html = isHtmlPath(path);
     // SVG and XML can be documents with links and scripts of their own: screened like pages.
     const ext = extensionOf(path);
+    // A .lottie is a zip: its entries go through the same rules as a site's (no programs, no
+    // climbing paths, no symlinks), without needing an index.html.
+    if (ext === "lottie") {
+      const inner = planZip(bytes, { files: limits.files, bytes: limits.fileBytes, fileBytes: limits.fileBytes }, { requireIndex: false });
+      if (!inner.ok) throw new BadFile({ code: inner.problem.code === "file_type_not_allowed" ? "file_type_not_allowed" : "invalid_zip", message: `${path}: ${inner.problem.message}`, path });
+    }
     if (screened && (ext === "svg" || ext === "xml") && detectSpam(dec.decode(bytes), null).spam) throw new SpamFound();
     if (html || extensionOf(path) === "css") {
       const text = dec.decode(bytes);
@@ -260,6 +275,7 @@ async function publishSite(c: C, existingId: string | null): Promise<Response> {
     }
   } catch (err) {
     await writer.abort();
+    if (err instanceof BadFile) return refuse(c, err.problem, ent, () => false);
     if (err instanceof SpamFound) {
       console.log({ event: "spam_rejected", route: "api_sites", reason: "site_page" });
       return apiError(c, 422, "spam_rejected", SPAM_REJECTION);
@@ -316,10 +332,13 @@ async function publishSite(c: C, existingId: string | null): Promise<Response> {
   const body = (await res.json()) as Record<string, unknown>;
   // The new set is live: the one it replaced goes after the answer, and sets left over from
   // failed or replaced uploads once they're older than any upload could still be running.
+  // Never the set the page points at when the cleanup runs: a restore or another update may
+  // have pointed it somewhere since (lib/page-write.ts keeps the live set on a restore).
   c.executionCtx.waitUntil(
     (async () => {
-      if (previous !== null && previous !== writer.set) await dropSet(c.env.PAGES_BUCKET, id, previous);
-      await dropSets(c.env.PAGES_BUCKET, id, writer.set, Date.now() - STALE_SET_MS);
+      const live = setOf(await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`));
+      if (previous !== null && previous !== writer.set && previous !== live) await dropSet(c.env.PAGES_BUCKET, id, previous);
+      if (live !== null) await dropSets(c.env.PAGES_BUCKET, id, live, Date.now() - STALE_SET_MS);
     })().catch((err) => console.error("old site files cleanup failed", { id, err: String(err) })),
   );
   return c.json({

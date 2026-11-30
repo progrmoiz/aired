@@ -32,7 +32,7 @@ import { pushToRoom } from "./room-push.ts";
 import { deletePageLibraryData, setPageForm } from "./library-store.ts";
 import { usesDataLayer } from "./collect-runtime.ts";
 import { deletePageComments } from "./comments-store.ts";
-import { dropSets, entryPutOptions } from "./site-store.ts";
+import { dropSets, entryPutOptions, setOf } from "./site-store.ts";
 
 /**
  * The one way every route creates, updates, deletes or looks up a page in
@@ -171,8 +171,11 @@ export async function updatePage(
   sidecar: DocSidecar | null = null,
   /** Who is updating, for the page's history. */
   author: VersionAuthor = UNKNOWN_AUTHOR,
-  /** A multi-file site's new file set: this write makes it live (lib/site-store.ts). */
-  site: { set: string } | null = null,
+  /**
+   * A multi-file site's new file set: this write makes it live (lib/site-store.ts).
+   * "live": keep whatever set is live right when index.html is written (a restore).
+   */
+  site: { set: string } | "live" | null = null,
 ): Promise<{ metadata: PageMetadata; expiresAt: string | null; htmlEtag: string | null; version: number | null }> {
   const { row, kv } = page;
   const expiresAt = row.permanent ? null : now + DEFAULT_TTL * 1000;
@@ -196,7 +199,10 @@ export async function updatePage(
   } catch (err) {
     console.error({ event: "version_save_failed", id: row.id, error: String(err) });
   }
-  const htmlObj = await env.PAGES_BUCKET.put(`pages/${row.id}/index.html`, html, site !== null ? entryPutOptions(site) : HTML_TYPE);
+  // Read as late as it can be, so a site update that landed meanwhile keeps its new set.
+  const keep = site === "live" ? setOf(await env.PAGES_BUCKET.head(`pages/${row.id}/index.html`)) : null;
+  const entrySite = site === "live" ? (keep !== null ? { set: keep } : null) : site;
+  const htmlObj = await env.PAGES_BUCKET.put(`pages/${row.id}/index.html`, html, entrySite !== null ? entryPutOptions(entrySite) : HTML_TYPE);
   await writeSidecar(env.PAGES_BUCKET, row.id, sidecar);
   const metadata = cacheRecord(updated, kv);
   await env.PAGES_KV.put(kvKeys.page(row.id), serializeMetadata(metadata), kvOptions(expiresAt, now));
