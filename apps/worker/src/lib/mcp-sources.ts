@@ -69,11 +69,15 @@ export function fencedString(v: unknown, max = 400): string | null {
   return v === null || v === undefined || v === "" ? null : `${UNTRUSTED_OPEN} ${remote(v, max)} ${UNTRUSTED_CLOSE}`;
 }
 
-/** A run as agents get it: its error and note (the source's words) fenced. */
+/** Column names are the source's own keys: each fenced. */
+const agentColumns = (v: unknown): unknown => (Array.isArray(v) ? v.map((c) => fencedString(c, 100) ?? "") : v);
+
+/** A run as agents get it: its error, note and column names (the source's words) fenced. */
 function agentRun(r: Record<string, unknown> | null): Record<string, unknown> | null {
   if (r === null) return null;
   const out: Record<string, unknown> = { ...r };
   for (const k of ["error", "note"]) if (typeof r[k] === "string") out[k] = fencedString(r[k]);
+  if (r.columns !== undefined) out.columns = agentColumns(r.columns);
   return out;
 }
 
@@ -83,6 +87,7 @@ function agentSource(s: Record<string, unknown> | null): Record<string, unknown>
   const out: Record<string, unknown> = { ...s };
   if (isObj(s.config) && typeof s.config.server === "string") out.config = { ...s.config, server: maskSecretPath(s.config.server) };
   for (const k of ["last_error", "note"]) if (typeof s[k] === "string") out[k] = fencedString(s[k]);
+  if (s.columns !== undefined) out.columns = agentColumns(s.columns);
   if (isObj(s.mcp)) {
     const mcp: Record<string, unknown> = { ...s.mcp };
     if (typeof s.mcp.server === "string") mcp.server = maskSecretPath(s.mcp.server);
@@ -128,7 +133,7 @@ const sourceShape = z
     last_ok_at: z.string().nullable(),
     last_error: z.string().nullable(),
     rows: z.number().nullable(),
-    columns: z.array(z.string()),
+    columns: z.array(z.string()).describe(`The dataset's column names, the source's own keys. ${FENCED}`),
     next_run_at: z.string().nullable(),
     fail_count: z.number(),
   })
@@ -380,7 +385,7 @@ export function registerSourceTools(server: McpServer, deps: SourceToolDeps): vo
       if (res.status !== 201) return apiFail(res.status, res.body);
       const b = res.body as { connection: Record<string, unknown> | null; authorize_url: string; expires_at: string };
       const text = `A person needs to open this link in a browser signed in to aired, and approve (it works until ${b.expires_at}):\n${b.authorize_url}\nAgents can't approve it. Pass the link to the user, then call list_source_tools with auth oauth once they have.`;
-      const connection = b.connection && typeof b.connection.server === "string" ? { ...b.connection, server: maskSecretPath(b.connection.server) } : b.connection;
+      const connection = b.connection === null ? null : { ...b.connection, ...(typeof b.connection.server === "string" ? { server: maskSecretPath(b.connection.server) } : {}), ...(typeof b.connection.last_error === "string" ? { last_error: fencedString(b.connection.last_error) } : {}) };
       return { content: [{ type: "text" as const, text }], structuredContent: { connection, authorize_url: b.authorize_url, expires_at: b.expires_at } };
     },
   );

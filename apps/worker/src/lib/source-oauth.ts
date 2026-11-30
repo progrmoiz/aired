@@ -24,14 +24,14 @@
  * only), a byte cap and a deadline. The authorization endpoint, which only
  * the browser opens, is checked the same way before aired links to it.
  *
- * No runtime imports beyond source-net, source-mcp, the limits and tldts
- * (the public suffix list, for siteOf).
+ * No runtime imports beyond source-net, source-mcp and the limits. The
+ * public suffix list (tldts) is loaded lazily, only when a sign-in's
+ * metadata is checked (loadPsl), so no other route builds it at cold start.
  */
 
 import { checkSourceUrl, safeFetch, SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
 import { MCP_PROTOCOL_VERSION } from "./source-mcp.ts";
 import { MCP_META_MAX_BYTES } from "./source-limits.ts";
-import { getDomain } from "tldts";
 
 export type OAuthServer = {
   /** The protected resource's identifier, sent as `resource`. */
@@ -100,8 +100,8 @@ export const SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/;
 export function readScopes(offered: string | null): string | null {
   if (offered === null) return null;
   const list = offered.split(/\s+/).filter((x) => SCOPE_TOKEN.test(x));
-  // "read" as a word of the scope, and nothing that also writes or administers (read_write, readwrite, admin:read…).
-  const reads = list.filter((x) => (/(^|[:._\/-])read(only)?($|[:._\/-])/i.test(x) || /^read/i.test(x)) && !/write|admin|manage|delete/i.test(x));
+  // "read" as a word of the scope, and nothing that also changes anything (read_write, readwrite, admin:read, read:edit, readupdate…).
+  const reads = list.filter((x) => (/(^|[:._\/-])read(only)?($|[:._\/-])/i.test(x) || /^read/i.test(x)) && !/write|admin|manage|delete|edit|update|create|modify/i.test(x));
   return reads.length > 0 ? reads.slice(0, 20).join(" ") : null;
 }
 
@@ -140,17 +140,56 @@ async function getJson(url: string, opts: Fetch): Promise<Record<string, unknown
 const UNLISTED_SHARED = ["on.aws", "azurecontainerapps.io", "modal.run", "replit.dev", "repl.co", "ngrok-free.dev", "lovable.app", "val.run"];
 
 /**
- * A host's site: its registrable domain by the public suffix list, private
- * section included (tldts), so tenants of a shared host (a.workers.dev,
- * b.workers.dev; x.a.run.app; an azurewebsites.net app) are different sites.
- * A host under a shared suffix the list lacks, an IP address, or a name
- * with no registrable domain is a site of its own.
+ * Providers whose customers get subdomains, where the public suffix list
+ * lags behind (new AWS regions under execute-api, Azure Front Door's
+ * z01.azurefd.net, railway.app, cloudflareaccess.com, glitch.me…): when the
+ * registrable domain comes out as one of these provider domains or anything
+ * under one, the full host is its own site, never one site with every
+ * other customer.
  */
-export function siteOf(host: string): string {
+const BARE_PROVIDER_DOMAINS = new Set([
+  "amazonaws.com", "awsapprunner.com", "amplifyapp.com", "elasticbeanstalk.com", "on.aws",
+  "azurefd.net", "azureedge.net", "azure-api.net", "azurewebsites.net", "azurestaticapps.net", "cloudapp.net", "cloudapp.azure.com", "azure.com", "windows.net", "trafficmanager.net",
+  "railway.app", "cloudflareaccess.com", "workers.dev", "pages.dev", "glitch.me", "herokuapp.com", "onrender.com", "fly.dev", "vercel.app", "netlify.app",
+  "appspot.com", "cloudfunctions.net", "run.app", "firebaseapp.com", "web.app", "ondigitalocean.app", "digitaloceanspaces.com", "github.io", "gitlab.io", "ngrok.app", "ngrok.io",
+]);
+
+/**
+ * Pairs of hosts one provider uses for its consent page and its token
+ * endpoint on different registrable domains, which the same-site rule
+ * would otherwise refuse (Google: accounts.google.com and
+ * oauth2.googleapis.com). Exact hosts, both ways.
+ */
+const KNOWN_PROVIDER_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["accounts.google.com", "oauth2.googleapis.com"],
+  ["accounts.google.com", "www.googleapis.com"],
+  ["accounts.google.com", "openidconnect.googleapis.com"],
+];
+
+/** The public suffix list's registrable-domain lookup (tldts). */
+export type Psl = (host: string, opts: { allowPrivateDomains: boolean }) => string | null;
+
+/** Load the public suffix list: only when a sign-in's metadata is checked. */
+export async function loadPsl(): Promise<Psl> {
+  return (await import("tldts")).getDomain;
+}
+
+/**
+ * A host's site: its registrable domain by the public suffix list, private
+ * section included, so tenants of a shared host (a.workers.dev,
+ * b.workers.dev; x.a.run.app; an azurewebsites.net app) are different sites.
+ * A host under a shared suffix the list lacks, one whose registrable domain
+ * comes out as a bare provider domain, an IP address, or a name with no
+ * registrable domain is a site of its own.
+ */
+export function siteOf(host: string, psl: Psl): string {
   const h = host.toLowerCase().replace(/\.$/, "");
   if (h.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(h)) return h;
   if (UNLISTED_SHARED.some((s) => h === s || h.endsWith(`.${s}`))) return h;
-  return getDomain(h, { allowPrivateDomains: true }) ?? h;
+  const d = psl(h, { allowPrivateDomains: true });
+  // A provider domain, or a shard of one the list stops at (z01.azurefd.net): the host alone.
+  if (d === null || [...BARE_PROVIDER_DOMAINS].some((p) => d === p || d.endsWith(`.${p}`))) return h;
+  return d;
 }
 
 const parses = (raw: string): boolean => {
@@ -162,11 +201,13 @@ const parses = (raw: string): boolean => {
   }
 };
 
-/** Whether an endpoint belongs to the issuer: its origin, or the same site. */
-export function sameSite(endpoint: string, issuer: string): boolean {
+/** Whether an endpoint belongs with another (the issuer, or the sign-in page): its origin, the same site, or a known provider pair. */
+export function sameSite(endpoint: string, other: string, psl: Psl): boolean {
   const e = new URL(endpoint);
-  const i = new URL(issuer);
-  return e.origin === i.origin || siteOf(e.hostname) === siteOf(i.hostname);
+  const i = new URL(other);
+  if (e.origin === i.origin) return true;
+  if (KNOWN_PROVIDER_PAIRS.some(([a, b]) => (e.hostname === a && i.hostname === b) || (e.hostname === b && i.hostname === a))) return true;
+  return siteOf(e.hostname, psl) === siteOf(i.hostname, psl);
 }
 
 /** An endpoint the metadata names: https and public, or the sign-in can't go on. */
@@ -240,9 +281,10 @@ export async function discoverOAuth(server: string, challenge: string | undefine
   if (typeof meta.issuer !== "string" || norm(meta.issuer) !== norm(issuer)) throw new SourceFetchError("http_error", "The authorization server's metadata names another issuer, so aired won't use it.");
   const methods = Array.isArray(meta.code_challenge_methods_supported) ? meta.code_challenge_methods_supported : [];
   if (!methods.includes("S256")) throw new SourceFetchError("http_error", "The authorization server doesn't support PKCE (S256), so aired won't sign in with it.");
+  const psl = await loadPsl();
   if (!ownClient) {
     for (const [what, raw] of [["authorization endpoint", meta.authorization_endpoint], ["token endpoint", meta.token_endpoint], ["registration endpoint", meta.registration_endpoint]] as const) {
-      if (typeof raw === "string" && parses(raw) && !sameSite(raw, meta.issuer)) {
+      if (typeof raw === "string" && parses(raw) && !sameSite(raw, meta.issuer, psl)) {
         throw new SourceFetchError("http_error", `The authorization server's ${what} is on another site than the server itself (${new URL(raw).hostname}), so aired won't sign in with it. If you registered an app there yourself, pass its client id.`);
       }
     }
@@ -250,7 +292,7 @@ export async function discoverOAuth(server: string, challenge: string | undefine
     // The owner's own app lives where its consent page is: the code, the verifier and the client's
     // secret only ever go to that same site, never to a token endpoint the server picked elsewhere.
     for (const [what, raw] of [["token endpoint", meta.token_endpoint], ["registration endpoint", meta.registration_endpoint]] as const) {
-      if (typeof raw === "string" && parses(raw) && !sameSite(raw, meta.authorization_endpoint)) {
+      if (typeof raw === "string" && parses(raw) && !sameSite(raw, meta.authorization_endpoint, psl)) {
         throw new SourceFetchError("http_error", `The authorization server's ${what} (${new URL(raw).hostname}) isn't on the same site as its sign-in page (${new URL(meta.authorization_endpoint).hostname}), so aired won't send your app's code or secret there.`);
       }
     }
