@@ -107,6 +107,8 @@ authSso.get('/sso/callback', rateLimit(TIERS.oauth_init), async (c) => {
   const subject = `${profile.organizationId}:${profile.id}`;
   const linkedId = await findIdentityUser(c.env.DB, 'sso', subject);
   if (linkedId !== null) {
+    // The company just vouched for the address again: keep it fresh for joining by domain (lib/users.ts).
+    await linkIdentity(c.env.DB, { provider: 'sso', subject, userId: linkedId, email: profile.email, emailVerified: true, freshEmail: true }, new Date().toISOString());
     const rec = await loadUserRecord(c.env.PAGES_KV, linkedId);
     const user = { id: linkedId, login: rec?.login ?? loginFor(profile.email, null), email: rec?.email ?? profile.email, name: rec?.name ?? null };
     return finishSso(c, found.ws.id, found.sso, profile, user);
@@ -123,9 +125,13 @@ authSso.get('/sso/callback', rateLimit(TIERS.oauth_init), async (c) => {
   const token = generateOpaqueId();
   const pending: Pending = { workspaceId: found.ws.id, profile, existingUserId: owner.kind === 'one' ? owner.userId : null };
   try {
-    await c.env.PAGES_KV.put(PENDING_KEY(token), JSON.stringify(pending), { expirationTtl: PENDING_SECONDS });
+    const now = Date.now();
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM sso_pending WHERE expires_at < ?').bind(now - PENDING_SECONDS * 1000),
+      c.env.DB.prepare('INSERT INTO sso_pending (id, payload, expires_at) VALUES (?, ?, ?)').bind(token, JSON.stringify(pending), now + PENDING_SECONDS * 1000),
+    ]);
   } catch (err) {
-    console.error('Failed to write SSO pending KV:', err);
+    console.error('Failed to store the SSO pending sign-in:', err);
     return failed(c, 'unavailable');
   }
   setCookie(c, PENDING_COOKIE, token, { secure: true, httpOnly: true, sameSite: 'Lax', path: '/auth/sso', maxAge: PENDING_SECONDS });
@@ -136,7 +142,6 @@ authSso.get('/sso/callback', rateLimit(TIERS.oauth_init), async (c) => {
 type Pending = { workspaceId: number; profile: SsoProfile; existingUserId: number | null };
 const PENDING_COOKIE = 'aired_sso_pending';
 const PENDING_SECONDS = 600;
-const PENDING_KEY = (token: string) => `sso_pending:${token}`;
 
 /** The form's token: tied to this pending sign-in, unknowable to another site (the pending id is in an HttpOnly cookie). */
 async function confirmToken(secret: string, pendingId: string): Promise<string> {
@@ -145,11 +150,27 @@ async function confirmToken(secret: string, pendingId: string): Promise<string> 
   return [...mac].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** The pending sign-in this browser's cookie names, while it's open (not expired, not claimed). */
 async function readPending(c: C): Promise<{ id: string; pending: Pending } | null> {
   const id = getCookie(c, PENDING_COOKIE);
   if (!id || !/^[0-9a-f-]{36}$/.test(id)) return null;
-  const raw = await c.env.PAGES_KV.get(PENDING_KEY(id));
-  if (raw === null) return null;
+  const row = await c.env.DB
+    .prepare('SELECT payload FROM sso_pending WHERE id = ? AND claimed_at IS NULL AND expires_at > ?')
+    .bind(id, Date.now())
+    .first<{ payload: string }>();
+  return row === null ? null : parsePending(id, row.payload);
+}
+
+/** Take the pending sign-in: one UPDATE that only one request can win, so a double click can't make two accounts. */
+async function claimPending(c: C, id: string): Promise<boolean> {
+  const row = await c.env.DB
+    .prepare('UPDATE sso_pending SET claimed_at = ? WHERE id = ? AND claimed_at IS NULL AND expires_at > ? RETURNING id')
+    .bind(Date.now(), id, Date.now())
+    .first();
+  return row !== null;
+}
+
+function parsePending(id: string, raw: string): { id: string; pending: Pending } | null {
   try {
     return { id, pending: JSON.parse(raw) as Pending };
   } catch {
@@ -199,8 +220,8 @@ authSso.post('/sso/confirm', async (c) => {
   if (pending.existingUserId !== null && !(c.get('via') === 'cookie' && session != null && session.id === pending.existingUserId)) {
     return c.json({ error: 'Sign in to your aired account first.', location: '/auth/login?return=%2Fauth%2Fsso%2Fconfirm' }, 403);
   }
-  // Used once.
-  await c.env.PAGES_KV.delete(PENDING_KEY(found.id)).catch(() => {});
+  // Used once: a second request (a double click, a retry) loses here.
+  if (!(await claimPending(c, found.id))) return c.json({ error: 'This sign-in expired or was already used. Start again.', location: '/auth/login?error=sso_expired' }, 410);
   deleteCookie(c, PENDING_COOKIE, { path: '/auth/sso', secure: true });
   const ws = await ssoWorkspace(c, await getWorkspace(c.env.DB, pending.workspaceId));
   if (ws === null) return c.json({ error: 'That team doesn\'t use company sign-in any more.', location: '/auth/login?error=sso_unknown' }, 409);
@@ -276,9 +297,9 @@ function confirmPage(o: { nonce: string; workspace: string; email: string; kind:
   const email = escapeHtml(o.email);
   const what =
     o.kind === 'new'
-      ? `This makes a new aired account for <b>${email}</b> and signs you in to ${ws}.`
+      ? `This makes a new aired account for <b>${email}</b> and signs you in to ${ws}. ${ws}'s company sign-in will be able to open this whole account.`
       : o.kind === 'link'
-        ? `This connects your company sign-in to your aired account <b>${email}</b>. From now on you can sign in to ${ws} with it.`
+        ? `This connects your company sign-in to your aired account <b>${email}</b>. After that, ${ws}'s company sign-in can open your whole aired account, your personal pages included, not just the team's.`
         : `You already have an aired account with <b>${email}</b>. Sign in to it the way you usually do, then come back here to connect your company sign-in.`;
   const button =
     o.kind === 'sign_in_first'

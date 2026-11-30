@@ -30,7 +30,8 @@ import {
   removeDomain,
   requestToJoin,
   setDirectory,
-  claimDirectoryEvent,
+  directoryEventSkipped,
+  recordDirectoryEvent,
   setJoinMode,
   ssoByDirectory,
   ssoByOrganization,
@@ -463,37 +464,41 @@ business.post('/workos/webhook', async (c) => {
   const now = Date.now();
   if (evt.kind === 'ignore') return c.json({ ok: true });
   // A replayed event, or one older than what was already applied to the same
-  // user, group or membership: skipped. If applying fails, the claim is taken
-  // back so WorkOS's retry applies it.
-  let release: (() => Promise<void>) | null;
+  // user, group or membership: skipped. Recorded only once it's applied, so a
+  // failed apply leaves nothing behind and WorkOS's retry applies it.
+  const claim = { id: evt.eventId, at: evt.eventAt, directoryId: evt.directoryId, objectKey: directoryObjectKey(evt) };
   try {
-    release = await claimDirectoryEvent(c.env.DB, { id: evt.eventId, at: evt.eventAt, directoryId: evt.directoryId, objectKey: directoryObjectKey(evt) }, now);
+    if (await directoryEventSkipped(c.env.DB, claim)) return c.json({ ok: true, skipped: true });
   } catch (err) {
-    console.error('directory event claim failed', { err: String(err) });
+    console.error('directory event check failed', { err: String(err) });
     return c.json({ error: 'Try again' }, 500);
   }
-  if (release === null) return c.json({ ok: true, skipped: true });
   try {
     if (evt.kind === 'directory') {
       const sso = await ssoByOrganization(c.env.DB, evt.organizationId);
       if (sso !== null) await setDirectory(c.env.DB, sso.workspaceId, evt.active ? evt.directoryId : null, now);
-      return c.json({ ok: true });
+    } else {
+      const sso = await ssoByDirectory(c.env.DB, evt.directoryId);
+      if (sso === null) return c.json({ ok: true });
+      // Only while the workspace still has Business and the SCIM add-on (not recorded: it may come back).
+      const ws = await c.env.DB.prepare('SELECT plan, addons FROM workspaces WHERE id = ? AND deleted_at IS NULL').bind(sso.workspaceId).first<{ plan: string; addons: string | null }>();
+      if (ws === null || ws.plan !== 'business' || !(ws.addons ?? '').includes('"scim"')) return c.json({ ok: true, skipped: true });
+      if (evt.kind === 'user') await syncDirectoryUser(c.env.DB, sso, { directoryUserId: evt.userId, email: evt.email, active: evt.active }, now);
+      else if (evt.kind === 'group') await syncDirectoryGroup(c.env.DB, sso.workspaceId, { id: evt.groupId, name: evt.name, deleted: evt.deleted }, now);
+      else await syncDirectoryGroupMember(c.env.DB, sso.workspaceId, evt.groupId, evt.userId, evt.added, now);
     }
-    const sso = await ssoByDirectory(c.env.DB, evt.directoryId);
-    if (sso === null) return c.json({ ok: true });
-    // Only while the workspace still has Business and the SCIM add-on.
-    const ws = await c.env.DB.prepare('SELECT plan, addons FROM workspaces WHERE id = ? AND deleted_at IS NULL').bind(sso.workspaceId).first<{ plan: string; addons: string | null }>();
-    if (ws === null || ws.plan !== 'business' || !(ws.addons ?? '').includes('"scim"')) return c.json({ ok: true, skipped: true });
-    if (evt.kind === 'user') await syncDirectoryUser(c.env.DB, sso, { directoryUserId: evt.userId, email: evt.email, active: evt.active }, now);
-    else if (evt.kind === 'group') await syncDirectoryGroup(c.env.DB, sso.workspaceId, { id: evt.groupId, name: evt.name, deleted: evt.deleted }, now);
-    else await syncDirectoryGroupMember(c.env.DB, sso.workspaceId, evt.groupId, evt.userId, evt.added, now);
-    return c.json({ ok: true });
   } catch (err) {
     console.error('directory sync failed', { err: String(err) });
-    await release().catch((e: unknown) => console.error('directory event release failed', { err: String(e) }));
-    // 500: WorkOS retries.
+    // 500: WorkOS retries; nothing was recorded, so the retry applies it.
     return c.json({ error: 'Try again' }, 500);
   }
+  try {
+    await recordDirectoryEvent(c.env.DB, claim, now);
+  } catch (err) {
+    // Applied but not recorded: a retry applies it again, which the sync tolerates.
+    console.error('directory event record failed', { err: String(err) });
+  }
+  return c.json({ ok: true });
 });
 
 export { business };

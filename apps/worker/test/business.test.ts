@@ -631,3 +631,56 @@ test("a Directory Sync event whose apply fails is taken back, so the retry appli
   // And now it's a replay.
   assert.equal((await json(await hook(s, evt))).skipped, true);
 });
+
+// ---- Round-5 review fixes ---------------------------------------------------
+
+test("round 5 a) an event applied but not recorded is applied again on retry, then recorded", async () => {
+  const s = setup();
+  const { id } = await ssoReady(s, { scim: true });
+  await hook(s, { event: "dsync.activated", data: { id: "dir_1", organization_id: ORG } });
+  verifiedIdentity(s, 10, "kim@acme.com");
+  const evt = { id: "event_rec", created_at: new Date(Date.now() + 60_000).toISOString(), event: "dsync.user.created", data: { id: "du_r", directory_id: "dir_1", email: "kim@acme.com", state: "active" } };
+  s.d1.fail(/INSERT OR IGNORE INTO workspace_directory_events/);
+  assert.equal((await hook(s, evt)).status, 200, "applied; the record failed quietly");
+  s.d1.fail(null);
+  assert.equal((s.raw.prepare("SELECT status FROM workspace_members WHERE workspace_id = ? AND user_id = 10").get(id) as any).status, "active");
+  assert.equal(s.raw.prepare("SELECT 1 FROM workspace_directory_events WHERE event_id = 'event_rec'").get(), undefined);
+  // The retry applies again (harmless) and is recorded this time; the next is a replay.
+  assert.equal((await json(await hook(s, evt))).skipped, undefined);
+  assert.equal((await json(await hook(s, evt))).skipped, true);
+});
+
+test("round 5 b) a double click on a new-account confirm makes one account", async () => {
+  const s = setup();
+  await ssoReady(s);
+  const cb = await ssoSignIn(s, { id: "prof_d", email: "dbl@acme.com", organization_id: ORG, connection_id: "conn_1" });
+  const pending = /aired_sso_pending=([^;,]+)/.exec(cb.headers.get("Set-Cookie") ?? "")![1]!;
+  const page = await (await s.call("/auth/sso/confirm", { headers: { Cookie: `aired_sso_pending=${pending}` } })).text();
+  const token = /token:"([0-9a-f]{64})"/.exec(page)![1]!;
+  const post = () => s.call("/auth/sso/confirm", { method: "POST", body: JSON.stringify({ token }), headers: { "Content-Type": "application/json", "X-Aired-Request": "1", Cookie: `aired_sso_pending=${pending}` } });
+  const results = await Promise.all([post(), post(), post()]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 410, 410]);
+  assert.equal((s.raw.prepare("SELECT count(*) AS n FROM users WHERE email = 'dbl@acme.com'").get() as any).n, 1);
+  // Stored in D1, claimed once.
+  assert.ok((s.raw.prepare("SELECT claimed_at FROM sso_pending").get() as any).claimed_at > 0);
+});
+
+test("round 5 c) the confirm page says the company's sign-in can open the whole account", async () => {
+  const s = setup();
+  await ssoReady(s);
+  verifiedIdentity(s, 10, "kim@acme.com");
+  const linkPage = await confirmSso(s, await ssoSignIn(s, { id: "prof_k", email: "kim@acme.com", organization_id: ORG, connection_id: "conn_1" }), { "X-Test-User": "10", "X-Test-Via": "cookie" });
+  assert.match(linkPage.page, /company sign-in can open your whole aired account, your personal pages included/);
+  const newPage = await confirmSso(s, await ssoSignIn(s, { id: "prof_n2", email: "new2@acme.com", organization_id: ORG, connection_id: "conn_1" }));
+  assert.match(newPage.page, /company sign-in will be able to open this whole account/);
+});
+
+test("round 5 d) a later straight-in company sign-in keeps the address fresh", async () => {
+  const s = setup();
+  await ssoReady(s);
+  const profile = { id: "prof_f", email: "fresh@acme.com", organization_id: ORG, connection_id: "conn_1" };
+  await confirmSso(s, await ssoSignIn(s, profile));
+  s.raw.prepare("UPDATE identities SET email_verified_at = 1 WHERE provider = 'sso'").run();
+  assert.equal((await ssoSignIn(s, profile)).headers.get("Location"), "/dashboard", "straight in");
+  assert.ok((s.raw.prepare("SELECT email_verified_at FROM identities WHERE provider = 'sso'").get() as any).email_verified_at > Date.now() - 60_000);
+});
