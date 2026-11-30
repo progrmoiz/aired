@@ -689,7 +689,11 @@ test("spam in any page of a site is refused for anonymous publishers", async () 
 
 test("a PIN site: the gate, then a signed folder for its files and pages; the view counted once", async () => {
   const t = await setup();
-  const res = await t.publishZip(makeZip(BASIC), { pin: "4321" });
+  // A password needs an account (lib/free-limits.ts), for a site as for a page.
+  const anon = await t.publishZip(makeZip(BASIC), { pin: "4321" });
+  assert.equal(anon.status, 403);
+  assert.equal((anon.body.error as { code: string }).code, "sign_in_required");
+  const res = await t.publishZip(makeZip(BASIC), { pin: "4321" }, { user: 7 });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const id = res.body.id as string;
   // Nothing without the PIN: the page asks, the files refuse.
@@ -911,7 +915,8 @@ test("spam in an SVG or XML file is refused like a page's", async () => {
 
 test("an embed of a gated site refuses its files too", async () => {
   const t = await setup();
-  const res = await t.publishZip(makeZip(BASIC), { pin: "1234" });
+  const res = await t.publishZip(makeZip(BASIC), { pin: "1234" }, { user: 7 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
   const id = res.body.id as string;
   const file = await t.fetch(`/embed/${id}/assets/app.css`);
   const text = await file.text();
