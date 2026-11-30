@@ -8,11 +8,12 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { UserBadge } from '@/components/account-menu'
+import { CustomDomainCard } from '@/components/custom-domain-card'
 import { ViewHeader } from '@/components/common'
-import { type User, SIGN_IN, afterSignOut, initialOf, mutate, readJson, signOut as signOutNow } from '@/lib/api'
+import { type Page, type User, SIGN_IN, afterSignOut, initialOf, mutate, readJson, signOut as signOutNow } from '@/lib/api'
 import { formatDate } from '@/lib/format'
 
-export function AccountView({ user }: { user: User | null }) {
+export function AccountView({ user, pages = [] }: { user: User | null; pages?: Page[] }) {
   const [signingOut, setSigningOut] = useState(false)
   const signOut = async () => {
     setSigningOut(true)
@@ -40,6 +41,8 @@ export function AccountView({ user }: { user: User | null }) {
           </dl>
         )}
       </Card>
+
+      <CustomDomainCard pages={pages} />
 
       <Card className="gap-3 px-5 py-5">
         <div>

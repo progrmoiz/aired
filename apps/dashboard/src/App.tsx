@@ -132,7 +132,7 @@ export default function App() {
         {view === 'share' && <PageView sub={sub} section="access" pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} />}
         {view === 'connect' && <ConnectView onSetup={openSetup} sub={sub} />}
         {view === 'billing' && <BillingView {...planApi} />}
-        {view === 'account' && <AccountView user={user} />}
+        {view === 'account' && <AccountView user={user} pages={pages.status === 'ready' ? pages.pages : []} />}
         {view === 'brand' && <DesignSystemsView sub={sub} />}
         {view === 'transfer' && <TransferView onAccepted={reloadPages} />}
       </main>

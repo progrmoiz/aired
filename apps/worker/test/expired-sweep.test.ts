@@ -182,7 +182,8 @@ test("index.ts wires the cron to the sweep through kvKeys.page and the pages/ pr
   assert.match(code, /PAGES_KV\.get\(kvKeys\.page\(id\)\)\) !== null/);
   assert.match(code, /PAGES_BUCKET\.list\(\{ prefix: "pages\/"/);
   assert.match(code, /etag: o\.etag/);
-  assert.match(code, /fetch: app\.fetch/);
+  // The site's app answers every request for aired's own host (custom domains go to routes/custom-host.ts).
+  assert.match(code, /: app\.fetch\(req, env, ctx\);/);
   const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
   assert.match(toml, /\[triggers\]\s*\ncrons = \["\*\/5 \* \* \* \*"\]/);
 });

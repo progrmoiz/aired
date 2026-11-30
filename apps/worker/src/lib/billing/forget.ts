@@ -74,6 +74,10 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM brand_kits WHERE owner_id = ?').bind(uid),
     // Its "no default" choice for design systems.
     db.prepare('DELETE FROM design_system_prefs WHERE owner_id = ?').bind(uid),
+    // Custom domains stop serving and lose their owner; the cron deletes them
+    // at Cloudflare, then the rows (lib/custom-domains.ts runDomainChecks).
+    db.prepare('DELETE FROM custom_domain_paths WHERE domain_id IN (SELECT id FROM custom_domains WHERE user_id = ?)').bind(uid),
+    db.prepare("UPDATE custom_domains SET status = 'removing', user_id = NULL, default_page_id = NULL WHERE user_id = ?").bind(uid),
     // Which upgrade prompts it saw and clicked (the anonymous totals stay).
     db.prepare('DELETE FROM upgrade_prompt_marks WHERE user_id = ?').bind(uid),
     db.prepare('DELETE FROM api_keys WHERE user_id = ?').bind(uid),

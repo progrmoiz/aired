@@ -27,6 +27,9 @@ import { pruneLibraryData } from "./lib/library-store.ts";
 import { pruneComments } from "./lib/comments-store.ts";
 import { pruneTransfers } from "./lib/transfer.ts";
 import { transferPage } from "./routes/transfers.ts";
+import { customHostOf, serveCustomHost } from "./routes/custom-host.ts";
+import { runDomainChecks } from "./lib/custom-domains.ts";
+import { saasConfig } from "./lib/cf-saas.ts";
 import { handleMcp } from "./routes/mcp.js";
 import { og } from "./routes/og.js";
 import { auth } from "./routes/auth.js";
@@ -415,6 +418,11 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["open_alerts", (e) => runOpenAlerts(e).then(() => undefined)],
     // Link-preview screenshots put off by a burst of updates (lib/og-render.ts).
     ["og_shots_due", (e) => runDueShots(e, parseMetadata).then(() => undefined)],
+    // Custom domains: pending ones checked with Cloudflare, removals finished (lib/custom-domains.ts).
+    ["custom_domains", async (e) => {
+      const r = await runDomainChecks(e.DB, saasConfig(e), Date.now());
+      if (r.checked + r.removed + r.expired + r.pruned > 0) log("info", "custom_domains", r);
+    }],
   ];
   let failure: unknown = null;
   for (const [job, run] of jobs) {
@@ -432,7 +440,11 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
 export { PageRoom } from "./lib/page-room.ts";
 
 export default {
-  fetch: app.fetch,
+  // A request for an owner's custom domain never reaches the site's routes,
+  // middleware or cookies: only its pages are served there (routes/custom-host.ts).
+  fetch(req: Request, env: Env, ctx: ExecutionContext) {
+    return customHostOf(req, env) !== null ? serveCustomHost(req, env, ctx) : app.fetch(req, env, ctx);
+  },
   scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil(runScheduled(controller.cron, env));
   },

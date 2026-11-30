@@ -121,6 +121,9 @@ export const TIERS = {
   transfer_offer: { bucketPrefix: 'rl:xfer',  limit: 20, windowSeconds: 3600, durable: true },
   // Reading, accepting and declining an offer by its code, per caller (or IP).
   transfer_code: { bucketPrefix: 'rl:xcode',  limit: 60, windowSeconds: 3600 },
+  // Custom domains (routes/domains.ts), per account, durable: adding one and
+  // each status check call Cloudflare's API.
+  domains:       { bucketPrefix: 'rl:dom',    limit: 120, windowSeconds: 3600, durable: true },
   // CLI device sign-in polls: one every 5 seconds for up to 10 minutes.
   device_poll:   { bucketPrefix: 'rl:devpoll', limit: 400, windowSeconds: 3600 },
 } as const satisfies Record<string, RateLimitTier>;

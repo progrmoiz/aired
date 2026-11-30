@@ -164,6 +164,17 @@ export type Env = {
   SOURCES_KEY?: string;
   EMAIL_FROM?: string;
   EMAIL_MODE?: string;
+  /**
+   * Custom domains (lib/cf-saas.ts, docs/plan/custom-domains-setup.md): the
+   * aired.sh zone id and a token with "SSL and Certificates: Edit" on it.
+   * Both unset: custom domains are off (adding one answers 503).
+   */
+  CF_SAAS_ZONE_ID?: string;
+  CF_SAAS_API_TOKEN?: string;
+  /** What customers point their CNAME at. Default customers.aired.sh. */
+  CF_SAAS_CNAME_TARGET?: string;
+  /** Cloudflare's API origin; tests point it at a mock. */
+  CF_API_BASE?: string;
 };
 
 export type AppBindings = {
