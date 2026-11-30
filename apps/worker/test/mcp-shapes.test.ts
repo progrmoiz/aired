@@ -133,5 +133,5 @@ test("both servers declare an outputSchema on every tool and keep their hints", 
     assert.equal((code.match(/registerTool\(/g) ?? []).length, names.length);
   }
   // Every success path of the stdio tools returns structured content.
-  assert.equal((stdio.match(/structuredContent:/g) ?? []).length, 20);
+  assert.equal((stdio.match(/structuredContent:/g) ?? []).length, 21);
 });

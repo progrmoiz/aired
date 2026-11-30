@@ -85,7 +85,7 @@ test("wiring: only an API key or an MCP OAuth token signs MCP callers in, and th
   assert.match(mcp, /if \(isTokenUpdate\) return signedIn !== null \? publishUpdateResult\(res\.body, null\) : anonymousUpdateResult\(res\.body\);/);
   // update_page, delete_page, duplicate_page, get_page, check_page, export_pdf, export_page, get_responses, list_comments, update_data, list_versions, diff_versions, restore_version,
   // set_db_rules, query_page_data and export_page_data check the id; set_options and write_page_data check args.id.
-  assert.equal((mcp.match(/if \(!PAGE_ID\.test\(id\)\) return badId\(\);/g) ?? []).length, 15);
+  assert.equal((mcp.match(/if \(!PAGE_ID\.test\(id\)\) return badId\(\);/g) ?? []).length, 16);
   assert.equal((mcp.match(/if \(!PAGE_ID\.test\(args\.id\)\) return badId\(\);/g) ?? []).length, 2);
   // Signed-in callers are screened for spam on anonymous pages (lib/pages-service.ts).
   const service = readFileSync(new URL("../src/lib/pages-service.ts", import.meta.url), "utf8");
