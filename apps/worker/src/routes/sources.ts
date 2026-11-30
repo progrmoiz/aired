@@ -62,7 +62,7 @@ import {
   sealFlow,
   type ConnectionRow,
 } from "../lib/source-connections.ts";
-import { CALLBACK_PATH } from "./source-connect.ts";
+import { CALLBACK_PATH, OWN_CALLBACK_PATH } from "./source-connect.ts";
 import { deletePageDataset, writePageData } from "../lib/page-data-write.ts";
 
 /**
@@ -928,10 +928,10 @@ sources.post("/sources/connections", requireCsrfHeader, rateLimit(TIERS.oauth_in
     if (!authCheck.ok) return apiError(c, 422, "source_failed", `The server's sign-in page can't be used: ${authCheck.error}`);
     // A client id the owner brought stays theirs; otherwise aired's one registration with this server, shared by every sign-in.
     // Each shared registration has its own redirect URI (…/callback/<id>), and the callback checks a code came back
-    // to the registration its flow was for. A client the owner brings comes back to the plain …/callback.
+    // to the registration its flow was for. A client the owner brings comes back to /connect/mcp/own.
     let client: OAuthClient;
     let clientRef: string | null = null;
-    let redirectUri = `${site}${CALLBACK_PATH}`;
+    let redirectUri = `${site}${OWN_CALLBACK_PATH}`;
     if (typeof body.client_id === "string") {
       const post = as.token_auth_methods.includes("client_secret_post") && !as.token_auth_methods.includes("client_secret_basic");
       client = { client_id: body.client_id, client_secret: clientSecret, token_auth: clientSecret === null ? "none" : post ? "client_secret_post" : "client_secret_basic" };

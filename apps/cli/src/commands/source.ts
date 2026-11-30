@@ -258,7 +258,7 @@ export function makeSourceCommand(globalOpts: () => GlobalOpts): Command {
     .command('connect')
     .description('Sign in to a remote MCP server with OAuth, so your mcp sources call it as you. Prints a link to open in your browser')
     .argument('<server>', "The MCP server's https address")
-    .option('--client-id <id>', "A client id you registered, when the server doesn't let apps register themselves")
+    .option('--client-id <id>', "A client id you registered, when the server doesn't let apps register themselves (its redirect URI: <aired site>/connect/mcp/own)")
     .option('--client-secret-env <VAR>', 'That client\'s secret, from an environment variable')
     .option('--scope <scopes>', 'OAuth scopes to ask for (default: only the read scopes the server offers)')
     .option('--no-open', "Don't open the browser, just print the link")

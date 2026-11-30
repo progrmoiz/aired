@@ -13,8 +13,10 @@ import { completeConnection, failFlow, openFlow, parkFlow, sealConnection, sealF
 
 /**
  * Where a remote MCP server's sign-in comes back to (lib/source-oauth.ts):
- * - GET /connect/mcp/callback  the authorization server's redirect: the
- *   state (one use, 15 minutes) and the issuer are checked, the code is
+ * - GET /connect/mcp/callback/<registration id>, and /connect/mcp/own for a
+ *   client id the owner brought: the authorization server's redirect. The
+ *   path must be the flow's own, the state (one use, 15 minutes) and the
+ *   issuer are checked, the code is
  *   traded with the PKCE verifier. Signed in to aired as the account that
  *   started it: connected. Signed in as someone else: refused, nothing
  *   kept. Not signed in: the tokens wait behind a one-use finish token and
@@ -27,6 +29,13 @@ const sourceConnect = new Hono<AppBindings>();
 
 /** The one redirect URI aired registers with MCP authorization servers. */
 export const CALLBACK_PATH = "/connect/mcp/callback";
+/**
+ * Where a sign-in with a client id the owner registered comes back. Not under
+ * CALLBACK_PATH: a provider that accepts sub-paths of a registered redirect
+ * URI must not take a code for one of aired's registrations here, or the
+ * other way round. The owner registers <site>/connect/mcp/own with their app.
+ */
+export const OWN_CALLBACK_PATH = "/connect/mcp/own";
 const FINISH_PATH = "/connect/mcp/finish";
 /** A parked sign-in waits this long for the owner to sign in to aired. */
 const FINISH_SECONDS = 10 * 60;
@@ -71,7 +80,7 @@ async function connected(c: Context<AppBindings>, row: ConnectionRow, flow: Flow
 
 /**
  * The callback. A shared registration's code comes back to …/callback/<its
- * id>, a client the owner brought to …/callback: a flow is only finished on
+ * id>, a client the owner brought to /connect/mcp/own: a flow is only finished on
  * the path its own client was registered with (so a code issued for one
  * registration can't be replayed into another's flow).
  */
@@ -135,7 +144,7 @@ async function callback(c: Context<AppBindings>, ref: string | null): Promise<Re
   return c.redirect(`/auth/login?return=${encodeURIComponent(`${FINISH_PATH}?t=${finish}`)}`, 302);
 }
 
-sourceConnect.get(CALLBACK_PATH, rateLimit(TIERS.oauth_init), (c) => callback(c, null));
+sourceConnect.get(OWN_CALLBACK_PATH, rateLimit(TIERS.oauth_init), (c) => callback(c, null));
 sourceConnect.get(`${CALLBACK_PATH}/:ref{ocl_[A-Za-z0-9_-]{12}}`, rateLimit(TIERS.oauth_init), (c) => callback(c, c.req.param("ref") ?? null));
 
 sourceConnect.get(FINISH_PATH, rateLimit(TIERS.oauth_init), async (c) => {

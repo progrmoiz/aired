@@ -24,12 +24,14 @@
  * only), a byte cap and a deadline. The authorization endpoint, which only
  * the browser opens, is checked the same way before aired links to it.
  *
- * No runtime imports beyond source-net, source-mcp and the limits.
+ * No runtime imports beyond source-net, source-mcp, the limits and tldts
+ * (the public suffix list, for siteOf).
  */
 
 import { checkSourceUrl, safeFetch, SourceFetchError, type SafeFetchOptions } from "./source-net.ts";
 import { MCP_PROTOCOL_VERSION } from "./source-mcp.ts";
 import { MCP_META_MAX_BYTES } from "./source-limits.ts";
+import { getDomain } from "tldts";
 
 export type OAuthServer = {
   /** The protected resource's identifier, sent as `resource`. */
@@ -92,10 +94,14 @@ export function bearerParams(header: string | undefined | null): Record<string, 
  * the server's default. The owner can ask for more (POST
  * /api/sources/connections scope, aired source connect --scope).
  */
+/** An OAuth scope token (RFC 6749: printable ASCII but space, " and \\), at most 100 characters. */
+export const SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/;
+
 export function readScopes(offered: string | null): string | null {
   if (offered === null) return null;
-  const list = offered.split(/\s+/).filter((x) => /^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/.test(x));
-  const reads = list.filter((x) => /(^|[:._\/-])read(only)?($|[:._\/-])/i.test(x) || /^read/i.test(x));
+  const list = offered.split(/\s+/).filter((x) => SCOPE_TOKEN.test(x));
+  // "read" as a word of the scope, and nothing that also writes or administers (read_write, readwrite, admin:read…).
+  const reads = list.filter((x) => (/(^|[:._\/-])read(only)?($|[:._\/-])/i.test(x) || /^read/i.test(x)) && !/write|admin|manage|delete/i.test(x));
   return reads.length > 0 ? reads.slice(0, 20).join(" ") : null;
 }
 
@@ -130,30 +136,21 @@ async function getJson(url: string, opts: Fetch): Promise<Record<string, unknown
   }
 }
 
-// Suffixes under which strangers get their own subdomains: a.workers.dev and
-// b.workers.dev are different sites. And two-label public suffixes (co.uk).
-const SHARED_SUFFIXES = [
-  "workers.dev", "pages.dev", "r2.dev", "trycloudflare.com", "vercel.app", "netlify.app", "herokuapp.com", "github.io", "gitlab.io", "web.app",
-  "firebaseapp.com", "appspot.com", "run.app", "cloudfunctions.net", "azurewebsites.net", "azurestaticapps.net", "cloudfront.net", "amazonaws.com",
-  "onrender.com", "fly.dev", "railway.app", "ngrok.io", "ngrok.app", "ngrok-free.app", "glitch.me", "repl.co", "replit.app", "deno.dev", "supabase.co", "blogspot.com",
-];
-const TWO_LABEL_SUFFIXES = new Set(["co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.jp", "co.nz", "com.br", "co.in", "co.za", "com.mx", "com.sg", "com.tr", "com.cn", "co.kr", "com.hk"]);
+// Shared hosts the public suffix list doesn't have yet: every host under them is a site of its own.
+const UNLISTED_SHARED = ["on.aws", "azurecontainerapps.io", "modal.run", "replit.dev", "repl.co", "ngrok-free.dev", "lovable.app", "val.run"];
 
 /**
- * A host's site, approximately its registrable domain: the last two labels
- * (three under a two-label public suffix), and one label more under a
- * shared-hosting suffix. An IP address is its own site.
+ * A host's site: its registrable domain by the public suffix list, private
+ * section included (tldts), so tenants of a shared host (a.workers.dev,
+ * b.workers.dev; x.a.run.app; an azurewebsites.net app) are different sites.
+ * A host under a shared suffix the list lacks, an IP address, or a name
+ * with no registrable domain is a site of its own.
  */
 export function siteOf(host: string): string {
   const h = host.toLowerCase().replace(/\.$/, "");
   if (h.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(h)) return h;
-  for (const s of SHARED_SUFFIXES) {
-    if (h === s) return h;
-    if (h.endsWith(`.${s}`)) return `${h.slice(0, -s.length - 1).split(".").pop()}.${s}`;
-  }
-  const parts = h.split(".");
-  if (parts.length >= 3 && TWO_LABEL_SUFFIXES.has(parts.slice(-2).join("."))) return parts.slice(-3).join(".");
-  return parts.slice(-2).join(".");
+  if (UNLISTED_SHARED.some((s) => h === s || h.endsWith(`.${s}`))) return h;
+  return getDomain(h, { allowPrivateDomains: true }) ?? h;
 }
 
 const parses = (raw: string): boolean => {
@@ -211,7 +208,12 @@ export async function discoverOAuth(server: string, challenge: string | undefine
   }
   let issuer: string;
   let resource: string;
-  let scopes: string | null = params.scope ?? null;
+  // Scope names are the server's words: only well-formed scope tokens, at most 20.
+  const scopeTokens = (list: unknown[]): string | null => {
+    const ok = list.filter((x): x is string => typeof x === "string" && SCOPE_TOKEN.test(x)).slice(0, 20);
+    return ok.length > 0 ? ok.join(" ") : null;
+  };
+  let scopes: string | null = params.scope ? scopeTokens(params.scope.split(/\s+/)) : null;
   if (prm !== null) {
     if (typeof prm.resource !== "string" || !resourceCovers(prm.resource, server)) {
       throw new SourceFetchError("http_error", "The server's protected resource metadata is for another address, so aired won't sign in to it.");
@@ -220,10 +222,7 @@ export async function discoverOAuth(server: string, challenge: string | undefine
     const servers = Array.isArray(prm.authorization_servers) ? prm.authorization_servers.filter((x): x is string => typeof x === "string") : [];
     if (servers.length === 0) throw new SourceFetchError("http_error", "The server's metadata names no authorization server.");
     issuer = servers[0]!;
-    if (scopes === null && Array.isArray(prm.scopes_supported)) {
-      const list = prm.scopes_supported.filter((x): x is string => typeof x === "string" && /^[\x21\x23-\x5b\x5d-\x7e]{1,100}$/.test(x)).slice(0, 20);
-      if (list.length > 0) scopes = list.join(" ");
-    }
+    if (scopes === null && Array.isArray(prm.scopes_supported)) scopes = scopeTokens(prm.scopes_supported);
   } else {
     // Servers from before protected resource metadata: the server's origin is its authorization server.
     issuer = s.origin;
@@ -245,6 +244,14 @@ export async function discoverOAuth(server: string, challenge: string | undefine
     for (const [what, raw] of [["authorization endpoint", meta.authorization_endpoint], ["token endpoint", meta.token_endpoint], ["registration endpoint", meta.registration_endpoint]] as const) {
       if (typeof raw === "string" && parses(raw) && !sameSite(raw, meta.issuer)) {
         throw new SourceFetchError("http_error", `The authorization server's ${what} is on another site than the server itself (${new URL(raw).hostname}), so aired won't sign in with it. If you registered an app there yourself, pass its client id.`);
+      }
+    }
+  } else if (typeof meta.authorization_endpoint === "string" && parses(meta.authorization_endpoint)) {
+    // The owner's own app lives where its consent page is: the code, the verifier and the client's
+    // secret only ever go to that same site, never to a token endpoint the server picked elsewhere.
+    for (const [what, raw] of [["token endpoint", meta.token_endpoint], ["registration endpoint", meta.registration_endpoint]] as const) {
+      if (typeof raw === "string" && parses(raw) && !sameSite(raw, meta.authorization_endpoint)) {
+        throw new SourceFetchError("http_error", `The authorization server's ${what} (${new URL(raw).hostname}) isn't on the same site as its sign-in page (${new URL(meta.authorization_endpoint).hostname}), so aired won't send your app's code or secret there.`);
       }
     }
   }
