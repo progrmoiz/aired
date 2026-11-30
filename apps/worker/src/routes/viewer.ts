@@ -214,8 +214,9 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   const galleryNow = await gallery;
   const listed = galleryNow?.listed === true;
   applyPageHeaders(headers, { indexable: listed, embed });
-  // Still waiting: count this network towards listing early (once per network, lib/gallery.ts).
-  if (galleryNow?.waiting === true) {
+  // Switched on (waiting or listed): count this network, once a day (lib/gallery.ts):
+  // the visitors a new entry needs, and what trending ranks by.
+  if (galleryNow?.waiting === true || galleryNow?.listed === true) {
     c.executionCtx.waitUntil(
       galleryVisitorKey(c.env.SESSION_SECRET, "seen", id, c.req.raw.headers)
         .then((who) => recordSeen(c.env.DB, id, who, Date.now()))

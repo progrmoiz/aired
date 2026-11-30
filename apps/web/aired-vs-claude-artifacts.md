@@ -25,9 +25,9 @@ aired doesn't replace Claude. It's where you publish what Claude made when Claud
 |  | Claude | aired |
 | --- | --- | --- |
 | Free | $0. No public link for new artifacts | $0. A public link for every page, no account needed |
-| Individual | Pro: $20 a month, or $17 billed yearly ($200 a year). Max: $100 a month. Ultra: $200 a month. All can share by link | Pro: $12 a month, or $9 billed yearly ($108). Adds who opened it |
+| Individual | Pro: $20 a month, or $17 billed yearly ($200 a year). Max: $100 a month. Both can share by link | Pro: $12 a month, or $9 billed yearly ($108). Adds who opened it |
 | Team | Standard: $25 a seat a month, or $20 billed yearly. Premium: $125, or $100 billed yearly. Artifacts stay in the org unless an owner allows outside sharing | Team: coming soon |
-| Enterprise | $20 a seat a month plus usage, billed yearly, 20 seats minimum. Same sharing rules as Team | Business: coming soon |
+| Enterprise | Priced separately. Same sharing rules as Team | Business: coming soon |
 | What you pay for | An AI assistant. Sharing is one feature of it | Publishing and tracking. Bring any AI tool |
 
 aired from [aired's pricing page](https://aired.sh/pricing). Prices in USD, before tax.

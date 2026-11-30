@@ -10,16 +10,21 @@
  *     later takes it out at once: every check reads the page row);
  *   - it's live (not deleted or expired);
  *   - no operator, and not REPORTS_TO_HIDE reports, hid it;
- *   - it has waited GALLERY_WAIT_MS since it was switched on, or been opened
- *     from GALLERY_MIN_NETWORKS different networks since then (gallery_seen:
- *     raw views don't count, so one script can't skip the wait), or an
- *     operator reviewed it and it hasn't changed since. New pages wait so a
- *     spammer can't publish and be listed in the same minute.
+ *   - it has earned its place (listed_at): GALLERY_WAIT_MS since it was
+ *     switched on AND opened from GALLERY_MIN_NETWORKS different networks
+ *     since then (gallery_seen: an IPv4 address or an IPv6 /48, so neither
+ *     repeat views nor one tunnel's many /64s count more than once) — or an
+ *     operator reviewed it and it hasn't changed since. Once earned it stays
+ *     for the run, so pruning old visitor rows never drops it.
  *
  * Switching off and on again within GALLERY_RESUME_MS keeps the original
  * start time, so it can't be used to jump back to the top of /gallery; a
  * start after that waits again. Switching is rate-limited too
  * (rate-limit-tiers.ts gallery_switch).
+ *
+ * Trending ranks by how many different networks opened a page in the last
+ * TRENDING_VISITOR_DAYS, worn down by age. Hearts are a count people see,
+ * never a ranking signal: a page's own script could press its heart.
  *
  * Hearts and reports are one per viewer network per page, keyed with an HMAC
  * (lib/visitor-key.ts), so no address is stored and no cookie is needed: the
@@ -29,8 +34,12 @@
  */
 
 export const GALLERY_WAIT_MS = 24 * 60 * 60 * 1000;
-/** Different visitor networks (IPv4 address or IPv6 /64) that bring a new entry in before the wait ends. */
-export const GALLERY_MIN_NETWORKS = 25;
+/** Different visitor networks (IPv4 address or IPv6 /48) a new entry needs, on top of the wait. */
+export const GALLERY_MIN_NETWORKS = 10;
+/** Trending counts the different networks that opened a page in this many days. */
+export const TRENDING_VISITOR_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+export const dayOf = (ms: number): number => Math.floor(ms / DAY_MS);
 /** Switched back on within this, an entry keeps its original start time. */
 export const GALLERY_RESUME_MS = 7 * 24 * 60 * 60 * 1000;
 /** Reports from different networks that hide an entry; twice as many after an operator kept it. */
@@ -66,6 +75,8 @@ export type GalleryEntry = {
   onAt: number;
   /** Unix ms it was switched off, or null while on. */
   offAt: number | null;
+  /** Unix ms it earned its place in this run (wait and visitors), or null. */
+  listedAt: number | null;
   hiddenAt: number | null;
   hiddenBy: "admin" | "reports" | null;
   reviewedAt: number | null;
@@ -94,28 +105,29 @@ export function galleryRefusals(page: GalleryPage, userId: number | null, entry:
 export const reviewHolds = (reviewedAt: number | null, pageUpdatedAt: number): boolean => reviewedAt !== null && reviewedAt >= pageUpdatedAt;
 
 /**
- * Whether a switched-on entry has waited long enough to show: GALLERY_WAIT_MS
- * since its run started, GALLERY_MIN_NETWORKS networks seen since then, or a
- * review that still holds.
+ * Whether a switched-on entry may show: it earned its place (listed_at), or
+ * it now has both the wait (GALLERY_WAIT_MS since its run started) and
+ * GALLERY_MIN_NETWORKS networks since then, or a review that still holds.
  */
-export function pastWait(entry: Pick<GalleryEntry, "onAt" | "offAt" | "reviewedAt">, networks: number, now: number, pageUpdatedAt: number): boolean {
+export function pastWait(entry: Pick<GalleryEntry, "onAt" | "offAt" | "reviewedAt" | "listedAt">, networks: number, now: number, pageUpdatedAt: number): boolean {
   if (entry.offAt !== null) return false;
-  return reviewHolds(entry.reviewedAt, pageUpdatedAt) || now - entry.onAt >= GALLERY_WAIT_MS || networks >= GALLERY_MIN_NETWORKS;
+  return entry.listedAt !== null || reviewHolds(entry.reviewedAt, pageUpdatedAt) || (now - entry.onAt >= GALLERY_WAIT_MS && networks >= GALLERY_MIN_NETWORKS);
 }
 
-/** When a waiting entry will show (by time; visitors may bring it sooner), or null once it shows or while off. */
-export function showsAt(entry: Pick<GalleryEntry, "onAt" | "offAt" | "reviewedAt">, networks: number, now: number, pageUpdatedAt: number): number | null {
-  if (entry.offAt !== null || pastWait(entry, networks, now, pageUpdatedAt)) return null;
+/** When a waiting entry's wait ends (it still needs its visitors), or null once it shows, while off, or once the time has passed. */
+export function showsAt(entry: Pick<GalleryEntry, "onAt" | "offAt" | "reviewedAt" | "listedAt">, networks: number, now: number, pageUpdatedAt: number): number | null {
+  if (entry.offAt !== null || pastWait(entry, networks, now, pageUpdatedAt) || now - entry.onAt >= GALLERY_WAIT_MS) return null;
   return entry.onAt + GALLERY_WAIT_MS;
 }
 
 /**
- * Trending: views and hearts (a heart counts as 10 views), worn down by age
- * since it was switched on, like Hacker News: (points + 1) / (hours + 2)^1.5.
+ * Trending: the different networks that opened it in the last
+ * TRENDING_VISITOR_DAYS, worn down by age since its run started, like Hacker
+ * News: (networks + 1) / (hours + 2)^1.5. Hearts and raw views don't count.
  */
-export function trendingScore(views: number, hearts: number, ageMs: number): number {
+export function trendingScore(networks: number, ageMs: number): number {
   const hours = Math.max(0, ageMs) / 3_600_000;
-  return (Math.max(0, views) + 10 * Math.max(0, hearts) + 1) / Math.pow(hours + 2, 1.5);
+  return (Math.max(0, networks) + 1) / Math.pow(hours + 2, 1.5);
 }
 
 type EntryRow = {
@@ -123,6 +135,7 @@ type EntryRow = {
   owner_id: number;
   on_at: number;
   off_at: number | null;
+  listed_at: number | null;
   hidden_at: number | null;
   hidden_by: string | null;
   reviewed_at: number | null;
@@ -130,7 +143,7 @@ type EntryRow = {
   created_at: number;
 };
 
-const ENTRY_COLUMNS = "page_id, owner_id, on_at, off_at, hidden_at, hidden_by, reviewed_at, hearts, created_at";
+const ENTRY_COLUMNS = "page_id, owner_id, on_at, off_at, listed_at, hidden_at, hidden_by, reviewed_at, hearts, created_at";
 
 function fromRow(r: EntryRow): GalleryEntry {
   return {
@@ -138,6 +151,7 @@ function fromRow(r: EntryRow): GalleryEntry {
     ownerId: r.owner_id,
     onAt: r.on_at,
     offAt: r.off_at,
+    listedAt: r.listed_at,
     hiddenAt: r.hidden_at,
     hiddenBy: r.hidden_by === "admin" || r.hidden_by === "reports" ? r.hidden_by : null,
     reviewedAt: r.reviewed_at,
@@ -170,7 +184,7 @@ export async function setGallery(db: D1Database, pageId: string, ownerId: number
       .first<EntryRow>();
     if (r !== null) return fromRow(r);
     // Never switched on: nothing to store.
-    return { pageId, ownerId, onAt: now, offAt: now, hiddenAt: null, hiddenBy: null, reviewedAt: null, hearts: 0, createdAt: now };
+    return { pageId, ownerId, onAt: now, offAt: now, listedAt: null, hiddenAt: null, hiddenBy: null, reviewedAt: null, hearts: 0, createdAt: now };
   }
   // In SET, every column refers to the row as it was.
   const keep = "gallery_pages.owner_id = excluded.owner_id AND (gallery_pages.off_at IS NULL OR gallery_pages.off_at > ?)";
@@ -179,12 +193,13 @@ export async function setGallery(db: D1Database, pageId: string, ownerId: number
       `INSERT INTO gallery_pages (page_id, owner_id, on_at, off_at, created_at) VALUES (?, ?, ?, NULL, ?)
        ON CONFLICT (page_id) DO UPDATE SET
          on_at = CASE WHEN ${keep} THEN gallery_pages.on_at ELSE excluded.on_at END,
+         listed_at = CASE WHEN ${keep} THEN gallery_pages.listed_at ELSE NULL END,
          reviewed_at = CASE WHEN gallery_pages.owner_id = excluded.owner_id AND gallery_pages.off_at IS NULL THEN gallery_pages.reviewed_at ELSE NULL END,
          off_at = NULL,
          owner_id = excluded.owner_id
        RETURNING ${ENTRY_COLUMNS}`,
     )
-    .bind(pageId, ownerId, now, now, now - GALLERY_RESUME_MS)
+    .bind(pageId, ownerId, now, now, now - GALLERY_RESUME_MS, now - GALLERY_RESUME_MS)
     .first<EntryRow>();
   const entry = fromRow(r!);
   // Networks seen before this run started no longer count; drop them.
@@ -194,18 +209,21 @@ export async function setGallery(db: D1Database, pageId: string, ownerId: number
 
 /**
  * The SQL that decides "listed", over gallery_pages g and pages p: ELIGIBLE
- * (binds ?now) and WAITED (binds ?now − wait, ?minNetworks). Mirrors
- * galleryRefusals + pastWait, so it's tested against them.
+ * (binds ?now) and SHOWS (an earned place, or a review that holds). EARNS
+ * (binds ?now − wait, ?minNetworks) is checked by galleryState, which sets
+ * listed_at. Mirrors galleryRefusals + pastWait, so it's tested against them.
  */
 const ELIGIBLE = `g.off_at IS NULL AND g.hidden_at IS NULL
   AND p.owner_id = g.owner_id AND p.deleted_at IS NULL
   AND p.pin IS NULL AND p.access IS NULL AND p.reads IS NULL
   AND (p.expires_at IS NULL OR p.expires_at > ?)`;
 const SEEN = "(SELECT COUNT(*) FROM gallery_seen s WHERE s.page_id = g.page_id AND s.created_at >= g.on_at)";
-const WAITED = `((g.reviewed_at IS NOT NULL AND g.reviewed_at >= p.updated_at) OR g.on_at <= ? OR ${SEEN} >= ?)`;
-const waitedBinds = (now: number) => [now - GALLERY_WAIT_MS, GALLERY_MIN_NETWORKS];
-const LISTED = `${ELIGIBLE} AND ${WAITED}`;
-const listedBinds = (now: number) => [now, ...waitedBinds(now)];
+const SHOWS = "(g.listed_at IS NOT NULL OR (g.reviewed_at IS NOT NULL AND g.reviewed_at >= p.updated_at))";
+const EARNS = `(g.on_at <= ? AND ${SEEN} >= ?)`;
+const earnsBinds = (now: number) => [now - GALLERY_WAIT_MS, GALLERY_MIN_NETWORKS];
+// Listing queries also take an entry that has just earned its place but hasn't been opened since (galleryState records listed_at).
+const LISTED = `${ELIGIBLE} AND (${SHOWS} OR ${EARNS})`;
+const listedBinds = (now: number) => [now, ...earnsBinds(now)];
 
 const FROM = `FROM gallery_pages g JOIN pages p ON p.id = g.page_id LEFT JOIN page_views v ON v.page_id = g.page_id`;
 
@@ -219,15 +237,22 @@ export type GalleryState = { listed: boolean; waiting: boolean; hearts: number }
 
 /**
  * Whether a page is listed now, or switched on and eligible but still
- * waiting (the viewer then counts its network: recordSeen), and its hearts.
+ * waiting, and its hearts. Either way the viewer counts its network
+ * (recordSeen). A waiting entry that now has its wait and its visitors
+ * earns its place here (listed_at).
  */
 export async function galleryState(db: D1Database, pageId: string, now: number): Promise<GalleryState> {
   const r = await db
-    .prepare(`SELECT g.hearts AS hearts, ${WAITED} AS waited ${FROM} WHERE g.page_id = ? AND ${ELIGIBLE}`)
-    .bind(...waitedBinds(now), pageId, now)
-    .first<{ hearts: number; waited: number }>();
+    .prepare(`SELECT g.hearts AS hearts, ${SHOWS} AS shows, ${EARNS} AS earns ${FROM} WHERE g.page_id = ? AND ${ELIGIBLE}`)
+    .bind(...earnsBinds(now), pageId, now)
+    .first<{ hearts: number; shows: number; earns: number }>();
   if (r === null) return { listed: false, waiting: false, hearts: 0 };
-  return r.waited === 1 ? { listed: true, waiting: false, hearts: r.hearts } : { listed: false, waiting: true, hearts: 0 };
+  if (r.shows === 1) return { listed: true, waiting: false, hearts: r.hearts };
+  if (r.earns === 1) {
+    await db.prepare("UPDATE gallery_pages SET listed_at = ? WHERE page_id = ? AND listed_at IS NULL AND off_at IS NULL").bind(now, pageId).run();
+    return { listed: true, waiting: false, hearts: r.hearts };
+  }
+  return { listed: false, waiting: true, hearts: 0 };
 }
 
 /** Whether a page is listed now, and its hearts. */
@@ -236,9 +261,35 @@ export async function listedState(db: D1Database, pageId: string, now: number): 
   return { listed: s.listed, hearts: s.hearts };
 }
 
-/** A waiting entry was opened from this network (`who`: a keyed hash, per page). Counted once. */
+/**
+ * A switched-on entry was opened from this network (`who`: a keyed hash of
+ * the page and the network, an IPv4 address or IPv6 /48). One row per
+ * network per page; its day moves on at most once a day, so a busy page
+ * costs one write per network per day.
+ */
 export async function recordSeen(db: D1Database, pageId: string, who: string, now: number): Promise<void> {
-  await db.prepare("INSERT INTO gallery_seen (page_id, who, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").bind(pageId, who, now).run();
+  await db
+    .prepare(
+      `INSERT INTO gallery_seen (page_id, who, created_at, seen_day) VALUES (?, ?, ?, ?)
+       ON CONFLICT (page_id, who) DO UPDATE SET seen_day = excluded.seen_day WHERE gallery_seen.seen_day < excluded.seen_day`,
+    )
+    .bind(pageId, who, now, dayOf(now))
+    .run();
+}
+
+/** Different networks that opened each page in the last TRENDING_VISITOR_DAYS. Pages with none are left out. */
+export async function recentVisitors(db: D1Database, ids: readonly string[], now: number): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    if (chunk.length === 0) continue;
+    const { results } = await db
+      .prepare(`SELECT page_id, COUNT(*) AS n FROM gallery_seen WHERE seen_day > ? AND page_id IN (${chunk.map(() => "?").join(", ")}) GROUP BY page_id`)
+      .bind(dayOf(now) - TRENDING_VISITOR_DAYS, ...chunk)
+      .all<{ page_id: string; n: number }>();
+    for (const r of results) out.set(r.page_id, r.n);
+  }
+  return out;
 }
 
 /** How many networks have opened the entry since its run started. */
@@ -273,15 +324,16 @@ export async function listNewest(db: D1Database, now: number, cursor: Cursor | n
   return { items, next: results.length > limit && last !== undefined ? { onAt: last.onAt, id: last.id } : null };
 }
 
-/** The most-loved listed pages of the last TRENDING_WINDOW_MS, best first (trendingScore). */
+/** The listed pages of the last TRENDING_WINDOW_MS most different networks opened lately, best first (trendingScore). */
 export async function listTrending(db: D1Database, now: number, limit = GALLERY_PAGE_SIZE): Promise<GalleryItem[]> {
   const { results } = await db
     .prepare(`SELECT ${ITEM_COLUMNS} ${FROM} WHERE ${LISTED} AND g.on_at >= ? ORDER BY g.on_at DESC LIMIT ?`)
     .bind(...listedBinds(now), now - TRENDING_WINDOW_MS, TRENDING_CANDIDATES)
     .all<ItemRow>();
-  return results
-    .map(toItem)
-    .map((it) => ({ it, score: trendingScore(it.views, it.hearts, now - it.onAt) }))
+  const items = results.map(toItem);
+  const visitors = await recentVisitors(db, items.map((it) => it.id), now);
+  return items
+    .map((it) => ({ it, score: trendingScore(visitors.get(it.id) ?? 0, now - it.onAt) }))
     .sort((a, b) => b.score - a.score || b.it.onAt - a.it.onAt)
     .slice(0, limit)
     .map((x) => x.it);
@@ -392,7 +444,8 @@ export async function pruneGallery(db: D1Database, now: number): Promise<number>
     db.prepare(`DELETE FROM gallery_reports WHERE page_id IN (${gone})`).bind(now),
     db.prepare(`DELETE FROM gallery_seen WHERE page_id IN (${gone})`).bind(now),
     db.prepare(`DELETE FROM gallery_pages WHERE page_id IN (${gone})`).bind(now),
-    db.prepare("DELETE FROM gallery_seen WHERE created_at < ?").bind(now - GALLERY_RESUME_MS - GALLERY_WAIT_MS),
+    // Visitor rows trending no longer reads, once they've done their job: the entry earned its place, or is off.
+    db.prepare(`DELETE FROM gallery_seen WHERE seen_day < ? AND page_id IN (SELECT page_id FROM gallery_pages WHERE listed_at IS NOT NULL OR off_at IS NOT NULL)`).bind(dayOf(now) - TRENDING_WINDOW_MS / DAY_MS),
     db.prepare("DELETE FROM gallery_reports WHERE created_at < ? AND page_id NOT IN (SELECT page_id FROM gallery_pages WHERE hidden_at IS NOT NULL)").bind(now - REPORT_KEEP_MS),
   ]);
   return results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0);

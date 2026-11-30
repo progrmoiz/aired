@@ -141,11 +141,11 @@ export function galleryPage(input: GalleryPageInput): string {
   const description =
     view === "new"
       ? "Pages, decks and tools that their owners chose to show publicly: reports, invites, one-pagers and more, made with AI apps and published with aired."
-      : "The most-viewed and most-loved public pages on aired this month, from owners who chose to show them in the gallery.";
+      : "The public pages on aired that the most different people opened this week, from owners who chose to show them in the gallery.";
   const canonical = `${origin}${path}`;
   const list = items.length > 0
     ? `<ol class="gl-grid">${items.map((it) => card(it, now)).join("\n")}</ol>`
-    : `<div class="gl-empty">${failed ? "The gallery couldn't load just now. Please refresh in a minute." : "Nothing here yet. Pages show up a day after their owners switch on <b>Show in gallery</b>."}</div>`;
+    : `<div class="gl-empty">${failed ? "The gallery couldn't load just now. Please refresh in a minute." : "Nothing here yet. Pages show up after their owners switch on <b>Show in gallery</b>, once they've had a day and some visitors."}</div>`;
   const more = next !== null ? `<p class="gl-more"><a class="start" href="/gallery?after=${encodeURIComponent(`${next.onAt.toString(36)}.${next.id}`)}" rel="next">Older pages →</a></p>` : "";
   const ld = paged || items.length === 0
     ? ""
@@ -190,7 +190,7 @@ export function galleryPage(input: GalleryPageInput): string {
   <section class="ptop">
     <nav class="crumbs" aria-label="Breadcrumb"><a href="/">aired</a><span aria-hidden="true">/</span><span>${heading}</span></nav>
     <h1>${view === "new" ? "Made with aired" : "Trending this month"}</h1>
-    <p class="lede">${view === "new" ? "Pages their owners chose to show to everyone. New pages appear a day after they're switched on." : "Ranked by views and hearts, newer pages first. Give a page a heart from the badge in its corner."}</p>
+    <p class="lede">${view === "new" ? "Pages their owners chose to show to everyone. New pages appear once they've been switched on for a day and people have started opening them." : "Ranked by how many different people opened each page this week, newer pages first. Give a page you like a heart from the badge in its corner."}</p>
     ${paged ? "" : `<p class="gl-add">Want yours here? Open a page in your <a href="/dashboard">dashboard</a> and switch on <b>Show in gallery</b>. Pages with a PIN or a list of people never appear. Or start from a <a href="/templates">template</a>.</p>`}
     <nav class="gl-tabs" aria-label="Gallery views"><a href="/gallery"${view === "new" ? ' aria-current="page"' : ""}>Newest</a><a href="/trending"${view === "trending" ? ' aria-current="page"' : ""}>Trending</a></nav>
   </section>

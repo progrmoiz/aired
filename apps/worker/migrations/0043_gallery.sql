@@ -7,12 +7,14 @@
 --   owner_id     the owner who switched it on. A page that changes hands
 --                (transfer, account deletion) no longer matches pages.owner_id
 --                and drops out until its new owner switches it on.
---   on_at        unix ms the current run started. New entries wait
---                GALLERY_WAIT_MS from this (or until GALLERY_MIN_NETWORKS
---                networks opened it: gallery_seen) before they show, to slow
---                spam, and /gallery sorts by it. Switched back on within
+--   on_at        unix ms the current run started. New entries show only
+--                after GALLERY_WAIT_MS from this AND GALLERY_MIN_NETWORKS
+--                networks opened it since (gallery_seen), to slow spam, and
+--                /gallery sorts by it. Switched back on within
 --                GALLERY_RESUME_MS it stays; after that it starts again.
 --   off_at       unix ms it was switched off; NULL while on.
+--   listed_at    unix ms it earned its place in this run (wait and visitors);
+--                kept on a resume, cleared by a new run or a new owner.
 --   hidden_at    unix ms an operator hid it, or reports did (hidden_by:
 --                'admin' or 'reports'). The owner can't undo either.
 --   reviewed_at  unix ms an operator last looked and kept it listed: it skips
@@ -25,6 +27,7 @@ CREATE TABLE gallery_pages (
   owner_id INTEGER NOT NULL,
   on_at INTEGER NOT NULL,
   off_at INTEGER,
+  listed_at INTEGER,
   hidden_at INTEGER,
   hidden_by TEXT,
   reviewed_at INTEGER,
@@ -57,14 +60,16 @@ CREATE TABLE gallery_reports (
 ) WITHOUT ROWID;
 CREATE INDEX gallery_reports_recent ON gallery_reports (created_at DESC);
 
--- The networks that opened a switched-on entry while it waited, one row per
--- network per page (who: a keyed hash of the page and the network, as above).
--- GALLERY_MIN_NETWORKS of them since on_at bring it in early; repeat views
--- from one network count once. Pruned by housekeeping.
+-- The networks that opened a switched-on entry, one row per network per page
+-- (who: a keyed hash of the page and the network, an IPv4 address or an IPv6
+-- /48, so one tunnel's many /64s count once). created_at: first seen, for the
+-- GALLERY_MIN_NETWORKS a new entry needs; seen_day: the last day (unix ms /
+-- 86400000) it was seen, for trending. Pruned by housekeeping.
 CREATE TABLE gallery_seen (
   page_id TEXT NOT NULL,
   who TEXT NOT NULL,
   created_at INTEGER NOT NULL,
+  seen_day INTEGER NOT NULL,
   PRIMARY KEY (page_id, who)
 ) WITHOUT ROWID;
 CREATE INDEX gallery_seen_created ON gallery_seen (created_at);

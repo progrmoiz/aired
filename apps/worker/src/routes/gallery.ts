@@ -9,6 +9,7 @@ import { FALLBACK_KEY, keyedHash } from "../lib/visitor-key.ts";
 import { visitorNetwork } from "../lib/pin-guess.ts";
 import { pageFor, readJson } from "../lib/pages-service.ts";
 import {
+  GALLERY_MIN_NETWORKS,
   REFUSAL_TEXT,
   REPORT_REASONS,
   decodeGalleryCursor,
@@ -56,7 +57,8 @@ const UNAVAILABLE = "The gallery is unavailable right now. Please try again.";
 function ownerView(c: C, row: PageRow, entry: GalleryEntry | null, listed: boolean, networks: number, now: number) {
   const refusals = galleryRefusals(row, c.get("user")?.id ?? null, entry);
   const on = entry !== null && entry.offAt === null && entry.ownerId === row.ownerId;
-  const at = on && !listed && refusals.length === 0 ? showsAt(entry!, networks, now, row.updatedAt) : null;
+  const waiting = on && !listed && refusals.length === 0;
+  const at = waiting ? showsAt(entry!, networks, now, row.updatedAt) : null;
   return {
     gallery: {
       on,
@@ -64,6 +66,7 @@ function ownerView(c: C, row: PageRow, entry: GalleryEntry | null, listed: boole
       eligible: refusals.length === 0,
       refusals: refusals.map((code) => ({ code, message: REFUSAL_TEXT[code] })),
       shows_at: at === null ? null : new Date(at).toISOString(),
+      networks_needed: waiting ? Math.max(0, GALLERY_MIN_NETWORKS - networks) : 0,
       hidden: entry?.hiddenAt != null,
       hearts: listed ? entry?.hearts ?? 0 : 0,
       url: `${siteOrigin(c.env)}/gallery`,
@@ -136,9 +139,21 @@ galleryApi.put("/pages/:id/gallery", rateLimit(TIERS.gallery_switch), async (c) 
 const secretOf = (s: string | undefined): string => (typeof s === "string" && s.length >= 16 ? s : FALLBACK_KEY);
 const ipOf = (headers: Headers): string => headers.get("CF-Connecting-IP") ?? "unknown";
 
+/**
+ * The network a visitor counts as: the IPv4 address, or for IPv6 the /48,
+ * not the /64 (one tunnel or hosting account hands out 65,536 /64s from a
+ * /48). Used for the visitors a new entry needs, trending and reports;
+ * hearts stay per /64.
+ */
+export function galleryNetwork(ip: string): string {
+  const net = visitorNetwork(ip);
+  return net.endsWith("::/64") ? `${net.slice(0, -5).split(":").slice(0, 3).join(":")}::/48` : net;
+}
+
 /** One viewer network's key for this page and purpose: an HMAC, never the address. The viewer uses "seen". */
 export function galleryVisitorKey(secret: string | undefined, purpose: "heart" | "report" | "seen", id: string, headers: Headers): Promise<string> {
-  return keyedHash(secretOf(secret), `gallery-${purpose}`, `${id}|${visitorNetwork(ipOf(headers))}`);
+  const ip = ipOf(headers);
+  return keyedHash(secretOf(secret), `gallery-${purpose}`, `${id}|${purpose === "heart" ? visitorNetwork(ip) : galleryNetwork(ip)}`);
 }
 const viewerKey = (c: C, purpose: "heart" | "report", id: string) => galleryVisitorKey(c.env.SESSION_SECRET, purpose, id, c.req.raw.headers);
 

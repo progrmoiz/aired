@@ -48,26 +48,30 @@ test("only the signed-in owner of a page with no PIN, people or view limit may l
   for (const r of Object.keys(G.REFUSAL_TEXT)) assert.ok(G.REFUSAL_TEXT[r as keyof typeof G.REFUSAL_TEXT].length > 20);
 });
 
-test("new entries wait a day, or for enough different networks, or for a review that still holds", () => {
+test("new entries need a day AND enough different networks, or a review that still holds", () => {
   const now = 10 * DAY;
   const updated = now - 2 * DAY;
-  const fresh = { onAt: now - HOUR, offAt: null, reviewedAt: null };
+  const fresh = { onAt: now - HOUR, offAt: null, reviewedAt: null, listedAt: null };
+  const old = { ...fresh, onAt: now - G.GALLERY_WAIT_MS };
   assert.equal(G.pastWait(fresh, 0, now, updated), false);
   assert.equal(G.showsAt(fresh, 0, now, updated), now - HOUR + G.GALLERY_WAIT_MS);
-  assert.equal(G.pastWait(fresh, G.GALLERY_MIN_NETWORKS - 1, now, updated), false);
-  assert.equal(G.pastWait(fresh, G.GALLERY_MIN_NETWORKS, now, updated), true);
-  assert.equal(G.pastWait({ ...fresh, onAt: now - G.GALLERY_WAIT_MS }, 0, now, updated), true);
+  assert.equal(G.pastWait(fresh, G.GALLERY_MIN_NETWORKS * 10, now, updated), false, "visitors alone don't skip the wait");
+  assert.equal(G.pastWait(old, 0, now, updated), false, "nor does the wait alone");
+  assert.equal(G.pastWait(old, G.GALLERY_MIN_NETWORKS - 1, now, updated), false);
+  assert.equal(G.pastWait(old, G.GALLERY_MIN_NETWORKS, now, updated), true);
+  assert.equal(G.showsAt(old, 0, now, updated), null, "the time has passed; it only needs visitors now");
+  assert.equal(G.pastWait({ ...fresh, listedAt: now - HOUR }, 0, now, updated), true, "once earned it stays");
   assert.equal(G.pastWait({ ...fresh, reviewedAt: now - DAY }, 0, now, updated), true);
   assert.equal(G.pastWait({ ...fresh, reviewedAt: now - DAY }, 0, now, now - HOUR / 2), false, "a review before the page changed doesn't hold");
   assert.equal(G.pastWait({ ...fresh, offAt: now, reviewedAt: now }, 999, now, updated), false, "switched off never shows");
   assert.equal(G.showsAt({ ...fresh, offAt: now }, 0, now, updated), null);
 });
 
-test("trending: hearts count more than views, and age wears scores down", () => {
-  assert.ok(G.trendingScore(0, 1, HOUR) > G.trendingScore(5, 0, HOUR));
-  assert.ok(G.trendingScore(100, 2, HOUR) > G.trendingScore(100, 2, 5 * DAY));
-  assert.ok(G.trendingScore(0, 0, 0) > 0);
-  assert.equal(G.trendingScore(-5, -1, -10), G.trendingScore(0, 0, 0), "never negative");
+test("trending: different networks count, age wears scores down", () => {
+  assert.ok(G.trendingScore(5, HOUR) > G.trendingScore(1, HOUR));
+  assert.ok(G.trendingScore(100, HOUR) > G.trendingScore(100, 5 * DAY));
+  assert.ok(G.trendingScore(0, 0) > 0);
+  assert.equal(G.trendingScore(-5, -10), G.trendingScore(0, 0), "never negative");
 });
 
 test("gallery cursors round-trip and junk is ignored", () => {
@@ -144,11 +148,13 @@ async function setup() {
   const tokenFor = (id: string, ip: string, at = Date.now()) => heartToken(env.SESSION_SECRET, id, new Headers({ "CF-Connecting-IP": ip }), at);
   const heart = async (id: string, on: boolean, ip = "198.51.100.7", t?: string) =>
     fetch(`/c/${id}/heart`, { method: "POST", ip, body: JSON.stringify({ on, t: t ?? (await tokenFor(id, ip)) }), headers: { "Content-Type": "text/plain" } });
-  /** Pretend it was switched on long enough ago to show. */
-  const age = (id: string, ms = G.GALLERY_WAIT_MS + HOUR) => raw.prepare("UPDATE gallery_pages SET on_at = on_at - ? WHERE page_id = ?").run(ms, id);
+  /** Pretend it was switched on long enough ago and earned its place (the wait and its visitors). */
+  const age = (id: string, ms = G.GALLERY_WAIT_MS + HOUR) => raw.prepare("UPDATE gallery_pages SET on_at = on_at - ?, listed_at = ? WHERE page_id = ?").run(ms, Date.now(), id);
+  /** Only the time: still needs its visitors. */
+  const ageOnly = (id: string, ms = G.GALLERY_WAIT_MS + HOUR) => raw.prepare("UPDATE gallery_pages SET on_at = on_at - ? WHERE page_id = ?").run(ms, id);
   /** Views of a page from n different networks (IPv4 addresses). */
   const viewsFrom = async (id: string, n: number, base = 10) => { for (let i = 0; i < n; i++) await fetch(`/p/${id}`, { ip: `100.64.${base}.${i + 1}` }); };
-  return { db, raw, kv, env, fetch, add, sw, heart, age, tokenFor, viewsFrom };
+  return { db, raw, kv, env, fetch, add, sw, heart, age, ageOnly, tokenFor, viewsFrom };
 }
 
 test("Show in gallery: owner only, refused for PINs, people, view limits and anonymous pages", async () => {
@@ -191,17 +197,24 @@ test("listing: only after the wait (or enough views), never once a PIN, people, 
   const listedIds = async () => (await G.listNewest(t.db, Date.now(), null)).items.map((i) => i.id).sort();
 
   assert.deepEqual(await listedIds(), [], "nothing shows in its first day");
-  // Raw views don't skip the wait: one network opening it 40 times is one network.
-  for (let i = 0; i < 40; i++) await t.fetch("/p/busy", { ip: "203.0.113.200" });
-  assert.deepEqual(await listedIds(), [], "repeat views from one network don't count");
-  // Nor does a whole IPv6 /64.
-  for (let i = 0; i < 30; i++) await t.fetch("/p/busy", { ip: `2001:db8:5:6::${(i + 1).toString(16)}` });
-  assert.deepEqual(await listedIds(), []);
-  await t.viewsFrom("busy", G.GALLERY_MIN_NETWORKS - 3);
-  assert.deepEqual(await listedIds(), [], "one network short");
-  await t.viewsFrom("busy", 1, 99);
-  assert.deepEqual(await listedIds(), ["busy"], "enough different networks bring it in early");
-  t.age("pub");
+  // Visitors alone don't skip the wait.
+  await t.viewsFrom("busy", G.GALLERY_MIN_NETWORKS + 5);
+  assert.deepEqual(await listedIds(), [], "plenty of visitors, but not a day yet");
+  // The wait alone isn't enough either, and repeat views or one IPv6 /48 count once.
+  t.ageOnly("pub");
+  for (let i = 0; i < 40; i++) await t.fetch("/p/pub", { ip: "203.0.113.200" });
+  for (let i = 0; i < 30; i++) await t.fetch("/p/pub", { ip: `2001:db8:5:${(i + 1).toString(16)}::1` });
+  await t.viewsFrom("pub", G.GALLERY_MIN_NETWORKS - 3, 30);
+  assert.deepEqual(await listedIds(), [], "a day and 9 networks: one short (40 views from one address and 30 /64s in one /48 are 2)");
+  t.ageOnly("busy");
+  assert.deepEqual(await listedIds(), ["busy"], "a day and enough networks");
+  await t.viewsFrom("pub", 1, 99);
+  assert.deepEqual(await listedIds(), ["busy", "pub"]);
+  await t.fetch("/p/pub", { ip: "198.18.0.1" });
+  assert.ok((await G.getEntry(t.db, "pub"))!.listedAt !== null, "the next view records that it earned its place");
+  // Once earned it stays for the run, even after its visitor rows are pruned.
+  t.raw.prepare("DELETE FROM gallery_seen WHERE page_id = 'pub'").run();
+  assert.deepEqual(await listedIds(), ["busy", "pub"]);
   assert.deepEqual(await listedIds(), ["busy", "pub"]);
 
   // Switching on again doesn't restart the wait, and off then on within a week resumes the original start.
@@ -219,6 +232,7 @@ test("listing: only after the wait (or enough views), never once a PIN, people, 
   await t.sw("pub", true);
   assert.deepEqual(await listedIds(), ["busy"]);
   assert.ok((await G.getEntry(t.db, "pub"))!.onAt > startedAt);
+  assert.equal((await G.getEntry(t.db, "pub"))!.listedAt, null, "a fresh start earns its place again");
   t.age("pub");
 
   // A PIN, a list of people or a view limit added later takes it out at once.
@@ -284,12 +298,18 @@ test("/gallery and /trending list only listed pages, escape titles, and later pa
   assert.match(galleryPage({ origin: SITE, view: "new", items: [], next: null, paged: false, now: Date.now() }), /Nothing here yet/);
 });
 
-test("trending ranks by hearts and views, newest breaking ties", async () => {
+test("trending ranks by different networks this week; hearts and raw views don't move it", async () => {
   const t = await setup();
   for (const id of ["a", "b", "c"]) { await t.add(id, OWNER); await t.sw(id, true); t.age(id); }
-  t.raw.prepare("UPDATE gallery_pages SET hearts = 5 WHERE page_id = 'b'").run();
-  t.raw.prepare("INSERT INTO page_views (page_id, count) VALUES ('c', 30)").run();
-  assert.deepEqual((await G.listTrending(t.db, Date.now())).map((i) => i.id), ["b", "c", "a"]);
+  t.raw.prepare("UPDATE gallery_pages SET hearts = 500 WHERE page_id = 'b'").run();
+  t.raw.prepare("INSERT INTO page_views (page_id, count) VALUES ('b', 100000)").run();
+  for (let i = 0; i < 20; i++) await t.fetch("/p/b", { ip: "203.0.113.9" });
+  await t.viewsFrom("c", 3);
+  await t.viewsFrom("a", 2, 40);
+  assert.deepEqual((await G.listTrending(t.db, Date.now())).map((i) => i.id), ["c", "a", "b"]);
+  // Visitors older than a week stop counting.
+  t.raw.prepare("UPDATE gallery_seen SET seen_day = seen_day - 8 WHERE page_id = 'c'").run();
+  assert.equal((await G.listTrending(t.db, Date.now()))[0]!.id, "a");
 });
 
 test("hearts: listed pages only, one per network per page, take-back works, counts stay exact", async () => {
@@ -351,7 +371,7 @@ test("hearts are rate-limited per network across pages", async () => {
   const n = 62;
   // Switched on in SQL: 62 PUTs would run into the owner's settings limit.
   for (let i = 0; i < n; i++) { await t.add(`p${i}`, OWNER); await G.setGallery(t.db, `p${i}`, OWNER, true, Date.now()); }
-  t.raw.prepare("UPDATE gallery_pages SET on_at = on_at - ?").run(G.GALLERY_WAIT_MS + HOUR);
+  t.raw.prepare("UPDATE gallery_pages SET on_at = on_at - ?, listed_at = ?").run(G.GALLERY_WAIT_MS + HOUR, Date.now());
   const statuses: number[] = [];
   for (let i = 0; i < n; i++) statuses.push((await t.heart(`p${i}`, true, "192.0.2.1")).status);
   assert.equal(statuses.filter((s) => s === 200).length, 60);
@@ -394,10 +414,11 @@ test("reports: one per network, three hide the page until a review, and only new
   await t.fetch("/api/admin/gallery/pub", { method: "POST", headers: { "X-Admin-Token": ADMIN, "Content-Type": "application/json" }, body: JSON.stringify({ hide: false }) });
   assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, true);
   assert.equal(((await (await t.fetch("/api/admin/gallery", { headers: { "X-Admin-Token": ADMIN } })).json()) as Json).pages.length, 0);
+  await new Promise((r) => setTimeout(r, 5));
   for (const ip of ["192.0.2.4", "192.0.2.5", "192.0.2.6"]) await report("pub", ip);
   assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, true, "after a review, three new reports aren't enough");
-  for (const ip of ["2001:db8:9:9::1", "2001:db8:9:9::2", "2001:db8:9:9:abcd::3"]) await report("pub", ip);
-  assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, true, "one IPv6 /64 is one reporter");
+  for (const ip of ["2001:db8:9:1::1", "2001:db8:9:2::1", "2001:db8:9:ffff::3"]) await report("pub", ip);
+  assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, true, "different /64s in one IPv6 /48 are one reporter");
   for (const ip of ["192.0.2.7", "192.0.2.8"]) await report("pub", ip);
   assert.equal((await G.listedState(t.db, "pub", Date.now())).listed, false, "six since the review hide it again");
 
@@ -438,7 +459,7 @@ test("the viewer: only listed pages are indexed and get the heart; everything el
 
   // A waiting page's views count its networks, once each; other pages write nothing.
   const seen = (id: string) => (t.raw.prepare("SELECT COUNT(*) AS n FROM gallery_seen WHERE page_id = ?").get(id) as { n: number }).n;
-  assert.equal(seen("pub"), 0, "a listed page needs no count");
+  assert.equal(seen("pub"), 1, "a listed page counts its networks too, for trending");
   for (const id of ["waiting", "plain", "anon"]) {
     const res = await t.fetch(`/p/${id}`);
     assert.equal(res.status, 200, id);
@@ -497,11 +518,11 @@ test("switching the gallery on and off is rate-limited per account", async () =>
 test("deleting a page, and hourly housekeeping, take its gallery rows, hearts, reports and networks seen", async () => {
   const t = await setup();
   for (const id of ["a", "b", "c"]) { await t.add(id, OWNER); await t.sw(id, true); }
-  t.raw.prepare("UPDATE gallery_pages SET on_at = on_at - ?").run(G.GALLERY_WAIT_MS + HOUR);
+  t.raw.prepare("UPDATE gallery_pages SET on_at = on_at - ?, listed_at = ?").run(G.GALLERY_WAIT_MS + HOUR, Date.now());
   for (const id of ["a", "b", "c"]) {
     await t.heart(id, true);
     await t.fetch(`/api/gallery/${id}/report`, { method: "POST", body: JSON.stringify({ reason: "spam" }), headers: { "Content-Type": "application/json" } });
-    t.raw.prepare("INSERT INTO gallery_seen (page_id, who, created_at) VALUES (?, 'x', ?)").run(id, Date.now());
+    t.raw.prepare("INSERT INTO gallery_seen (page_id, who, created_at, seen_day) VALUES (?, 'x', ?, ?)").run(id, Date.now(), G.dayOf(Date.now()));
   }
   const rows = (id: string) => ["gallery_pages", "page_reactions", "gallery_reports", "gallery_seen"].map((tb) => (t.raw.prepare(`SELECT COUNT(*) AS n FROM ${tb} WHERE page_id = ?`).get(id) as { n: number }).n);
   assert.deepEqual(rows("a"), [1, 1, 1, 1]);
@@ -514,7 +535,7 @@ test("deleting a page, and hourly housekeeping, take its gallery rows, hearts, r
   assert.deepEqual(rows("c"), [1, 1, 1, 1]);
   // Old reports on a page nobody hid, and old networks seen, go too.
   t.raw.prepare("UPDATE gallery_reports SET created_at = ? WHERE page_id = 'c'").run(Date.now() - G.REPORT_KEEP_MS - DAY);
-  t.raw.prepare("UPDATE gallery_seen SET created_at = 0 WHERE page_id = 'c'").run();
+  t.raw.prepare("UPDATE gallery_seen SET created_at = 0, seen_day = 0 WHERE page_id = 'c'").run();
   await G.pruneGallery(t.db, Date.now());
   assert.deepEqual(rows("c"), [1, 1, 0, 0]);
   // The real delete path calls it.
