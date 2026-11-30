@@ -31,11 +31,11 @@ Keep the update token shown after you publish: it's a private key for that page.
 - CLI: `npx aired update <id> report.html`. The CLI saves the token when you publish, so you don't have to paste it.
 - Claude Code or Cursor: in the same conversation, ask it to "update the aired page with these changes". See the [docs](https://aired.sh/docs) to connect your agent.
 
-Sign in and your pages are listed in a dashboard, with a view count for each, so you can tell whether the client has opened it.
+Sign in and your pages are listed in a dashboard, with the opens counted for each, so you can tell whether the client has opened it. To see who opened it and for how long, read [send a client report](https://aired.sh/client-reports).
 
 ## How it looks to your client
 
-They see your page exactly as you built it, full screen, in their own browser. Free pages show a small "Shared with aired" badge in the bottom-right corner. Your own domain and no badge are part of the planned [Pro plan](https://aired.sh/pricing).
+They see your page exactly as you built it, full screen, in their own browser. Free pages show a small "Shared with aired" badge in the bottom-right corner. [Pro](https://aired.sh/pricing) pages have no badge, and your own domain is coming to Pro.
 
 ## Good for
 
@@ -56,11 +56,11 @@ Yes. Keep the update token from the first publish. The CLI, the API or your AI a
 
 ### Can I tell if the client opened it?
 
-If you publish while signed in, your dashboard shows a view count for each page. Who opened it, and when, is planned for the Pro plan.
+Yes. Publish while signed in and the dashboard counts every open, and you can get an email on the first open. On Pro, give each person their own link to see who opened it, for how long and which slides. See [send a client report](https://aired.sh/client-reports).
 
 ### Can I remove the aired badge?
 
-Not yet. Removing it, or replacing it with your logo, is part of the planned Pro plan.
+Yes, on [Pro](https://aired.sh/pricing). Pro pages have no badge.
 
 ### Is it free?
 

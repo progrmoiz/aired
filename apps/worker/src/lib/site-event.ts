@@ -36,6 +36,9 @@ export const SITE_EVENT_PAGES = [
   'chatgpt-sites-alternative',
   'html-to-url',
   'html-viewer',
+  'client-reports',
+  'proposals',
+  'docsend-alternative',
   'docs',
 ] as const;
 

@@ -31,6 +31,9 @@ export const GUIDES = [
   "chatgpt-sites-alternative",
   "html-to-url",
   "html-viewer",
+  "client-reports",
+  "proposals",
+  "docsend-alternative",
 ] as const;
 
 const ORIGIN = "https://aired.sh";
