@@ -9,6 +9,7 @@ import { siteEventQuery } from "../lib/site-event.ts";
 import { publishSourceQuery } from "../lib/publish-source.ts";
 import { deletePage, loadPage, pageLeftovers, removeLeftovers } from "../lib/page-write.ts";
 import { loadFunnel, parseFunnelDays } from "../lib/upgrade-prompts.ts";
+import { setWorkspacePlan } from "../lib/workspace-store.ts";
 
 /**
  * Operator-only endpoints. Off unless the ADMIN_TOKEN secret is set
@@ -117,6 +118,28 @@ admin.get("/publish-sources", async (c) => {
       publishes: Number(r.publishes ?? 0),
     })),
   });
+});
+
+// POST /api/admin/workspaces/:id/plan {plan: "team"|"pending"|"lapsed", extra_seats?}
+// — the operator turns a waitlist pilot's Team plan on or off by hand until
+// Team checkout exists. Members can't reach this (ADMIN_TOKEN only).
+admin.post("/workspaces/:id/plan", async (c) => {
+  const id = Number(c.req.param("id"));
+  let body: Record<string, unknown>;
+  try {
+    body = (await c.req.json()) as Record<string, unknown>;
+  } catch {
+    return c.json({ error: "Invalid JSON body" }, 400);
+  }
+  const plan = body.plan;
+  if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: "No such workspace" }, 404);
+  if (plan !== "team" && plan !== "pending" && plan !== "lapsed") return c.json({ error: 'plan must be "team", "pending" or "lapsed"' }, 400);
+  const seats = body.extra_seats;
+  if (seats !== undefined && (typeof seats !== "number" || !Number.isInteger(seats) || seats < 0 || seats > 1000)) return c.json({ error: "extra_seats must be 0 to 1000" }, 400);
+  const ok = await setWorkspacePlan(c.env.DB, id, { plan, ...(seats !== undefined ? { extraSeats: seats } : {}) }, "admin", Date.now());
+  if (!ok) return c.json({ error: "No such workspace" }, 404);
+  log("info", "admin_workspace_plan", { workspaceId: id, plan });
+  return c.json({ ok: true, plan });
 });
 
 // POST /api/admin/pages/:id/takedown — remove a page the operator holds no

@@ -53,6 +53,7 @@ export const INTERNAL_ROUTES: Record<string, string> = {
   "GET /api/admin/site-events": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/publish-sources": "Operator only (ADMIN_TOKEN); off unless set.",
   "POST /api/admin/pages/:id/takedown": "Operator only (ADMIN_TOKEN); off unless set.",
+  "POST /api/admin/workspaces/:id/plan": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/upgrade-funnel": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/upgrade-prompts": "The dashboard and home page asking which upgrade prompts may show.",
   "POST /api/upgrade-prompts/events": "The dashboard and home page counting upgrade prompts: shown, dismissed, clicked.",
