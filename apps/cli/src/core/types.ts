@@ -12,6 +12,8 @@ export interface PublishResult {
   presenter_url?: string
   /** The page's live version number after this publish or update (aired versions). */
   version?: number
+  /** Only with --brand: whether the account's brand kit was applied, and if not, why. */
+  brand?: { applied: boolean; kit?: string; reason?: string; message?: string }
 }
 
 export interface PageInfo {

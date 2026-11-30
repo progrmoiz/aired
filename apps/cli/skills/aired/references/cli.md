@@ -8,7 +8,8 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 |---|---|
 | `aired [file]` | Publish an HTML or Markdown file, a folder with `index.html`, or stdin (the default command). A project folder (package.json with a build script) is built first: see below |
 | `aired setup` | Add aired to the AI tools on this computer (Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex CLI, Gemini CLI) and the skills to Claude Code. `--dry-run` shows the changes |
-| `aired new [template]` | Write a starter to fill in: `deck`, `deck-html`, `report`, `one-pager`, `dashboard-live` (no name lists them) |
+| `aired new [template]` | Write a starter to fill in: `deck`, `deck-html`, `report`, `one-pager`, `dashboard-live` (no name lists them); `--brand` sets it to use your brand kit |
+| `aired brand` | Your brand kit: `aired brand set` (`--name`, `--primary`, `--accent`, `--background`, `--text`, `--chart`, `--font`, `--heading-font`, `--body-font`, `--footer`, `--radius`, `--density`, `--logo`, `--logo-dark`, or a JSON file), `aired brand css`, `aired brand fonts`, `aired brand clear --yes`. Signed in |
 | `aired update <id> <file>` | Replace a page's content at the same link (`-m "note"` labels the version). Open tabs reload by themselves |
 | `aired list` | Your pages: id, title, link, last update, views (`--project`, `--limit`, `--json`; signed out: pages you have tokens for) |
 | `aired pull <id>` | Download a page's current source to edit: `<id>.md` for Markdown pages, else `<id>.html` (`-o file`, `-o -` prints it) |
@@ -49,10 +50,11 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `--reads <n>` | Stop opening after this many views |
 | `--project <name>` / `--no-project` | Group it on the dashboard (taken from the git repo or folder by default) |
 | `--deck` | Show as slides (Markdown split on `---`, or HTML `<section>` slides) |
+| `--brand` | Apply your brand kit (`aired brand`): Markdown in its colours, fonts, logo and footer; HTML gets its `--brand-*` CSS variables. Signed in |
 | `--markdown` | Treat the input as Markdown (automatic for `.md` files; use it for stdin) |
 | `--build` / `--no-build` | Project folder: build and publish the output without asking / never build (publish the last build, or the folder as it is) |
 
-`aired update` takes `-t`, `--deck`, `--markdown` and `-m, --message`.
+`aired update` takes `-t`, `--deck`, `--brand`, `--markdown` and `-m, --message`.
 
 ## Publish a built app
 

@@ -24,6 +24,7 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import { frontMatterIsDeck, injectDeckRuntime, slideNotes, splitFrontMatter, splitSlides, takeComments, SLIDE_HEIGHT, SLIDE_WIDTH } from "./deck.ts";
 import { DOC_TOKENS, tokenVars } from "./doc-tokens.ts";
+import { brandVars, densityScale, fontsHref, isDark, type RenderBrand } from "./brand-kit.ts";
 
 /**
  * Markdown to a published page: a clean reading page (a "doc"), or a slide
@@ -201,16 +202,33 @@ export type RenderedMarkdown = {
  * Markdown to a full page. A deck when `deck` is true or the front matter
  * asks for one; a doc otherwise.
  */
-export function renderMarkdownPage(source: string, opts: { deck?: boolean } = {}): RenderedMarkdown {
+export function renderMarkdownPage(source: string, opts: { deck?: boolean; brand?: RenderBrand | null } = {}): RenderedMarkdown {
   const { data, body } = splitFrontMatter(source);
   const deck = opts.deck === true || frontMatterIsDeck(data);
-  return deck ? renderDeck(body, data) : renderDoc(body, data);
+  const brand = opts.brand ?? null;
+  return deck ? renderDeck(body, data, brand) : renderDoc(body, data, brand);
 }
 
-function renderDoc(body: string, data: Record<string, string>): RenderedMarkdown {
+/** The brand's theme: its background decides light or dark, whatever the front matter says. */
+const brandTheme = (brand: RenderBrand): "light" | "dark" => (isDark(brand.settings.colors.background) ? "dark" : "light");
+
+/** The font stylesheet link for a branded page (nothing for system fonts). */
+function brandHead(brand: RenderBrand | null): string {
+  if (brand === null) return "";
+  const href = fontsHref([brand.settings.fonts.heading, brand.settings.fonts.body]);
+  return href === null ? "" : `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link rel="stylesheet" href="${href}">\n`;
+}
+
+/** The logo as an image (alt: the kit's name), or "". The src is a data: URI aired made from a checked file. */
+function brandLogo(brand: RenderBrand | null): string {
+  if (brand === null || brand.logo === null || !/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(brand.logo)) return "";
+  return `<img class="brand-logo" src="${brand.logo}" alt="${escapeHtml(brand.settings.name)}">`;
+}
+
+function renderDoc(body: string, data: Record<string, string>, brand: RenderBrand | null = null): RenderedMarkdown {
   const { text } = takeComments(body);
   const title = data.title?.trim() || firstMarkdownHeading(text);
-  const theme = themeOf(data.theme, "auto");
+  const theme = brand !== null ? brandTheme(brand) : themeOf(data.theme, "auto");
   const description = data.description?.trim();
   const html = `<!DOCTYPE html>
 <html lang="${escapeHtml(data.lang?.trim() || "en")}"${theme === "auto" ? "" : ` data-theme="${theme}"`}>
@@ -219,28 +237,31 @@ function renderDoc(body: string, data: Record<string, string>): RenderedMarkdown
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title ?? "Document")}</title>
 ${description ? `<meta name="description" content="${escapeHtml(description)}">\n` : ""}<meta name="generator" content="aired markdown">
-<style>${docCss()}</style>
+${brandHead(brand)}<style>${docCss()}${brand !== null ? brandDocCss(brand) : ""}</style>
 </head>
 <body>
 <main class="doc">
-${renderMarkdown(text)}</main>
+${brand !== null && brandLogo(brand) !== "" ? `<header class="brand-head">${brandLogo(brand)}</header>\n` : ""}${renderMarkdown(text)}${brand?.settings.footer ? `<footer class="brand-foot">${escapeHtml(brand.settings.footer)}</footer>\n` : ""}</main>
 </body>
 </html>
 `;
   return { kind: "doc", html, title, notes: [], titles: [] };
 }
 
-function renderDeck(body: string, data: Record<string, string>): RenderedMarkdown {
+function renderDeck(body: string, data: Record<string, string>, brand: RenderBrand | null = null): RenderedMarkdown {
   const slides = splitSlides(body);
   const parts = slides.map(slideNotes).filter((s) => s.body !== "" || s.notes !== "");
   if (parts.length === 0) parts.push({ body: "", notes: "" });
   const title = data.title?.trim() || parts.map((p) => firstMarkdownHeading(p.body)).find((t) => t !== null) || null;
-  const theme = themeOf(data.theme, "light");
+  const theme = brand !== null ? brandTheme(brand) : themeOf(data.theme, "light");
+  const logo = brandLogo(brand);
+  const footer = brand?.settings.footer ? `<span class="brand-text">${escapeHtml(brand.settings.footer)}</span>` : "";
+  const mark = logo !== "" || footer !== "" ? `<div class="brand-mark">${logo}${footer}</div>` : "";
   const sections = parts
     .map((p, i) => {
       // A slide that opens with a single # heading is a title slide: centred, bigger.
       const lead = /^#\s/.test(p.body.trimStart());
-      return `<section class="slide${lead ? " lead" : ""}" aria-label="Slide ${i + 1}">\n${renderMarkdown(p.body)}<span class="num" aria-hidden="true">${i + 1}</span>\n</section>`;
+      return `<section class="slide${lead ? " lead" : ""}" aria-label="Slide ${i + 1}">\n${renderMarkdown(p.body)}${mark}<span class="num" aria-hidden="true">${i + 1}</span>\n</section>`;
     })
     .join("\n");
   const html = `<!DOCTYPE html>
@@ -251,7 +272,7 @@ function renderDeck(body: string, data: Record<string, string>): RenderedMarkdow
 <meta name="aired" content="deck">
 <title>${escapeHtml(title ?? "Slides")}</title>
 <meta name="generator" content="aired markdown">
-<style>${deckCss()}</style>
+${brandHead(brand)}<style>${deckCss()}${brand !== null ? brandDeckCss(brand, mark !== "") : ""}</style>
 </head>
 <body>
 <main class="deck">
@@ -381,4 +402,57 @@ body{margin:0;background:var(--aired-bg);color:var(--aired-text-1);font-family:v
 .slide .num{position:absolute;right:40px;bottom:28px;font-size:16px;color:var(--aired-text-3);font-variant-numeric:tabular-nums}
 .slide.lead .num{display:none}
 ${HLJS_CSS}`;
+}
+
+
+/**
+ * The brand kit over aired's own look (lib/brand-kit.ts): aired's tokens
+ * remapped to the kit's colours, fonts and radius, plus a few accents. All
+ * values come from the checked kit (hex colours, allow-listed fonts,
+ * numbers), never from text the publisher wrote.
+ */
+function brandBase(brand: RenderBrand): string {
+  const s = brand.settings;
+  const c = s.colors;
+  const mix = (pct: number) => `color-mix(in srgb, ${c.text} ${pct}%, ${c.background})`;
+  return `
+:root,:root[data-theme]{${brandVars(s)};--aired-bg:${c.background};--aired-surface:${c.background};--aired-surface-2:${mix(5)};--aired-code-bg:${mix(5)};--aired-border:${mix(14)};--aired-border-strong:${mix(26)};--aired-hairline:${mix(10)};--aired-hairline-strong:${mix(32)};--aired-text-1:${c.text};--aired-text-2:${mix(72)};--aired-text-3:${mix(55)};--aired-font-sans:var(--brand-font-body);--aired-radius-md:${s.radius}px;--aired-radius-lg:${Math.round(s.radius * 1.5)}px;--aired-warn-bg:color-mix(in srgb, ${c.accent} 24%, ${c.background});color-scheme:${isDark(c.background) ? "dark" : "light"}}
+img.brand-logo{display:block;width:auto;max-width:220px;object-fit:contain;border-radius:0}`;
+}
+
+/** A branded doc: the kit's look, the logo above the text and the footer below it. */
+export function brandDocCss(brand: RenderBrand): string {
+  const d = densityScale(brand.settings.density);
+  return `${brandBase(brand)}
+body{line-height:${(1.7 * (d < 1 ? 0.94 : d > 1 ? 1.04 : 1)).toFixed(2)}}
+.doc{padding:${Math.round(64 * d)}px 24px ${Math.round(120 * d)}px}
+p,ul,ol,blockquote,pre,.table,dl{margin:0 0 ${(1.15 * d).toFixed(2)}em}
+h1,h2,h3,h4,h5,h6{font-family:var(--brand-font-heading)}
+a{color:var(--brand-primary);text-decoration-color:color-mix(in srgb, var(--brand-primary) 45%, transparent)}
+blockquote{border-left-color:var(--brand-accent)}
+li::marker{color:var(--brand-primary)}
+input.task:checked{background:var(--brand-primary);border-color:var(--brand-primary)}
+input.task:checked::after{border-color:var(--brand-on-primary)}
+::selection{background:color-mix(in srgb, var(--brand-primary) 28%, transparent)}
+.brand-head{margin:0 0 ${Math.round(40 * d)}px}
+.brand-head img.brand-logo{height:32px}
+.brand-foot{margin-top:${Math.round(64 * d)}px;padding-top:16px;border-top:1px solid var(--aired-border);font-size:13px;color:var(--aired-text-3)}
+@media (max-width:600px){.doc{padding:${Math.round(40 * d)}px 18px ${Math.round(96 * d)}px}}`;
+}
+
+/** A branded deck: the kit's look, a bar in the primary colour, and the logo and footer on every slide. */
+export function brandDeckCss(brand: RenderBrand, mark: boolean): string {
+  const d = densityScale(brand.settings.density);
+  return `${brandBase(brand)}
+.slide{padding:${Math.round(72 * d)}px ${Math.round(96 * d)}px ${mark ? 96 : Math.round(64 * d)}px}
+.slide::before{content:"";position:absolute;left:0;top:0;right:0;height:8px;background:var(--brand-primary)}
+.slide h1,.slide h2,.slide h3{font-family:var(--brand-font-heading)}
+.slide.lead h1{color:var(--brand-primary)}
+.slide a{color:var(--brand-primary);text-decoration-color:color-mix(in srgb, var(--brand-primary) 45%, transparent)}
+.slide blockquote{border-left-color:var(--brand-accent)}
+.slide li::marker{color:var(--brand-primary)}
+.slide input.task:checked{background:var(--brand-primary);border-color:var(--brand-primary)}
+.slide input.task:checked::after{border-color:var(--brand-on-primary)}
+.slide .brand-mark{position:absolute;left:${Math.round(96 * d)}px;bottom:30px;display:flex;align-items:center;gap:16px;font-size:16px;line-height:1;color:var(--aired-text-3)}
+.slide .brand-mark img.brand-logo{height:30px;max-height:30px;max-width:200px}`;
 }

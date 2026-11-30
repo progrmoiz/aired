@@ -23,6 +23,7 @@ import { exportsRouter } from "./exports.ts";
 import { access } from "./access.ts";
 import { library } from "./library.ts";
 import { opensApi } from "./opens.ts";
+import { brand } from "./brand.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -40,6 +41,9 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   ["/api/me/keys", keys],
   ["/api/me/analytics", analytics],
   ["/api/favicon", favicon],
+  // The brand kit (/api/brand...) and its public logos (/brand/:kit/:variant),
+  // full paths in the router itself (routes/brand.ts).
+  ["/", brand],
   // Pins, projects and "Shared with you" (/api/me/...) and duplicate: before
   // /api/me, so its own sign-in check answers in the API's error shape.
   ["/api", library],

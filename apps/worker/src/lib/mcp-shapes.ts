@@ -66,6 +66,10 @@ const contentShape = {
   kind: z.enum(["page", "doc", "deck"]).optional().describe("doc: rendered from Markdown; deck: slides. Absent for a plain HTML page"),
   slides: z.number().optional().describe("Deck only: how many slides"),
   presenter_url: z.string().optional().describe("Deck only: the speaker view with notes, for the signed-in owner. Notes never appear on the public page"),
+  brand: z
+    .object({ applied: z.boolean(), kit: z.string().optional(), message: z.string().optional() })
+    .optional()
+    .describe("Only when brand: true was sent: whether the account's brand kit was applied, and if not, why"),
 };
 
 /** get_page with include_source: what was published, before rendering. */
@@ -513,11 +517,22 @@ export function listOut(body: unknown, origin: string): ListOut {
 
 /** POST /api/publish (create or token update), or PUT /api/pages/:id. */
 /** kind, slides and presenter_url from an API answer, only those it has. */
-export function contentOut(body: unknown): { kind?: "page" | "doc" | "deck"; slides?: number; presenter_url?: string } {
+type BrandOut = { applied: boolean; kit?: string; message?: string };
+
+/** The publish answer's brand outcome (lib/pages-service.ts BrandOutcome), if brand: true was sent. */
+export function brandOut(body: unknown): BrandOut | undefined {
+  const b = obj(obj(body).brand);
+  if (typeof b.applied !== "boolean") return undefined;
+  return { applied: b.applied, ...(str(b.kit) !== null ? { kit: str(b.kit)! } : {}), ...(str(b.message) !== null ? { message: str(b.message)! } : {}) };
+}
+
+export function contentOut(body: unknown): { kind?: "page" | "doc" | "deck"; slides?: number; presenter_url?: string; brand?: BrandOut } {
   const b = obj(body);
   const kind = b.kind === "doc" || b.kind === "deck" || b.kind === "page" ? b.kind : undefined;
-  if (kind === undefined) return {};
+  const brand = brandOut(b);
+  if (kind === undefined) return brand !== undefined ? { brand } : {};
   return {
+    ...(brand !== undefined ? { brand } : {}),
     kind,
     ...(num(b.slides) !== null ? { slides: num(b.slides)! } : {}),
     ...(str(b.presenter_url) !== null ? { presenter_url: str(b.presenter_url)! } : {}),

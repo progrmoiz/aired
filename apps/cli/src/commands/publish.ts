@@ -45,6 +45,7 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
     .option('--project <name>', 'Tag with a project (auto-detected from git/dir by default)')
     .option('--no-project', 'Do not tag this publish with a project')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
+    .option('--brand', 'Apply your brand kit (aired brand): Markdown comes out in its colours, fonts, logo and footer; HTML gets its --brand-* CSS variables')
     .option('--markdown', 'Treat the input as Markdown (automatic for .md files)')
     .option('--build', 'For a project folder (package.json with a build script): build it and publish the output, without asking')
     .option('--no-build', "For a project folder: don't build; publish the last build output, or the folder as it is")
@@ -162,7 +163,8 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
 
       try {
         const deck = cmdOpts.deck === true
-        const content: PageContent = markdown ? { markdown: html, ...(deck ? { deck } : {}) } : deck ? { html, deck } : { html }
+        const brand = cmdOpts.brand === true ? { brand: true } : {}
+        const content: PageContent = { ...(markdown ? { markdown: html, ...(deck ? { deck } : {}) } : deck ? { html, deck } : { html }), ...brand }
         const result = await withSpinner('Publishing...', () => publishHTML(baseUrl, content, publishOpts, jwt), opts)
 
         saveToken(result.id, result.update_token, {

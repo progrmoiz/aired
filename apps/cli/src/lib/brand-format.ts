@@ -1,0 +1,145 @@
+import { readFileSync, statSync } from 'node:fs'
+import pc from 'picocolors'
+import { clean } from './terminal-text.js'
+
+/**
+ * `aired brand` (commands/brand.ts): the body PUT /api/brand gets from
+ * flags and a JSON file, and how a kit is shown. No network here, so tests
+ * load it directly.
+ */
+
+export type BrandLogo = { url: string; type: string; bytes: number; width: number | null; height: number | null } | null
+
+export type BrandKit = {
+  id: string
+  name: string
+  colors: { primary: string; accent: string; background: string; text: string; chart: string[] }
+  fonts: { heading: string; body: string }
+  footer: string | null
+  radius: number
+  density: 'compact' | 'comfortable' | 'spacious'
+  logo: { light: BrandLogo; dark: BrandLogo }
+  css: string
+  fonts_href: string | null
+  updated_at: string
+}
+
+export type BrandFlags = {
+  name?: string
+  primary?: string
+  accent?: string
+  background?: string
+  text?: string
+  chart?: string
+  font?: string
+  headingFont?: string
+  bodyFont?: string
+  /** commander: --footer <text> is a string; --no-footer makes it false. */
+  footer?: string | boolean
+  radius?: string
+  density?: string
+  /** --logo <file> / --no-logo. */
+  logo?: string | boolean
+  logoDark?: string | boolean
+}
+
+export const LOGO_MAX_BYTES = 100 * 1024
+
+/** A logo file as base64, checked for size before it's read. Throws with a sentence. */
+export function readLogoFile(path: string, read: (p: string) => Buffer = (p) => readFileSync(p), size: (p: string) => number = (p) => statSync(p).size): string {
+  let bytes: number
+  try {
+    bytes = size(path)
+  } catch {
+    throw new Error(`Can't read the logo file ${path}.`)
+  }
+  if (bytes > LOGO_MAX_BYTES) throw new Error(`${path} is ${Math.ceil(bytes / 1024)} KB; logos can be at most ${LOGO_MAX_BYTES / 1024} KB. Export a smaller PNG or an SVG.`)
+  return read(path).toString('base64')
+}
+
+/**
+ * The PUT /api/brand body: a JSON file's fields first (its own shape, as
+ * GET /api/brand answers or flat keys), then the flags over it. Logo paths,
+ * in the file (`logo_light`/`logo_dark` that aren't data: URIs) or the
+ * flags, are read and sent as base64. The server checks every value again.
+ */
+export function brandBody(flags: BrandFlags, file: Record<string, unknown> | null, readLogo: (p: string) => string = readLogoFile): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
+  if (file !== null) {
+    for (const k of ['name', 'colors', 'fonts', 'footer', 'radius', 'density', 'primary', 'accent', 'background', 'text', 'chart', 'heading_font', 'body_font', 'font']) {
+      if (file[k] !== undefined) body[k] = file[k]
+    }
+    for (const k of ['logo_light', 'logo_dark'] as const) {
+      const v = file[k]
+      if (v === null) body[k] = null
+      else if (typeof v === 'string') body[k] = v.startsWith('data:') ? v : readLogo(v)
+    }
+  }
+  const set = (k: string, v: unknown) => {
+    if (v !== undefined) body[k] = v
+  }
+  set('name', flags.name)
+  set('primary', flags.primary)
+  set('accent', flags.accent)
+  set('background', flags.background)
+  set('text', flags.text)
+  if (flags.chart !== undefined) body.chart = flags.chart.split(',').map((s) => s.trim()).filter((s) => s !== '')
+  if (flags.font !== undefined) body.font = flags.font
+  set('heading_font', flags.headingFont)
+  set('body_font', flags.bodyFont)
+  if (flags.footer === false) body.footer = null
+  else if (typeof flags.footer === 'string') body.footer = flags.footer
+  if (flags.radius !== undefined) body.radius = Number(flags.radius.replace(/px$/, ''))
+  set('density', flags.density)
+  for (const [flag, key] of [[flags.logo, 'logo_light'], [flags.logoDark, 'logo_dark']] as const) {
+    if (flag === false) body[key] = null
+    else if (typeof flag === 'string') body[key] = readLogo(flag)
+  }
+  // When both a nested and a flat colour or font came in, keep only the flat
+  // flag's value: drop the nested key so the server doesn't take the file's.
+  const colors = body.colors as Record<string, unknown> | undefined
+  if (colors !== undefined && typeof colors === 'object' && colors !== null) {
+    const c = { ...colors }
+    for (const k of ['primary', 'accent', 'background', 'text', 'chart']) if (body[k] !== undefined) delete c[k]
+    body.colors = c
+  }
+  const fonts = body.fonts as Record<string, unknown> | undefined
+  if (fonts !== undefined && typeof fonts === 'object' && fonts !== null) {
+    const f = { ...fonts }
+    if (body.heading_font !== undefined || body.font !== undefined) delete f.heading
+    if (body.body_font !== undefined || body.font !== undefined) delete f.body
+    body.fonts = f
+  }
+  return body
+}
+
+const swatch = (hex: string) => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex)
+  if (m === null || !pc.isColorSupported) return ''
+  return `\u001b[48;2;${parseInt(m[1]!, 16)};${parseInt(m[2]!, 16)};${parseInt(m[3]!, 16)}m  \u001b[0m `
+}
+
+/** A kit for the terminal. Names and the footer are the owner's text, cleaned of control codes. */
+export function kitLines(kit: BrandKit | null): string[] {
+  if (kit === null) return ['No brand kit yet.', pc.dim('Set one:  aired brand set --name "Acme" --primary "#4f46e5" --font Inter --logo logo.svg')]
+  const c = kit.colors
+  const lines = [
+    pc.bold(clean(kit.name)),
+    '',
+    `${pc.dim('Primary     ')}${swatch(c.primary)}${c.primary}`,
+    `${pc.dim('Accent      ')}${swatch(c.accent)}${c.accent}`,
+    `${pc.dim('Background  ')}${swatch(c.background)}${c.background}`,
+    `${pc.dim('Text        ')}${swatch(c.text)}${c.text}`,
+  ]
+  if (c.chart.length > 0) lines.push(`${pc.dim('Chart       ')}${c.chart.map((h) => swatch(h) + h).join('  ')}`)
+  lines.push(
+    `${pc.dim('Fonts       ')}${clean(kit.fonts.heading)} (headings), ${clean(kit.fonts.body)} (body)`,
+    `${pc.dim('Radius      ')}${kit.radius}px  ${pc.dim('Density')} ${kit.density}`,
+    `${pc.dim('Footer      ')}${kit.footer !== null ? clean(kit.footer) : pc.dim('none')}`,
+    `${pc.dim('Logo        ')}${kit.logo.light !== null ? kit.logo.light.url : pc.dim('none')}`,
+    `${pc.dim('Logo (dark) ')}${kit.logo.dark !== null ? kit.logo.dark.url : pc.dim('none')}`,
+    '',
+    pc.dim('Use it:  aired deck.md --brand    (or brand: true over MCP and the API)'),
+  )
+  return lines
+}

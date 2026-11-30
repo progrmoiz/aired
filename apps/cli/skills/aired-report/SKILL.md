@@ -5,6 +5,10 @@ description: Writes client reports, one-pagers and project updates with aired an
 
 # Reports and private sharing with aired
 
+## In the client's or your brand
+
+Call `get_brand_kit` (or `aired brand`) first. With a kit saved, publish the report with `brand: true` (`aired report.md --brand`): it comes out in the brand's colours and fonts, with the logo above the title and the footer at the bottom. The one-pager's CSS already reads the kit's `--brand-*` variables, so `brand: true` brands it too. To save a kit: `set_brand_kit`, or `aired brand set --name "Acme" --primary "#4f46e5" --logo logo.svg`.
+
 ## Start from a template
 
 ```bash

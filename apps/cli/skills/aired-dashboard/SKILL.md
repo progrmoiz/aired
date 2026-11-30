@@ -9,6 +9,8 @@ Publish the page once. After that, send only new numbers: open tabs pick them up
 
 **Don't hard-code numbers that live in an app.** If the figures come from a sheet, Airtable, Notion, GitHub, a database or any JSON/CSV URL, attach a **data source**: aired fetches it on its server with the owner's access, on a schedule, and pushes the rows to the page. Viewers need no account, and the page gets a Data button showing where every number comes from, how fresh it is, and CSV/XLSX downloads. Use `update_data` only for numbers no app has (you, or a scheduled agent, work them out).
 
+**In the brand.** Call `get_brand_kit` first and style the page with its variables: `var(--brand-chart-1)`, `var(--brand-chart-2)` … for series, `var(--brand-primary)` for the key figure, `var(--brand-surface)` and `var(--brand-border)` for cards. Publish with `brand: true` so aired adds them. The `dashboard-live` template already reads them.
+
 ## Attach a source (preferred)
 
 1. Publish the page (signed in), reading a named dataset: `aired.data.subscribe("sales", rows => …)`. `aired new dashboard-live` (or `get_template` with `dashboard-live`) writes a starter that already does.

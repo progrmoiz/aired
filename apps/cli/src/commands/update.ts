@@ -26,6 +26,7 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
     .argument('<file>', 'Path to the new HTML or Markdown (.md) file')
     .option('-t, --title <title>', 'New title')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
+    .option('--brand', 'Apply your brand kit (aired brand): Markdown comes out in its colours, fonts, logo and footer; HTML gets its --brand-* CSS variables')
     .option('--markdown', 'Treat the file as Markdown (automatic for .md files)')
     .option('-m, --message <note>', "A short note kept with this version in the page's history")
     .action(async (id, file, cmdOpts) => {
@@ -60,7 +61,8 @@ export function makeUpdateCommand(globalOpts: () => GlobalOpts): Command {
           'Updating...',
           () => {
             const deck = cmdOpts.deck === true
-            const content: PageContent = markdown ? { markdown: html, ...(deck ? { deck } : {}) } : deck ? { html, deck } : { html }
+            const brand = cmdOpts.brand === true ? { brand: true } : {}
+        const content: PageContent = { ...(markdown ? { markdown: html, ...(deck ? { deck } : {}) } : deck ? { html, deck } : { html }), ...brand }
             return updatePage(baseUrl, id, content, effectiveToken, { title: cmdOpts.title, message: cmdOpts.message }, jwt)
           },
           opts,
