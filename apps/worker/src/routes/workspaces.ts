@@ -47,10 +47,9 @@ import {
   slugify,
   activeRole,
   auditStatement,
-  invitesByInviterToday,
   INVITES_PER_INVITER_PER_DAY,
+  LIVE_WORKSPACES,
   reserveEmailSend,
-  workspacesMade,
   WORKSPACES_PER_DAY,
   type Workspace,
 } from '../lib/workspace-store.ts';
@@ -199,14 +198,16 @@ workspaces.post('/workspaces', requireCsrfHeader, async (c) => {
   if (refusedName) return refusedName;
   const user = c.get('user')!;
   try {
-    // Invite spam is this feature's classic abuse: at most 10 live team
-    // workspaces each, and 3 new ones a day, deleted ones counted.
-    const made = await workspacesMade(c.env.DB, user.id, Date.now());
-    if (made.live >= 10) return apiError(c, 409, 'workspace_limit', 'You can own up to 10 team workspaces.');
-    if (made.today >= WORKSPACES_PER_DAY) return apiError(c, 429, 'rate_limited', `You can make ${WORKSPACES_PER_DAY} team workspaces a day. Try again tomorrow.`);
-    const ws = await createWorkspace(c.env.DB, { name, slug, ownerId: user.id, now: Date.now() });
-    if (ws === null) return apiError(c, 409, 'slug_taken', `"${slug}" is taken. Pick another slug.`, { field: 'slug' });
-    return c.json(wsOut(ws, 'owner'), 201);
+    // Invite spam is this feature's classic abuse, and free workspaces mustn't
+    // multiply Free quotas: the caps live in the insert (lib/workspace-store.ts).
+    const res = await createWorkspace(c.env.DB, { name, slug, ownerId: user.id, now: Date.now() });
+    if (!res.ok) {
+      if (res.reason === 'pending_exists') return apiError(c, 409, 'pending_workspace', "You already have a team workspace without a Team plan. Start its plan, or delete it, before making another.");
+      if (res.reason === 'per_day') return apiError(c, 429, 'rate_limited', `You can make ${WORKSPACES_PER_DAY} team workspaces a day. Try again tomorrow.`);
+      if (res.reason === 'live_limit') return apiError(c, 409, 'workspace_limit', `You can own up to ${LIVE_WORKSPACES} team workspaces.`);
+      return apiError(c, 409, 'slug_taken', `"${slug}" is taken. Pick another slug.`, { field: 'slug' });
+    }
+    return c.json(wsOut(res.workspace, 'owner'), 201);
   } catch (err) {
     return unavailable(c, err, 'workspace create');
   }
@@ -442,25 +443,22 @@ workspaces.post('/workspaces/:ws/invites', requireCsrfHeader, async (c) => {
   const user = c.get('user')!;
   const now = Date.now();
   try {
-    const recent = await c.env.DB
-      .prepare('SELECT count(*) AS n FROM workspace_invites WHERE workspace_id = ? AND created_at > ?')
-      .bind(m.ws.id, now - 24 * 3600 * 1000)
-      .first<{ n: number }>();
-    const cap = now - m.ws.createdAt < 24 * 3600 * 1000 ? INVITES_PER_DAY_NEW : INVITES_PER_DAY;
-    if ((recent?.n ?? 0) >= cap) return apiError(c, 429, 'rate_limited', `This workspace can send ${cap} invites a day. Try again tomorrow.`);
-    if ((await invitesByInviterToday(c.env.DB, user.id, now)) >= INVITES_PER_INVITER_PER_DAY) {
-      return apiError(c, 429, 'rate_limited', `You can make ${INVITES_PER_INVITER_PER_DAY} invites a day across your workspaces. Try again tomorrow.`);
-    }
-    if (email !== null && !(await reserveEmailSend(c.env.DB, user.id, 'invite', now))) {
-      return apiError(c, 429, 'rate_limited', "You've sent as many invite and share emails as you can today. Try again tomorrow, or make an invite link.");
-    }
     const token = generateToken();
     const id = `inv_${generateId(16)}`;
-    const res = await createInvite(c.env.DB, { id, workspaceId: m.ws.id, kind: email === null ? 'link' : 'email', email, role, tokenHash: await hashToHex(token), invitedBy: user.id, now });
+    // Seats and both daily caps (this inviter across workspaces, deleted ones
+    // counted; this workspace, fewer while it's new) are in the insert.
+    const workspaceDailyCap = now - m.ws.createdAt < 24 * 3600 * 1000 ? INVITES_PER_DAY_NEW : INVITES_PER_DAY;
+    const res = await createInvite(c.env.DB, { id, workspaceId: m.ws.id, kind: email === null ? 'link' : 'email', email, role, tokenHash: await hashToHex(token), invitedBy: user.id, now, workspaceDailyCap });
     if (!res.ok) {
+      if (res.reason === 'inviter_daily') return apiError(c, 429, 'rate_limited', `You can make ${INVITES_PER_INVITER_PER_DAY} invites a day across your workspaces. Try again tomorrow.`);
+      if (res.reason === 'workspace_daily') return apiError(c, 429, 'rate_limited', `This workspace can send ${workspaceDailyCap} invites a day. Try again tomorrow.`);
       return res.reason === 'seats'
         ? apiError(c, 402, 'seat_limit', 'Every editor seat is taken (pending invites hold one). Add a seat, revoke an invite, or invite them as a Viewer.', { limit: 'seats' })
         : apiError(c, 409, 'already_member', 'That person is already a member.');
+    }
+    if (email !== null && !(await reserveEmailSend(c.env.DB, user.id, 'invite', now))) {
+      await revokeInvite(c.env.DB, m.ws.id, id, user.id, now).catch(() => undefined);
+      return apiError(c, 429, 'rate_limited', "You've sent as many invite and share emails as you can today. Try again tomorrow, or make an invite link.");
     }
     // The token rides after "#": it never reaches a server log or a Referer.
     const link = `${siteOrigin(c.env)}/dashboard#join=${token}`;
@@ -702,10 +700,11 @@ workspaces.post('/pages/:id/shares', requireCsrfHeader, async (c) => {
   if (target === null) return apiError(c, 400, 'invalid_input', 'to must be "workspace", "group:<id>", "user:<id>" or an email address.', { field: 'to' });
   if (level === null) return apiError(c, 400, 'invalid_input', 'level must be view, comment, edit or full.', { field: 'level' });
   if (page.row.ownerId === null) return apiError(c, 403, 'owner_required', 'Only pages in an account can be shared.');
-  // Sharing outside the team by email is for a person (the dashboard or the
-  // CLI), never an API key or a connected app: an agent talked into it by a
-  // page or a prompt could send a page to anyone.
-  const agent = c.get('via') === 'key' || c.get('via') === 'oauth';
+  // Sharing outside the team by email is for a person in the dashboard,
+  // never an agent: one talked into it by a page or a prompt could send a page to anyone.
+  // Only the website's own session may share outside the team by email: not an
+  // API key, a connected app, a CLI token or the local MCP server using one.
+  const agent = c.get('via') !== 'cookie';
   const user = c.get('user')!;
   const now = Date.now();
   try {
@@ -734,7 +733,7 @@ workspaces.post('/pages/:id/shares', requireCsrfHeader, async (c) => {
     if (!allowed.ok) return apiError(c, 400, 'level_too_high', allowed.reason, { field: 'level', max: cap });
     // A member's email became their user share above; anything still an email is a guest.
     if (agent && target.type === 'email') {
-      return apiError(c, 403, 'person_required', 'Sharing with an email address outside the team needs a person in the aired dashboard. Agents and API keys can share with members, groups or the whole team.');
+      return apiError(c, 403, 'person_required', 'Sharing with an email address outside the team is done in the aired dashboard. Agents, API keys and the CLI can share with members, groups or the whole team.');
     }
     const count = await c.env.DB.prepare('SELECT count(*) AS n FROM page_shares WHERE page_id = ?').bind(page.row.id).first<{ n: number }>();
     if ((count?.n ?? 0) >= MAX_SHARES_PER_PAGE) return apiError(c, 409, 'share_limit', `A page can be shared with up to ${MAX_SHARES_PER_PAGE} people and groups.`);
@@ -743,18 +742,20 @@ workspaces.post('/pages/:id/shares', requireCsrfHeader, async (c) => {
     const existing = guest
       ? await c.env.DB.prepare(`SELECT 1 AS x FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND grantee = ? AND (expires_at IS NULL OR expires_at > ?)`).bind(page.row.id, target.grantee, now).first<{ x: number }>()
       : null;
-    // On a personal page, guests count toward the plan's "only these people" limit, with the page's own list.
-    if (guest && existing === null && workspaceId === null) {
-      const ent = await getEntitlements(c.env, page.row.ownerId);
+    // Guests count toward the page owner's plan limit for "only these people",
+    // with the page's own list: a personal page's person, or a team page's
+    // workspace (a pending one is on Free). Checked in the insert itself.
+    const ent = guest ? await getEntitlements(c.env, page.row.ownerId) : null;
+    const limitMessage = ent === null ? '' : `This page can be shared with ${ent.access.people} people on its plan.`;
+    const limitRefusal = () => ent!.paid ? apiError(c, 400, 'invalid_input', limitMessage, { field: 'to' }) : c.json({ ...planLimitError('access_people', siteOrigin(c.env), 'share'), error: limitMessage }, 402);
+    if (guest && existing === null) {
       const used = await c.env.DB
         .prepare(`SELECT (SELECT count(*) FROM page_access WHERE page_id = ? AND entry NOT LIKE '@%')
           + (SELECT count(*) FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND (expires_at IS NULL OR expires_at > ?)) AS n`)
         .bind(page.row.id, page.row.id, now)
         .first<{ n: number }>();
-      if ((used?.n ?? 0) >= ent.access.people) {
-        const message = `This page can be shared with ${ent.access.people} people on your plan.`;
-        return ent.paid ? apiError(c, 400, 'invalid_input', message, { field: 'to' }) : c.json({ ...planLimitError('access_people', siteOrigin(c.env), 'share'), error: message }, 402);
-      }
+      // Said early so no email allowance is spent; the insert checks again.
+      if ((used?.n ?? 0) >= ent!.access.people) return limitRefusal();
     }
     let expiresAt: number | null = null;
     if (guest) {
@@ -767,7 +768,9 @@ workspaces.post('/pages/:id/shares', requireCsrfHeader, async (c) => {
     if (sendEmail && !(await reserveEmailSend(c.env.DB, user.id, 'share', now))) {
       return apiError(c, 429, 'rate_limited', "You've sent as many invite and share emails as you can today. Try again tomorrow.");
     }
-    await putShare(c.env.DB, { pageId: page.row.id, type: target.type, grantee: target.grantee, level, createdBy: user.id, now, expiresAt, workspaceId });
+    if (!(await putShare(c.env.DB, { pageId: page.row.id, type: target.type, grantee: target.grantee, level, createdBy: user.id, now, expiresAt, workspaceId, ...(guest ? { peopleLimit: ent!.access.people } : {}) }))) {
+      return limitRefusal();
+    }
     if (sendEmail) {
       const ws = workspaceId !== null ? await getWorkspace(c.env.DB, workspaceId) : null;
       try {

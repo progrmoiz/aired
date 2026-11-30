@@ -68,17 +68,40 @@ export const RESERVED_SLUGS = new Set(['personal', 'me', 'new', 'all', 'api', 'a
  * taken. It starts 'pending': Free limits until billing marks it 'team'
  * (setWorkspacePlan), so making a workspace never unlocks paid features.
  */
-export async function createWorkspace(db: D1Database, ws: { name: string; slug: string; ownerId: number; now: number }): Promise<Workspace | null> {
+export type CreateResult = { ok: true; workspace: Workspace } | { ok: false; reason: 'slug_taken' | 'pending_exists' | 'per_day' | 'live_limit' };
+
+/**
+ * Make a team workspace for its creator. The caps are in the insert itself,
+ * so parallel requests can't get round them: one 'pending' (unpaid)
+ * workspace per person at a time, so free workspaces can't multiply Free
+ * quotas; WORKSPACES_PER_DAY a day, deleted ones counted; 10 live.
+ */
+export async function createWorkspace(db: D1Database, ws: { name: string; slug: string; ownerId: number; now: number }): Promise<CreateResult> {
+  const day = ws.now - 24 * 3600 * 1000;
   const row = await db
-    .prepare(`INSERT OR IGNORE INTO workspaces (slug, name, plan, primary_owner_id, created_at) VALUES (?, ?, 'pending', ?, ?) RETURNING ${WS_COLUMNS}`)
-    .bind(ws.slug, ws.name, ws.ownerId, ws.now)
+    .prepare(`INSERT OR IGNORE INTO workspaces (slug, name, plan, primary_owner_id, created_at)
+      SELECT ?, ?, 'pending', ?, ?
+      WHERE NOT EXISTS (SELECT 1 FROM workspaces WHERE primary_owner_id = ? AND plan = 'pending' AND deleted_at IS NULL)
+        AND (SELECT count(*) FROM workspaces WHERE primary_owner_id = ? AND created_at > ?) < ?
+        AND (SELECT count(*) FROM workspaces WHERE primary_owner_id = ? AND deleted_at IS NULL) < ?
+      RETURNING ${WS_COLUMNS}`)
+    .bind(ws.slug, ws.name, ws.ownerId, ws.now, ws.ownerId, ws.ownerId, day, WORKSPACES_PER_DAY, ws.ownerId, LIVE_WORKSPACES)
     .first<WsRow>();
-  if (row === null) return null;
+  if (row === null) {
+    // Why not, for the answer.
+    const r = await db
+      .prepare(`SELECT (SELECT count(*) FROM workspaces WHERE slug = ?) AS taken,
+        (SELECT count(*) FROM workspaces WHERE primary_owner_id = ? AND plan = 'pending' AND deleted_at IS NULL) AS pending,
+        (SELECT count(*) FROM workspaces WHERE primary_owner_id = ? AND created_at > ?) AS today`)
+      .bind(ws.slug, ws.ownerId, ws.ownerId, day)
+      .first<{ taken: number; pending: number; today: number }>();
+    return { ok: false, reason: (r?.pending ?? 0) > 0 ? 'pending_exists' : (r?.today ?? 0) >= WORKSPACES_PER_DAY ? 'per_day' : (r?.taken ?? 0) > 0 ? 'slug_taken' : 'live_limit' };
+  }
   await db.batch([
     db.prepare(`INSERT INTO workspace_members (workspace_id, user_id, role, status, source, joined_at) VALUES (?, ?, 'owner', 'active', 'owner', ?)`).bind(row.id, ws.ownerId, ws.now),
     auditStatement(db, { workspaceId: row.id, at: ws.now, actorId: ws.ownerId, action: 'workspace.created', detail: { name: ws.name, slug: ws.slug } }),
   ]);
-  return fromWs(row);
+  return { ok: true, workspace: fromWs(row) };
 }
 
 export async function getWorkspace(db: D1Database, id: number): Promise<Workspace | null> {
@@ -129,13 +152,26 @@ export async function setWorkspacePlan(
   change: { plan: WorkspacePlan; interval?: 'month' | 'year' | null; extraSeats?: number; addons?: Addon[] },
   actor: string,
   now: number,
+  /**
+   * From billing: the subscription the event is about. It applies only when
+   * it's the workspace's own subscription, or none is recorded yet, or the
+   * workspace isn't paid now and this one is paid (a new subscription after
+   * the old one ended). Anything else (a late event from an old
+   * subscription) changes nothing.
+   */
+  subscription?: { id: string; paid: boolean },
 ): Promise<boolean> {
   const sets = ['plan = ?'];
   const args: unknown[] = [change.plan];
+  if (subscription !== undefined) { sets.push('subscription_id = ?'); args.push(subscription.id); }
   if (change.interval !== undefined) { sets.push('billing_interval = ?'); args.push(change.interval); }
   if (change.extraSeats !== undefined) { sets.push('extra_seats = ?'); args.push(Math.max(0, Math.floor(change.extraSeats))); }
   if (change.addons !== undefined) { sets.push('addons = ?'); args.push(JSON.stringify([...new Set(change.addons)].sort())); }
-  const res = await db.prepare(`UPDATE workspaces SET ${sets.join(', ')} WHERE id = ? AND deleted_at IS NULL`).bind(...args, id).run();
+  const guard = subscription === undefined
+    ? ''
+    : ` AND (subscription_id IS NULL OR subscription_id = ? OR (? = 1 AND plan NOT IN ('team', 'business')))`;
+  const guardArgs = subscription === undefined ? [] : [subscription.id, subscription.paid ? 1 : 0];
+  const res = await db.prepare(`UPDATE workspaces SET ${sets.join(', ')} WHERE id = ? AND deleted_at IS NULL${guard}`).bind(...args, id, ...guardArgs).run();
   if (res.meta.changes !== 1) return false;
   await auditStatement(db, { workspaceId: id, at: now, actorId: null, action: 'workspace.plan_changed', detail: { ...change, by: actor } }).run();
   return true;
@@ -297,7 +333,7 @@ export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 
 export type Invite = { id: string; kind: 'email' | 'link'; email: string | null; role: MemberRole; invitedBy: number; createdAt: number; expiresAt: number };
 
-export type InviteResult = { ok: true } | { ok: false; reason: 'seats' | 'already_member' };
+export type InviteResult = { ok: true } | { ok: false; reason: 'seats' | 'already_member' | 'inviter_daily' | 'workspace_daily' };
 
 /**
  * Store an invite (only the token's hash). An editor invite holds a seat
@@ -306,7 +342,7 @@ export type InviteResult = { ok: true } | { ok: false; reason: 'seats' | 'alread
  */
 export async function createInvite(
   db: D1Database,
-  inv: { id: string; workspaceId: number; kind: 'email' | 'link'; email: string | null; role: Exclude<MemberRole, 'owner'>; tokenHash: string; invitedBy: number; now: number; ttlMs?: number },
+  inv: { id: string; workspaceId: number; kind: 'email' | 'link'; email: string | null; role: Exclude<MemberRole, 'owner'>; tokenHash: string; invitedBy: number; now: number; ttlMs?: number; workspaceDailyCap?: number },
 ): Promise<InviteResult> {
   if (inv.email !== null) {
     const member = await db
@@ -324,14 +360,27 @@ export async function createInvite(
   const [res] = await db.batch([
     db
       .prepare(`INSERT INTO workspace_invites (id, workspace_id, kind, email, role, token_hash, invited_by, created_at, expires_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 0 OR ${SEATS_USED_SQL} < ${SEAT_LIMIT_SQL} RETURNING 1 AS ok`)
-      .bind(inv.id, inv.workspaceId, inv.kind, inv.email, inv.role, inv.tokenHash, inv.invitedBy, inv.now, expiresAt, needsSeat ? 1 : 0, inv.workspaceId, inv.workspaceId, inv.now, inv.workspaceId),
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (? = 0 OR ${SEATS_USED_SQL} < ${SEAT_LIMIT_SQL})
+          AND (SELECT count(*) FROM workspace_invites WHERE invited_by = ? AND created_at > ?) < ?
+          AND (SELECT count(*) FROM workspace_invites WHERE workspace_id = ? AND created_at > ?) < ?
+        RETURNING 1 AS ok`)
+      .bind(inv.id, inv.workspaceId, inv.kind, inv.email, inv.role, inv.tokenHash, inv.invitedBy, inv.now, expiresAt, needsSeat ? 1 : 0, inv.workspaceId, inv.workspaceId, inv.now, inv.workspaceId,
+        inv.invitedBy, inv.now - 24 * 3600 * 1000, INVITES_PER_INVITER_PER_DAY, inv.workspaceId, inv.now - 24 * 3600 * 1000, inv.workspaceDailyCap ?? INVITES_PER_WORKSPACE_PER_DAY),
     db
       .prepare(`INSERT INTO workspace_audit (workspace_id, at, actor_id, action, target_type, target_id, detail)
         SELECT ?, ?, ?, 'member.invited', 'invite', ?, ? WHERE changes() = 1`)
       .bind(inv.workspaceId, inv.now, inv.invitedBy, inv.id, JSON.stringify({ kind: inv.kind, role: inv.role, ...(inv.email !== null ? { email: inv.email } : {}) })),
   ]);
-  return changesOf(res) === 1 ? { ok: true } : { ok: false, reason: 'seats' };
+  if (changesOf(res) === 1) return { ok: true };
+  // Why not, for the answer: the caps are in the insert, this only names one.
+  const day = inv.now - 24 * 3600 * 1000;
+  const r = await db
+    .prepare('SELECT (SELECT count(*) FROM workspace_invites WHERE invited_by = ? AND created_at > ?) AS mine, (SELECT count(*) FROM workspace_invites WHERE workspace_id = ? AND created_at > ?) AS ws')
+    .bind(inv.invitedBy, day, inv.workspaceId, day)
+    .first<{ mine: number; ws: number }>();
+  if ((r?.mine ?? 0) >= INVITES_PER_INVITER_PER_DAY) return { ok: false, reason: 'inviter_daily' };
+  if ((r?.ws ?? 0) >= (inv.workspaceDailyCap ?? INVITES_PER_WORKSPACE_PER_DAY)) return { ok: false, reason: 'workspace_daily' };
+  return { ok: false, reason: 'seats' };
 }
 
 export async function listInvites(db: D1Database, workspaceId: number, now: number): Promise<Invite[]> {
@@ -438,6 +487,8 @@ export async function deleteGroup(db: D1Database, workspaceId: number, groupId: 
   const found = await getGroup(db, workspaceId, groupId);
   if (found === null) return false;
   await db.batch([
+    // Viewer tokens on restricted pages shared with the group stop (lib/access-store.ts), before the shares go.
+    bumpGroupSharedPages(db, groupId),
     db.prepare('DELETE FROM workspace_group_members WHERE group_id = ?').bind(groupId),
     db.prepare(`DELETE FROM page_shares WHERE grantee_type = 'group' AND grantee = ?`).bind(String(groupId)),
     db.prepare('DELETE FROM workspace_groups WHERE id = ? AND workspace_id = ?').bind(groupId, workspaceId),
@@ -467,9 +518,20 @@ export async function removeGroupMember(db: D1Database, workspaceId: number, gro
     .bind(groupId, workspaceId, userId)
     .run();
   if (res.meta.changes === 1) {
-    await auditStatement(db, { workspaceId, at: now, actorId, action: 'group.member_removed', targetType: 'group', targetId: String(groupId), detail: { user: userId } }).run();
+    await db.batch([
+      bumpGroupSharedPages(db, groupId),
+      auditStatement(db, { workspaceId, at: now, actorId, action: 'group.member_removed', targetType: 'group', targetId: String(groupId), detail: { user: userId } }),
+    ]);
   }
   return res.meta.changes === 1;
+}
+
+/** A new access version for every restricted page shared with a group: someone left it, or it went. */
+export function bumpGroupSharedPages(db: D1Database, groupId: number): D1PreparedStatement {
+  return db
+    .prepare(`UPDATE pages SET access_version = access_version + 1 WHERE access = 'people' AND deleted_at IS NULL
+      AND id IN (SELECT page_id FROM page_shares WHERE grantee_type = 'group' AND grantee = ?)`)
+    .bind(String(groupId));
 }
 
 /** The groups in a workspace a person belongs to. */
@@ -509,20 +571,37 @@ export async function sharesFor(db: D1Database, pageIds: string[]): Promise<Map<
   return out;
 }
 
+/**
+ * Share a page, or change an existing share. With `peopleLimit` (a guest's
+ * email), a new guest only goes in while the page's own list plus its
+ * in-date guests is under the limit, checked in the same statement; an
+ * existing guest share can always be changed. False when the limit stopped it.
+ */
 export async function putShare(
   db: D1Database,
-  s: { pageId: string; type: Grant['type']; grantee: string; level: Level; createdBy: number; now: number; expiresAt: number | null; workspaceId: number | null },
-): Promise<void> {
+  s: { pageId: string; type: Grant['type']; grantee: string; level: Level; createdBy: number; now: number; expiresAt: number | null; workspaceId: number | null; peopleLimit?: number },
+): Promise<boolean> {
+  const limited = s.peopleLimit !== undefined;
   const stmts = [
     db
-      .prepare(`INSERT INTO page_shares (page_id, grantee_type, grantee, level, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (page_id, grantee_type, grantee) DO UPDATE SET level = excluded.level, expires_at = excluded.expires_at`)
-      .bind(s.pageId, s.type, s.grantee, s.level, s.createdBy, s.now, s.expiresAt),
+      .prepare(`INSERT INTO page_shares (page_id, grantee_type, grantee, level, created_by, created_at, expires_at)
+        SELECT ?, ?, ?, ?, ?, ?, ? WHERE ? = 0
+          OR EXISTS (SELECT 1 FROM page_shares WHERE page_id = ? AND grantee_type = ? AND grantee = ?)
+          OR (SELECT count(*) FROM page_access WHERE page_id = ? AND entry NOT LIKE '@%')
+            + (SELECT count(*) FROM page_shares WHERE page_id = ? AND grantee_type = 'email' AND (expires_at IS NULL OR expires_at > ?)) < ?
+        ON CONFLICT (page_id, grantee_type, grantee) DO UPDATE SET level = excluded.level, expires_at = excluded.expires_at
+        RETURNING 1 AS ok`)
+      .bind(s.pageId, s.type, s.grantee, s.level, s.createdBy, s.now, s.expiresAt, limited ? 1 : 0, s.pageId, s.type, s.grantee, s.pageId, s.pageId, s.now, s.peopleLimit ?? 0),
   ];
   if (s.workspaceId !== null) {
-    stmts.push(auditStatement(db, { workspaceId: s.workspaceId, at: s.now, actorId: s.createdBy, action: 'page.shared', targetType: 'page', targetId: s.pageId, detail: { to: `${s.type}:${s.grantee}`, level: s.level } }));
+    stmts.push(
+      db
+        .prepare(`INSERT INTO workspace_audit (workspace_id, at, actor_id, action, target_type, target_id, detail) SELECT ?, ?, ?, 'page.shared', 'page', ?, ? WHERE changes() = 1`)
+        .bind(s.workspaceId, s.now, s.createdBy, s.pageId, JSON.stringify({ to: `${s.type}:${s.grantee}`, level: s.level })),
+    );
   }
-  await db.batch(stmts);
+  const [res] = await db.batch(stmts);
+  return changesOf(res) === 1;
 }
 
 export async function deleteShare(db: D1Database, pageId: string, type: Grant['type'], grantee: string, actorId: number, now: number, workspaceId: number | null): Promise<boolean> {
@@ -566,6 +645,10 @@ export const EMAILS_PER_SENDER_PER_DAY = 40;
 export const INVITES_PER_INVITER_PER_DAY = 60;
 /** Team workspaces one person may make in 24 hours, deleted ones included. */
 export const WORKSPACES_PER_DAY = 3;
+/** Live team workspaces one person may be the primary owner of. */
+export const LIVE_WORKSPACES = 10;
+/** Invites one workspace may send in 24 hours (fewer while it's new: the route passes its own cap). */
+export const INVITES_PER_WORKSPACE_PER_DAY = 50;
 
 /**
  * Take one of the sender's daily emails: the count and the insert are one

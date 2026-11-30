@@ -4,7 +4,7 @@
  * directory sync (SCIM). Only type imports plus workspace-store, so tests
  * run the real SQL over node:sqlite.
  */
-import { activeRole, auditStatement, removeMember, type ChangeResult } from './workspace-store.ts';
+import { activeRole, auditStatement, bumpGroupSharedPages, removeMember, type ChangeResult } from './workspace-store.ts';
 import { INCLUDED_EDITORS } from './workspace-roles.ts';
 import type { MemberRole } from './workspace-roles.ts';
 
@@ -394,6 +394,7 @@ export async function syncDirectoryGroup(db: D1Database, workspaceId: number, gr
     const g = await db.prepare('SELECT id FROM workspace_groups WHERE workspace_id = ? AND external_id = ?').bind(workspaceId, group.id).first<{ id: number }>();
     if (g === null) return;
     await db.batch([
+      bumpGroupSharedPages(db, g.id),
       db.prepare('DELETE FROM workspace_group_members WHERE group_id = ?').bind(g.id),
       db.prepare('DELETE FROM workspace_scim_group_members WHERE group_id = ?').bind(g.id),
       db.prepare(`DELETE FROM page_shares WHERE grantee_type = 'group' AND grantee = ?`).bind(String(g.id)),
@@ -428,7 +429,10 @@ export async function syncDirectoryGroupMember(db: D1Database, workspaceId: numb
     }
   } else {
     await db.prepare('DELETE FROM workspace_scim_group_members WHERE group_id = ? AND directory_user_id = ?').bind(g.id, directoryUserId).run();
-    if (u?.user_id != null) await db.prepare('DELETE FROM workspace_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, u.user_id).run();
+    if (u?.user_id != null) {
+      const res = await db.prepare('DELETE FROM workspace_group_members WHERE group_id = ? AND user_id = ?').bind(g.id, u.user_id).run();
+      if (res.meta.changes === 1) await bumpGroupSharedPages(db, g.id).run();
+    }
   }
 }
 

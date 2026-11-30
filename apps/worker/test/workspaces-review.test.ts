@@ -22,6 +22,8 @@ if (subtle.timingSafeEqual === undefined) {
 const OWNER = 1, ADMIN = 2, MEMBER = 3, VIEWER = 4;
 type S = ReturnType<typeof setupApi>;
 const as = (id: number, extra: Record<string, string> = {}) => ({ "X-Test-User": String(id), "X-Test-Via": "cli", ...extra });
+/** The website's own session: the only caller that may share with an outside email (lib routes/workspaces.ts). */
+const web = (id: number) => as(id, { "X-Test-Via": "cookie" });
 const inWs = (id: number, ws: string) => as(id, { "X-Aired-Workspace": ws });
 const quiet = async <T>(fn: () => Promise<T>): Promise<T> => { const o = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = o; } };
 
@@ -127,7 +129,7 @@ test("P2b: with the switch off, shares and team access count for nothing, and ow
   const teamPage = (await publish(s, inWs(OWNER, ws))).id;
   const mine = (await publish(s, as(OWNER))).id;
   await s.post(`/api/pages/${teamPage}/shares`, { to: "workspace", level: "edit" }, as(OWNER));
-  await quiet(() => s.post(`/api/pages/${mine}/shares`, { to: "kim@client.com", level: "view" }, as(OWNER)));
+  await quiet(() => s.post(`/api/pages/${mine}/shares`, { to: "kim@client.com", level: "view" }, web(OWNER)));
   const teamOwner = (s.raw.prepare("SELECT owner_id FROM pages WHERE id = ?").get(teamPage) as { owner_id: number }).owner_id;
   assert.equal(await levelOn(s.env as never, { id: MEMBER, email: null }, { id: teamPage, ownerId: teamOwner }), "edit");
   delete (s.env as Record<string, unknown>).TEAM_PLAN_ENABLED;
@@ -143,7 +145,7 @@ test("P2b: with the switch off, shares and team access count for nothing, and ow
   const list = await json(await s.call(`/api/pages/${mine}/shares`, { headers: as(OWNER) }));
   assert.equal(list.shares[0].to, "kim@client.com");
   assert.equal((await s.call(`/api/pages/${mine}/shares`, { method: "DELETE", body: JSON.stringify({ to: "kim@client.com" }), headers: { ...as(OWNER), "Content-Type": "application/json" } })).status, 200);
-  assert.equal((await s.post(`/api/pages/${mine}/shares`, { to: "eve@client.com", level: "view" }, as(OWNER))).status, 404, "no new shares while off");
+  assert.equal((await s.post(`/api/pages/${mine}/shares`, { to: "eve@client.com", level: "view" }, web(OWNER))).status, 404, "no new shares while off");
 });
 
 test("P2c: workspace creation caps count deleted ones; names are screened; invites capped per inviter", async () => {
@@ -170,26 +172,26 @@ test("P2c: invite and guest emails share a durable daily cap per sender, and an 
   const ws = await createWs(s, OWNER);
   const page = (await publish(s, as(OWNER))).id;
   const sends = () => (s.raw.prepare("SELECT count(*) AS n FROM workspace_email_sends WHERE sender_id = ?").get(OWNER) as { n: number }).n;
-  assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "kim@client.com", level: "view" }, as(OWNER)))).status, 201);
+  assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "kim@client.com", level: "view" }, web(OWNER)))).status, 201);
   assert.equal(sends(), 1);
   // Again for the same address while it's in date: the level changes, no second email.
-  assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "kim@client.com", level: "comment" }, as(OWNER)))).status, 201);
+  assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "kim@client.com", level: "comment" }, web(OWNER)))).status, 201);
   assert.equal(sends(), 1);
   // Use up the day.
   const ins = s.raw.prepare("INSERT INTO workspace_email_sends (sender_id, kind, at) VALUES (?, 'share', ?)");
   for (let i = 1; i < EMAILS_PER_SENDER_PER_DAY; i++) ins.run(OWNER, Date.now());
   assert.equal((await quiet(() => s.post(`/api/workspaces/${ws}/invites`, { email: "new@acme.com", role: "viewer" }, as(OWNER)))).status, 429);
-  assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "lee@client.com", level: "view" }, as(OWNER)))).status, 429);
+  assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "lee@client.com", level: "view" }, web(OWNER)))).status, 429);
   // Deleting and re-adding doesn't get round it.
   await s.call(`/api/pages/${page}/shares`, { method: "DELETE", body: JSON.stringify({ to: "kim@client.com" }), headers: { ...as(OWNER), "Content-Type": "application/json" } });
-  assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "kim@client.com", level: "view" }, as(OWNER)))).status, 429);
+  assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "kim@client.com", level: "view" }, web(OWNER)))).status, 429);
 });
 
 test("P2c: on a personal page, guests count toward the plan's people limit with the page's own list", async () => {
   const s = setup();
   const page = (await publish(s, as(OWNER))).id;
-  for (const e of ["a@x.com", "b@x.com", "c@x.com"]) assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: e, level: "view" }, as(OWNER)))).status, 201);
-  const fourth = await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "d@x.com", level: "view" }, as(OWNER)));
+  for (const e of ["a@x.com", "b@x.com", "c@x.com"]) assert.equal((await quiet(() => s.post(`/api/pages/${page}/shares`, { to: e, level: "view" }, web(OWNER)))).status, 201);
+  const fourth = await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "d@x.com", level: "view" }, web(OWNER)));
   assert.equal(fourth.status, 402, "Free lists 3 people a page");
 });
 
@@ -240,7 +242,7 @@ test("P3c: an update uses the team page's own plan, whatever workspace the reque
 test("P3d: deleting a page deletes its shares; a transfer drops the old owner's shares", async () => {
   const s = setup();
   const page = (await publish(s, as(OWNER))).id;
-  await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "kim@client.com", level: "view" }, as(OWNER)));
+  await quiet(() => s.post(`/api/pages/${page}/shares`, { to: "kim@client.com", level: "view" }, web(OWNER)));
   assert.equal((await s.call(`/api/pages/${page}`, { method: "DELETE", headers: as(OWNER) })).status, 200);
   assert.equal((s.raw.prepare("SELECT count(*) AS n FROM page_shares WHERE page_id = ?").get(page) as { n: number }).n, 0);
   const { readFileSync } = await import("node:fs");

@@ -17,6 +17,8 @@ const OWNER = 1, ADMIN = 2, MEMBER = 3, VIEWER = 4, OTHER_MEMBER = 5, STRANGER =
 
 type S = ReturnType<typeof setupApi>;
 const as = (id: number, extra: Record<string, string> = {}) => ({ "X-Test-User": String(id), "X-Test-Via": "cli", ...extra });
+/** The website's own session: the only caller that may share with an outside email (lib routes/workspaces.ts). */
+const web = (id: number) => as(id, { "X-Test-Via": "cookie" });
 const inWs = (id: number, ws: string) => as(id, { "X-Aired-Workspace": ws });
 const key = (id: number, ws: number) => ({ "X-Test-User": String(id), "X-Test-Key-Workspace": String(ws) });
 
@@ -169,7 +171,7 @@ test("page levels from shares: workspace, group and by name, with the Viewer cap
   assert.equal((await errorOf(tooHigh)).code, "level_too_high");
   assert.equal((await s.post(`/api/pages/${id}/shares`, { to: `u${VIEWER}@acme.com`, level: "edit" }, as(OWNER))).status, 400, "a member's email is the member, with their cap");
   // Guests are capped too.
-  assert.equal((await s.post(`/api/pages/${id}/shares`, { to: "dana@client.com", level: "edit" }, as(OWNER))).status, 400);
+  assert.equal((await s.post(`/api/pages/${id}/shares`, { to: "dana@client.com", level: "edit" }, web(OWNER))).status, 400);
   // Shares to someone outside the workspace by id are refused (no guessing ids).
   assert.equal((await s.post(`/api/pages/${id}/shares`, { to: `user:${STRANGER}`, level: "view" }, as(OWNER))).status, 404);
 });
@@ -412,7 +414,7 @@ test("guests: an email share lets them through the email-code gate until it expi
   const orig = console.log;
   console.log = () => {};
   try {
-    assert.equal((await s.post(`/api/pages/${id}/shares`, { to: "dana@client.com", level: "comment" }, as(OWNER))).status, 201);
+    assert.equal((await s.post(`/api/pages/${id}/shares`, { to: "dana@client.com", level: "comment" }, web(OWNER))).status, 201);
   } finally {
     console.log = orig;
   }
@@ -441,7 +443,7 @@ test("personal pages: share with a guest by email, never with a workspace", asyn
   const orig = console.log;
   console.log = () => {};
   try {
-    assert.equal((await s.post(`/api/pages/${id}/shares`, { to: "kim@client.com", level: "view" }, as(OWNER))).status, 201);
+    assert.equal((await s.post(`/api/pages/${id}/shares`, { to: "kim@client.com", level: "view" }, web(OWNER))).status, 201);
   } finally {
     console.log = orig;
   }

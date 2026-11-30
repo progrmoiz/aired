@@ -36,6 +36,9 @@ CREATE TABLE workspaces (
   billing_interval TEXT,
   -- Editor seats bought beyond the 5 the flat price includes.
   extra_seats INTEGER NOT NULL DEFAULT 0,
+  -- The Stripe subscription that pays for it. Webhook events for any other
+  -- subscription are ignored, so a late event from an old one can't change it.
+  subscription_id TEXT,
   -- The billing contact. Can't leave, be demoted or be removed.
   primary_owner_id INTEGER NOT NULL,
   -- Unix milliseconds.

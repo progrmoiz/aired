@@ -342,9 +342,18 @@ async function storeSubscription(
       console.warn({ event: 'billing_webhook_team_no_workspace', eventId: evt.id, subscriptionId: sub.id });
       return null;
     }
+    // The payer must be the workspace's primary owner (its billing contact):
+    // someone else's subscription can't turn a workspace on, or off.
+    const payer = await webhookUid(c, evt, sub);
+    const ws = await c.env.DB.prepare('SELECT primary_owner_id FROM workspaces WHERE id = ? AND deleted_at IS NULL').bind(sub.workspaceId).first<{ primary_owner_id: number }>();
+    if (ws === null || payer === null || payer !== ws.primary_owner_id) {
+      console.warn({ event: 'billing_webhook_team_payer_mismatch', eventId: evt.id, workspaceId: sub.workspaceId, subscriptionId: sub.id });
+      return null;
+    }
     const paid = isEntitled({ status: sub.status, currentPeriodEnd: sub.currentPeriodEnd }, new Date());
-    const ok = await setWorkspacePlan(c.env.DB, sub.workspaceId, { plan: paid ? 'team' : 'lapsed', interval: sub.interval, extraSeats: teamExtraSeats(sub.moreItems, c.env) }, `stripe:${evt.id}`, Date.now());
-    if (!ok) console.warn({ event: 'billing_webhook_team_workspace_gone', eventId: evt.id, workspaceId: sub.workspaceId });
+    const ok = await setWorkspacePlan(c.env.DB, sub.workspaceId, { plan: paid ? 'team' : 'lapsed', interval: sub.interval, extraSeats: teamExtraSeats(sub.moreItems, c.env) }, `stripe:${evt.id}`, Date.now(), { id: sub.id, paid });
+    // Not applied: another subscription owns the workspace (a late event from an old one).
+    if (!ok) console.warn({ event: 'billing_webhook_team_not_applied', eventId: evt.id, workspaceId: sub.workspaceId, subscriptionId: sub.id });
     return null;
   }
   // Only our Pro prices grant Pro; other products on the Stripe account don't.
