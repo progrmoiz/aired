@@ -102,8 +102,11 @@ export async function saveKitSettings(db: D1Database, owner: KitOwner, settings:
  * Store a checked logo (lib/brand-kit.ts checkLogo) for the owner's
  * default kit, creating the kit from the defaults if there's none yet. The
  * file goes to R2 first under a name with its hash, then the row points at
- * it, then the file it replaces is deleted. If the row can't be written the
- * new file is removed again.
+ * it, but only if the row still points where it did when this started; then
+ * the file it replaced is deleted. Two uploads at once: the one that loses
+ * that check deletes its own file and tries again on the new state, so no
+ * file is left in R2 that no row points at. A row write that fails removes
+ * the new file too.
  */
 export async function saveLogo(
   env: Env,
@@ -113,21 +116,33 @@ export async function saveLogo(
   newId: () => string,
   now = Date.now(),
 ): Promise<BrandKit> {
-  const kit = (await getDefaultKit(env.DB, owner)) ?? (await saveKitSettings(env.DB, owner, DEFAULT_SETTINGS, newId, now));
   const hash = await shortHash(logo.bytes);
-  const ref: LogoRef = { key: `brand/${kit.id}/${variant}-${hash}.${LOGO_EXT[logo.type]}`, type: logo.type, bytes: logo.bytes.length, hash, width: logo.width, height: logo.height };
-  await env.PAGES_BUCKET.put(ref.key, logo.bytes, { httpMetadata: { contentType: logo.type }, customMetadata: { owner: String(owner.id) } });
   const column = variant === "light" ? "logo_light" : "logo_dark";
-  try {
-    const r = await env.DB.prepare(`UPDATE brand_kits SET ${column} = ?, updated_at = ? WHERE id = ? AND owner_id = ?`).bind(JSON.stringify(ref), now, kit.id, owner.id).run();
-    if ((r.meta?.changes ?? 0) === 0) throw new Error("brand kit was removed during the upload");
-  } catch (err) {
-    await env.PAGES_BUCKET.delete(ref.key).catch(() => {});
-    throw err;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const kit = (await getDefaultKit(env.DB, owner)) ?? (await saveKitSettings(env.DB, owner, DEFAULT_SETTINGS, newId, now));
+    const old = kit.logo[variant];
+    const ref: LogoRef = { key: `brand/${kit.id}/${variant}-${hash}.${LOGO_EXT[logo.type]}`, type: logo.type, bytes: logo.bytes.length, hash, width: logo.width, height: logo.height };
+    if (old !== null && old.key === ref.key) return kit; // the same file is already there
+    await env.PAGES_BUCKET.put(ref.key, logo.bytes, { httpMetadata: { contentType: logo.type }, customMetadata: { owner: String(owner.id) } });
+    let changed: number;
+    try {
+      const r = await env.DB.prepare(`UPDATE brand_kits SET ${column} = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND coalesce(json_extract(${column}, '$.key'), '') = ?`)
+        .bind(JSON.stringify(ref), now, kit.id, owner.id, old?.key ?? "")
+        .run();
+      changed = r.meta?.changes ?? 0;
+    } catch (err) {
+      await env.PAGES_BUCKET.delete(ref.key).catch(() => {});
+      throw err;
+    }
+    if (changed === 0) {
+      // Another upload (or a removal) got there first: ours goes, and we look again.
+      await env.PAGES_BUCKET.delete(ref.key).catch(() => {});
+      continue;
+    }
+    if (old !== null) await env.PAGES_BUCKET.delete(old.key).catch(() => {});
+    return (await getDefaultKit(env.DB, owner))!;
   }
-  const old = kit.logo[variant];
-  if (old !== null && old.key !== ref.key) await env.PAGES_BUCKET.delete(old.key).catch(() => {});
-  return (await getDefaultKit(env.DB, owner))!;
+  throw new Error("brand logo kept changing during the upload");
 }
 
 /** Remove one logo from the owner's default kit. False when there was none. */

@@ -302,13 +302,29 @@ async function readLogoArg(value: string): Promise<string> {
   return bytes.toString("base64");
 }
 
+/** Whether text opens with <svg> after any BOM, whitespace, XML declaration, comments and DOCTYPE (a plain scan, no backtracking regex). */
+function opensAsSvg(text: string): boolean {
+  const s = text.replace(/^\uFEFF/, "");
+  let i = 0;
+  for (let n = 0; n < 100; n++) {
+    while (i < s.length && " \n\r\t".includes(s[i]!)) i++;
+    let end = -1;
+    if (s.startsWith("<!--", i)) end = s.indexOf("-->", i + 4) + 3;
+    else if (s.startsWith("<?", i)) end = s.indexOf("?>", i + 2) + 2;
+    else if (s.slice(i, i + 9).toLowerCase() === "<!doctype") end = s.indexOf(">", i) + 1;
+    else return s.slice(i, i + 4).toLowerCase() === "<svg" && " \n\r\t>/".includes(s[i + 4] ?? "x");
+    if (end <= 0) return false;
+    i = end;
+  }
+  return false;
+}
+
 /** The first bytes of a PNG, JPEG, WebP or SVG (the API sniffs them again, lib/brand-kit.ts sniffLogo). */
 function looksLikeImage(b: Buffer): boolean {
   if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return true;
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return true;
   if (b.length >= 12 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return true;
-  const head = b.toString("utf8", 0, 4096).replace(/^\uFEFF/, "");
-  return /^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*(<!doctype svg[^>[]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head);
+  return opensAsSvg(b.toString("utf8", 0, 4096));
 }
 
 const PAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;

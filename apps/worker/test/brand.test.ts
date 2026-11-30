@@ -469,3 +469,44 @@ test("account deletion takes the kit's logo files with it (keys listed before th
   assert.ok(s.r2.m.has(keys[0]!));
   assert.deepEqual(await ownerLogoKeys(s.env.DB, { kind: "user", id: OTHER }), []);
 });
+
+// --- Security review fixes ---------------------------------------------------------
+
+test("the SVG check runs in linear time on hostile input (no regex backtracking)", () => {
+  const t0 = performance.now();
+  for (const n of [26, 2000]) {
+    assert.equal(B.sniffLogo(new TextEncoder().encode("<!---->".repeat(n) + "x")), null);
+    assert.equal(B.checkLogo(new TextEncoder().encode("<!---->".repeat(n) + "x")).ok, false);
+  }
+  assert.ok(performance.now() - t0 < 200, `took ${performance.now() - t0} ms`);
+  assert.equal(B.opensAsSvg('﻿ <?xml version="1.0"?>\n<!-- a --><!-- b --><!DOCTYPE svg><svg viewBox="0 0 1 1"/>'), true);
+  assert.equal(B.opensAsSvg("<svgfoo>"), false);
+  assert.equal(B.opensAsSvg("<!-- never closed <svg>"), false);
+});
+
+test("a <style> split by comments or CDATA is checked whole; image-set, src() and @font-face are refused", () => {
+  for (const svg of [
+    `<svg><style>@im<!---->port "https://evil.example/x.css";</style></svg>`,
+    `<svg><style>rect{fill:ur<!---->l(https://evil.example/p.png)}</style></svg>`,
+    `<svg><style>@im<![CDATA[]]>port "https://evil.example/x.css";</style></svg>`,
+    `<svg><style>rect{fill:image-set("https://evil.example/a.png" 1x)}</style></svg>`,
+    `<svg><style>@font-face{font-family:x;src:url(https://evil.example/f.woff)}</style></svg>`,
+    `<svg><style>@im/**/port url(https://evil.example/x.css);</style></svg>`,
+  ]) assert.equal(B.sanitizeLogoSvg(svg), null, svg);
+  const attr = B.sanitizeLogoSvg(`<svg><rect width="1" height="1" style="fill:image-set('https://evil.example/a.png' 1x)"/></svg>`)!;
+  assert.ok(!attr.includes("evil.example"), attr);
+  // Elements inside a <style> are dropped; safe CSS passes with its text intact.
+  assert.equal(B.sanitizeLogoSvg(`<svg><style>.a{fill:#f00}<rect width="9"/></style><rect class="a" width="1" height="1"/></svg>`), `<svg xmlns="http://www.w3.org/2000/svg"><style>.a{fill:#f00}</style><rect class="a" width="1" height="1"/></svg>`);
+});
+
+test("two logo uploads at once leave exactly one file in R2, the one the kit points at", async () => {
+  const s = setup();
+  await s.put(OWNER, { name: "Acme" });
+  const up = (w: number) => s.call("/api/brand/logo/light", { method: "PUT", headers: s.as(OWNER), body: png(w, 10) });
+  const answers = await Promise.all([up(11), up(12), up(13)]);
+  for (const a of answers) assert.equal(a.status, 200);
+  const files = [...s.r2.m.keys()].filter((k) => k.startsWith("brand/"));
+  const kit = (await s.get(OWNER)).body.kit;
+  assert.equal(files.length, 1, files.join(", "));
+  assert.ok(files[0]!.endsWith(`-${new URL(kit.logo.light.url).searchParams.get("v")}.png`));
+});

@@ -433,9 +433,29 @@ export function sniffLogo(b: Uint8Array): LogoType | null {
   if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return "image/png";
   if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
   if (b.length >= 16 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
-  const head = new TextDecoder().decode(b.subarray(0, 4096)).replace(/^\ufeff/, "");
-  if (/^\s*(<\?xml[^>]*\?>\s*)?(<!--[\s\S]*?-->\s*)*(<!doctype svg[^>[]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) return "image/svg+xml";
+  if (opensAsSvg(new TextDecoder().decode(b.subarray(0, 4096)))) return "image/svg+xml";
   return null;
+}
+
+/**
+ * Whether text opens with an <svg> element, after any BOM, whitespace, XML
+ * declaration, comments and DOCTYPE. A plain scan with indexOf, never a
+ * regex that could backtrack: the input is an upload.
+ */
+export function opensAsSvg(text: string): boolean {
+  const s = text.replace(/^\ufeff/, "");
+  let i = 0;
+  for (let n = 0; n < 100; n++) {
+    while (i < s.length && (s[i] === " " || s[i] === "\n" || s[i] === "\r" || s[i] === "\t")) i++;
+    let end = -1;
+    if (s.startsWith("<!--", i)) end = s.indexOf("-->", i + 4) + 3;
+    else if (s.startsWith("<?", i)) end = s.indexOf("?>", i + 2) + 2;
+    else if (s.slice(i, i + 9).toLowerCase() === "<!doctype") end = s.indexOf(">", i) + 1;
+    else return s.slice(i, i + 4).toLowerCase() === "<svg" && (s[i + 4] === ">" || s[i + 4] === " " || s[i + 4] === "\n" || s[i + 4] === "\r" || s[i + 4] === "\t" || s[i + 4] === "/");
+    if (end <= 0) return false;
+    i = end;
+  }
+  return false;
 }
 
 /**
@@ -499,12 +519,18 @@ const escText = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").re
 
 /**
  * CSS in a logo (a style attribute or <style>), if it can't load or run
- * anything: no @import, no url() except to an element in the SVG, no
- * expression(), javascript: or backslash escapes (which could spell them).
+ * anything: no @import or @font-face, no url() except to an element in the
+ * SVG, no image-set() or src(), no expression(), javascript: or backslash
+ * escapes (which could spell them).
  */
 export function safeSvgCss(css: string): boolean {
+  // Checked as written and with CSS comments taken out, so a comment can't split a word it hides.
+  return safeCssText(css) && safeCssText(css.replace(/\/\*[\s\S]*?\*\//g, ""));
+}
+
+function safeCssText(css: string): boolean {
   const c = css.toLowerCase();
-  if (/[\\<]|@import|expression\s*\(|javascript:|behavior\s*:|-moz-binding/.test(c)) return false;
+  if (/[\\<]|@import|@font-face|@namespace|expression\s*\(|image-set\s*\(|\bsrc\s*\(|javascript:|behavior\s*:|-moz-binding/.test(c)) return false;
   for (const m of c.matchAll(/url\s*\(\s*(['"]?)([^)'"]*)\1\s*\)/g)) if (!m[2]!.trim().startsWith("#")) return false;
   // A url( this didn't match (odd quoting) is refused too.
   return (c.match(/url\s*\(/g) ?? []).length === [...c.matchAll(/url\s*\(\s*(['"]?)([^)'"]*)\1\s*\)/g)].length;
@@ -537,17 +563,29 @@ export function sanitizeLogoSvg(input: string): string | null {
   let skipDepth = 0; // > 0 while inside a dropped element
   let skipName = "";
   let rootSeen = false;
+  // A <style>'s text is gathered whole (comments dropped, CDATA unwrapped)
+  // and checked once when it closes, so pieces can't join into @import.
+  let styleText = "";
+  /** Close the innermost open element; false when it was a <style> whose CSS isn't safe. */
+  const closeTop = (): boolean => {
+    const name = stack.pop()!;
+    if (name === "style") {
+      if (!safeSvgCss(styleText)) return false;
+      out.push(escText(styleText));
+      styleText = "";
+    }
+    out.push(`</${camel(name)}>`);
+    return true;
+  };
   let i = 0;
   while (i < src.length) {
     const lt = src.indexOf("<", i);
     const text = src.slice(i, lt === -1 ? src.length : lt);
     if (text !== "" && skipDepth === 0 && stack.length > 0) {
       const top = stack[stack.length - 1]!;
-      if (TEXT_ELEMENTS.has(top)) {
-        const t = decodeEntities(text);
-        if (top === "style" && !safeSvgCss(t)) return null;
-        out.push(escText(t));
-      } else if (text.trim() === "") out.push(text.replace(/[^\s]/g, ""));
+      if (top === "style") styleText += decodeEntities(text);
+      else if (TEXT_ELEMENTS.has(top)) out.push(escText(decodeEntities(text)));
+      else if (text.trim() === "") out.push(text.replace(/[^\s]/g, ""));
     }
     if (lt === -1) break;
     if (src.startsWith("<!--", lt)) {
@@ -558,10 +596,8 @@ export function sanitizeLogoSvg(input: string): string | null {
     if (src.startsWith("<![CDATA[", lt)) {
       const end = src.indexOf("]]>", lt + 9);
       const body = src.slice(lt + 9, end === -1 ? src.length : end);
-      if (skipDepth === 0 && stack.length > 0 && TEXT_ELEMENTS.has(stack[stack.length - 1]!)) {
-        if (stack[stack.length - 1] === "style" && !safeSvgCss(body)) return null;
-        out.push(escText(body));
-      }
+      if (skipDepth === 0 && stack.length > 0 && stack[stack.length - 1] === "style") styleText += body;
+      else if (skipDepth === 0 && stack.length > 0 && TEXT_ELEMENTS.has(stack[stack.length - 1]!)) out.push(escText(body));
       i = end === -1 ? src.length : end + 3;
       continue;
     }
@@ -598,10 +634,11 @@ export function sanitizeLogoSvg(input: string): string | null {
     if (closing) {
       const at = stack.lastIndexOf(name);
       if (at === -1) continue;
-      while (stack.length > at) out.push(`</${camel(stack.pop()!)}>`);
+      while (stack.length > at) if (!closeTop()) return null;
       continue;
     }
-    const allowed = SVG_ELEMENTS.has(name) && (rootSeen ? name !== "svg" || stack.length > 0 : name === "svg");
+    // Nothing nests inside a <style>; elsewhere, only the allow-list, and one root <svg>.
+    const allowed = stack[stack.length - 1] !== "style" && SVG_ELEMENTS.has(name) && (rootSeen ? name !== "svg" || stack.length > 0 : name === "svg");
     if (!rootSeen && name !== "svg") return null;
     if (!allowed) {
       if (!selfClosing) { skipDepth = 1; skipName = name; }
@@ -623,10 +660,13 @@ export function sanitizeLogoSvg(input: string): string | null {
     }
     if (name === "svg" && stack.length === 0 && !hasXmlns) attrs.unshift(`xmlns="http://www.w3.org/2000/svg"`);
     out.push(`<${camel(name)}${attrs.length > 0 ? " " + attrs.join(" ") : ""}${selfClosing ? "/" : ""}>`);
-    if (!selfClosing) stack.push(name);
+    if (!selfClosing) {
+      stack.push(name);
+      if (name === "style") styleText = "";
+    }
   }
   if (!rootSeen) return null;
-  while (stack.length > 0) out.push(`</${camel(stack.pop()!)}>`);
+  while (stack.length > 0) if (!closeTop()) return null;
   return out.join("");
 }
 

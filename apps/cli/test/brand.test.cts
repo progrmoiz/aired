@@ -215,3 +215,11 @@ test('the local MCP server never sends a non-image file as a logo', async () => 
     assert.equal(seen.filter((s) => s.method === 'PUT').length, 0, 'nothing was sent')
   })
 })
+
+test('the CLI image check is a plain scan: hostile comment runs finish at once', () => {
+  const t0 = Date.now()
+  assert.throws(() => readLogoFile('x.svg', () => Buffer.from('<!---->'.repeat(2000) + 'x'), () => 14001), /isn't a PNG, JPEG, WebP or SVG/)
+  assert.ok(Date.now() - t0 < 200)
+  const svg = Buffer.from('<?xml version="1.0"?><!-- a --><svg/>')
+  assert.equal(readLogoFile('ok.svg', () => svg, () => svg.length), svg.toString('base64'))
+})
