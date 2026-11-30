@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs'
 const Datauri = require('datauri/sync') as (filePath: string) => { content: string }
 
 /** What `aired` sends: HTML, or Markdown that aired renders (a doc, or slides with deck). */
-export type PageContent = ({ html: string } | { markdown: string; deck?: boolean } | { html: string; deck: boolean }) & { brand?: boolean }
+export type PageContent = ({ html: string } | { markdown: string; deck?: boolean } | { html: string; deck: boolean }) & { brand?: boolean | string }
 
 /** A Markdown file, by its name. */
 export function isMarkdownPath(file: string): boolean {

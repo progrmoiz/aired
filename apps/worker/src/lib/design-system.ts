@@ -146,6 +146,7 @@ export function noteText(input: unknown, max: number): string {
     .replace(/\r\n?/g, "\n")
     .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
     .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+    .replace(/[ \t]{2,}/g, " ")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -884,6 +885,11 @@ const HTML_ELEMENTS = new Set([
   "input", "select", "option", "textarea", "fieldset", "legend", "progress", "meter", "details", "summary", "time", "abbr",
 ]);
 const VOID_ELEMENTS = new Set(["br", "hr", "input", "col"]);
+/** Elements dropped with everything inside them: they run code, embed documents, or hold raw text. Other unknown elements are unwrapped (their tag goes, their content stays). */
+const DROP_WITH_CONTENT = new Set([
+  "script", "style", "template", "iframe", "frameset", "frame", "object", "applet", "svg", "math", "noscript", "noembed", "noframes",
+  "xmp", "plaintext", "title", "head", "form", "canvas", "video", "audio", "picture", "map", "dialog", "slot", "portal", "listing",
+]);
 const HTML_ATTRS = new Set([
   "class", "id", "style", "role", "title", "href", "type", "value", "placeholder", "disabled", "checked", "selected", "readonly",
   "colspan", "rowspan", "scope", "for", "name", "min", "max", "step", "open", "datetime", "lang", "dir", "tabindex", "rows", "cols",
@@ -926,9 +932,9 @@ function safeHref(v: string): string {
 
 /**
  * A component's HTML rebuilt from an allow-list: only HTML_ELEMENTS
- * (<script>, <style>, <iframe>, <object>, <form>, <img>, <svg>, <link>,
- * <meta>, <base>, <template> and everything else are dropped with their
- * contents), only HTML_ATTRS (no event handlers, no src, no srcdoc, no
+ * (<script>, <style>, <iframe>, <object>, <form>, <svg>, <template> and the
+ * rest of DROP_WITH_CONTENT go with their contents; <img>, <link>, <meta>,
+ * <base>, <embed> and any other tag go, keeping their text), only HTML_ATTRS (no event handlers, no src, no srcdoc, no
  * formaction), href only to #, http(s) or mailto, style only if it can load
  * nothing (safeSvgCss). Comments go. Every name and value is written back
  * escaped, so malformed input can't smuggle markup through, and unclosed
@@ -993,7 +999,7 @@ export function sanitizeComponentHtml(input: string): string {
       continue;
     }
     if (!HTML_ELEMENTS.has(name)) {
-      if (!selfClosing && !VOID_ELEMENTS.has(name)) { skipDepth = 1; skipName = name; }
+      if (DROP_WITH_CONTENT.has(name) && !selfClosing) { skipDepth = 1; skipName = name; }
       continue;
     }
     if (stack.length >= 64) continue; // deep nesting: drop the tag, keep its text

@@ -2,6 +2,7 @@ import { watch as watchPath, type FSWatcher } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { Command } from 'commander'
+import { brandOption } from '../lib/brand-format.js'
 import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
@@ -30,10 +31,10 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
     .option('--id <id>', 'Update this existing page instead of publishing a new one')
     .option('-t, --title <title>', 'Title')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
-    .option('--brand', 'Apply your brand kit (aired brand) on every save')
+    .option('--brand [slug]', 'Apply a design system on every save: your default, or the one named')
     .option('--markdown', 'Treat the file as Markdown (automatic for .md files)')
     .option('--no-build', "For a project folder: don't build; watch its last build output instead (run your own build --watch)")
-    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; brand?: boolean; markdown?: boolean; build?: boolean }) => {
+    .action(async (target: string, cmdOpts: { id?: string; title?: string; deck?: boolean; brand?: boolean | string; markdown?: boolean; build?: boolean }) => {
       const opts = globalOpts()
       const baseUrl = resolveApiUrl(opts)
       let path = resolve(target)
@@ -68,7 +69,7 @@ export function makeWatchCommand(globalOpts: () => GlobalOpts): Command {
       }
 
       let firstBuild = project !== null
-      const brand = cmdOpts.brand === true ? { brand: true } : {}
+      const brand = brandOption(cmdOpts.brand)
       const read = async (): Promise<PageContent> => ({ ...(await readContent()), ...brand })
       const readContent = async (): Promise<PageContent> => {
         if (project !== null) {

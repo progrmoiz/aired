@@ -953,3 +953,13 @@ export async function sourcesCall<T>(
   }
   return handleResponse<T>(resp, action)
 }
+
+/** A binary GET (a design system's ZIP export), with the caller's credentials. Errors come back as sentences, like sourcesCall's. */
+export async function downloadCall(baseUrl: string, path: string, jwt: string | undefined, action: string): Promise<Uint8Array> {
+  const resp = await fetch(`${baseUrl}${path}`, { headers: callerHeaders(jwt) })
+  if (!resp.ok) {
+    await handleResponse<unknown>(resp, action)
+    throw new Error(`${action} failed (${resp.status})`)
+  }
+  return new Uint8Array(await resp.arrayBuffer())
+}

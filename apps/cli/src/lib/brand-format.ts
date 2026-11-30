@@ -175,3 +175,107 @@ export function kitLines(kit: BrandKit | null): string[] {
   )
   return lines
 }
+
+// --- Design systems ------------------------------------------------------------------------
+
+export type SystemSummary = {
+  id: string
+  slug: string
+  name: string
+  is_default: boolean
+  themes: string[]
+  counts?: { colors?: number; type_styles?: number; components?: number }
+  book_url: string
+  share: 'private' | 'link'
+  share_url?: string | null
+  updated_at: string
+}
+
+export type SystemFull = SystemSummary & {
+  tokens: {
+    themes: Array<{ id: string; name: string }>
+    colors: Array<{ name: string; group: string; value: Record<string, string>; usage: string }>
+    roles: Record<string, string | null>
+    type: Array<{ name: string; family: string; size: number; weight: number }>
+    fonts: { heading: string; body: string; mono: string }
+    footer: string | null
+  }
+  readme: string | null
+  components: Array<{ name: string; slug: string }>
+  tokens_css: string
+  css: string
+  fonts_href: string | null
+  contrast: Array<{ theme: string; fg: string; bg: string; ratio: number; pass: boolean; min: number }>
+  logo?: { light: BrandLogo; dark: BrandLogo }
+}
+
+export type SystemList = { systems: SystemSummary[]; default: string | null; default_mode: 'set' | 'unset' | 'none'; advice: string; limit: number }
+
+const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+/** Whether a word can be a design system's slug. */
+export const isSlug = (s: unknown): s is string => typeof s === 'string' && SLUG.test(s)
+
+/** The systems for the terminal: one line each, the default marked, then what agents do. */
+export function listLines(l: SystemList): string[] {
+  if (l.systems.length === 0) return ['No design systems yet.', pc.dim('Make one:  aired brand create "Acme"   or   aired brand import ./tokens.css')]
+  const width = Math.max(...l.systems.map((s) => s.slug.length))
+  const lines = l.systems.map((s) => `${s.is_default ? pc.green('●') : ' '} ${s.slug.padEnd(width)}  ${clean(s.name)}  ${pc.dim(`${s.themes.join('/')}${s.share === 'link' ? ' · shared' : ''}`)}`)
+  lines.push('', pc.dim(l.default_mode === 'none' ? 'No default: nothing is applied unless you name one (--brand <slug>).' : l.default_mode === 'unset' ? 'No default: agents will ask which to use. Set one: aired brand use <slug>' : `Default: ${l.default}. Publish with --brand (default) or --brand <slug>.`))
+  lines.push(pc.dim(`${l.systems.length} of ${l.limit} on your plan.`))
+  return lines
+}
+
+/** One system for the terminal: colours per theme, fonts, contrast, links. The owner's text is cleaned of control codes. */
+export function systemLines(s: SystemFull): string[] {
+  const t = s.tokens
+  const themes = t.themes.map((x) => x.id)
+  const lines = [pc.bold(clean(s.name)) + pc.dim(`  ${s.slug}${s.is_default ? '  (default)' : ''}`), '']
+  const w = Math.min(24, Math.max(4, ...t.colors.map((c) => c.name.length)))
+  lines.push(pc.dim(`${'colour'.padEnd(w)}  ${themes.join('  /  ')}`))
+  for (const c of t.colors.slice(0, 40)) lines.push(`${c.name.padEnd(w)}  ${themes.map((th) => `${swatch((c.value[th] ?? '').slice(0, 7))}${c.value[th] ?? ''}`).join('  ')}`)
+  if (t.colors.length > 40) lines.push(pc.dim(`… and ${t.colors.length - 40} more`))
+  lines.push('', `${pc.dim('Fonts       ')}${clean(t.fonts.heading)} (headings), ${clean(t.fonts.body)} (body), ${clean(t.fonts.mono)} (code)`)
+  if (t.type.length > 0) lines.push(`${pc.dim('Type        ')}${t.type.map((x) => `${x.name} ${x.size}px`).join(', ')}`)
+  lines.push(`${pc.dim('Components  ')}${s.components.length > 0 ? s.components.map((c) => clean(c.name)).join(', ') : pc.dim('none')}`)
+  lines.push(`${pc.dim('README      ')}${s.readme !== null && s.readme.trim() !== '' ? `${s.readme.length} characters` : pc.dim('none')}`)
+  const failing = s.contrast.filter((c) => !c.pass)
+  lines.push(`${pc.dim('Contrast    ')}${failing.length === 0 ? pc.green('every text pair passes') : pc.yellow(failing.slice(0, 3).map((c) => `${c.fg} on ${c.bg} (${c.theme}) ${c.ratio}:1`).join('; '))}`)
+  lines.push(`${pc.dim('Brand book  ')}${s.book_url}${s.share_url ? pc.dim(`  shared: ${s.share_url}`) : ''}`)
+  lines.push('', pc.dim(`Use it:  aired deck.md --brand ${s.slug}`))
+  return lines
+}
+
+/** What kind of file an import is, from its name and its start. */
+export function importKind(path: string, text: string): 'css' | 'markdown' | 'tokens' {
+  const p = path.toLowerCase()
+  if (p.endsWith('.json')) return 'tokens'
+  if (p.endsWith('.md') || p.endsWith('.markdown')) return 'markdown'
+  if (p.endsWith('.css') || p.endsWith('.scss')) return 'css'
+  const t = text.trimStart()
+  return t.startsWith('{') ? 'tokens' : t.startsWith('#') ? 'markdown' : 'css'
+}
+
+/**
+ * `--brand` takes an optional slug, and commander would take the next word
+ * as it: `aired --brand deck.md` must still publish deck.md with the
+ * default. A word that can't be a slug (has a dot or slash, or is a file
+ * that exists) stays a positional argument; `--brand` becomes `--brand=true`.
+ */
+export function normalizeBrandArgv(argv: string[], exists: (p: string) => boolean): string[] {
+  const out = [...argv]
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] !== '--brand') continue
+    const next = out[i + 1]
+    if (next === undefined || next.startsWith('-')) continue
+    if (!isSlug(next) || exists(next)) out[i] = '--brand=true'
+  }
+  return out
+}
+
+/** What `--brand` gave: true (the default), a slug, or nothing. */
+export function brandOption(v: unknown): { brand?: boolean | string } {
+  if (v === true || v === 'true' || v === 'default') return { brand: true }
+  if (typeof v === 'string' && isSlug(v.trim().toLowerCase())) return { brand: v.trim().toLowerCase() }
+  return {}
+}
