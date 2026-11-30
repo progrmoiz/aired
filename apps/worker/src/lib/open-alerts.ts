@@ -48,10 +48,11 @@ export async function runOpenAlerts(
   now = Date.now(),
   sender: EmailSender | null = emailSenderFor(env),
   budgetMs = ALERT_RUN_BUDGET_MS,
+  candidates = CANDIDATES_PER_RUN,
 ): Promise<OpenAlertsResult> {
   const started = Date.now();
   const result: OpenAlertsResult = { pages: 0, sent: 0, dropped: 0, waiting: 0 };
-  const due = await queuedPages(env.DB, now - ALERT_QUIET_MS, now, CANDIDATES_PER_RUN);
+  const due = await queuedPages(env.DB, now - ALERT_QUIET_MS, now, candidates, ALERT_PAGES_PER_OWNER);
   const perOwner = new Map<number, number>();
   for (const { pageId, ownerId } of due) {
     if (Date.now() - started >= budgetMs) break;

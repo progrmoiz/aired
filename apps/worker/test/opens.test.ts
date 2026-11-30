@@ -704,6 +704,39 @@ test("a replayed open never touches a budget; one recipient and one network each
   assert.equal(t.rows().length, 1, "another network still counts");
 });
 
+test("parallel copies of one open take one slot from each budget", async () => {
+  const t = await setup({ pro: [OWNER] });
+  await t.add("pg", OWNER);
+  const l = await t.link("pg", "Sarah");
+  const page = await t.open(`/p/pg?r=${l.id}`);
+  const codes = await Promise.all(Array.from({ length: 20 }, () => t.beacon("pg", { token: page.token, phase: "open", ms: 2000 }).then((r) => r.status)));
+  assert.ok(codes.every((c) => c === 204));
+  assert.equal(t.rows().length, 1);
+  const counts = t.raw.prepare("SELECT bucket, count FROM rate_limits WHERE bucket LIKE 'opens:%'").all() as Json[];
+  assert.equal(counts.length, 3, "the network, recipient and page budgets");
+  for (const c of counts) assert.equal(c.count, 1, String(c.bucket));
+});
+
+test("an owner with more due pages than one run reads can't crowd out another owner", async () => {
+  const t = await setup({ pro: [OWNER, OTHER] });
+  const queueRow = (page: string, owner: number, age: number) => {
+    const load = `L${page}`.padEnd(22, "x");
+    t.raw.prepare("INSERT INTO page_opens (page_id, load_id, owner_id, recipient, opened_at, last_at, ms) VALUES (?, ?, ?, '', ?, ?, 2000)").run(page, load, owner, Date.now() - 3_600_000, Date.now() - 3_600_000);
+    t.raw.prepare("INSERT INTO open_alert_queue (page_id, load_id, owner_id, queued_at) VALUES (?, ?, ?, ?)").run(page, load, owner, Date.now() - age);
+  };
+  // OWNER's 8 pages are all older than OTHER's one; a run reads only 6 candidates.
+  for (let i = 0; i < 8; i++) {
+    await t.add(`a${i}`, OWNER);
+    queueRow(`a${i}`, OWNER, 3_600_000 - i);
+  }
+  await t.add("b1", OTHER);
+  queueRow("b1", OTHER, 1_800_000);
+  const { sent, sender } = sink();
+  await runOpenAlerts(t.env as never, Date.now(), sender, undefined, 6);
+  assert.ok(sent.some((m) => m.to === `owner${OTHER}@example.com`), "OTHER's page is in the run");
+  assert.equal(sent.filter((m) => m.to === `owner${OWNER}@example.com`).length, ALERT_PAGES_PER_OWNER);
+});
+
 test("a beacon can't claim more time than has passed since the page was served", async () => {
   const t = await setup();
   await t.add("deck", OWNER, {}, DECK);

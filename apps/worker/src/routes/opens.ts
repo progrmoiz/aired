@@ -22,7 +22,7 @@ import {
   LINK_TOKEN, buildReport, capBeacon, cleanLinkName, countryOf, deviceOf, isBotAgent, keyedHash, linkUrl, parseOpenBeacon, privacySignal, verifyOpenToken, type LinkInfo,
 } from "../lib/opens.ts";
 import {
-  createLink, fireAlerts, getLink, insertOpen, listAlerts, openExists, listLinks, liveLink, openRows, ownerEmail, queueAlert, renameLink, revokeLink, setAlert, startsVisit, updateOpen,
+  createLink, fireAlerts, getLink, insertOpen, listAlerts, removeOpen, listLinks, liveLink, openRows, ownerEmail, queueAlert, renameLink, revokeLink, setAlert, startsVisit, updateOpen,
   type AlertSetting,
 } from "../lib/opens-store.ts";
 import { openBeaconFor } from "../lib/open-beacon.ts";
@@ -128,11 +128,16 @@ openBeacon.post("/c/:id/open", async (c) => {
     if ((b.ms < OPEN_MIN_MS && !b.limited) || sinceServed < OPEN_MIN_MS - 500) {
       return beaconProblem(c, 422, "invalid_input", `An open needs at least ${OPEN_MIN_MS} ms on screen.`);
     }
-    // A replayed open (same page load) is answered and never counted, before it touches any budget.
-    if (await openExists(c.env.DB, id, check.loadId)) return c.body(null, 204);
     // A recipient link turned off (or made by a previous owner) since the page was served counts as nobody.
     let recipient = check.recipient;
     if (recipient.startsWith("l:") && !(await liveLink(c.env.DB, id, ownerId, recipient.slice(2)))) recipient = "";
+    // Record first: a replayed open, even many copies at once, writes no row and stops here,
+    // so only the one copy that wrote the row takes a slot from any budget.
+    const fresh = await insertOpen(c.env.DB, {
+      pageId: id, loadId: check.loadId, ownerId, recipient, now, ms: b.ms, slides: b.slides,
+      country: countryOf(c.req.raw.headers), device: deviceOf(ua), limited,
+    });
+    if (!fresh) return c.body(null, 204);
     // Anyone can load a public page and send opens, so anonymous opens have their own daily
     // budget, and one network only a small share of it: a flood of fake opens can't use up
     // the budget of opens through recipient links or confirmed emails (their tokens can't be faked).
@@ -147,13 +152,12 @@ openBeacon.post("/c/:id/open", async (c) => {
           [`opens:r:${id}`, OPENS_PER_PAGE_DAY],
         ];
     for (const [bucket, limit] of caps) {
-      if (!(await takeDurableSlot(c.env.DB, bucket, { limit, ...day }, now))) return c.body(null, 204);
+      if (!(await takeDurableSlot(c.env.DB, bucket, { limit, ...day }, now))) {
+        // Over a budget: this open isn't kept after all.
+        await removeOpen(c.env.DB, id, check.loadId);
+        return c.body(null, 204);
+      }
     }
-    const fresh = await insertOpen(c.env.DB, {
-      pageId: id, loadId: check.loadId, ownerId, recipient, now, ms: b.ms, slides: b.slides,
-      country: countryOf(c.req.raw.headers), device: deviceOf(ua), limited,
-    });
-    if (!fresh) return c.body(null, 204);
     const newVisit = await startsVisit(c.env.DB, id, ownerId, recipient, check.loadId, now);
     const ent = await getEntitlements(c.env, ownerId);
     const fire = await fireAlerts(c.env.DB, {

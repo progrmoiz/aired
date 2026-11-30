@@ -112,9 +112,9 @@ export async function insertOpen(
   return row !== null;
 }
 
-/** Whether this page load's open is already recorded (a replayed beacon). */
-export async function openExists(db: D1Database, pageId: string, loadId: string): Promise<boolean> {
-  return (await db.prepare("SELECT 1 AS ok FROM page_opens WHERE page_id = ? AND load_id = ?").bind(pageId, loadId).first<{ ok: number }>()) !== null;
+/** Take back an open whose budget turned out to be used up (routes/opens.ts records first, then counts). */
+export async function removeOpen(db: D1Database, pageId: string, loadId: string): Promise<void> {
+  await db.prepare("DELETE FROM page_opens WHERE page_id = ? AND load_id = ?").bind(pageId, loadId).run();
 }
 
 /**
@@ -270,16 +270,22 @@ export type QueuedAlert = { pageId: string; loadId: string; ownerId: number; que
 
 /**
  * Pages that are due: an alert queued before `before`, and not put off past
- * `now` (not_before). Oldest first, with the owner their oldest entry names
- * (only for sharing a run out fairly; the sender reads the real owner).
+ * `now` (not_before). Oldest first, at most `perOwner` per owner, ranked in
+ * SQL before the limit, so one account with many due pages can't fill the
+ * whole list. The owner is the one their oldest entry names (only for sharing
+ * a run out fairly; the sender reads the real owner from the page).
  */
-export async function queuedPages(db: D1Database, before: number, now: number, max: number): Promise<Array<{ pageId: string; ownerId: number }>> {
+export async function queuedPages(db: D1Database, before: number, now: number, max: number, perOwner = Number.MAX_SAFE_INTEGER): Promise<Array<{ pageId: string; ownerId: number }>> {
   const res = await db
     .prepare(
-      `SELECT page_id, MIN(owner_id) AS owner_id, MIN(queued_at) AS first FROM open_alert_queue
-       WHERE queued_at <= ? AND not_before <= ? GROUP BY page_id ORDER BY first LIMIT ?`,
+      `SELECT page_id, owner_id FROM (
+         SELECT page_id, owner_id, first, ROW_NUMBER() OVER (PARTITION BY owner_id ORDER BY first, page_id) AS turn FROM (
+           SELECT page_id, MIN(owner_id) AS owner_id, MIN(queued_at) AS first FROM open_alert_queue
+           WHERE queued_at <= ? AND not_before <= ? GROUP BY page_id
+         )
+       ) WHERE turn <= ? ORDER BY first, page_id LIMIT ?`,
     )
-    .bind(before, now, max)
+    .bind(before, now, Math.min(perOwner, 1_000_000), max)
     .all<{ page_id: string; owner_id: number }>();
   return (res.results ?? []).map((r) => ({ pageId: r.page_id, ownerId: r.owner_id }));
 }
