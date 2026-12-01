@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { ROOT, staleSkills, syncSkills } from './sync-plugin-skills.mjs'
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
-const esc = (v) => v.replace(/\./g, '\\\\.')
+const esc = (v) => v.replace(/\./g, '\\.')
 const re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const MCP_VERSION = /(name: "aired",\s*version: ")([^"]+)(",)/
 
@@ -31,7 +31,13 @@ const SPOTS = [
     // The test that pins the three versions above: its title, two plain
     // strings and one regex with escaped dots.
     file: 'apps/worker/test/docs-agent-tools.test.ts',
-    read: (s) => s.match(/test\("the CLI, its MCP server and the registry entry say ([^"]+)"/)?.[1],
+    read: (s) => {
+      const title = s.match(/test\("the CLI, its MCP server and the registry entry say ([^"]+)"/)?.[1]
+      const plain = [...s.matchAll(/\)\.version, "([^"]+)"\)/g)].map((m) => m[1])
+      const regex = s.match(/version: "((?:\d+\\\.){2}\d+[^"]*)",\//)?.[1]?.replace(/\\\./g, '.')
+      const all = [title, ...plain, regex]
+      return all.length === 4 && all.every((v) => v !== undefined && v === title) ? title : `mixed (${all.join(', ')})`
+    },
     write: (s, v, old) => s
       .replace(new RegExp(re(esc(old)), 'g'), esc(v))
       .replace(new RegExp(`(say |\\.version, ")${re(old)}`, 'g'), `$1${v}`),
@@ -93,4 +99,4 @@ for (const spot of SPOTS) {
 }
 syncSkills()
 console.log('plugins/aired/skills: copied from apps/cli/skills')
-console.log(`\nNext: commit, then tag and push it to release:\n  git commit -am "Release ${to}"\n  git tag v${to}\n  git push origin main v${to}`)
+console.log(`\nNext: commit and push, then push a tag to release (docs/releasing.md):\n  git commit -am "Release ${to}"\n  git push origin main\n  git tag aired-v${to} && git push origin aired-v${to}`)
