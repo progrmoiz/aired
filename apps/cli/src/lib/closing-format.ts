@@ -68,4 +68,3 @@ export function settingsLines(s: Settings): string[] {
   if (s.upgrade_url && (!s.plan.accept || !s.plan.leads)) lines.push(pc.dim(`  Accept and the name-and-email gate are part of Pro: ${s.upgrade_url}`))
   return lines
 }
-
