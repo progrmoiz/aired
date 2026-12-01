@@ -36,6 +36,16 @@ aired --version
 
 > Requires Node.js >= 20
 
+**Claude Code plugin** (the MCP server, the five skills and `/aired:publish` in one step). In Claude Code, type:
+```
+/plugin install aired --marketplace progrmoiz/aired
+```
+On Claude Code older than 2.1.275, add the marketplace first: `/plugin marketplace add progrmoiz/aired`, then `/plugin install aired@aired`.
+
+**Claude Desktop extension** (one click, no Node needed): download [aired.mcpb](https://github.com/progrmoiz/aired/releases/latest/download/aired.mcpb) and open it. Claude Desktop shows an **Install** button and an optional field for an API key.
+
+**Every AI tool on this computer:** `npx aired setup --dry-run` shows what it would add to Claude Code, Claude Desktop, Cursor, VS Code, Windsurf, Codex and Gemini CLI. More ways, including claude.ai and ChatGPT connectors: https://aired.sh/connect
+
 ---
 
 ## Quick Start

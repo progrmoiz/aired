@@ -161,7 +161,7 @@
   </header>
 
   <ol class="g2-steps">
-    <li><div class="g2-vis" aria-hidden="true"><span class="g2-file">aired/SKILL.md</span></div><b>Add aired once</b><p>One command adds the skills or the MCP server.</p></li>
+    <li><div class="g2-vis" aria-hidden="true"><span class="g2-file">aired/SKILL.md</span></div><b>Add aired once</b><p>One command adds the plugin, the skills or the MCP server.</p></li>
     <li><div class="g2-vis" aria-hidden="true"><span class="g2-say">&ldquo;Publish index.html to aired&rdquo;</span></div><b>Ask Claude</b><p>A page, a folder or a slide deck.</p></li>
     <li><div class="g2-vis" aria-hidden="true"><span class="g2-link">aired.sh/p/launch-site</span></div><b>Send the link</b><p>Anyone can open it. No Claude account.</p></li>
   </ol>
@@ -200,9 +200,14 @@
 
   <article class="prose g2-prose">
       <h2 id="setup">Set it up once</h2>
-      <p>Claude Code is Anthropic's coding assistant. It can run commands on your computer, so it can publish what it made for you. Pick one of these three ways.</p>
+      <p>Claude Code is Anthropic's coding assistant. It can run commands on your computer, so it can publish what it made for you. Pick one of these four ways.</p>
 
-      <h3>1. The aired skills (the easy default)</h3>
+      <h3>1. The aired plugin (one step, the easy default)</h3>
+      <p>A plugin bundles everything at once: aired's MCP server, the five skills below and a <code>/aired:publish</code> command. Type this in Claude Code:</p>
+<pre><code>/plugin install aired --marketplace progrmoiz/aired</code></pre>
+      <p>On Claude Code older than 2.1.275, run <code>/plugin marketplace add progrmoiz/aired</code> first, then <code>/plugin install aired@aired</code>. The plugin's MCP server runs on your computer (<code>npx aired --mcp</code>), so Claude can publish a file or a whole folder by its path instead of pasting the page into the chat. Run <code>npx aired login</code> once so pages land in your dashboard. Then type <code>/aired:publish index.html</code>, or just ask.</p>
+
+      <h3>2. The aired skills</h3>
       <p>A skill is a short instruction file that Claude Code reads when your request matches it. aired's skills tell Claude how to publish, update and share pages, so you never have to explain. Install them for every project with:</p>
 <pre><code>npx skills add progrmoiz/aired -g -a claude-code</code></pre>
       <p>They land in <code>~/.claude/skills/</code>, the folder Claude Code loads your own skills from in every project. There are five: <code>aired</code> for publishing, plus <code>aired-slides</code> for decks, <code>aired-report</code> for client reports, <code>aired-dashboard</code> for live dashboards and <code>aired-forms</code> for pages that collect answers. Claude only reads one when the task needs it.</p>
@@ -211,12 +216,12 @@
 cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/</code></pre>
       <p>With the skills, Claude publishes through aired's command-line tool, so your computer needs Node.js 20 or later.</p>
 
-      <h3>2. The MCP server</h3>
+      <h3>3. The MCP server</h3>
       <p>MCP (Model Context Protocol) is the standard way to plug tools into AI apps. Add aired's server with one command:</p>
 <pre><code>claude mcp add --transport http aired https://aired.sh/mcp</code></pre>
       <p>That publishes without an account. To publish as your aired account, so every page shows up in your dashboard, add <code>https://aired.sh/mcp/account</code> instead. Then type <code>/mcp</code> in Claude Code, pick aired and sign in when your browser opens.</p>
 
-      <h3>3. Nothing to install</h3>
+      <h3>4. Nothing to install</h3>
       <p>Claude can run aired's command-line tool straight away. Say &ldquo;publish index.html with npx aired&rdquo; and it runs:</p>
 <pre><code>npx aired index.html</code></pre>
       <p>It prints the link. CSS, scripts and images next to the page are packed into it, so nothing goes missing.</p>

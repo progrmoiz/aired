@@ -6,15 +6,25 @@ Source: https://aired.sh/publish-from-claude-code
 
 ## How to do it
 
-1. **Add aired once** One command adds the skills or the MCP server.
+1. **Add aired once** One command adds the plugin, the skills or the MCP server.
 2. **Ask Claude** A page, a folder or a slide deck.
 3. **Send the link** Anyone can open it. No Claude account.
 
 ## Set it up once
 
-Claude Code is Anthropic's coding assistant. It can run commands on your computer, so it can publish what it made for you. Pick one of these three ways.
+Claude Code is Anthropic's coding assistant. It can run commands on your computer, so it can publish what it made for you. Pick one of these four ways.
 
-### 1. The aired skills (the easy default)
+### 1. The aired plugin (one step, the easy default)
+
+A plugin bundles everything at once: aired's MCP server, the five skills below and a `/aired:publish` command. Type this in Claude Code:
+
+```
+/plugin install aired --marketplace progrmoiz/aired
+```
+
+On Claude Code older than 2.1.275, run `/plugin marketplace add progrmoiz/aired` first, then `/plugin install aired@aired`. The plugin's MCP server runs on your computer (`npx aired --mcp`), so Claude can publish a file or a whole folder by its path instead of pasting the page into the chat. Run `npx aired login` once so pages land in your dashboard. Then type `/aired:publish index.html`, or just ask.
+
+### 2. The aired skills
 
 A skill is a short instruction file that Claude Code reads when your request matches it. aired's skills tell Claude how to publish, update and share pages, so you never have to explain. Install them for every project with:
 
@@ -33,7 +43,7 @@ cp -R "$(npm root -g)/aired/skills/." ~/.claude/skills/
 
 With the skills, Claude publishes through aired's command-line tool, so your computer needs Node.js 20 or later.
 
-### 2. The MCP server
+### 3. The MCP server
 
 MCP (Model Context Protocol) is the standard way to plug tools into AI apps. Add aired's server with one command:
 
@@ -43,7 +53,7 @@ claude mcp add --transport http aired https://aired.sh/mcp
 
 That publishes without an account. To publish as your aired account, so every page shows up in your dashboard, add `https://aired.sh/mcp/account` instead. Then type `/mcp` in Claude Code, pick aired and sign in when your browser opens.
 
-### 3. Nothing to install
+### 4. Nothing to install
 
 Claude can run aired's command-line tool straight away. Say “publish index.html with npx aired” and it runs:
 
