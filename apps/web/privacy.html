@@ -33,7 +33,7 @@
     <p class="eyebrow">Legal</p>
     <h1>Privacy policy</h1>
     <p class="lede">Your pages are yours, and so is your data. We collect as little as we can to run aired, we say exactly what it is below, and <strong>we never sell it.</strong></p>
-    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy" aria-current="page">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: November 30, 2026</span></div>
+    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy" aria-current="page">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: December 1, 2026</span></div>
   </section>
 
   <div class="doc-grid tight">
@@ -82,6 +82,15 @@
     </ul>
     <p>The web form keeps your page links and update tokens in your browser's local storage, so you can manage those pages later. The CLI keeps them in a file on your computer. They stay on your device until you use them.</p>
 
+    <h3 id="alerts">When a publisher gets alerts in Slack, a webhook or a digest</h3>
+    <p>A publisher on Pro can have aired send news about their own pages to a Slack channel or a web address they choose (a webhook): a page was opened (with the recipient link's name or the confirmed email, country and device type, as above), someone commented (their name, the comment and the text it points at), a form entry was saved (the entry), or a page was accepted (the name or email given). The publisher picks where it goes, so what happens to it there is up to them and that service (Slack's own policy, for example). On our side:</p>
+    <ul>
+      <li>The Slack or webhook address and the webhook's signing secret are stored encrypted, and never shown again after they're saved.</li>
+      <li>An event waiting to be sent is kept until it's delivered or the retries run out, two days at most.</li>
+      <li>A log of delivery attempts (which event, when, the answer's status code, how long it took, never what was sent) is kept 30 days, the latest 50 per channel.</li>
+    </ul>
+    <p>Any publisher, on Free too, can turn on a daily or weekly digest email: opens and comments on their pages, with who opened on Pro. It goes only to the publisher's own account email, is off until they turn it on, and every email has a link to turn it off.</p>
+
     <h3>When you sign in</h3>
     <p>You sign in through WorkOS, with an email code, Google or GitHub. WorkOS checks who you are and gives us your email address, whether it's verified, and your name. If you use GitHub, we ask it only for your public profile and email, and use GitHub's answer once to find your existing account. We never get access to your repositories, organizations or gists, we never store your GitHub access, and we never see any password. We keep:</p>
     <ul>
@@ -120,6 +129,7 @@
       <li><strong>A random id for that one page load</strong>, so two signals from the same open count once. It isn't stored in your browser, and it's new every time you open a page, so it can't follow you across visits or pages.</li>
     </ul>
     <p>We never store your IP address, your browser's full user agent, or a cookie for this. If your browser sends Do Not Track or Global Privacy Control, we still count the open (as we count views), and if you came through a recipient link or confirmed your email, the publisher still sees that it was you who opened it and when. We keep no time on page, slides, country or device for it. The publisher sees these records in their dashboard and can get an email when a page is opened; that email goes only to the publisher's own account email and carries no tracking pixels. Open records are kept 90 days, then deleted automatically, and go sooner when the page or the publisher's account is deleted. That includes the email of someone who opened a page shared with named people: if you have an aired account and delete it, we remove your email from these records at once; if you don't have one, it goes with the record after 90 days.</p>
+    <p id="reading-map"><strong>How far you read.</strong> If the publisher is on Pro, the same script also notes which parts of the page you reached and how long each was on your screen. The parts are the page's headings (or its sections, or screen-height slices) with their titles as your browser saw them, and the time is seconds per part. We keep this as one row of totals for that page load, tied to the open record above, not a scroll-by-scroll trail. It isn't recorded at all if your browser sends Do Not Track or Global Privacy Control. It's deleted with the open after 90 days, or sooner when the page or the publisher's account is deleted.</p>
     <p>A publisher's page can contain its own scripts, including its own analytics. Those belong to the publisher, not us. We don't add ads or trackers. The only thing we add, on Free pages, is the aired badge.</p>
 
     <h3>When a page saves what you enter</h3>
@@ -215,6 +225,8 @@
       <li><strong>View counts</strong>: as long as the page exists. The site-wide country tally holds no personal data.</li>
       <li><strong>View analytics</strong> (page, day, country, referring website): three months, then deleted automatically.</li>
       <li><strong>Open records</strong> (page, recipient link or confirmed email, when, time on screen, slides, country, device type): 90 days, then deleted automatically, or sooner with the page or the publisher's account.</li>
+      <li><strong>Reading map rows</strong> (page, parts reached, seconds per part, their titles, tied to an open): deleted with the open, so 90 days at most.</li>
+      <li><strong>Alert channels</strong> (the publisher's Slack or webhook address and signing secret, encrypted): until the publisher removes them or deletes their account. Events waiting to be sent: two days at most. Delivery logs: 30 days. Digest settings: until the publisher turns it off or deletes their account.</li>
       <li><strong>Guide menu counts</strong> (guide, menu item, day): three months, then deleted automatically.</li>
       <li><strong>Messages about Pro</strong> (account id, which message, shown, dismissed or clicked, the day but not the time): 30 days, or sooner when you delete your account. The daily totals with no account attached: about a year.</li>
     </ul>

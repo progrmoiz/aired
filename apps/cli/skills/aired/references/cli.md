@@ -23,6 +23,10 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired links <id>` | Recipient links: `add "Acme – Sarah"` makes a named link for one person, no action lists them with opens, `rename <link> <name>`, `rm <link>` turns one off. Pro by default. Signed in |
 | `aired opens <id>` | Who opened the page: opens, visits, time on page, slides, per recipient link or confirmed email (`--days 7`, `30` or `90`). Signed in |
 | `aired alerts <id> [off\|first\|every]` | Email me when it's opened (`--digest`, `--link <link>`, `--email <email>`). Signed in |
+| `aired reading <id>` | The reading map: which sections people reached and how long they spent on each, a bar per section and a strip per recipient (`--days 7`, `30` or `90`). Pro, signed in |
+| `aired webhooks [action]` | Webhooks and Slack channels: no action lists them, `add <url>` (prints the signing secret once), `rm`, `test`, `pause`, `resume`, `rotate`, `deliveries` with the channel id (`--events`, `--name`). Pro, signed in |
+| `aired slack <url>` | Post opens, comments, form responses and acceptances to a Slack channel through its incoming webhook URL (`--name`, `--events`). Pro, signed in |
+| `aired digest [daily\|weekly\|off]` | A daily or weekly summary email of opens and comments (`--hour`, `--weekday`, `--tz`; this computer's time zone by default). Free, signed in |
 | `aired thumbnail <id> [file]` | The image the dashboard and link previews show: a PNG, JPEG or WebP file (up to 3 MB), `--slide N` of a deck, `--scroll PX` down the page, or `--reset` to the automatic screenshot. Pages with a PIN, named people or a view limit keep a title card in link previews. Owner or update token |
 | `aired transfer <id> [<id>…] <email>` | Give pages to another aired account: they get an Accept / Decline email, nothing moves until they accept (7 days). `list`, `cancel <offer>`; the recipient runs `accept <code>` or `decline <code>`. Owner, signed in (an update token can't; API keys can offer but not accept) |
 | `aired comments <id>` | The comments people left on your page (open ones; `--resolved`, `--all`). `aired comments resolve <thread>`, `reopen <thread>`, `reply <thread> "text"`, `delete <thread>`. Signed in |
@@ -136,6 +140,21 @@ aired links abc123 rm Xk3pQ9aB2cDe        # turn it off: still opens the page, s
 ```
 
 Send each person their own link. An open counts only in a real browser after about 1.5 s on screen: link previews, bots, email scanners and you never count. On a page shared with named people, the recipient is the confirmed email. Free shows total opens and sends a first-open email; recipient links, per-recipient detail and every-visit alerts are Pro. `--json` prints the API's answer.
+
+## aired reading, aired webhooks, aired slack, aired digest
+
+```bash
+aired reading abc123 --days 7             # sections reached and time on each, overall and per person (Pro)
+aired slack https://hooks.slack.com/services/T000/B000/XXXX --name "#sales"   # events to Slack (Pro)
+aired webhooks add https://example.com/aired-hook --events page.opened,comment.created
+aired webhooks                            # every channel, Slack included, with its id and state
+aired webhooks test ch_0123456789abcdef   # send a ping event now
+aired webhooks deliveries ch_0123456789abcdef
+aired webhooks rotate ch_0123456789abcdef # a new signing secret, shown once
+aired digest weekly --weekday monday --hour 8   # a summary email (free); aired digest off stops it
+```
+
+Events: `page.opened`, `comment.created`, `response.created`, `page.accepted` (all four unless `--events` picks some). A webhook gets a signed JSON POST; its secret (`whsec_…`) is printed once, so tell the user to store it. Check `X-Aired-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` on the receiving side. Failed deliveries retry for about 9 hours; 15 failures in a row pause the channel and email the user. The reading map uses the page's headings (else its `<section>`s, else screen-height bands) and is never recorded with Do Not Track or Global Privacy Control. On Free, `aired webhooks add`, `aired slack` and `aired reading` print the upgrade link: a person has to open it.
 
 
 ## aired thumbnail, aired transfer

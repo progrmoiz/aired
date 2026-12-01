@@ -103,11 +103,16 @@ Give each person their own recipient link, so the user sees who opened it, when,
 | A link for one person | `aired links <id> add "Acme – Sarah"` | `create_recipient_link` with `{ "id": "<id>", "name": "Acme – Sarah" }` |
 | Who opened it | `aired opens <id>` | `list_recipient_links` with `{ "id": "<id>" }` |
 | Email me when it's opened | `aired alerts <id> first` (or `every`, Pro) | the dashboard's "Who opened it" card |
+| How far they read | `aired reading <id>` (Pro) | `get_reading_map` with `{ "id": "<id>" }` |
+| Opens in Slack or a webhook | `aired slack <url>` or `aired webhooks add <url>` (Pro) | `add_alert_channel` with `{ "kind": "slack", "url": "<url>" }` |
+| A daily or weekly summary email | `aired digest weekly` (free) | `set_digest` with `{ "frequency": "weekly" }` |
 
 - Send each link only to the person it names. On a page shared with named people, the confirmed email is the recipient: no link needed.
 - An open counts only in a real browser after about 1.5 s on screen, so a Slack or iMessage preview, an email scanner or the user's own look doesn't show up as the client opening it.
 - `aired links <id> rm <link>` turns a link off: it still opens the page but stops counting. To stop someone opening it, use a PIN or "only these people".
 - Free: total opens and a first-open email. Recipient links, per-recipient detail and every-visit alerts are Pro.
+- A webhook's signing secret is shown once, when it's added: pass it to the user to store. `list_alert_channels` never shows it again.
+- The reading map counts h1–h3 headings as sections, so give a long report clear headings. It's never recorded with Do Not Track or Global Privacy Control.
 
 ## Send it as a PDF
 
