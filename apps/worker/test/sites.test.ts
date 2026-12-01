@@ -1393,3 +1393,28 @@ test("grants are bound to the host they were minted on: aired.sh's don't open a 
   assert.equal(plainPage.status, 200);
   assert.match(plainPage.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'/);
 });
+
+/** Turn on closing tools for a page the way the owner API stores them: the D1 row and the KV record. */
+function setClosing(t: Awaited<ReturnType<typeof setup>>, id: string, closing: Record<string, unknown>) {
+  t.raw.prepare("UPDATE pages SET closing = ? WHERE id = ?").run(JSON.stringify(closing), id);
+  const meta = JSON.parse(t.kv.get(`page:${id}`)!);
+  meta.closing = closing;
+  t.kv.set(`page:${id}`, JSON.stringify(meta));
+}
+const proOwner = (t: Awaited<ReturnType<typeof setup>>, uid: number) => t.kv.set(`ent:${uid}`, JSON.stringify({ status: "active", currentPeriodEnd: new Date(Date.now() + 30 * 86_400_000).toISOString() }));
+
+test("Accept on a site: every page of the site links the version of its index.html, which the accept window checks", async () => {
+  const t = await setup({ billing: true });
+  proOwner(t, 7);
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const id = res.body.id as string;
+  setClosing(t, id, { accept: { signers: 1 } });
+  const { versionOf } = await import("../src/lib/closing.ts");
+  const version = versionOf((await t.r2.head(`pages/${id}/index.html`))!.etag);
+  for (const path of [`/p/${id}/`, `/p/${id}/about.html`]) {
+    const r = await t.fetch(path);
+    const html = await r.text();
+    assert.ok(html.includes(`/p/${id}/accept?v=${version}`), `${path} links the site's version`);
+  }
+});

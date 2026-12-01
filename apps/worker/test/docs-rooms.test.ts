@@ -8,6 +8,7 @@ const { viewer } = await import("../src/routes/viewer.ts");
 const { openBeacon } = await import("../src/routes/opens.ts");
 const { documentsSite } = await import("../src/routes/documents.ts");
 const { roomsSite } = await import("../src/routes/rooms.ts");
+const { closingViewer } = await import("../src/routes/closing-viewer.ts");
 const { insertPageRow, rowFromMetadata } = await import("../src/lib/pages-store.ts");
 const { serializeMetadata, hashToken } = await import("@aired/core");
 const D = await import("../src/lib/documents.ts");
@@ -73,6 +74,7 @@ async function setup(opts: { pro?: number[] } = {}) {
       app.route("/", openBeacon as never);
       app.route("/", documentsSite as never);
       app.route("/", roomsSite as never);
+      app.route("/", closingViewer as never);
       app.route("/", viewer as never);
     },
   });
@@ -837,4 +839,34 @@ test("rooms that expire tell their pages' open tabs to re-check, once", async ()
   assert.deepEqual(pushed, ["exppage1"]);
   assert.equal(await pushExpiredRoomGates(t.env as never, later + 300_000, push), 0, "only rooms expired since the last run");
   assert.match(readFileSync(new URL("../src/index.ts", import.meta.url), "utf8"), /\["room_expiry", \(e\) => pushExpiredRoomGates\(e\)/);
+});
+
+test("a document behind the lead gate: the form first, then a file link that opens", async () => {
+  const t = await setup({ pro: [OWNER] });
+  const { id } = await json(await t.upload(pdf(3)));
+  assert.equal((await t.post(`/api/pages/${id}/closing`, { lead: { company: false } }, t.as(OWNER), "PUT")).status, 200);
+  const gate = await t.view(`/p/${id}`);
+  assert.ok(gate.html.includes("lead-form"), "the form, not the document");
+  assert.equal(t.cfgOf(gate.html), null, "no file link before the form");
+  const { leadCookieName, leadCookieValue } = await import("../src/lib/closing.ts");
+  const cookie = `${leadCookieName(id)}=${await leadCookieValue(SECRET, id, "sam@acme.io", Math.floor(Date.now() / 1000) + 3600)}`;
+  const cfg = t.cfgOf((await t.view(`/p/${id}`, { Cookie: cookie })).html)!;
+  assert.ok(cfg, "past the form: the viewer and its file link");
+  // The link is signed for the gate with the lead form in it, and the file route checks the same gate.
+  const file = await t.call(t.pathOf(cfg.file), { headers: { "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" } });
+  assert.equal(file.status, 200);
+});
+
+test("closing tools on a page locked to a room: the bar's calls pass the gate the viewer signed, room lock and all", async () => {
+  const t = await setup();
+  await t.addPage("ctapage1", OWNER);
+  assert.equal((await t.post("/api/pages/ctapage1/closing", { cta: { label: "Book a call", url: "https://cal.example/me" } }, t.as(OWNER), "PUT")).status, 200);
+  const room = (await makeRoom(t, { name: "Deal", items: ["ctapage1"], room_only: true })).body;
+  const links = itemLinks((await t.view(`/r/${room.id}`)).html);
+  const inRoom = await t.view(t.pathOf(links.get("ctapage1")!));
+  const token = /"token":"(k1\.[^"]+)"/.exec(inRoom.html)?.[1];
+  assert.ok(token, "the bar got its token inside the room");
+  const click = await t.call("/c/ctapage1/closing/cta", { method: "POST", headers: { "Content-Type": "text/plain", Origin: "null", "User-Agent": CHROME, "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify({ token }) });
+  assert.equal(click.status, 204);
+  assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM page_cta_clicks WHERE page_id = 'ctapage1'").get() as Json).n, 1);
 });

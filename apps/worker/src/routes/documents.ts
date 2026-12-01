@@ -14,7 +14,7 @@ import { authorizePageWrite } from "../lib/claim-decision.ts";
 import { publishRateLimit, rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.ts";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { roomRulesFor, roomStillOpens } from "./rooms.ts";
 import { ownRoom, setRoomOnly, storedItems, updateRoom } from "../lib/rooms-store.ts";
@@ -332,7 +332,7 @@ documentsSite.get("/p/:id/doc.pdf", async (c) => {
   try {
     // The gate as it is now: a PIN or list change since the page was served ends the link.
     const entries = meta.access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
-    if ((await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(meta.pin, meta.access, entries)))) !== grant.gate) return fileProblem(403, "This document's access changed. Reload the page.");
+    if ((await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(meta.pin, meta.access, entries, leadGated(meta))))) !== grant.gate) return fileProblem(403, "This document's access changed. Reload the page.");
     doc = await getDocFile(c.env.DB, id, now);
     // Rooms: a link handed out through a room works only while that room still
     // holds the page with the same rule; a page locked to rooms gives nothing

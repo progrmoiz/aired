@@ -516,7 +516,7 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   // Pro, "Accept". A token per load, tied to the gate and the version shown.
   const closingPanel = await closingPanelFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, closing: metadata.closing, acceptAllowed: CLOSING_LIMITS[plan].accept, embed,
-    viewerId: viewerUser ? viewerUser.id : null, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), version: versionOf(obj.etag), recipient: openBeacon.recipientKey,
+    viewerId: viewerUser ? viewerUser.id : null, gate: gateMat, version: versionOf(etag), recipient: openBeacon.recipientKey,
     accepted: () => acceptedSummary(c.env.DB, id, metadata.ownerId!), nowMs: now,
   }).catch((err) => {
     console.error("closing panel failed", { id, err: String(err) });

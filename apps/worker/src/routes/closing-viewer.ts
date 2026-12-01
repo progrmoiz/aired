@@ -3,7 +3,8 @@ import { parseMetadata } from "@aired/core";
 import type { AppBindings } from "../types.js";
 import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
-import { getEntitlements } from "../lib/entitlements.ts";
+import { getEntitlements, teamPlanEnabled } from "../lib/entitlements.ts";
+import { lockedGateMaterial } from "../lib/room-lock.ts";
 import { loadPage, type LoadedPage } from "../lib/page-write.ts";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
 import { gateMaterial, leadGated } from "../lib/access-list.ts";
@@ -98,6 +99,16 @@ async function readBody(c: Ctx, max = BODY_MAX): Promise<Record<string, unknown>
   return apiError(c, 400, "invalid_json", "Send a JSON object.");
 }
 
+/**
+ * The page's gate as tokens are tied to it, as the viewer builds it: the
+ * people list with its workspace guests, the lead gate, and a room lock's
+ * rooms (lib/room-lock.ts). Throws on a D1 error.
+ */
+async function gateOf(c: Ctx, page: LoadedPage): Promise<string> {
+  const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, page.row.id, teamPlanEnabled(c.env)) : [];
+  return pageGate(c.env.SESSION_SECRET, page.row.id, await lockedGateMaterial(c.env.DB, page.row.id, gateMaterial(page.row.pin, page.row.access, entries, leadGated(page.row))));
+}
+
 type Visit = { id: string; page: LoadedPage; ownerId: number; check: Extract<ClosingTokenCheck, { ok: true }>; body: Record<string, unknown>; network: string };
 
 /**
@@ -128,8 +139,7 @@ async function visit(c: Ctx): Promise<Visit | Response> {
   if (page === null || page.row.ownerId === null) return apiError(c, 410, "gone", "This page is gone.");
   try {
     if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return apiError(c, 410, "gone", "This page is gone.");
-    const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-    const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries, leadGated(page.row)));
+    const gate = await gateOf(c, page);
     if (gate !== check.gate) return apiError(c, 403, "expired", "This page's access changed. Reload it to keep going.");
   } catch {
     return unavailable(c);
@@ -195,11 +205,6 @@ function sameOriginJson(c: Ctx): Response | null {
   return null;
 }
 
-/** The page's gate as tokens are tied to it. Throws on a D1 error. */
-async function gateOf(c: Ctx, page: LoadedPage): Promise<string> {
-  const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, page.row.id) : [];
-  return pageGate(c.env.SESSION_SECRET, page.row.id, gateMaterial(page.row.pin, page.row.access, entries, leadGated(page.row)));
-}
 
 /** The page and its Accept settings when accepting is open, else a reason to show. */
 async function acceptable(c: Ctx, id: string): Promise<{ page: LoadedPage; ownerId: number; accept: NonNullable<NonNullable<LoadedPage["row"]["closing"]>["accept"]> } | { status: 403 | 404 | 410 | 503; message: string }> {
