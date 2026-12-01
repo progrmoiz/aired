@@ -99,9 +99,9 @@ export function makeClosingCommand(globalOpts: () => GlobalOpts): Command {
 
 export function makeAcceptancesCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('acceptances')
-    .description('Who accepted one of your pages, and their receipt PDFs. receipt <acc>, rm <acc>')
+    .description('Who accepted one of your pages, and their receipt PDFs. receipt <acc>, rm <acc>, reset (remove all)')
     .argument('<id>', 'Page ID')
-    .argument('[action]', 'list (the default), receipt or rm')
+    .argument('[action]', 'list (the default), receipt, rm or reset')
     .argument('[acc]', 'The acceptance id (ac_...)')
     .option('-o, --output <file>', 'With receipt: where to save the PDF')
     .option('--force', 'Overwrite the file')
@@ -122,6 +122,12 @@ export function makeAcceptancesCommand(globalOpts: () => GlobalOpts): Command {
           process.stdout.write(pc.dim(`\nReceipt: aired acceptances ${id} receipt <id>. These are acceptance records, not legal e-signatures.\n`))
           return
         }
+        if (action === 'reset') {
+          const r = await withSpinner('Resetting...', () => sourcesCall<{ deleted: number }>(url, 'DELETE', `${base(id)}/acceptances`, undefined, jwt, 'Reset'), opts)
+          if (shouldOutputJson(opts)) return json(r)
+          process.stdout.write(`${pc.green('✓')} Removed ${r.deleted} acceptance${r.deleted === 1 ? '' : 's'} and their receipts. People can accept again.\n`)
+          return
+        }
         if (acc === undefined || !ACCEPTANCE_ID.test(acc)) bad(`Use: aired acceptances ${id} ${clean(action)} <ac_...> (aired acceptances ${id} lists them)`, opts)
         if (action === 'receipt' || action === 'pdf') {
           const file = cmdOpts.output ?? `acceptance-${id}-${acc}.pdf`
@@ -138,7 +144,7 @@ export function makeAcceptancesCommand(globalOpts: () => GlobalOpts): Command {
           process.stdout.write(`${pc.green('✓')} Deleted ${acc} and its receipt.\n`)
           return
         }
-        bad(`'${clean(action)}' isn't an action. Use list, receipt or rm.`, opts)
+        bad(`'${clean(action)}' isn't an action. Use list, receipt, rm or reset.`, opts)
       } catch (err) {
         fail(err, opts, id)
       }

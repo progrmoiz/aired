@@ -169,7 +169,13 @@ export function ClosingCard({ pageId }: { pageId: string }) {
           </div>
         )}
         {acceptances.length > 0 && (
-          <ul className="mt-1 grid gap-1.5">
+          <div className="mt-1 flex items-center justify-between">
+            <p className="text-xs text-muted-foreground">{acceptances.length} of {c?.accept?.signers ?? acceptances.length} accepted</p>
+            <ConfirmDelete action="Reset" label="Remove every acceptance and receipt, so people can accept again?" onConfirm={() => remove(`${base}/acceptances`, 'Acceptances reset', () => setAcceptances([]))} />
+          </div>
+        )}
+        {acceptances.length > 0 && (
+          <ul className="grid gap-1.5">
             {acceptances.map((a) => (
               <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border px-3 py-2">
                 <span className="min-w-0 flex-1">
@@ -239,14 +245,14 @@ function ProTag({ url }: { url: string | null }) {
     : <span className="rounded bg-tint px-1.5 text-[11px] font-medium text-muted-foreground">Pro</span>
 }
 
-function ConfirmDelete({ label, onConfirm }: { label: string; onConfirm: () => void }) {
+function ConfirmDelete({ label, onConfirm, action = 'Delete' }: { label: string; onConfirm: () => void; action?: string }) {
   const [armed, setArmed] = useState(false)
-  if (!armed) return <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => setArmed(true)}>Delete</Button>
+  if (!armed) return <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => setArmed(true)}>{action}</Button>
   return (
     <span className={cn('flex items-center gap-1')}>
       <span className="text-xs text-muted-foreground">{label}</span>
       <Button size="xs" variant="ghost" onClick={() => setArmed(false)}>Keep</Button>
-      <Button size="xs" variant="destructive" onClick={() => { setArmed(false); onConfirm() }}>Delete</Button>
+      <Button size="xs" variant="destructive" onClick={() => { setArmed(false); onConfirm() }}>{action}</Button>
     </span>
   )
 }

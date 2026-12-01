@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils'
 type Slide = { slide: number; seconds: number }
 type Visit = { started_at: string; ended_at: string; opens: number; seconds: number | null; country: string | null; device: string | null; slides: Slide[] | null; limited: boolean }
 type Recipient = {
-  key: string; kind: 'link' | 'email'; name: string; link_id: string | null; revoked: boolean
+  key: string; kind: 'link' | 'email' | 'typed'; name: string; link_id: string | null; revoked: boolean
   first_opened_at: string | null; last_opened_at: string | null; opens: number; visits: number; total_seconds: number | null; slides: Slide[] | null; visit_list: Visit[]
   /** Clicks on the page's book-a-call button through this recipient (routes/closing-viewer.ts). */
   cta_clicks?: number
@@ -346,13 +346,13 @@ function RecipientRow({ r, link, alert, canAlert, base, onChange }: { r: Recipie
         <button type="button" onClick={() => setOpen((o) => !o)} disabled={r.visits === 0} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:cursor-default">
           <ChevronDownIcon className={cn('size-4 shrink-0 text-muted-foreground transition-transform', !open && '-rotate-90', r.visits === 0 && 'opacity-0')} />
           <span className="min-w-0">
-            <span className="block truncate text-sm font-medium">{r.name}{r.revoked && <span className="ml-1.5 rounded bg-tint px-1.5 text-[11px] font-normal text-muted-foreground">Turned off</span>}{r.kind === 'email' && <span className="ml-1.5 rounded bg-tint px-1.5 text-[11px] font-normal text-muted-foreground">Email</span>}</span>
+            <span className="block truncate text-sm font-medium">{r.name}{r.revoked && <span className="ml-1.5 rounded bg-tint px-1.5 text-[11px] font-normal text-muted-foreground">Turned off</span>}{r.kind === 'email' && <span className="ml-1.5 rounded bg-tint px-1.5 text-[11px] font-normal text-muted-foreground">Confirmed email</span>}{r.kind === 'typed' && <span className="ml-1.5 rounded bg-tint px-1.5 text-[11px] font-normal text-muted-foreground" title="Given at the page's name-and-email form; not verified">Typed email</span>}</span>
             <span className="block text-xs text-subtle">
               {r.opens === 0 ? 'Not opened yet' : `${plural(r.opens, 'open')} · ${plural(r.visits, 'visit')}${r.total_seconds !== null ? ` · ${duration(r.total_seconds)}` : ''} · last ${relativeAge(r.last_opened_at)}`}{r.cta_clicks ? ` · clicked your button${r.cta_clicks > 1 ? ` ${r.cta_clicks}×` : ''}` : ''}
             </span>
           </span>
         </button>
-        {canAlert && !r.revoked && (
+        {canAlert && !r.revoked && r.kind !== 'typed' && (
           <Button size="xs" variant="ghost" disabled={busy} title={alert ? 'Stop emailing me about this person' : 'Email me on each of their visits'} aria-label={alert ? 'Turn off alerts for this recipient' : 'Email me on each visit'}
             onClick={() => act('PUT', `${base}/alerts`, { mode: alert ? 'off' : 'every', recipient: recipientId }, alert ? 'Alerts off for this recipient' : 'We’ll email you on each of their visits')}>
             {alert ? <BellIcon className="text-foreground" /> : <BellOffIcon />}

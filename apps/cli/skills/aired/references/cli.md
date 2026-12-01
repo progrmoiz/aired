@@ -23,7 +23,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired links <id>` | Recipient links: `add "Acme – Sarah"` makes a named link for one person, no action lists them with opens, `rename <link> <name>`, `rm <link>` turns one off. Pro by default. Signed in |
 | `aired opens <id>` | Who opened the page: opens, visits, time on page, slides, per recipient link or confirmed email (`--days 7`, `30` or `90`). Signed in |
 | `aired closing <id>` | Closing tools: `--cta "Book a call" --cta-url https://...` (every plan), `--accept [--signers 2]` (Pro), `--lead [--work-email]` (Pro), `--no-cta` / `--no-accept` / `--no-lead`. No flags shows what's on. Signed in |
-| `aired acceptances <id>` | Who accepted: `receipt <acc> -o receipt.pdf` saves a receipt, `rm <acc>` deletes one. Signed in |
+| `aired acceptances <id>` | Who accepted: `receipt <acc> -o receipt.pdf` saves a receipt, `rm <acc>` deletes one, `reset` removes all so people can accept again. Signed in |
 | `aired leads <id>` | Who gave their name and email, with their opens: `--csv [-o leads.csv]`, `rm <lead>`. Signed in |
 | `aired alerts <id> [off\|first\|every]` | Email me when it's opened (`--digest`, `--link <link>`, `--email <email>`). Signed in |
 | `aired thumbnail <id> [file]` | The image the dashboard and link previews show: a PNG, JPEG or WebP file (up to 3 MB), `--slide N` of a deck, `--scroll PX` down the page, or `--reset` to the automatic screenshot. Pages with a PIN, named people or a view limit keep a title card in link previews. Owner or update token |
