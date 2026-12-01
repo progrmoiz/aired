@@ -4,7 +4,7 @@
 // that need one stay out).
 import { useState } from 'react'
 import {
-  BookOpenIcon, CompassIcon, CreditCardIcon, ExternalLinkIcon, KeyRoundIcon, LogOutIcon, MessageSquareIcon, MonitorIcon,
+  BellIcon, BookOpenIcon, CompassIcon, CreditCardIcon, ExternalLinkIcon, KeyRoundIcon, LogOutIcon, MessageSquareIcon, MonitorIcon,
   MonitorSmartphoneIcon, MoonIcon, PaletteIcon, PlugIcon, SparklesIcon, SunIcon, UserIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -88,6 +88,7 @@ export function AccountMenu({ name, email, plan, isPro, canUpgrade, initial, def
             <DropdownMenuLabel className={groupLabel}>Your account</DropdownMenuLabel>
             <DropdownMenuItem render={<a href="#account" />}><UserIcon />Account settings</DropdownMenuItem>
             <DropdownMenuItem render={<a href="#billing" />}><CreditCardIcon />Plan and billing</DropdownMenuItem>
+            <DropdownMenuItem render={<a href="#settings/alerts" />}><BellIcon />Alerts</DropdownMenuItem>
           </DropdownMenuGroup>
 
           <DropdownMenuSeparator />

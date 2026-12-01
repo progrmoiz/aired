@@ -20,6 +20,7 @@ import { SourcesView } from '@/views/sources-view'
 import { PageView } from '@/views/page-view'
 import { DesignSystemsView } from '@/views/design-systems-view'
 import { TransferView } from '@/views/transfer-view'
+import { SettingsView } from '@/views/settings-view'
 
 // The Views page (charts, flags, brand icons) loads only when it's opened.
 const ViewsView = lazy(() => import('@/views/views-view').then((m) => ({ default: m.ViewsView })))
@@ -135,6 +136,7 @@ export default function App() {
         {view === 'account' && <AccountView user={user} />}
         {view === 'brand' && <DesignSystemsView sub={sub} />}
         {view === 'transfer' && <TransferView onAccepted={reloadPages} />}
+        {view === 'settings' && <SettingsView sub={sub} />}
       </main>
       <SiteFooter />
       <Onboarding open={setupOpen} onOpenChange={setSetupOpen} current={user?.onboarding?.choice ?? null} onSaved={onboardingSaved} />
