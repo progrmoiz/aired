@@ -279,8 +279,8 @@ export async function insertPageRowWithin(db: D1Database, row: PageRow, caps: Pl
   if (guard.sql === '') return (await insertPageRow(db, row)) ? 'ok' : 'taken';
   const v = toDb(row);
   const result = await db
-    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard.sql}`)
-    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments, v.installable, v.thumb, v.created_by, ...guard.args)
+    .prepare(`INSERT OR IGNORE INTO pages (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${guard.sql}`)
+    .bind(v.id, v.owner_id, v.workspace_id, v.project, v.title, v.size, v.token_hash, v.prev_token_hash, v.claimed_at, v.pin, v.reads, v.permanent, v.created_at, v.expires_at, v.deleted_at, v.updated_at, v.access, v.allow_pdf, v.allow_embed, v.allow_comments, v.installable, v.thumb, v.created_by, v.closing, ...guard.args)
     .run();
   if (result.meta.changes === 1) return 'ok';
   return (await db.prepare('SELECT 1 AS x FROM pages WHERE id = ?').bind(row.id).first()) !== null ? 'taken' : 'limit';
