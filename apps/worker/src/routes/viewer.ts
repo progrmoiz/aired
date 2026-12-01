@@ -22,7 +22,7 @@ import { releasePinAttempt, reservePinAttempt } from "../lib/pin-failures.js";
 import { dataLayerFor, VIEWER_COOKIE } from "../lib/collect-page.ts";
 import { usesDataLayer } from "../lib/collect-runtime.ts";
 import { accessGate, logVisit } from "./access.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { viewerPdfHref } from "../lib/pdf-export.ts";
 import { servedKind, viewerDownloadLinks } from "../lib/export-formats.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
@@ -249,7 +249,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // window.aired for pages that use the data layer (lib/collect-page.ts):
   // a per-viewer token, so the response is never cached.
   const dataLayer = await dataLayerFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMaterial(metadata.pin, metadata.access, entries), html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, pin: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), html, cookie: getCookie(c, VIEWER_COOKIE), nowMs: now, known,
   });
   if (dataLayer !== null) {
     headers.set("Cache-Control", "private, no-store");
@@ -279,7 +279,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Live reload (lib/live-reload.ts): an open tab picks up a new version
   // of the page within seconds. Tied to the page's gate, like the data layer.
   const liveReload = await liveReloadFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag: obj.etag, nowMs: now,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), etag: obj.etag, nowMs: now,
   }).catch((err) => {
     console.error("live reload token failed", { id, err });
     return "";
@@ -290,7 +290,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // layer it carries the db token (the room knows the viewer); otherwise a
   // watch token. Off whenever live reload is.
   const channel = liveReload === "" ? "" : await liveChannelFor({
-    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), etag: obj.etag, dbToken: dataLayer?.dbToken ?? null, nowMs: now,
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), etag: obj.etag, dbToken: dataLayer?.dbToken ?? null, nowMs: now,
   }).catch((err) => {
     console.error("live channel token failed", { id, err });
     return "";
@@ -301,7 +301,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // for how long. A page-scoped token, tied to the gate; no viewer id.
   const slideBeacon = await slideBeaconFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, html, ownerId: metadata.ownerId,
-    viewerId: viewerUser ? viewerUser.id : null, plan, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
+    viewerId: viewerUser ? viewerUser.id : null, plan, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), nowMs: now,
   }).catch((err) => {
     console.error("slide beacon token failed", { id, err });
     return "";
@@ -313,7 +313,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // owner or a bot reports an open once it has been on screen a moment,
   // under the visitor's confirmed email or recipient link (?r=) if any.
   const openBeacon = await openBeaconForRequest(c, {
-    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor ?? leadEmail, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries), nowMs: now,
+    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor, typedEmail: leadEmail, html, embed, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), nowMs: now,
   }).catch((err) => {
     console.error("open beacon failed", { id, err: String(err) });
     return { script: "", recipient: false, recipientKey: "" };
@@ -325,7 +325,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // to the gate, naming the owner when it's them looking; never anyone else.
   const commentPanel = await commentPanelFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, allowComments: metadata.allowComments === true, embed,
-    viewerId: viewerUser ? viewerUser.id : null, verifiedEmail: visitor, gate: gateMaterial(metadata.pin, metadata.access, entries),
+    viewerId: viewerUser ? viewerUser.id : null, verifiedEmail: visitor, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)),
     open: async () => (await commentCounts(c.env.DB, id, metadata.ownerId!)).open, raised: badge || pdfHref !== null, nowMs: now,
   }).catch((err) => {
     console.error("comment panel failed", { id, err });
@@ -337,7 +337,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
   // Pro, "Accept". A token per load, tied to the gate and the version shown.
   const closingPanel = await closingPanelFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, closing: metadata.closing, acceptAllowed: CLOSING_LIMITS[plan].accept, embed,
-    viewerId: viewerUser ? viewerUser.id : null, gate: gateMaterial(metadata.pin, metadata.access, entries), version: versionOf(obj.etag), recipient: openBeacon.recipientKey,
+    viewerId: viewerUser ? viewerUser.id : null, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), version: versionOf(obj.etag), recipient: openBeacon.recipientKey,
     accepted: () => acceptedSummary(c.env.DB, id, metadata.ownerId!), nowMs: now,
   }).catch((err) => {
     console.error("closing panel failed", { id, err: String(err) });
@@ -355,7 +355,7 @@ async function servePage(c: Context<AppBindings>, embed: boolean): Promise<Respo
     const hasData = flags.sources > 0 || flags.hasData;
     const panel = hasData && (flags.dataPanel === "everyone" || (flags.dataPanel === "owner" && isOwner));
     dataPanel = await dataPanelFor({
-      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries), panel, tables: flags.allowTables, owner: isOwner, ownerId: metadata.ownerId, nowMs: now,
+      secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), panel, tables: flags.allowTables, owner: isOwner, ownerId: metadata.ownerId, nowMs: now,
     }).catch((err) => {
       console.error("data panel token failed", { id, err: String(err) });
       return "";

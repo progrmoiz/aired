@@ -624,7 +624,14 @@ test("the panel keeps its token and what viewers type away from the page's own s
   const inputs = root.querySelectorAll("input");
   Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value")!.set!.call(inputs[0], "Dana");
   Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "value")!.set!.call(inputs[1], "dana@example.com");
+  // A click from page script (untrusted) posts nothing.
   q(".btn").click();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(sent.length, 1, "a synthetic click can't post in the viewer's name");
+  // A person's click: happy-dom lets the test mark it trusted (a page in a browser can't).
+  const click = new w.MouseEvent("click", { bubbles: true, cancelable: true });
+  Object.defineProperty(click, "isTrusted", { value: true });
+  q(".btn").dispatchEvent(click);
   await waitFor(() => sent.length >= 2, "the panel to post");
 
   delete w.Object.prototype.toJSON;

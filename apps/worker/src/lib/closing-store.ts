@@ -71,13 +71,25 @@ export async function getAcceptance(db: D1Database, pageId: string, id: string):
   return r === null ? null : accFrom(r);
 }
 
-/** What viewers may see of a page's acceptances: first names and dates only, oldest first. */
+/** A page's acceptances, oldest first, for the page itself (lib/closing-panel.ts shortens the names before they leave the server). */
 export async function acceptedSummary(db: D1Database, pageId: string, ownerId: number): Promise<Array<{ name: string; at: number }>> {
   const r = await db
     .prepare("SELECT name, created_at FROM page_acceptances WHERE page_id = ? AND owner_id = ? ORDER BY created_at, id LIMIT 50")
     .bind(pageId, ownerId)
     .all<{ name: string; created_at: number }>();
   return (r.results ?? []).map((x) => ({ name: x.name, at: x.created_at }));
+}
+
+/** Every acceptance of a page by this owner (the owner's "reset"): the ids removed, for their receipt files. */
+export async function deleteAllAcceptances(db: D1Database, pageId: string, ownerId: number): Promise<string[]> {
+  const r = await db.prepare("DELETE FROM page_acceptances WHERE page_id = ? AND owner_id = ? RETURNING id").bind(pageId, ownerId).all<{ id: string }>();
+  return (r.results ?? []).map((x) => x.id);
+}
+
+/** Every receipt an account's pages hold (account deletion), as page and acceptance ids. */
+export async function accountAcceptanceIds(db: D1Database, ownerId: number): Promise<Array<{ pageId: string; id: string }>> {
+  const r = await db.prepare("SELECT page_id, id FROM page_acceptances WHERE owner_id = ?").bind(ownerId).all<{ page_id: string; id: string }>();
+  return (r.results ?? []).map((x) => ({ pageId: x.page_id, id: x.id }));
 }
 
 export async function deleteAcceptance(db: D1Database, pageId: string, ownerId: number, id: string): Promise<boolean> {
@@ -94,13 +106,14 @@ const LEAD_COLUMNS = "id, page_id, owner_id, name, email, created_at, last_at, v
 
 /**
  * Save a lead: a new row while the page holds fewer than `max` (by this
- * owner), or a return visit for an email it has (name, last_at, visits).
+ * owner), or a return visit for an email it has (last_at and visits only:
+ * the first name given stays, so a later visitor can't rename someone).
  * Returns whether it was kept.
  */
 export async function upsertLead(db: D1Database, l: { id: string; pageId: string; ownerId: number; name: string; email: string; now: number }, max: number): Promise<boolean> {
   const updated = await db
-    .prepare("UPDATE page_leads SET name = ?, last_at = ?, visits = visits + 1 WHERE page_id = ? AND email = ? AND owner_id = ?")
-    .bind(l.name, l.now, l.pageId, l.email, l.ownerId)
+    .prepare("UPDATE page_leads SET last_at = ?, visits = visits + 1 WHERE page_id = ? AND email = ? AND owner_id = ?")
+    .bind(l.now, l.pageId, l.email, l.ownerId)
     .run();
   if (updated.meta.changes === 1) return true;
   const r = await db
@@ -119,10 +132,10 @@ export async function listLeads(db: D1Database, pageId: string, ownerId: number,
   const r = await db
     .prepare(
       `SELECT l.id, l.page_id, l.owner_id, l.name, l.email, l.created_at, l.last_at, l.visits,
-         (SELECT COUNT(*) FROM page_opens o WHERE o.page_id = l.page_id AND o.owner_id = l.owner_id AND o.recipient = 'e:' || l.email) AS opens,
-         (SELECT MAX(o.last_at) FROM page_opens o WHERE o.page_id = l.page_id AND o.owner_id = l.owner_id AND o.recipient = 'e:' || l.email) AS last_opened_at,
-         (SELECT COALESCE(SUM(o.ms), 0) FROM page_opens o WHERE o.page_id = l.page_id AND o.owner_id = l.owner_id AND o.recipient = 'e:' || l.email) AS ms,
-         (SELECT COUNT(*) FROM page_cta_clicks k WHERE k.page_id = l.page_id AND k.owner_id = l.owner_id AND k.recipient = 'e:' || l.email) AS cta
+         (SELECT COUNT(*) FROM page_opens o WHERE o.page_id = l.page_id AND o.owner_id = l.owner_id AND o.recipient = 'd:' || l.email) AS opens,
+         (SELECT MAX(o.last_at) FROM page_opens o WHERE o.page_id = l.page_id AND o.owner_id = l.owner_id AND o.recipient = 'd:' || l.email) AS last_opened_at,
+         (SELECT COALESCE(SUM(o.ms), 0) FROM page_opens o WHERE o.page_id = l.page_id AND o.owner_id = l.owner_id AND o.recipient = 'd:' || l.email) AS ms,
+         (SELECT COUNT(*) FROM page_cta_clicks k WHERE k.page_id = l.page_id AND k.owner_id = l.owner_id AND k.recipient = 'd:' || l.email) AS cta
        FROM page_leads l WHERE l.page_id = ? AND l.owner_id = ? ORDER BY l.created_at DESC, l.id LIMIT ?`,
     )
     .bind(pageId, ownerId, max)
@@ -209,7 +222,7 @@ export function deleteAccountClosingStatements(db: D1Database, ownerId: number):
     db.prepare("DELETE FROM page_leads WHERE owner_id = ?").bind(ownerId),
     db.prepare("DELETE FROM page_cta_clicks WHERE owner_id = ?").bind(ownerId),
     db.prepare(`DELETE FROM page_leads WHERE email IN (${theirEmails})`).bind(ownerId, ownerId),
-    db.prepare(`UPDATE page_cta_clicks SET recipient = '' WHERE recipient LIKE 'e:%' AND substr(recipient, 3) IN (${theirEmails})`).bind(ownerId, ownerId),
+    db.prepare(`UPDATE page_cta_clicks SET recipient = '' WHERE (recipient LIKE 'e:%' OR recipient LIKE 'd:%') AND substr(recipient, 3) IN (${theirEmails})`).bind(ownerId, ownerId),
   ];
 }
 
@@ -220,20 +233,19 @@ export const CTA_CLICKS_KEEP_DAYS = 90;
  * Hourly housekeeping: rows of pages that are gone (deleted, expired, or
  * missing) or have a different owner now, and CTA clicks past 90 days.
  * Acceptances of a live page stay as long as the page and its owner do.
+ * Answers the acceptances it removed, so their receipt files go too.
  */
-export async function pruneClosing(db: D1Database, nowMs: number): Promise<number> {
-  const stale = (t: string) =>
-    db.prepare(
-      `DELETE FROM ${t} WHERE rowid IN (
-         SELECT x.rowid FROM ${t} x LEFT JOIN pages p ON p.id = x.page_id
-         WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR (p.expires_at IS NOT NULL AND p.expires_at <= ?) OR p.owner_id IS NULL OR p.owner_id <> x.owner_id
-         LIMIT 500)`,
-    ).bind(nowMs);
+export async function pruneClosing(db: D1Database, nowMs: number): Promise<{ rows: number; receipts: Array<{ pageId: string; id: string }> }> {
+  const staleWhere = (t: string) =>
+    `SELECT x.rowid FROM ${t} x LEFT JOIN pages p ON p.id = x.page_id
+     WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR (p.expires_at IS NOT NULL AND p.expires_at <= ?) OR p.owner_id IS NULL OR p.owner_id <> x.owner_id
+     LIMIT 500`;
+  const gone = await db.prepare(`DELETE FROM page_acceptances WHERE rowid IN (${staleWhere("page_acceptances")}) RETURNING page_id, id`).bind(nowMs).all<{ page_id: string; id: string }>();
   const results = await db.batch([
-    stale("page_acceptances"),
-    stale("page_leads"),
-    stale("page_cta_clicks"),
+    db.prepare(`DELETE FROM page_leads WHERE rowid IN (${staleWhere("page_leads")})`).bind(nowMs),
+    db.prepare(`DELETE FROM page_cta_clicks WHERE rowid IN (${staleWhere("page_cta_clicks")})`).bind(nowMs),
     db.prepare("DELETE FROM page_cta_clicks WHERE at < ?").bind(nowMs - CTA_CLICKS_KEEP_DAYS * 86_400_000),
   ]);
-  return results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0);
+  const receipts = (gone.results ?? []).map((x) => ({ pageId: x.page_id, id: x.id }));
+  return { rows: receipts.length + results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0), receipts };
 }

@@ -372,3 +372,45 @@ export async function receiptFingerprint(secret: string, f: AcceptanceFacts): Pr
   const bytes = await mac(secret, "receipt", canonical);
   return [...bytes.subarray(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/**
+ * How a viewer's name shows on the page once they accepted: the first name
+ * and the last name's initial ("Dana C."), never the full name or email.
+ */
+export function shortName(name: string): string {
+  const words = name.replace(/\s+/g, " ").trim().split(" ").filter((w) => w !== "");
+  if (words.length === 0) return "";
+  const first = Array.from(words[0]!).slice(0, 40).join("");
+  if (words.length === 1) return first;
+  const initial = Array.from(words[words.length - 1]!)[0] ?? "";
+  return `${first} ${initial.toUpperCase()}.`;
+}
+
+/** How long the accept window's form token lasts, in seconds: two hours. */
+export const ACCEPT_FORM_SECONDS = 2 * 60 * 60;
+
+/**
+ * The accept window's form token (routes/closing-viewer.ts GET /p/:id/accept),
+ * minted on aired's own origin and never given to the page:
+ *   a1.<page>.<version>.<exp>.<gate>.<sig>
+ * version: the HTML the window describes; gate: the page's gate material
+ * (lib/collect-token.ts pageGate), so a PIN, list or lead change ends it.
+ */
+export async function mintAcceptFormToken(secret: string, t: { pageId: string; version: string; expSec: number; gate: string }): Promise<string> {
+  const body = `a1.${t.pageId}.${t.version}.${t.expSec}.${t.gate}`;
+  return `${body}.${b64url(await mac(secret, "accept-form", body))}`;
+}
+
+export async function verifyAcceptFormToken(secret: string, pageId: string, token: unknown, nowSec: number): Promise<{ ok: true; version: string; gate: string } | { ok: false; reason: "malformed" | "bad_signature" | "expired" | "wrong_page" }> {
+  if (typeof token !== "string" || token.length > 400) return { ok: false, reason: "malformed" };
+  const parts = token.split(".");
+  if (parts.length !== 6 || parts[0] !== "a1") return { ok: false, reason: "malformed" };
+  const [, page, version, exp, gate, sig] = parts as [string, string, string, string, string, string];
+  if (!PAGE_ID.test(page) || !/^[A-Za-z0-9]{1,64}$/.test(version) || !/^\d{1,12}$/.test(exp) || !/^[A-Za-z0-9_-]{11}$/.test(gate)) return { ok: false, reason: "malformed" };
+  const given = fromB64url(sig);
+  if (given === null) return { ok: false, reason: "malformed" };
+  if (!sameBytes(given, await mac(secret, "accept-form", parts.slice(0, 5).join(".")))) return { ok: false, reason: "bad_signature" };
+  if (page !== pageId) return { ok: false, reason: "wrong_page" };
+  if (Number(exp) <= nowSec) return { ok: false, reason: "expired" };
+  return { ok: true, version, gate };
+}

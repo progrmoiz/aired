@@ -18,9 +18,10 @@ import { ownerEmail } from "../lib/opens-store.ts";
 import { emailSenderFor } from "../lib/email-sender.ts";
 import { ACCEPTANCE_ID, LEAD_ID, closingOut, parseClosingChange, receiptFingerprint, storedDrawn } from "../lib/closing.ts";
 import { CLOSING_WRITE_LIMITS } from "../lib/closing-limits.ts";
-import { closingCounts, deleteAcceptance, deleteLead, getAcceptance, listAcceptances, listLeads, type AcceptanceRow } from "../lib/closing-store.ts";
+import { closingCounts, deleteAcceptance, deleteAllAcceptances, deleteLead, getAcceptance, listAcceptances, listLeads, type AcceptanceRow } from "../lib/closing-store.ts";
 import { receiptFilename, receiptHtml, receiptKey, utcWords } from "../lib/closing-receipt.ts";
 import { acceptanceAlertEmail } from "../lib/closing-email.ts";
+import { detectSpam } from "../lib/spam.ts";
 import { callerOf } from "./pdf.ts";
 
 /**
@@ -32,6 +33,7 @@ import { callerOf } from "./pdf.ts";
  *   GET    /api/pages/:id/acceptances                      who accepted, with receipt links
  *   GET    /api/pages/:id/acceptances/:acc/receipt         the receipt PDF
  *   DELETE /api/pages/:id/acceptances/:acc                 remove one (and its receipt)
+ *   DELETE /api/pages/:id/acceptances                      remove all (reset the signer places)
  *   GET    /api/pages/:id/leads                            who gave name and email, with their opens
  *   GET    /api/pages/:id/leads.csv                        the same as CSV (formula-guarded)
  *   DELETE /api/pages/:id/leads/:lead                      remove one
@@ -115,6 +117,11 @@ closing.put("/pages/:id/closing", requireCsrfHeader, async (c) => {
     const { code, limit, upgrade_url } = planLimitError("accept", origin, "accept");
     return apiError(c, 402, code, "\"Accept\" with a typed signature is part of Pro: viewers accept the page, you get an alert and both sides get a receipt.", { limit, upgrade_url });
   }
+  // The book-a-call link goes through the same link screen as anonymous publishes (lib/spam.ts).
+  const cta = parsed.next?.cta ?? null;
+  if (parsed.changed.includes("cta") && cta !== null && detectSpam(`<a href="${cta.url.replace(/"/g, "%22")}">${cta.label.replace(/</g, "&lt;")}</a>`, null).spam) {
+    return apiError(c, 400, "content_rejected", "That link looks like gambling promotion, which aired.sh doesn't host.", { field: "cta.url" });
+  }
   if (turnsOn("lead") && !ent.closing.leads) {
     const { code, limit, upgrade_url } = planLimitError("lead_capture", origin, "lead-capture");
     return apiError(c, 402, code, "Asking for name and email before viewing is part of Pro.", { limit, upgrade_url });
@@ -195,6 +202,18 @@ closing.delete("/pages/:id/acceptances/:acc", requireCsrfHeader, async (c) => {
     return c.json({ id: accId, page_id: own.page.row.id, deleted: true });
   } catch (err) {
     return unavailable(c, "acceptance_delete_failed", own.page.row.id, err);
+  }
+});
+
+closing.delete("/pages/:id/acceptances", requireCsrfHeader, async (c) => {
+  const own = await ownPage(c);
+  if (own instanceof Response) return own;
+  try {
+    const ids = await deleteAllAcceptances(c.env.DB, own.page.row.id, own.ownerId);
+    if (ids.length > 0) await c.env.PAGES_BUCKET.delete(ids.map((id) => receiptKey(own.page.row.id, id))).catch(() => {});
+    return c.json({ id: own.page.row.id, deleted: ids.length });
+  } catch (err) {
+    return unavailable(c, "acceptances_reset_failed", own.page.row.id, err);
   }
 });
 

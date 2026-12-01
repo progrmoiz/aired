@@ -376,6 +376,14 @@ const CLOSING_OPERATIONS: Record<string, Op> = {
     ok: { description: "What was deleted.", schema: obj({ id: str(), page_id: str(), deleted: bool() }, ["id", "page_id", "deleted"]) },
     errors: [401, 404, 429, 503],
   },
+  "DELETE /api/pages/:id/acceptances": {
+    summary: "Reset a page's acceptances",
+    description: "Removes every acceptance of the page and their receipts in one go, so its signer places are free again.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "How many were removed.", schema: obj({ id: str(), deleted: int() }, ["id", "deleted"]) },
+    errors: [401, 404, 429, 503],
+  },
   "GET /api/pages/:id/leads": {
     summary: "Who gave their name and email",
     description: "Newest first, each with the opens recorded under their email. Names and emails are what people typed; nothing is verified.",

@@ -7,7 +7,10 @@
  * before the page's own scripts, carrying a signed comment token
  * (lib/collect-token.ts). It keeps the token and fetch in a closure and
  * removes its own <script> tag, so the page's scripts can't read either
- * from the DOM. The button and panel live in a closed shadow root, so the
+ * from the DOM, and sends it with a null-prototype request init, so no
+ * Object.prototype getter the page adds can read it. Posting, replying,
+ * resolving and deleting only run for a trusted event (a person, not page
+ * script), so the page can't post in a viewer's name. The button and panel live in a closed shadow root, so the
  * page's CSS can't restyle them and theirs can't leak into the page; keys
  * and touches inside never reach the page (a deck doesn't turn its slides
  * while someone types).
@@ -136,7 +139,8 @@ function bag(){return OC(null)}
 var threads=null,tab="open",quote="",slideNow=0,host,root,fab,count,panel,shade,list,tabs,ta,nm,em,chipRow,err,post,busy=false;
 function el(t,c,x){var e=RA(CE,d,[t]);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 function call(op,b){var o=bag(),k=OK(b);for(var i=0;i<k.length;i++)o[k[i]]=b[k[i]];o.token=C.token;
-return F(C.base+"/"+op,{method:"POST",headers:{"Content-Type":"text/plain"},body:JS(o),credentials:"omit",cache:"no-store"})
+var h=bag();h["Content-Type"]="text/plain";var init=bag();init.method="POST";init.headers=h;init.body=JS(o);init.credentials="omit";init.cache="no-store";
+return F(C.base+"/"+op,init)
 .then(function(r){return RA(RJ,r,[]).catch(function(){return{}}).then(function(j){if(!r.ok)throw new Error(j&&typeof j.error==="string"?j.error:"Something went wrong. Try again.");return j})})}
 function deckSlide(){var s=d.querySelector("[data-aired-slide]:not(.aired-off)");return s?parseInt(s.getAttribute("data-aired-slide"),10)||0:0}
 function ago(iso){var s=(Date.now()-Date.parse(iso))/1e3;if(!(s>=0))s=0;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";if(s<604800)return Math.floor(s/86400)+"d ago";return new Date(iso).toLocaleDateString()}
@@ -156,11 +160,11 @@ function threadEl(t){var box=el("div","t"+(t.status==="resolved"?" done":""));bo
 box.appendChild(el("p","body",t.body));
 if(t.replies.length){var reps=el("div","reps");t.replies.forEach(function(r){var e=el("div","rep");e.appendChild(who(r.author,r.created_at));e.appendChild(el("p","body",r.body));reps.appendChild(e)});box.appendChild(reps)}
 var acts=el("div","acts"),rb=el("button","link","Reply");rb.type="button";acts.appendChild(rb);
-if(C.owner){var sb=el("button","link",t.status==="open"?"Resolve":"Reopen");sb.type="button";on(sb,"click",function(){sb.disabled=true;call("resolve",{thread:t.id,resolved:t.status==="open"}).then(function(j){swap(j.thread)},function(e){sb.disabled=false;showErr(e.message)})});acts.appendChild(sb);
-var db=el("button","link","Delete");db.type="button";var armed=false;on(db,"click",function(){if(!armed){armed=true;db.textContent="Delete for good?";return}db.disabled=true;call("delete",{thread:t.id}).then(function(){if(threads){threads=threads.filter(function(x){return x.id!==t.id})}showErr("");render();setCount()},function(e){db.disabled=false;showErr(e.message)})});acts.appendChild(db)}
+if(C.owner){var sb=el("button","link",t.status==="open"?"Resolve":"Reopen");sb.type="button";on(sb,"click",function(e){if(!e.isTrusted)return;sb.disabled=true;call("resolve",{thread:t.id,resolved:t.status==="open"}).then(function(j){swap(j.thread)},function(e){sb.disabled=false;showErr(e.message)})});acts.appendChild(sb);
+var db=el("button","link","Delete");db.type="button";var armed=false;on(db,"click",function(e){if(!e.isTrusted)return;if(!armed){armed=true;db.textContent="Delete for good?";return}db.disabled=true;call("delete",{thread:t.id}).then(function(){if(threads){threads=threads.filter(function(x){return x.id!==t.id})}showErr("");render();setCount()},function(e){db.disabled=false;showErr(e.message)})});acts.appendChild(db)}
 box.appendChild(acts);
 on(rb,"click",function(){if(box.querySelector(".mini"))return;var m=el("div","mini"),x=el("textarea");x.maxLength=C.max.body;x.placeholder="Reply\\u2026";x.setAttribute("aria-label","Reply");var g=el("div","go"),send=el("button","btn","Reply");send.type="button";g.appendChild(send);m.appendChild(x);m.appendChild(g);box.appendChild(m);x.focus();
-on(send,"click",function(){var body=tr(vta(x));if(!body)return;var b;try{b=viewerFields()}catch(e){showErr(e.message);return}b.thread=t.id;b.body=body;send.disabled=true;
+on(send,"click",function(e){if(!e.isTrusted)return;var body=tr(vta(x));if(!body)return;var b;try{b=viewerFields()}catch(e){showErr(e.message);return}b.thread=t.id;b.body=body;send.disabled=true;
 call("reply",b).then(function(j){swap(j.thread)},function(e){send.disabled=false;showErr(e.message)})})});
 return box}
 function swap(t){if(!threads)return;for(var i=0;i<threads.length;i++)if(threads[i].id===t.id){threads[i]=t;break}showErr("");render()}
@@ -192,8 +196,8 @@ err=el("div","err");err.hidden=true;err.setAttribute("role","alert");cp.appendCh
 var go=el("div","go");go.appendChild(el("span","hint",C.owner?"Commenting as the page's owner":C.email?"As "+C.email+", the email you confirmed. Others who can open the page see your name and comment.":"Anyone who can open this page sees your name and comment. Only the owner sees your email."));post=el("button","btn","Post");post.type="button";go.appendChild(post);cp.appendChild(go);panel.appendChild(cp);
 on(fab,"pointerdown",function(){var s=readSelection();if(s)quote=s});
 on(fab,"click",function(){panel.classList.contains("on")?closePanel():openPanel()});
-on(x,"click",closePanel);on(shade,"click",closePanel);on(post,"click",submit);
-on(ta,"keydown",function(e){if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();submit()}});
+on(x,"click",closePanel);on(shade,"click",closePanel);on(post,"click",function(e){if(e.isTrusted)submit()});
+on(ta,"keydown",function(e){if(e.isTrusted&&e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();submit()}});
 ["keydown","keyup","keypress","touchstart","touchmove","touchend","wheel"].forEach(function(t){on(r,t,function(e){if(t==="keydown"&&e.key==="Escape"&&panel.classList.contains("on")){closePanel()}e.stopPropagation()},{passive:t!=="keydown"})});
 on(d,"selectionchange",function(){if(!panel.classList.contains("on"))return;var s=readSelection();if(s&&s!==quote){quote=s;drawAnchor()}});
 on(W,"hashchange",function(){if(panel.classList.contains("on")){var n=deckSlide();if(n!==slideNow){slideNow=n;drawAnchor()}}});

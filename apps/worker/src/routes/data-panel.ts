@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppBindings } from "../types.js";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { loadPage, type LoadedPage } from "../lib/page-write.ts";
 import { networkKey } from "../lib/visitor-key.js";
@@ -97,7 +97,7 @@ async function visit(c: C, token: unknown, purpose: PanelPurpose): Promise<Visit
       const count = views?.get(id) ?? page.kv?.readCount ?? 0;
       if (count >= page.row.reads && !owner) return problem(c, 410, "gone", "This page has reached its view limit.");
     }
-    const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries));
+    const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries, leadGated(page.row)));
     if (gate !== check.gate) return problem(c, 403, "expired", "This page's access changed. Reload it.");
   } catch {
     return problem(c, 503, "unavailable", "Couldn't reach storage. Try again.");

@@ -11,7 +11,7 @@ import { underBurstLimit } from "../lib/burst-limit.ts";
 import { visitorNetwork } from "../lib/pin-guess.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { isEmail, normalizeEmail } from "../lib/access-list.ts";
 import { bearerToken } from "../lib/page-token.ts";
@@ -108,7 +108,7 @@ openBeacon.post("/c/:id/open", async (c) => {
   const ownerId = live.ownerId;
   try {
     const entries = live.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-    const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(live.pin, live.access, entries));
+    const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(live.pin, live.access, entries, leadGated(live)));
     // The PIN or list changed since the page was served: this load no longer counts.
     if (gate !== check.gate) return beaconProblem(c, 403, "pin_changed", "This page's access changed. Reload it.");
   } catch {
@@ -145,7 +145,9 @@ openBeacon.post("/c/:id/open", async (c) => {
     const day = { windowSeconds: 86_400 };
     // Recipient opens have their own budgets too: per recipient (someone holding one link
     // can only crowd out that link), per network, then the page's.
-    const caps: Array<[string, number]> = recipient === ""
+    // An email typed at the lead gate (d:) isn't verified: it shares the anonymous budgets.
+    const typed = recipient.startsWith("d:");
+    const caps: Array<[string, number]> = recipient === "" || typed
       ? [[`opens:n:${id}:${network}`, OPENS_PER_NETWORK_DAY], [`opens:p:${id}`, OPENS_PER_PAGE_DAY]]
       : [
           [`opens:rn:${id}:${network}`, RECIPIENT_OPENS_PER_NETWORK_DAY],
@@ -162,7 +164,7 @@ openBeacon.post("/c/:id/open", async (c) => {
     const newVisit = await startsVisit(c.env.DB, id, ownerId, recipient, check.loadId, now);
     const ent = await getEntitlements(c.env, ownerId);
     const fire = await fireAlerts(c.env.DB, {
-      pageId: id, ownerId, recipient, newVisit, everyVisit: ent.opens.everyVisitAlerts, recipientAlerts: ent.opens.recipientAlerts, now,
+      pageId: id, ownerId, recipient: typed ? "" : recipient, newVisit, everyVisit: ent.opens.everyVisitAlerts, recipientAlerts: ent.opens.recipientAlerts, now,
     });
     if (fire) await queueAlert(c.env.DB, id, check.loadId, ownerId, now);
   } catch (err) {
@@ -182,7 +184,7 @@ openBeacon.on(["GET", "PUT", "PATCH", "DELETE"], "/c/:id/open", (c) => beaconPro
  */
 export async function openBeaconForRequest(
   c: Ctx,
-  o: { id: string; ownerId: number | null; tokenHash: string; visitorEmail: string | null; html: string; embed: boolean; gate: string | null; nowMs: number },
+  o: { id: string; ownerId: number | null; tokenHash: string; visitorEmail: string | null; typedEmail?: string | null; html: string; embed: boolean; gate: string | null; nowMs: number },
 ): Promise<{ script: string; recipient: boolean; recipientKey: string }> {
   if (o.ownerId === null || o.embed) return { script: "", recipient: false, recipientKey: "" };
   const user = c.get("user");
@@ -193,6 +195,8 @@ export async function openBeaconForRequest(
   if (isOwner) return { script: "", recipient: false, recipientKey: "" };
   let recipient = "";
   if (o.visitorEmail !== null) recipient = `e:${o.visitorEmail}`;
+  // The lead gate's email, as typed: its own namespace (lib/opens.ts RecipientKey).
+  else if (o.typedEmail != null) recipient = `d:${o.typedEmail}`;
   else {
     const r = new URL(c.req.url).searchParams.get("r");
     if (r !== null && LINK_TOKEN.test(r)) {

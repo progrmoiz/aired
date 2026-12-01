@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
-import { gateMaterial, onList } from "../lib/access-list.ts";
+import { gateMaterial, leadGated, onList } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { accessCookieName, verifyAccessCookie } from "../lib/access-code.ts";
 import { verifyDbToken, cleanName, type Viewer } from "../lib/viewer-identity.ts";
@@ -170,7 +170,7 @@ async function tokenViewer(c: C): Promise<TokenViewer | Response> {
     if (page === null || page.row.ownerId === null) return problem(c, 410, "gone", "This page is gone.");
     if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return problem(c, 410, "gone", "This page is gone.");
     if (page.row.access === "people") entries = await getAccessEntries(c.env.DB, id);
-    if ((await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries))) !== check.gate) return problem(c, 403, "expired", "This page's access changed. Reload it to keep going.");
+    if ((await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries, leadGated(page.row)))) !== check.gate) return problem(c, 403, "expired", "This page's access changed. Reload it to keep going.");
   } catch {
     return problem(c, 503, "unavailable", "Couldn't reach storage. Try again.");
   }

@@ -6,15 +6,20 @@ import { siteOrigin } from "../lib/origin.ts";
 import { getEntitlements } from "../lib/entitlements.ts";
 import { loadPage, type LoadedPage } from "../lib/page-write.ts";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
+import { getCookie } from "hono/cookie";
+import { verifyPinCookie } from "../lib/pin-hash.ts";
+import { accessGate } from "./access.ts";
+import { acceptNotice, acceptPage, gateHeaders, newNonce } from "../lib/accept-page.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { underBurstLimit } from "../lib/burst-limit.ts";
-import { addressKey, networkKey } from "../lib/visitor-key.ts";
+import { keyedHash, networkKey } from "../lib/visitor-key.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { viewsUsedUp } from "../lib/view-counts.ts";
 import { liveLink } from "../lib/opens-store.ts";
 import { isBotAgent } from "../lib/opens.ts";
 import {
+  ACCEPT_FORM_SECONDS,
   ACCEPT_STATEMENT,
   leadCookieName,
   leadCookieValue,
@@ -24,28 +29,33 @@ import {
   parseLeadInput,
   readReceiptLinkToken,
   receiptLinkToken,
+  mintAcceptFormToken,
+  verifyAcceptFormToken,
   verifyClosingToken,
   versionOf,
   type ClosingTokenCheck,
 } from "../lib/closing.ts";
 import { CLOSING_WRITE_LIMITS, LEAD_COOKIE_SECONDS, RECEIPT_LINK_SECONDS } from "../lib/closing-limits.ts";
-import { getAcceptance, insertAcceptance, insertCtaClick, upsertLead, type AcceptanceRow } from "../lib/closing-store.ts";
+import { acceptedSummary, getAcceptance, insertAcceptance, insertCtaClick, upsertLead, type AcceptanceRow } from "../lib/closing-store.ts";
 import { receiptResponse, sendAcceptanceAlert } from "./closing.ts";
-import { callerOf } from "./pdf.ts";
+import { callerOf, viewerUnlocked } from "./pdf.ts";
 
 /**
  * Closing tools, the viewer's side (lib/closing.ts has the rules):
  *
- *   POST /c/:id/closing/accept   {token, name, email, signature, agree: true, drawn?}
  *   POST /c/:id/closing/cta      {token}: a click on the book-a-call button
+ *   GET  /p/:id/accept           the accept window (lib/accept-page.ts), on aired's origin
+ *   POST /p/:id/accept           {t, name, email, signature, agree: true, drawn?}: its form
  *   GET  /p/:id/receipt?t=…      the receipt PDF, from the link the accept answer gives
  *   POST /p/:id/lead             {name, email}: the lead gate's form; sets lead_<id>
  *
- * The /c/ calls come from the closing bar (lib/closing-panel.ts) in the
+ * The /c/ call comes from the closing bar (lib/closing-panel.ts) in the
  * page's opaque origin: JSON sent as text/plain with the closing token the
- * page was served with, no cookies. The token is what makes them safe from
- * other sites (it's only in the served page). /p/:id/lead is a same-origin
- * JSON post from the gate page: a cross-site form can't send JSON without a
+ * page was served with, no cookies; it can only count a click. Accepting
+ * never happens in the page: the accept window is on aired's own origin and
+ * checks the page's PIN, list and lead cookies itself, so the page's own
+ * scripts can't see what's typed or press Accept. /p/:id/accept and
+ * /p/:id/lead are same-origin JSON posts from those pages: a cross-site form can't send JSON without a
  * preflight, and a request another site sent (Sec-Fetch-Site, Origin) is refused.
  *
  * Every POST is rate limited: COMMENT_BURST per network (shared with
@@ -119,77 +129,13 @@ async function visit(c: Ctx): Promise<Visit | Response> {
   try {
     if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return apiError(c, 410, "gone", "This page is gone.");
     const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-    const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries));
+    const gate = await pageGate(c.env.SESSION_SECRET, id, gateMaterial(page.row.pin, page.row.access, entries, leadGated(page.row)));
     if (gate !== check.gate) return apiError(c, 403, "expired", "This page's access changed. Reload it to keep going.");
   } catch {
     return unavailable(c);
   }
   return { id, page, ownerId: page.row.ownerId, check, body, network };
 }
-
-closingViewer.post("/c/:id/closing/accept", async (c) => {
-  const v = await visit(c);
-  if (v instanceof Response) return v;
-  if (v.check.owner) return apiError(c, 403, "owner_preview", "This is your page: viewers accept here. Nothing you do is recorded.");
-  const accept = v.page.row.closing?.accept ?? null;
-  const ent = await getEntitlements(c.env, v.ownerId);
-  if (accept === null || !ent.closing.accept) return apiError(c, 403, "accept_off", "Accepting is turned off for this page.");
-  const input = parseAcceptInput(v.body);
-  if (!input.ok) return apiError(c, 400, "invalid_input", input.error, { field: input.field });
-  // The record says which version was accepted: it has to be the one on screen.
-  try {
-    const head = await c.env.PAGES_BUCKET.head(`pages/${v.id}/index.html`);
-    if (head === null) return apiError(c, 410, "gone", "This page is gone.");
-    if (versionOf(head.etag) !== v.check.version) return apiError(c, 409, "page_changed", "This page was updated since you opened it. Reload it to see the latest version, then accept.");
-  } catch {
-    return unavailable(c);
-  }
-  const now = Date.now();
-  try {
-    for (const [bucket, rule] of [
-      [`accept:np:${v.id}:${v.network}`, CLOSING_WRITE_LIMITS.acceptNetworkPage],
-      [`accept:n:${v.network}`, CLOSING_WRITE_LIMITS.acceptNetwork],
-    ] as const) {
-      if (!(await takeDurableSlot(c.env.DB, bucket, rule, now))) return rateLimited(c, "Too many tries. Wait a while and try again.");
-    }
-  } catch {
-    return unavailable(c);
-  }
-  const acc: AcceptanceRow = {
-    id: newAcceptanceId(),
-    pageId: v.id,
-    ownerId: v.ownerId,
-    name: input.value.name,
-    email: input.value.email,
-    signature: input.value.signature,
-    drawn: input.value.drawn === null ? null : JSON.stringify(input.value.drawn),
-    version: v.check.version,
-    ipKey: await addressKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown"),
-    statement: ACCEPT_STATEMENT,
-    createdAt: now,
-  };
-  let result: "ok" | "full" | "duplicate";
-  try {
-    result = await insertAcceptance(c.env.DB, acc, accept.signers);
-  } catch {
-    return unavailable(c);
-  }
-  if (result === "duplicate") return apiError(c, 409, "already_accepted", "This email has already accepted this page.");
-  if (result === "full") return apiError(c, 409, "accept_full", accept.signers === 1 ? "This page has already been accepted." : `All ${accept.signers} people this page asks for have accepted it.`);
-  const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM page_acceptances WHERE page_id = ? AND owner_id = ?").bind(v.id, v.ownerId).first<{ n: number }>().then((r) => r?.n ?? 1).catch(() => 1);
-  c.executionCtx.waitUntil(sendAcceptanceAlert(c, v.page.row, acc, count).catch((err) => console.error({ event: "acceptance_alert_failed", id: v.id, error: String(err) })));
-  const t = await receiptLinkToken(c.env.SESSION_SECRET, v.id, acc.id, Math.floor(now / 1000) + RECEIPT_LINK_SECONDS);
-  console.log({ event: "acceptance", id: v.id, count, signers: accept.signers, drawn: acc.drawn !== null });
-  return c.json(
-    {
-      acceptance: { id: acc.id, name: acc.name, accepted_at: new Date(now).toISOString(), version: acc.version },
-      accepted: count,
-      signers: accept.signers,
-      receipt_url: `${siteOrigin(c.env)}/p/${encodeURIComponent(v.id)}/receipt?t=${encodeURIComponent(t)}`,
-    },
-    201,
-  );
-});
 
 closingViewer.post("/c/:id/closing/cta", async (c) => {
   const v = await visit(c);
@@ -239,19 +185,180 @@ closingViewer.get("/p/:id/receipt", async (c) => {
   return refuse(made.status === 404 ? 404 : made.status, made.error);
 });
 
-// POST /p/:id/lead — the lead gate's form (lib/closing-gate.ts).
-closingViewer.post("/p/:id/lead", async (c) => {
-  const id = c.req.param("id") ?? "";
-  if (!PAGE_ID.test(id)) return apiError(c, 404, "not_found", "Page not found");
+/** Same-origin JSON only (see POST /p/:id/lead for why Origin can be "null"). A Response when refused. */
+function sameOriginJson(c: Ctx): Response | null {
   if (!(c.req.header("Content-Type") ?? "").toLowerCase().startsWith("application/json")) return apiError(c, 415, "unsupported_media_type", "Send JSON");
-  // Same-origin only. The gate page's no-referrer policy makes browsers send
-  // "Origin: null" on its own POST, so Sec-Fetch-Site decides when present,
-  // and only a real other origin is refused. A cross-site page can't send
-  // JSON here without a preflight this route never answers.
   const fetchSite = c.req.header("Sec-Fetch-Site");
   const origin = c.req.header("Origin");
   if (fetchSite !== undefined && fetchSite !== "same-origin") return apiError(c, 403, "forbidden", "Send this from the page itself.");
   if (origin !== undefined && origin !== "null" && origin !== siteOrigin(c.env) && origin !== new URL(c.req.url).origin) return apiError(c, 403, "forbidden", "Send this from the page itself.");
+  return null;
+}
+
+/** The page's gate as tokens are tied to it. Throws on a D1 error. */
+async function gateOf(c: Ctx, page: LoadedPage): Promise<string> {
+  const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, page.row.id) : [];
+  return pageGate(c.env.SESSION_SECRET, page.row.id, gateMaterial(page.row.pin, page.row.access, entries, leadGated(page.row)));
+}
+
+/** The page and its Accept settings when accepting is open, else a reason to show. */
+async function acceptable(c: Ctx, id: string): Promise<{ page: LoadedPage; ownerId: number; accept: NonNullable<NonNullable<LoadedPage["row"]["closing"]>["accept"]> } | { status: 403 | 404 | 410 | 503; message: string }> {
+  let page: LoadedPage | null;
+  try {
+    page = await loadPage(c.env, id);
+  } catch {
+    return { status: 503, message: "Couldn't load this page. Try again in a minute." };
+  }
+  if (page === null || page.row.ownerId === null) return { status: 404, message: "This page is gone." };
+  const accept = page.row.closing?.accept ?? null;
+  const ent = await getEntitlements(c.env, page.row.ownerId);
+  if (accept === null || !ent.closing.accept) return { status: 403, message: "Accepting is turned off for this page." };
+  try {
+    if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return { status: 410, message: "This page is gone." };
+  } catch {
+    return { status: 503, message: "Couldn't load this page. Try again in a minute." };
+  }
+  return { page, ownerId: page.row.ownerId, accept };
+}
+
+/**
+ * Whether this browser may accept: the same PIN, list and lead cookies as
+ * the page (routes/pdf.ts viewerUnlocked; Path=/p/<id> covers /p/<id>/accept),
+ * and on an "only these people" page the email it confirmed.
+ */
+async function acceptAccess(c: Ctx, page: LoadedPage): Promise<{ ok: true; email: string | null } | { ok: false; status: 403 | 503 }> {
+  const unlocked = await viewerUnlocked(c, page);
+  if (unlocked instanceof Response) return { ok: false, status: 503 };
+  if (!unlocked) return { ok: false, status: 403 };
+  if (page.row.access !== "people") return { ok: true, email: null };
+  const gate = await accessGate(c, page.row.id, page.row.ownerId);
+  if (gate instanceof Response) return { ok: false, status: gate.status === 503 ? 503 : 403 };
+  return { ok: true, email: gate.email };
+}
+
+// GET /p/:id/accept — the accept window (lib/accept-page.ts), on aired's own origin.
+closingViewer.get("/p/:id/accept", async (c) => {
+  const id = c.req.param("id") ?? "";
+  if (!PAGE_ID.test(id)) return c.notFound();
+  const nonce = newNonce();
+  const notice = (status: 200 | 403 | 404 | 410 | 503, title: string, message: string) =>
+    new Response(acceptNotice({ id, title, message, nonce }), { status, headers: gateHeaders(nonce) });
+  if (!usableSecret(c.env.SESSION_SECRET)) return notice(503, "aired", "Accepting isn't set up on this server.");
+  const open = await acceptable(c, id);
+  if (!("page" in open)) return notice(open.status, "aired", open.message);
+  const { page, accept } = open;
+  const title = page.row.title ?? "Shared page";
+  const user = c.get("user");
+  const owner = user !== null && user !== undefined && user.id === open.ownerId;
+  let lockedEmail: string | null = null;
+  if (!owner) {
+    const access = await acceptAccess(c, page);
+    if (!access.ok) return access.status === 503 ? notice(503, title, "Couldn't check your access. Try again in a minute.") : notice(403, title, "Open the page first (with its PIN, code or details, if it asks), then press Accept on it.");
+    lockedEmail = access.email;
+  }
+  let version: string;
+  let gate: string;
+  let count: number;
+  try {
+    const head = await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`);
+    if (head === null) return notice(410, title, "This page is gone.");
+    version = versionOf(head.etag);
+    gate = await gateOf(c, page);
+    count = (await acceptedSummary(c.env.DB, id, open.ownerId)).length;
+  } catch {
+    return notice(503, title, "Couldn't load this page. Try again in a minute.");
+  }
+  if (count >= accept.signers) return notice(200, title, accept.signers === 1 ? "This page has already been accepted." : `All ${accept.signers} people this page asks for have accepted it.`);
+  const token = owner ? null : await mintAcceptFormToken(c.env.SESSION_SECRET, { pageId: id, version, expSec: Math.floor(Date.now() / 1000) + ACCEPT_FORM_SECONDS, gate });
+  return new Response(acceptPage({ id, title, label: accept.label, version, token, lockedEmail, show: accept.show, nonce }), { status: 200, headers: gateHeaders(nonce) });
+});
+
+// POST /p/:id/accept — the accept window's form: {t, name, email, signature, agree: true, drawn?}.
+closingViewer.post("/p/:id/accept", async (c) => {
+  const id = c.req.param("id") ?? "";
+  if (!PAGE_ID.test(id)) return apiError(c, 404, "not_found", "Page not found");
+  const refused = sameOriginJson(c);
+  if (refused !== null) return refused;
+  const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
+  if (!(await underBurstLimit(c.env.COMMENT_BURST, `closing:${network}`))) return rateLimited(c);
+  if (!usableSecret(c.env.SESSION_SECRET)) return apiError(c, 503, "unavailable", "This isn't set up on this server.");
+  const body = await readBody(c);
+  if (body instanceof Response) return body;
+  const check = await verifyAcceptFormToken(c.env.SESSION_SECRET, id, body.t, Math.floor(Date.now() / 1000));
+  if (!check.ok) return check.reason === "expired" ? apiError(c, 403, "expired", "This window has been open a while. Reload it and try again.") : apiError(c, 403, "forbidden", "Reload this window and try again.");
+  const open = await acceptable(c, id);
+  if (!("page" in open)) return apiError(c, open.status, open.status === 403 ? "accept_off" : open.status === 503 ? "unavailable" : "gone", open.message);
+  const { page, ownerId, accept } = open;
+  const user = c.get("user");
+  if (user !== null && user !== undefined && user.id === ownerId) return apiError(c, 403, "owner_preview", "This is your page: viewers accept here. Nothing you do is recorded.");
+  const access = await acceptAccess(c, page);
+  if (!access.ok) return access.status === 503 ? unavailable(c) : apiError(c, 403, "forbidden", "Open the page first, then accept.");
+  const input = parseAcceptInput(access.email !== null ? { ...body, email: access.email } : body);
+  if (!input.ok) return apiError(c, 400, "invalid_input", input.error, { field: input.field });
+  // The record says which version was accepted: the one the window described, still live.
+  try {
+    if ((await gateOf(c, page)) !== check.gate) return apiError(c, 403, "expired", "This page's access changed. Reload it to keep going.");
+    const head = await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`);
+    if (head === null) return apiError(c, 410, "gone", "This page is gone.");
+    if (versionOf(head.etag) !== check.version) return apiError(c, 409, "page_changed", "This page was updated since you opened it. Reload the page to see the latest version, then accept.");
+  } catch {
+    return unavailable(c);
+  }
+  const now = Date.now();
+  try {
+    for (const [bucket, rule] of [
+      [`accept:np:${id}:${network}`, CLOSING_WRITE_LIMITS.acceptNetworkPage],
+      [`accept:n:${network}`, CLOSING_WRITE_LIMITS.acceptNetwork],
+    ] as const) {
+      if (!(await takeDurableSlot(c.env.DB, bucket, rule, now))) return rateLimited(c, "Too many tries. Wait a while and try again.");
+    }
+  } catch {
+    return unavailable(c);
+  }
+  const acc: AcceptanceRow = {
+    id: newAcceptanceId(),
+    pageId: id,
+    ownerId,
+    name: input.value.name,
+    email: input.value.email,
+    signature: input.value.signature,
+    drawn: input.value.drawn === null ? null : JSON.stringify(input.value.drawn),
+    version: check.version,
+    // Keyed per page: the same visitor's key differs from page to page, so owners can't match people across pages.
+    ipKey: await keyedHash(c.env.SESSION_SECRET, `accept-ip:${id}`, c.req.header("CF-Connecting-IP") ?? "unknown"),
+    statement: ACCEPT_STATEMENT,
+    createdAt: now,
+  };
+  let result: "ok" | "full" | "duplicate";
+  try {
+    result = await insertAcceptance(c.env.DB, acc, accept.signers);
+  } catch {
+    return unavailable(c);
+  }
+  if (result === "duplicate") return apiError(c, 409, "already_accepted", "This email has already accepted this page.");
+  if (result === "full") return apiError(c, 409, "accept_full", accept.signers === 1 ? "This page has already been accepted." : `All ${accept.signers} people this page asks for have accepted it.`);
+  const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM page_acceptances WHERE page_id = ? AND owner_id = ?").bind(id, ownerId).first<{ n: number }>().then((r) => r?.n ?? 1).catch(() => 1);
+  c.executionCtx.waitUntil(sendAcceptanceAlert(c, page.row, acc, count).catch((err) => console.error({ event: "acceptance_alert_failed", id, error: String(err) })));
+  const t = await receiptLinkToken(c.env.SESSION_SECRET, id, acc.id, Math.floor(now / 1000) + RECEIPT_LINK_SECONDS);
+  console.log({ event: "acceptance", id, count, signers: accept.signers, drawn: acc.drawn !== null });
+  c.header("Cache-Control", "no-store");
+  return c.json(
+    {
+      acceptance: { id: acc.id, name: acc.name, accepted_at: new Date(now).toISOString(), version: acc.version },
+      accepted: count,
+      signers: accept.signers,
+      receipt_url: `${siteOrigin(c.env)}/p/${encodeURIComponent(id)}/receipt?t=${encodeURIComponent(t)}`,
+    },
+    201,
+  );
+});
+
+// POST /p/:id/lead — the lead gate's form (lib/closing-gate.ts).
+closingViewer.post("/p/:id/lead", async (c) => {
+  const id = c.req.param("id") ?? "";
+  if (!PAGE_ID.test(id)) return apiError(c, 404, "not_found", "Page not found");
+  const refused = sameOriginJson(c);
+  if (refused !== null) return refused;
   const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   if (!(await underBurstLimit(c.env.COMMENT_BURST, `lead:${network}`))) return rateLimited(c);
   if (!usableSecret(c.env.SESSION_SECRET)) return apiError(c, 503, "unavailable", "This isn't set up on this server.");
@@ -264,6 +371,15 @@ closingViewer.post("/p/:id/lead", async (c) => {
   const lead = meta.closing?.lead ?? null;
   const ent = await getEntitlements(c.env, meta.ownerId);
   if (lead === null || !ent.closing.leads || meta.access === "people") return apiError(c, 409, "lead_off", "This page doesn't ask for your details any more. Reload it.");
+  // The form comes after the PIN (the page asks for the PIN first), and not once the page's views are used up.
+  if (meta.pin !== null && !(await verifyPinCookie(c.env.SESSION_SECRET, id, getCookie(c, `pin_${id}`), Math.floor(Date.now() / 1000)))) {
+    return apiError(c, 403, "pin_required", "Enter the page's PIN first. Reload the page.");
+  }
+  try {
+    if (await viewsUsedUp(c.env.DB, id, meta.reads, meta.readCount)) return apiError(c, 410, "gone", "This page is gone.");
+  } catch {
+    return unavailable(c);
+  }
   const input = parseLeadInput(body, lead.company);
   if (!input.ok) return apiError(c, 400, "invalid_input", input.error, { field: input.field });
 

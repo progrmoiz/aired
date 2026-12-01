@@ -30,7 +30,7 @@ export async function deleteAccountRows(
     // Opens this person made on other owners' pages as a confirmed email ("only these
     // people"): the open stays in the owner's totals, without the address. Alerts set
     // for that address go too.
-    db.prepare(`UPDATE page_opens SET recipient = '' WHERE recipient LIKE 'e:%' AND substr(recipient, 3) IN (${theirEmails})`).bind(uid, uid),
+    db.prepare(`UPDATE page_opens SET recipient = '' WHERE (recipient LIKE 'e:%' OR recipient LIKE 'd:%') AND substr(recipient, 3) IN (${theirEmails})`).bind(uid, uid),
     db.prepare(`DELETE FROM open_alerts WHERE scope LIKE 'e:%' AND substr(scope, 3) IN (${theirEmails})`).bind(uid, uid),
     // What viewers saved on the account's pages, and their live data: the
     // pages become anonymous, and anonymous pages hold no responses.

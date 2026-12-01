@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { pageGate, usableSecret, verifySlideToken, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 
 import { bodyLimit } from "hono/body-limit";
@@ -31,9 +31,9 @@ import { underBurstLimit } from "../lib/burst-limit.js";
  * people" page the list too (lib/access-list.ts gateMaterial), so a token
  * from before a mode or list change stops working. Throws on a D1 error.
  */
-async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined): Promise<string> {
+async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined, lead: boolean): Promise<string> {
   const entries = access === "people" ? await getAccessEntries(c.env.DB, id) : [];
-  return pageGate(c.env.SESSION_SECRET, id, gateMaterial(pin, access, entries));
+  return pageGate(c.env.SESSION_SECRET, id, gateMaterial(pin, access, entries, lead));
 }
 
 /**
@@ -139,7 +139,7 @@ async function ownedPage(c: Context<AppBindings>, who: Caller): Promise<{ ownerI
   }
   let gate: string;
   try {
-    gate = await currentGate(c, id, page.row.pin, page.row.access);
+    gate = await currentGate(c, id, page.row.pin, page.row.access, leadGated(page.row));
   } catch {
     return problem(c, { status: 503, code: "unavailable", error: "Couldn't reach storage. Try again." });
   }
@@ -263,7 +263,7 @@ collect.post("/c/:id/data", async (c) => {
   if (live === null || (live.reads !== null && live.readCount >= live.reads)) return problem(c, { status: 410, code: "gone", error: "This page is gone." });
   let gate: string;
   try {
-    gate = await currentGate(c, who.id, live.pin, live.access);
+    gate = await currentGate(c, who.id, live.pin, live.access, leadGated(live));
   } catch {
     return problem(c, { status: 503, code: "unavailable", error: "Couldn't reach storage. Try again." });
   }
@@ -304,7 +304,7 @@ collect.post("/c/:id/live", async (c) => {
   if (live.expiresAt !== null && Date.parse(live.expiresAt) <= Date.now()) return problem(c, { status: 410, code: "gone", error: "This page is gone." });
   let gate: string;
   try {
-    gate = await currentGate(c, id, live.pin, live.access);
+    gate = await currentGate(c, id, live.pin, live.access, leadGated(live));
   } catch {
     return problem(c, { status: 503, code: "unavailable", error: "Couldn't reach storage. Try again." });
   }
@@ -346,7 +346,7 @@ collect.post("/c/:id/slide", async (c) => {
   if (live === null || (live.expiresAt !== null && Date.parse(live.expiresAt) <= Date.now())) return problem(c, { status: 410, code: "gone", error: "This page is gone." });
   let gate: string;
   try {
-    gate = await currentGate(c, id, live.pin, live.access);
+    gate = await currentGate(c, id, live.pin, live.access, leadGated(live));
   } catch {
     return problem(c, { status: 503, code: "unavailable", error: "Couldn't reach storage. Try again." });
   }

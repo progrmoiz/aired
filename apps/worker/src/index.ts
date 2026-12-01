@@ -20,6 +20,7 @@ import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
 import { closingViewer } from "./routes/closing-viewer.ts";
 import { pruneClosing } from "./lib/closing-store.ts";
+import { receiptKey } from "./lib/closing-receipt.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { appRoutes } from "./routes/app.ts";
@@ -389,11 +390,17 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "transfers_prune_failed", { err: String(err) });
     return 0;
   });
-  // Acceptances, leads and CTA clicks of pages that are gone or changed owner, and clicks past 90 days.
-  const closingRows = await pruneClosing(env.DB, now).catch((err) => {
-    log("error", "closing_prune_failed", { err: String(err) });
-    return 0;
-  });
+  // Acceptances, leads and CTA clicks of pages that are gone or changed owner, and clicks past 90 days;
+  // the receipt files of the acceptances removed go with them.
+  const closingRows = await pruneClosing(env.DB, now)
+    .then(async (r) => {
+      if (r.receipts.length > 0) await env.PAGES_BUCKET.delete(r.receipts.map((x) => receiptKey(x.pageId, x.id)));
+      return r.rows;
+    })
+    .catch((err) => {
+      log("error", "closing_prune_failed", { err: String(err) });
+      return 0;
+    });
   log("info", "housekeeping", { closingRows, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
 }
 

@@ -309,18 +309,18 @@ export function accessMode(row: { pin: string | null; access?: "people" | null }
 }
 
 export function pageDetails(
-  row: { id: string; title: string | null; size: number; pin: string | null; reads: number | null; permanent: boolean; createdAt: number; expiresAt: number | null; project: string | null; access?: "people" | null; allowPdf?: boolean; allowEmbed?: boolean; allowComments?: boolean; installable?: boolean; ownerId?: number | null; updatedAt?: number },
+  row: { id: string; title: string | null; size: number; pin: string | null; reads: number | null; permanent: boolean; createdAt: number; expiresAt: number | null; project: string | null; access?: "people" | null; allowPdf?: boolean; allowEmbed?: boolean; allowComments?: boolean; installable?: boolean; ownerId?: number | null; updatedAt?: number; closing?: { lead: unknown } | null },
   readCount: number,
   origin: string,
   nowMs = Date.now(),
 ): PageDetails {
   const refusal = embedRefusal(
-    { pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), allowEmbed: row.allowEmbed !== false },
+    { pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), allowEmbed: row.allowEmbed !== false, closing: row.closing ?? null },
     nowMs,
   );
   // Rows always carry ownerId; a caller that leaves it out is treated as anonymous.
   const install = installRefusal(
-    { ownerId: row.ownerId ?? null, pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), installable: row.installable === true },
+    { ownerId: row.ownerId ?? null, pin: row.pin, access: row.access ?? null, reads: row.reads, permanent: row.permanent, expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(), installable: row.installable === true, closing: row.closing ?? null },
     nowMs,
   );
   return {

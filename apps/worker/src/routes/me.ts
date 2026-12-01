@@ -20,6 +20,8 @@ import { clearSessionCookie, readSessionCookie, readWorkosSessionCookie, clearWo
 import { billingEnabled, getEntitlements, isEntitled } from '../lib/entitlements.js';
 import { getCustomerId, getSubscription } from '../lib/billing/store.js';
 import { blocksAccountDeletion, deleteAccountRows } from '../lib/billing/forget.js';
+import { accountAcceptanceIds } from '../lib/closing-store.ts';
+import { receiptKey } from '../lib/closing-receipt.ts';
 import { deleteOwnerKits, ownerLogoKeys } from '../lib/brand-store.ts';
 import { deleteRemovedVersions, removeOwnerVersionsStatement } from '../lib/page-versions.ts';
 import { identityEmails, workosUserIds } from '../lib/users.js';
@@ -664,6 +666,14 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
   } catch (err) {
     console.error('Failed to read MCP sign-ins to revoke during account deletion:', err);
   }
+  // Receipt PDFs of acceptances on the account's pages (lib/closing-receipt.ts):
+  // read before the batch deletes the rows, the files deleted after it.
+  let receiptKeys: string[] = [];
+  try {
+    receiptKeys = (await accountAcceptanceIds(c.env.DB, userId)).map((r) => receiptKey(r.pageId, r.id));
+  } catch (err) {
+    console.error('Failed to read acceptance receipts during account deletion:', err);
+  }
   try {
     const now = Date.now();
     // The pages' history goes with the account: marked removed before the
@@ -685,6 +695,13 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     await c.env.PAGES_KV.delete(`ent:${userId}`);
   } catch (err) {
     console.error('Failed to delete entitlement during account deletion:', err);
+  }
+  for (let i = 0; i < receiptKeys.length; i += 1000) {
+    try {
+      await c.env.PAGES_BUCKET.delete(receiptKeys.slice(i, i + 1000));
+    } catch (err) {
+      console.error('Failed to delete acceptance receipts during account deletion:', err);
+    }
   }
   if (brandLogoKeys.length > 0) {
     try {
