@@ -206,6 +206,12 @@ export function channelNameForEmail(name: string): string {
     .slice(0, 60);
 }
 
+/** Whether the page is live in D1 and still this owner's. */
+async function stillOwns(db: D1Database, pageId: string, ownerId: number): Promise<boolean> {
+  const row = await db.prepare("SELECT owner_id, deleted_at FROM pages WHERE id = ?").bind(pageId).first<{ owner_id: number | null; deleted_at: number | null }>();
+  return row !== null && row.deleted_at === null && row.owner_id === ownerId;
+}
+
 /** One attempt at one queued row: claim it, send, record, then finish, retry later or pause. */
 async function attempt(env: AlertsEnv, row: OutboxRow, now: number, net: DeliveryNet): Promise<DeliveryResult | null> {
   const mine = await claim(env.DB, row, now);
@@ -221,6 +227,12 @@ async function attempt(env: AlertsEnv, row: OutboxRow, now: number, net: Deliver
   try {
     payload = JSON.parse(mine.payload) as AlertPayload;
   } catch {
+    await finish(env.DB, mine.channelId, mine.id);
+    return null;
+  }
+  // The page changed owner (lib/transfer.ts) or was deleted since the event was queued:
+  // nothing about it goes to the previous owner's channels any more.
+  if (payload.page !== null && payload.page !== undefined && !(await stillOwns(env.DB, payload.page.id, mine.ownerId))) {
     await finish(env.DB, mine.channelId, mine.id);
     return null;
   }

@@ -468,6 +468,8 @@ export function acceptStatements(
     ...OWNED_TABLES.map((table) => db.prepare(`UPDATE ${table} SET owner_id = ? WHERE page_id IN (${moved})`).bind(toUser, ...movedArgs)),
     // The old owner's dashboard pins of these pages.
     db.prepare(`DELETE FROM page_pins WHERE page_id IN (${moved})`).bind(...movedArgs),
+    // Slack and webhook events about these pages still waiting for the old owner's channels (lib/alert-events.ts).
+    db.prepare(`DELETE FROM alert_outbox WHERE owner_id = ? AND json_extract(payload, '$.page.id') IN (${moved})`).bind(t.fromOwner, ...movedArgs),
     // And their places on the old owner's custom domains (lib/custom-domains.ts).
     db.prepare(`DELETE FROM custom_domain_paths WHERE page_id IN (${moved})`).bind(...movedArgs),
     db.prepare(`UPDATE custom_domains SET default_page_id = NULL WHERE default_page_id IN (${moved})`).bind(...movedArgs),

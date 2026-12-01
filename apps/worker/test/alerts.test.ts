@@ -852,3 +852,19 @@ test("an email typed at the lead gate is anonymous to alerts: no name in the eve
     L.ALERT_LIMITS.pro.eventsPerDay = keep;
   }
 });
+
+test("after a page changes owner, events still queued for the previous owner's channels are dropped, not delivered", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.webhook();
+  answer = () => new Response("", { status: 500 });
+  await E.emitAlertEvent(t.env as never, { type: "page.opened", pageId: "pg", ownerId: OWNER, data: {} });
+  assert.equal(t.outbox().length, 1, "waiting for a retry");
+  const before = sent.length;
+  answer = () => new Response("ok", { status: 200 });
+  t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = 'pg'").run(FREE);
+  t.raw.prepare("UPDATE alert_outbox SET next_at = 0").run();
+  await E.runAlertDeliveries(t.env as never, Date.now());
+  assert.equal(sent.length, before, "nothing about the page reaches the old owner's webhook");
+  assert.equal(t.outbox().length, 0);
+});
