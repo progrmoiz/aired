@@ -51,6 +51,7 @@ test('aired webhooks: channel lines, the secret shown once, deliveries, events',
   assert.match(added, /Signing secret \(shown once, store it now\):\n {2}whsec_abc/)
   assert.match(added, /X-Aired-Signature: t=<unix seconds>,v1=/)
   assert.ok(!addedLines(channel({ kind: 'slack' })).join('\n').includes('secret'))
+  assert.match(addedLines(channel({ status: 'paused', paused_reason: 'Waiting for you to confirm it on the aired website.' })).join('\n'), /confirm it on the aired website/)
   assert.match(deliveryLines([{ event_id: 'evt_1', event: 'page.opened', attempt: 2, ok: false, status: 500, error: 'Server error', ms: 120, at: '2026-11-30T10:56:00Z' }])[0]!, /^2026-11-30 10:56 UTC {2}page\.opened {2}attempt 2 {2}failed 500 Server error {2}120ms$/)
   assert.deepEqual(parseEventsFlag('page.opened, comment.created,page.opened'), { events: ['page.opened', 'comment.created'] })
   assert.deepEqual(parseEventsFlag(undefined), {})

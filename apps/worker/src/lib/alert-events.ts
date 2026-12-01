@@ -24,7 +24,8 @@ import { dohResolver } from "./source-net.ts";
 import { encryptSecrets, openSecrets, type SecretsEnv } from "./source-secrets.ts";
 import { deliver, newEventId, payloadJson, type AlertPayload, type DeliveryNet, type DeliveryResult } from "./alert-channels.ts";
 import {
-  DELIVERIES_PER_OWNER_RUN, DELIVERIES_PER_RUN, DELIVERY_ATTEMPTS, DELIVERY_BACKOFF_MS, DELIVERY_CONCURRENCY, DELIVERY_RUN_BUDGET_MS, PAUSE_AFTER_FAILURES, type AlertEvent,
+  DELIVERIES_PER_OWNER_RUN, DELIVERIES_PER_RUN, DELIVERY_ATTEMPTS, DELIVERY_BACKOFF_MS, DELIVERY_CONCURRENCY, DELIVERY_OWNER_CONCURRENCY, DELIVERY_OWNER_RUN_MS,
+  DELIVERY_RUN_BUDGET_MS, PAUSE_AFTER_FAILURES, type AlertEvent,
 } from "./alert-limits.ts";
 import {
   channelById, channelsFor, claim, dueRows, enqueue, finish, logDelivery, markFailure, markSuccess, retryAt, type Channel, type OutboxRow,
@@ -82,7 +83,12 @@ export async function openChannel(env: SecretsEnv, ch: Channel): Promise<{ url: 
 
 // --- Emitting ----------------------------------------------------------------------------------
 
-export type AlertEventInput = { type: Exclude<AlertEvent, "ping">; pageId: string; ownerId: number; data: Record<string, unknown> };
+/**
+ * `named`: the event is about someone the owner sent the page to (a recipient
+ * link, a confirmed email) or an acceptance, and comes out of its own daily
+ * budget. Defaults to true for page.accepted, false for everything else.
+ */
+export type AlertEventInput = { type: Exclude<AlertEvent, "ping">; pageId: string; ownerId: number; data: Record<string, unknown>; named?: boolean };
 
 /** The page part of a payload, from the page's row; null when the page is gone or isn't this owner's. */
 async function pageInfo(env: AlertsEnv, pageId: string, ownerId: number): Promise<AlertPayload["page"]> {
@@ -105,8 +111,10 @@ export async function emitAlertEvent(env: AlertsEnv, ev: AlertEventInput, opts: 
   if (channels.length === 0) return 0;
   const page = await pageInfo(env, ev.pageId, ev.ownerId);
   if (page === null) return 0;
-  if (!(await takeDurableSlot(env.DB, `alertev:o:${ev.ownerId}`, { limit: ent.alerts.eventsPerDay, windowSeconds: 86_400 }, now))) {
-    console.warn({ event: "alert_events_cap", owner: ev.ownerId });
+  const named = ev.named ?? ev.type === "page.accepted";
+  const [bucket, limit] = named ? [`alertev:on:${ev.ownerId}`, ent.alerts.namedEventsPerDay] : [`alertev:o:${ev.ownerId}`, ent.alerts.eventsPerDay];
+  if (!(await takeDurableSlot(env.DB, bucket, { limit, windowSeconds: 86_400 }, now))) {
+    console.warn({ event: "alert_events_cap", owner: ev.ownerId, named });
     return 0;
   }
   const payload: AlertPayload = { id: newEventId(), type: ev.type, created_at: new Date(now).toISOString(), page, data: ev.data };
@@ -142,6 +150,45 @@ async function tellOwnerPaused(env: AlertsEnv, ch: Channel, reason: string): Pro
 <p>Your ${what} “${esc(name)}” (${esc(ch.urlHint)}) is paused: ${esc(reason)}</p>
 <p>aired stopped sending to it so nothing piles up. Fix the endpoint, then <a href="${esc(origin)}/dashboard#settings/alerts">resume it in Settings</a>.</p></body></html>`;
   await sender.send({ to, subject: `Your ${what} on aired is paused`, text, html }).catch((err) => console.error({ event: "alert_pause_email_failed", error: String(err) }));
+}
+
+/** Where a channel was added from, in the owner's words. */
+export function viaWords(via: string | null | undefined): string {
+  if (via === "cookie") return "the aired website";
+  if (via === "oauth") return "a connected app (an AI assistant or MCP client)";
+  if (via === "key") return "an API key";
+  return "the aired CLI";
+}
+
+/**
+ * Tell the owner a channel was added, every time, from wherever: it's a
+ * lasting route for viewers' opens, comments and responses, so they should
+ * know. One added outside the website also says it waits for them to confirm.
+ */
+export async function tellOwnerAdded(env: AlertsEnv, ch: Channel, via: string | null | undefined): Promise<void> {
+  const sender = emailSenderFor(env);
+  const to = await ownerEmail(env.DB, ch.ownerId);
+  if (sender === null || to === null) return;
+  const origin = siteOrigin(env);
+  const name = ch.name.replace(/[\r\n]+/g, " ").slice(0, 60);
+  const what = ch.kind === "slack" ? "Slack channel" : "webhook";
+  const waits = ch.status === "paused";
+  const settings = `${origin}/dashboard#settings/alerts`;
+  const lines = [
+    `A ${what} “${name}” (${ch.urlHint}) was added to your aired account from ${viaWords(via)}.`,
+    `It gets these events from all your pages: ${ch.events.join(", ")}.`,
+    waits ? `It stays paused until you confirm it in Settings: ${settings}` : `See or remove it in Settings: ${settings}`,
+    ``,
+    `If this wasn't you, delete it there and replace your API keys.`,
+    ``,
+    `aired · aired.sh`,
+  ];
+  const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  const html = `<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b;padding:24px">
+${lines.filter((l) => l !== "" && !l.startsWith("aired ·")).map((l) => `<p>${esc(l).replace(esc(settings), `<a href="${esc(settings)}">Settings</a>`)}</p>`).join("\n")}</body></html>`;
+  await sender
+    .send({ to, subject: waits ? `Confirm the new ${what} on aired` : `A ${what} was added to your aired account`, text: lines.join("\n"), html })
+    .catch((err) => console.error({ event: "alert_added_email_failed", error: String(err) }));
 }
 
 /** One attempt at one queued row: claim it, send, record, then finish, retry later or pause. */
@@ -187,15 +234,29 @@ async function attempt(env: AlertsEnv, row: OutboxRow, now: number, net: Deliver
 async function deliverRows(env: AlertsEnv, rows: OutboxRow[], now: number, budgetEnd = Infinity): Promise<{ sent: number; failed: number }> {
   const net = netFor(env);
   const out = { sent: 0, failed: 0 };
-  let next = 0;
+  const queue = [...rows];
+  // Each account's time and attempts at once in this run: one account's slow endpoints
+  // can't take every worker or the whole budget. Rows left over wait for the next run.
+  const spent = new Map<number, number>();
+  const busy = new Map<number, number>();
+  const pick = (): OutboxRow | null => {
+    const i = queue.findIndex((r) => (spent.get(r.ownerId) ?? 0) < DELIVERY_OWNER_RUN_MS && (busy.get(r.ownerId) ?? 0) < DELIVERY_OWNER_CONCURRENCY);
+    return i < 0 ? null : queue.splice(i, 1)[0]!;
+  };
   const worker = async () => {
-    while (next < rows.length && Date.now() < budgetEnd) {
-      const row = rows[next++]!;
+    while (Date.now() < budgetEnd) {
+      const row = pick();
+      if (row === null) return;
+      busy.set(row.ownerId, (busy.get(row.ownerId) ?? 0) + 1);
+      const started = Date.now();
       try {
         const r = await attempt(env, row, now, net);
         if (r !== null) r.ok ? out.sent++ : out.failed++;
       } catch (err) {
         console.error({ event: "alert_delivery_failed", channel: row.channelId, error: String(err) });
+      } finally {
+        busy.set(row.ownerId, (busy.get(row.ownerId) ?? 1) - 1);
+        spent.set(row.ownerId, (spent.get(row.ownerId) ?? 0) + (Date.now() - started));
       }
     }
   };

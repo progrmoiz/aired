@@ -31,6 +31,9 @@ export async function deleteAccountRows(
     // for that address go too.
     db.prepare(`UPDATE page_opens SET recipient = '' WHERE recipient LIKE 'e:%' AND substr(recipient, 3) IN (${theirEmails})`).bind(uid, uid),
     db.prepare(`DELETE FROM open_alerts WHERE scope LIKE 'e:%' AND substr(scope, 3) IN (${theirEmails})`).bind(uid, uid),
+    // Slack/webhook events about their opens still waiting to go to other owners' channels name
+    // the confirmed email: those go (migrations/0042).
+    db.prepare(`DELETE FROM alert_outbox WHERE event = 'page.opened' AND json_extract(payload, '$.data.recipient.kind') = 'email' AND lower(json_extract(payload, '$.data.recipient.name')) IN (${theirEmails})`).bind(uid, uid),
     // What viewers saved on the account's pages, and their live data: the
     // pages become anonymous, and anonymous pages hold no responses.
     db.prepare('DELETE FROM responses WHERE owner_id = ?').bind(uid),

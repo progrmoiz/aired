@@ -210,7 +210,7 @@ function ChannelRow({ ch, events, locked, onChange, onRemoved, onSecret }: {
     setBusy('')
     if (!r.ok) { toast.error(r.message); return }
     onChange(r.data)
-    toast.success(status === 'paused' ? 'Paused' : 'Resumed')
+    toast.success(status === 'paused' ? 'Paused' : ch.awaiting_confirmation ? 'Confirmed' : 'Resumed')
   }
 
   async function rotate() {
@@ -269,7 +269,7 @@ function ChannelRow({ ch, events, locked, onChange, onRemoved, onSecret }: {
             {busy === 'test' ? 'Sending…' : 'Send test'}
           </Button>
           {paused
-            ? <Button size="xs" variant="ghost" disabled={busy !== '' || locked} onClick={() => setStatus('active')} title={locked ? 'Resuming needs Pro' : undefined}>{busy === 'status' ? 'Resuming…' : 'Resume'}</Button>
+            ? <Button size="xs" variant="ghost" disabled={busy !== '' || locked} onClick={() => setStatus('active')} title={locked ? 'Resuming needs Pro' : undefined}>{busy === 'status' ? (ch.awaiting_confirmation ? 'Confirming…' : 'Resuming…') : (ch.awaiting_confirmation ? 'Confirm' : 'Resume')}</Button>
             : <Button size="xs" variant="ghost" disabled={busy !== ''} onClick={() => setStatus('paused')}>{busy === 'status' ? 'Pausing…' : 'Pause'}</Button>}
           {ch.kind === 'webhook' && <Button size="xs" variant="ghost" disabled={busy !== ''} onClick={rotate}>{busy === 'secret' ? 'Rotating…' : 'Rotate secret'}</Button>}
           <Button size="xs" variant="ghost" className="text-muted-foreground hover:text-destructive" disabled={busy !== ''} onClick={() => setConfirmDelete(true)}>Delete</Button>
@@ -278,8 +278,9 @@ function ChannelRow({ ch, events, locked, onChange, onRemoved, onSecret }: {
 
       {paused && ch.paused_reason && (
         <p className="border-t border-border px-3 py-2 text-xs text-warn">
-          {ch.paused_reason === 'Paused by you.' ? 'You paused it.' : `Paused: ${ch.paused_reason}`}
-          {!locked && ' Resume to start sending again.'}
+          {ch.awaiting_confirmation
+            ? 'Added from the CLI, an API key or a connected app. It sends nothing until you confirm it here.'
+            : <>{ch.paused_reason === 'Paused by you.' ? 'You paused it.' : `Paused: ${ch.paused_reason}`}{!locked && ' Resume to start sending again.'}</>}
         </p>
       )}
 

@@ -5,7 +5,7 @@
  *   routes/comments.ts  onComment (a viewer's comment or reply)
  *   routes/collect.ts   onResponse (a new entry)
  * Acceptances (closing tools) call emitAlertEvent directly with type
- * "page.accepted" and data { name?, email? }.
+ * "page.accepted" and data { name?, email? } (counted with named events).
  */
 
 import { emitAlertEvent, type AlertsEnv } from "./alert-events.ts";
@@ -27,6 +27,8 @@ export async function onOpened(env: AlertsEnv, o: { pageId: string; ownerId: num
     type: "page.opened",
     pageId: o.pageId,
     ownerId: o.ownerId,
+    // A recipient link or confirmed email can't be faked; an anonymous open can.
+    named: recipient !== null,
     data: { recipient, country: o.limited ? null : o.country || null, device: o.limited ? null : o.device || null },
   });
 }

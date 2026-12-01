@@ -6,8 +6,16 @@
 export type AlertLimits = {
   /** Slack + webhook channels an account can have. 0: Pro only. */
   channels: number;
-  /** Events one account can send to its channels in 24 hours (each event counts once, whatever the number of channels). */
+  /**
+   * Events anyone could set off (anonymous opens, comments, form responses) one account can
+   * send to its channels in 24 hours. Each event counts once, whatever the number of channels.
+   */
   eventsPerDay: number;
+  /**
+   * Events that name someone the owner sent the page to (opens through a recipient link or a
+   * confirmed email, acceptances), counted apart: a flood of the first can't silence these.
+   */
+  namedEventsPerDay: number;
   /** The daily or weekly digest email. */
   digest: boolean;
   /** The digest names who opened what (otherwise: counts per page). */
@@ -17,9 +25,17 @@ export type AlertLimits = {
 };
 
 export const ALERT_LIMITS: { free: AlertLimits; pro: AlertLimits } = {
-  free: { channels: 0, eventsPerDay: 0, digest: true, digestNames: false, readingMap: false },
-  pro: { channels: 10, eventsPerDay: 2000, digest: true, digestNames: true, readingMap: true },
+  free: { channels: 0, eventsPerDay: 0, namedEventsPerDay: 0, digest: true, digestNames: false, readingMap: false },
+  pro: { channels: 10, eventsPerDay: 1500, namedEventsPerDay: 1000, digest: true, digestNames: true, readingMap: true },
 };
+
+/**
+ * A channel added outside the website (an API key, the CLI or a connected
+ * app such as an MCP client) starts paused with this reason, and only a
+ * signed-in website session can turn it on: a leaked key or a misled agent
+ * can't quietly open a lasting route for viewers' data.
+ */
+export const AWAITING_CONFIRMATION = "Waiting for you to confirm it on the aired website.";
 
 /** Events a channel can choose. "ping" is the test event, always sent. */
 export const ALERT_EVENTS = ["page.opened", "comment.created", "response.created", "page.accepted"] as const;
@@ -46,6 +62,13 @@ export const DELIVERIES_PER_RUN = 60;
 export const DELIVERIES_PER_OWNER_RUN = 15;
 export const DELIVERY_CONCURRENCY = 6;
 export const DELIVERY_RUN_BUDGET_MS = 20_000;
+/**
+ * One account's share of a run: the time its attempts may take, and how many
+ * run at once. Slow or failing endpoints of one account can't hold the run up
+ * for everyone else; what's left waits for the next run.
+ */
+export const DELIVERY_OWNER_RUN_MS = 6000;
+export const DELIVERY_OWNER_CONCURRENCY = 2;
 
 /** Digests one cron run sends at most, and its time budget. */
 export const DIGESTS_PER_RUN = 50;

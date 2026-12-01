@@ -78,7 +78,7 @@ const ERROR_TEXT: Record<number, string> = {
   400: "Invalid input: invalid_json, invalid_input (with field), invalid_html, invalid_idempotency_key.",
   401: "No credential where one is needed (token_required), an invalid or revoked API key (unauthorized), or, for oEmbed, a page that can't be embedded (not_embeddable).",
   402: "plan_limit: needs Pro. Carries limit and upgrade_url, for a person to open.",
-  403: "invalid_token, not_owner, owner_required, or forbidden (a signed-in browser without X-Aired-Request: 1).",
+  403: "invalid_token, not_owner, owner_required, confirm_on_website (an alert channel added outside the website), or forbidden (a signed-in browser without X-Aired-Request: 1).",
   404: "not_found: no such page, or it expired or was deleted.",
   405: "method_not_allowed: the path exists with other methods (see Allow).",
   409: "A conflict, with a code: idempotency_in_progress, already_current, key_limit, already_pro, comments_full.",
@@ -752,6 +752,7 @@ const ALERT_CHANNEL = obj(
     paused_reason: nullable(str("Why it's paused: by you, or after repeated failures, or the endpoint said it's gone.")),
     failures: int("Failed attempts in a row."),
     signed: bool("Webhooks are signed (X-Aired-Signature); Slack isn't."),
+    awaiting_confirmation: bool("Added outside the website: paused until the owner confirms it there."),
     created_at: str(),
     last_success_at: nullable(str()),
     last_failure_at: nullable(str()),
@@ -785,7 +786,8 @@ const ALERT_OPERATIONS: Record<string, Op> = {
     description:
       "kind slack: a Slack incoming webhook URL (https://hooks.slack.com/services/…). kind webhook: any https endpoint on a public host (Zapier, Make, n8n, your server); private, loopback, link-local and metadata addresses are refused, and redirects aren't followed. " +
       "events defaults to all: page.opened (a new visit), comment.created (a viewer's comment or reply), response.created (a new entry from the page's form or data layer), page.accepted. " +
-      "Webhooks get a JSON body signed with X-Aired-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, \"<t>.<body>\")>; the secret (whsec_…) is in this answer only. Pro (402 plan_limit, limit alert_channels).",
+      "Webhooks get a JSON body signed with X-Aired-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, \"<t>.<body>\")>; the secret (whsec_…) is in this answer only. " +
+      "Added with an API key, the CLI or MCP, it starts paused (awaiting_confirmation true) until the owner confirms it on the website; the owner is emailed about every new channel. Pro (402 plan_limit, limit alert_channels).",
     tags: ["Alerts"],
     auth: ALERTS_AUTH,
     body: obj({ kind: { type: "string", enum: ["slack", "webhook"] }, url: str(), name: str("1 to 60 characters."), events: arr(str()) }, ["kind", "url"]),
@@ -794,12 +796,12 @@ const ALERT_OPERATIONS: Record<string, Op> = {
   },
   "PATCH /api/me/alerts/channels/:channel": {
     summary: "Rename, change events, pause or resume a channel",
-    description: "status active resumes a paused channel and clears its failure count.",
+    description: "status active resumes a paused channel and clears its failure count. A channel awaiting confirmation can only be turned on from a signed-in browser (403 confirm_on_website otherwise).",
     tags: ["Alerts"],
     auth: ALERTS_AUTH,
     body: obj({ name: str(), events: arr(str()), status: { type: "string", enum: ["active", "paused"] } }),
     ok: { description: "The channel.", schema: ALERT_CHANNEL },
-    errors: [400, 401, 402, 404, 429, 503],
+    errors: [400, 401, 402, 403, 404, 429, 503],
   },
   "DELETE /api/me/alerts/channels/:channel": {
     summary: "Remove a channel",
@@ -860,7 +862,9 @@ const ALERT_OPERATIONS: Record<string, Op> = {
       description: "The report.",
       schema: obj({
         id: str(), days: int(), kind: nullable({ type: "string", enum: ["h", "s", "b"] }),
-        outline: arr(obj({ index: int(), title: str() })), visits: int(), other_layouts: int("Visits that saw a different outline (the page changed), not included."),
+        outline: arr(obj({ index: int(), title: str() })),
+        titles_from: { type: "string", enum: ["page", "recipients", "generic"], description: "page: from your page's own HTML; recipients: as recipient-link visitors' browsers saw them; generic: Section n or Screen n (only anonymous visits, or bands)." },
+        visits: int(), other_layouts: int("Visits that saw a different outline (the page changed), not included."),
         all: arr(looseObject("index, title, reached, reached_pct, seconds, average_seconds.")),
         people: arr(looseObject("key, kind, name, visits, last_at, furthest, sections [{index, seconds, reached}].")),
       }, ["id", "days", "kind", "outline", "visits", "all", "people"]),

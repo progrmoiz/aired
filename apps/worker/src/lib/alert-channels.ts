@@ -184,6 +184,15 @@ export function slackEscape(v: string, max = 300): string {
   return cut.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/**
+ * Words a visitor wrote (or a name they gave), for Slack: escaped as above, and
+ * with a zero-width space after "://" and after each dot between letters or
+ * digits, so Slack doesn't turn a bare address or domain into a link.
+ */
+export function slackVisitor(v: string, max = 300): string {
+  return slackEscape(v, max).replace(/:\/\//g, ":\u200b//").replace(/(?<=[A-Za-z0-9])\.(?=[A-Za-z0-9])/g, ".\u200b");
+}
+
 /** A link Slack shows as text: the URL is ours (https, no |, < or >), the label escaped. */
 function slackLink(url: string, label: string): string {
   if (!/^https:\/\/[^\s|<>]+$/.test(url)) return slackEscape(label);
@@ -202,21 +211,21 @@ export function slackMessage(p: AlertPayload): { text: string; unfurl_links: fal
       const r = d.recipient as { name?: unknown } | null | undefined;
       const who = str(r?.name) ?? "Someone";
       const where = [str(d.country), str(d.device)].filter(Boolean).join(", ");
-      line = `:eyes: *${slackEscape(who, 80)}* opened ${page}${where ? ` (${slackEscape(where, 60)})` : ""}`;
+      line = `:eyes: *${slackVisitor(who, 80)}* opened ${page}${where ? ` (${slackEscape(where, 60)})` : ""}`;
       break;
     }
     case "comment.created": {
       const who = str(d.author) ?? "Someone";
       const body = str(d.body) ?? "";
-      line = `:speech_balloon: *${slackEscape(who, 80)}* ${d.reply === true ? "replied" : "commented"} on ${page}${body ? `: “${slackEscape(body, 280)}”` : ""}`;
+      line = `:speech_balloon: *${slackVisitor(who, 80)}* ${d.reply === true ? "replied" : "commented"} on ${page}${body ? `: “${slackVisitor(body, 280)}”` : ""}`;
       break;
     }
     case "response.created":
-      line = `:inbox_tray: New response on ${page}${str(d.summary) ? `: ${slackEscape(str(d.summary)!, 280)}` : ""}`;
+      line = `:inbox_tray: New response on ${page}${str(d.summary) ? `: ${slackVisitor(str(d.summary)!, 280)}` : ""}`;
       break;
     case "page.accepted": {
       const who = str(d.name) ?? str(d.email) ?? "Someone";
-      line = `:white_check_mark: *${slackEscape(who, 80)}* accepted ${page}`;
+      line = `:white_check_mark: *${slackVisitor(who, 80)}* accepted ${page}`;
       break;
     }
     default:

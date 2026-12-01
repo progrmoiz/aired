@@ -12,6 +12,8 @@ export type Channel = {
   events: string[]
   status: 'active' | 'paused'
   paused_reason: string | null
+  /** Added outside the website (API key, CLI, a connected app): Confirm turns it on. */
+  awaiting_confirmation?: boolean
   failures: number
   signed: boolean
   created_at: string | null

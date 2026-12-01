@@ -20,9 +20,11 @@
  * must be in page_opens, same owner, not limited): totals, never events.
  *
  * Titles come from the visitor's browser, so a visitor could send made-up
- * ones. The owner's view uses the outline most visits agree on, counting
- * visits through recipient links and confirmed emails (whose tokens can't
- * be forged) first; titles are cleaned to one line and shown as text.
+ * ones. The owner's view prefers the page's own outline, parsed from the
+ * stored HTML (parseOutline), whenever visits saw it. Otherwise it takes the
+ * outline most visits through recipient links and confirmed emails saw
+ * (their tokens can't be forged); with only anonymous visits it keeps the
+ * numbers but shows "Section n", never their titles.
  *
  * No runtime imports beyond import-free modules, so tests load it directly.
  */
@@ -78,6 +80,108 @@ export async function outlineKey(kind: ReadingKind, titles: string[]): Promise<s
   let hex = "";
   for (const b of digest.slice(0, 8)) hex += b.toString(16).padStart(2, "0");
   return `${kind}${hex}`;
+}
+
+// --- The page's own outline -----------------------------------------------------------------
+
+/** Bytes of the stored page looked at, and characters read inside one heading. */
+export const OUTLINE_SCAN_MAX = 2 * 1024 * 1024;
+const HEADING_SCAN_MAX = 4000;
+const SKIP_TAGS = new Set(["script", "style", "template", "noscript", "textarea", "title", "svg", "math"]);
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+/** Text of an HTML fragment as textContent would give it: tags dropped (one pass), common entities decoded. */
+function textOf(fragment: string): string {
+  let out = "";
+  let inTag = false;
+  for (let i = 0; i < fragment.length; i++) {
+    const ch = fragment[i]!;
+    if (inTag) { if (ch === ">") inTag = false; continue; }
+    if (ch === "<") { inTag = true; continue; }
+    out += ch;
+  }
+  return out.replace(/&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|[a-zA-Z]{2,6});/g, (m, e: string) => {
+    if (e[0] === "#") {
+      const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+    }
+    return ENTITIES[e.toLowerCase()] ?? m;
+  });
+}
+
+/** An attribute's quoted value in one opening tag (already cut to that tag), or "". */
+function attrOf(tag: string, lowTag: string, name: string): string {
+  const at = lowTag.indexOf(`${name}=`);
+  if (at < 0) return "";
+  const q = tag[at + name.length + 1];
+  if (q !== '"' && q !== "'") return "";
+  const end = tag.indexOf(q, at + name.length + 2);
+  return end < 0 ? "" : textOf(tag.slice(at + name.length + 2, end));
+}
+
+/** A title the way the beacon makes it: whitespace collapsed, trimmed, cut to the title length, then cleaned. */
+const asBeacon = (t: string) => cleanTitle(t.replace(/\s+/g, " ").trim().slice(0, READING_TITLE_MAX));
+
+/**
+ * The outline the beacon would find in the page as stored, from the owner's own
+ * HTML: h1–h3 headings when there are two or more (aria-label first, as the
+ * beacon does), else <section>s (titled by their aria-label or first h1–h4).
+ * Null for neither (screen bands, or a page drawn by script).
+ *
+ * One forward pass over at most OUTLINE_SCAN_MAX characters: each tag is read
+ * once, skipped elements (script, style, …) are jumped over, a heading's text
+ * is read from at most HEADING_SCAN_MAX characters, and the pass stops once it
+ * has READING_SECTIONS_MAX headings. So the work is linear and capped.
+ */
+export function parseOutline(html: string): { kind: "h" | "s"; titles: string[] } | null {
+  const src = html.length > OUTLINE_SCAN_MAX ? html.slice(0, OUTLINE_SCAN_MAX) : html;
+  const low = src.toLowerCase();
+  const heads: string[] = [];
+  const sections: string[] = [];
+  let untitled = -1;
+  let i = 0;
+  while (i < low.length && heads.length < READING_SECTIONS_MAX) {
+    const lt = low.indexOf("<", i);
+    if (lt < 0) break;
+    if (low.startsWith("<!--", lt)) {
+      const end = low.indexOf("-->", lt + 4);
+      i = end < 0 ? low.length : end + 3;
+      continue;
+    }
+    // A section's title is a heading inside it (the beacon's querySelector), so its end stops the search.
+    if (low.startsWith("</section", lt)) untitled = -1;
+    let n = lt + 1;
+    while (n < low.length && n - lt <= 10 && /[a-z0-9]/.test(low[n]!)) n++;
+    const name = low.slice(lt + 1, n);
+    const gt = low.indexOf(">", n);
+    if (name === "" || gt < 0) { i = lt + 1; continue; }
+    if (SKIP_TAGS.has(name)) {
+      const close = low.indexOf(`</${name}`, gt);
+      i = close < 0 ? low.length : close + name.length + 2;
+      continue;
+    }
+    const heading = name === "h1" || name === "h2" || name === "h3";
+    if (heading || (name === "h4" && untitled >= 0)) {
+      const windowEnd = Math.min(low.length, gt + 1 + HEADING_SCAN_MAX);
+      const rel = low.slice(gt + 1, windowEnd).indexOf(`</${name}`);
+      const innerEnd = rel < 0 ? windowEnd : gt + 1 + rel;
+      const text = textOf(src.slice(gt + 1, innerEnd));
+      const aria = attrOf(src.slice(lt, gt), low.slice(lt, gt), "aria-label");
+      if (heading) heads.push(asBeacon(aria || text));
+      if (untitled >= 0) { sections[untitled] = asBeacon(text); untitled = -1; }
+      i = rel < 0 ? gt + 1 : innerEnd;
+      continue;
+    }
+    if (name === "section" && sections.length < READING_SECTIONS_MAX) {
+      const aria = attrOf(src.slice(lt, gt), low.slice(lt, gt), "aria-label");
+      sections.push(asBeacon(aria));
+      untitled = aria === "" ? sections.length - 1 : -1;
+    }
+    i = gt + 1;
+  }
+  if (heads.length >= 2) return { kind: "h", titles: heads.map((t, k) => t || `Section ${k + 1}`) };
+  if (sections.length >= 2) return { kind: "s", titles: sections.map((t, k) => t || `Section ${k + 1}`) };
+  return null;
 }
 
 // --- Storage ------------------------------------------------------------------------------
@@ -139,6 +243,8 @@ export type PersonReading = {
 };
 export type ReadingReport = {
   id: string; days: number; kind: ReadingKind | null; outline: Array<{ index: number; title: string }>;
+  /** page: the owner's own HTML; recipients: as recipient-link visitors' browsers saw them; generic: Section n / Screen n. */
+  titles_from: "page" | "recipients" | "generic";
   visits: number; other_layouts: number; all: SectionStat[]; people: PersonReading[];
 };
 
@@ -148,8 +254,12 @@ export type ReadingReport = {
  * recipient. Visits with another outline (the page changed, or made-up
  * titles) are counted in other_layouts, not mixed in.
  */
-export function buildReadingReport(input: { id: string; days: number; rows: ReadonlyArray<ReadingRow>; links: ReadonlyArray<LinkInfo> }): ReadingReport {
-  const empty: ReadingReport = { id: input.id, days: input.days, kind: null, outline: [], visits: 0, other_layouts: 0, all: [], people: [] };
+export function buildReadingReport(input: {
+  id: string; days: number; rows: ReadonlyArray<ReadingRow>; links: ReadonlyArray<LinkInfo>;
+  /** The outline parsed from the owner's stored page (parseOutline) and its outlineKey, when it has one. */
+  page?: { kind: "h" | "s"; titles: string[]; key: string } | null;
+}): ReadingReport {
+  const empty: ReadingReport = { id: input.id, days: input.days, kind: null, outline: [], titles_from: "generic", visits: 0, other_layouts: 0, all: [], people: [] };
   if (input.rows.length === 0) return empty;
   // Votes: [recipient visits, all visits, newest] per outline key.
   const votes = new Map<string, { named: number; all: number; newest: number; row: ReadingRow }>();
@@ -160,11 +270,20 @@ export function buildReadingReport(input: { id: string; days: number; rows: Read
     if (r.openedAt >= v.newest) { v.newest = r.openedAt; v.row = r; }
     votes.set(r.key, v);
   }
-  const best = [...votes.values()].sort((a, b) => b.named - a.named || b.all - a.all || b.newest - a.newest)[0]!;
+  // Which outline: the page's own when visits saw it; else the one most recipient visits saw
+  // (their tokens can't be forged); else the most common one, but then with no titles at all,
+  // since anyone could have sent them.
+  const own = input.page ? votes.get(input.page.key) : undefined;
+  const best = own ?? [...votes.values()].sort((a, b) => b.named - a.named || b.all - a.all || b.newest - a.newest)[0]!;
   const kind = best.row.kind;
+  const titlesFrom: ReadingReport["titles_from"] = kind === "b" ? "generic" : own !== undefined ? "page" : best.named > 0 ? "recipients" : "generic";
+  const titles = own !== undefined ? input.page!.titles : best.row.titles;
   const rows = input.rows.filter((r) => r.key === best.row.key);
-  const length = kind === "b" ? Math.min(READING_BANDS_MAX, Math.max(...rows.map((r) => r.ms.length))) : best.row.titles.length;
-  const outline = Array.from({ length }, (_, i) => ({ index: i, title: kind === "b" ? `Screen ${i + 1}` : (best.row.titles[i] ?? `Section ${i + 1}`) }));
+  const length = kind === "b" ? Math.min(READING_BANDS_MAX, Math.max(...rows.map((r) => r.ms.length))) : titles.length;
+  const outline = Array.from({ length }, (_, i) => ({
+    index: i,
+    title: kind === "b" ? `Screen ${i + 1}` : titlesFrom === "generic" ? `Section ${i + 1}` : (titles[i] ?? `Section ${i + 1}`),
+  }));
 
   const sum = Array.from({ length }, () => ({ reached: 0, ms: 0 }));
   const names = new Map(input.links.map((l) => [l.token, l.name]));
@@ -195,6 +314,7 @@ export function buildReadingReport(input: { id: string; days: number; rows: Read
     days: input.days,
     kind,
     outline,
+    titles_from: titlesFrom,
     visits: rows.length,
     other_layouts: input.rows.length - rows.length,
     all: outline.map((o, i) => ({

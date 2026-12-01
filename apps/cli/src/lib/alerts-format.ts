@@ -70,6 +70,9 @@ export function channelLines(channels: Channel[], now = Date.now()): string[] {
 /** aired webhooks add: what to print, the signing secret first and clearly. */
 export function addedLines(c: Channel): string[] {
   const out = [`${c.kind === 'slack' ? 'Slack' : 'Webhook'} ${c.id} added: ${clean(c.name)} (${clean(c.url_hint)})`, `Events: ${c.events.map((e) => clean(e)).join(', ')}`]
+  if (c.status === 'paused') {
+    out.push('', 'It sends nothing until you confirm it on the aired website (Dashboard, Settings, Alerts). You were emailed about it.')
+  }
   if (c.secret) {
     out.push(
       '',

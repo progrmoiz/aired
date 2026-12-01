@@ -57,16 +57,17 @@ export async function channelById(db: D1Database, id: string): Promise<Channel |
 /** Add a channel if the account has fewer than `max`: one statement checks and inserts. False at the cap. */
 export async function insertChannel(
   db: D1Database,
-  c: { id: string; ownerId: number; kind: ChannelKind; name: string; sealed: string; urlHint: string; events: string[]; now: number },
+  c: { id: string; ownerId: number; kind: ChannelKind; name: string; sealed: string; urlHint: string; events: string[]; now: number; pausedReason?: string | null },
   max: number,
 ): Promise<boolean> {
+  const paused = typeof c.pausedReason === "string";
   const row = await db
     .prepare(
-      `INSERT INTO alert_channels (id, owner_id, kind, name, sealed, url_hint, events, status, failures, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ? WHERE (SELECT COUNT(*) FROM alert_channels WHERE owner_id = ?) < ?
+      `INSERT INTO alert_channels (id, owner_id, kind, name, sealed, url_hint, events, status, paused_reason, failures, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ? WHERE (SELECT COUNT(*) FROM alert_channels WHERE owner_id = ?) < ?
        RETURNING id`,
     )
-    .bind(c.id, c.ownerId, c.kind, c.name, c.sealed, c.urlHint, c.events.join(","), c.now, c.now, c.ownerId, max)
+    .bind(c.id, c.ownerId, c.kind, c.name, c.sealed, c.urlHint, c.events.join(","), paused ? "paused" : "active", paused ? c.pausedReason : null, c.now, c.now, c.ownerId, max)
     .first<{ id: string }>();
   return row !== null;
 }

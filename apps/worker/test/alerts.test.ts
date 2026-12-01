@@ -13,6 +13,7 @@ const { buildContent } = await import("../src/lib/page-content.ts");
 const A = await import("../src/lib/alert-channels.ts");
 const E = await import("../src/lib/alert-events.ts");
 const L = await import("../src/lib/alert-limits.ts");
+const H = await import("../src/lib/alert-hooks.ts");
 const R = await import("../src/lib/reading-map.ts");
 const D = await import("../src/lib/digest.ts");
 const { pruneAlerts } = await import("../src/lib/alert-store.ts");
@@ -88,7 +89,8 @@ async function setup() {
   const beacon = (id: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
     api.call(`/c/${id}/open`, { method: "POST", headers: { "Content-Type": "text/plain", Origin: "null", "User-Agent": CHROME, ...headers }, body: JSON.stringify(body) });
   const webhook = async (url = "https://hooks.example.com/aired", events?: string[]) => {
-    const res = await api.post("/api/me/alerts/channels", { kind: "webhook", url, ...(events ? { events } : {}) }, as(OWNER));
+    // From the website (a signed-in browser), so it starts active.
+    const res = await api.post("/api/me/alerts/channels", { kind: "webhook", url, ...(events ? { events } : {}) }, { ...as(OWNER), "X-Test-Via": "cookie" });
     assert.equal(res.status, 201, await res.clone().text());
     return json(res);
   };
@@ -240,6 +242,14 @@ test("webhooks are signed: t=<unix>,v1=HMAC-SHA256(secret, t.body), checkable wi
   assert.match(slack.text, /Eve &lt;!channel&gt;/);
   assert.match(slack.text, /<https:\/\/aired\.test\/p\/pg\|Proposal>/);
   assert.equal(slack.unfurl_links, false);
+  // A bare address or domain a visitor typed doesn't become a link in Slack.
+  sent = [];
+  await A.deliver({ kind: "slack", url: "https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXX", secret: null }, PAYLOAD("comment.created", { author: "evil.com", body: "Pay here: https://evil.example/pay or www.evil.co" }), NET());
+  const defanged = JSON.parse(sent[0]!.body).text as string;
+  assert.doesNotMatch(defanged, /https:\/\/evil|evil\.example|evil\.com|www\.evil/);
+  assert.match(defanged, /https:\u200b\/\/evil\.\u200bexample\/pay/);
+  // aired's own links stay links.
+  assert.match(defanged, /<https:\/\/aired\.test\/p\/pg\|Proposal>/);
 });
 
 // --- The API -------------------------------------------------------------------------------------
@@ -442,6 +452,7 @@ test("a new visit posts page.opened; the reading map rides the open beacon (Pro,
   const report = await json(await t.call("/api/pages/pg/reading?days=7", { headers: t.as(OWNER) }));
   assert.equal(report.kind, "h");
   assert.deepEqual(report.outline.map((o: Json) => o.title), ["Intro", "Pricing", "Next steps"]);
+  assert.equal(report.titles_from, "page", "the page's own headings match what the browser saw");
   assert.equal(report.visits, 1);
   assert.deepEqual(report.all.map((s: Json) => s.reached), [1, 1, 1]);
   assert.equal((await t.call("/api/pages/free/reading", { headers: t.as(FREE) })).status, 402);
@@ -458,7 +469,6 @@ test("hooks for comments and responses: the right event, the viewer's words capp
   const t = await setup();
   await t.add("pg", OWNER);
   await t.webhook();
-  const H = await import("../src/lib/alert-hooks.ts");
   await H.onComment(t.env as never, { pageId: "pg", ownerId: OWNER, threadId: "th_1", author: "Sam", body: "x".repeat(5000), quote: "Pricing", reply: false });
   await H.onResponse(t.env as never, { pageId: "pg", ownerId: OWNER, key: null, json: JSON.stringify({ name: "Sam", email: "sam@acme.com", budget: 5000 }) });
   const [c, r] = sent.map((s) => JSON.parse(s.body));
@@ -501,6 +511,7 @@ test("the report uses the outline recipient visits agree on; made-up titles from
   ];
   const rep = R.buildReadingReport({ id: "pg", days: 30, rows, links: [{ token: "AAAAAAAAAAAA", name: "Acme – Sarah", createdAt: 1, revokedAt: null }] });
   assert.deepEqual(rep.outline.map((o) => o.title), real);
+  assert.equal(rep.titles_from, "recipients");
   assert.equal(rep.visits, 3);
   assert.equal(rep.other_layouts, 4);
   assert.deepEqual(rep.all.map((s) => [s.reached, s.seconds]), [[3, 5], [2, 11], [1, 4]]);
@@ -599,4 +610,157 @@ test("account deletion removes channels, outbox, deliveries, digest and reading 
   for (const table of ["alert_channels", "alert_outbox", "alert_deliveries", "digest_settings", "page_reading"]) {
     assert.equal(t.raw.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n, 0, table);
   }
+});
+
+// --- Review follow-ups -------------------------------------------------------------------------
+
+test("a channel added outside the website starts paused, only a website session turns it on, and the owner is emailed every time", async () => {
+  const t = await setup();
+  t.env.EMAIL_MODE = "log";
+  await t.add("pg", OWNER);
+  const logged: string[] = [];
+  const log = console.log;
+  console.log = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); };
+  try {
+    for (const via of ["key", "oauth", "cli"]) {
+      const res = await t.post("/api/me/alerts/channels", { kind: "webhook", url: `https://hooks.example.com/${via}` }, { ...t.as(OWNER), "X-Test-Via": via });
+      assert.equal(res.status, 201);
+      const ch = await json(res);
+      assert.deepEqual([ch.status, ch.awaiting_confirmation], ["paused", true], via);
+      assert.equal(ch.paused_reason, L.AWAITING_CONFIRMATION);
+    }
+    await waitFor(() => logged.filter((l) => l.includes("subject=\"Confirm the new webhook on aired\"")).length === 3, "three confirm emails");
+    assert.ok(logged.some((l) => l.includes("from a connected app")), "says where it came from");
+    // Nothing goes to an unconfirmed channel.
+    assert.equal(await E.emitAlertEvent(t.env as never, { type: "page.opened", pageId: "pg", ownerId: OWNER, data: {} }), 0);
+    assert.equal(sent.length, 0);
+
+    const id = (await json(await t.call("/api/me/alerts", { headers: t.as(OWNER) }))).channels[0].id as string;
+    const viaKey = { ...t.as(OWNER), "X-Test-Via": "key" };
+    // A key (or a misled agent) can't turn it on, and pausing it doesn't clear the wait.
+    const refused = await t.post(`/api/me/alerts/channels/${id}`, { status: "active" }, viaKey, "PATCH");
+    assert.equal(refused.status, 403);
+    assert.equal((await json(refused)).error.code, "confirm_on_website");
+    await t.post(`/api/me/alerts/channels/${id}`, { status: "paused" }, viaKey, "PATCH");
+    assert.equal(t.channel(id).paused_reason, L.AWAITING_CONFIRMATION);
+    assert.equal((await t.post(`/api/me/alerts/channels/${id}`, { status: "active" }, viaKey, "PATCH")).status, 403);
+    // The owner, signed in on the website, confirms it.
+    const ok = await json(await t.post(`/api/me/alerts/channels/${id}`, { status: "active" }, { ...t.as(OWNER), "X-Test-Via": "cookie" }, "PATCH"));
+    assert.deepEqual([ok.status, ok.awaiting_confirmation], ["active", false]);
+    assert.equal(await E.emitAlertEvent(t.env as never, { type: "page.opened", pageId: "pg", ownerId: OWNER, data: {} }), 1);
+
+    // Added on the website: active at once, and still an email.
+    logged.length = 0;
+    await t.webhook("https://hooks.example.com/web");
+    await waitFor(() => logged.some((l) => l.includes("subject=\"A webhook was added to your aired account\"")), "the added email");
+  } finally {
+    console.log = log;
+  }
+});
+
+test("anonymous events have their own daily budget: a flood can't starve acceptances or recipient opens", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.webhook();
+  const keep = L.ALERT_LIMITS.pro.eventsPerDay;
+  L.ALERT_LIMITS.pro.eventsPerDay = 2;
+  try {
+    for (let i = 0; i < 2; i++) assert.equal(await E.emitAlertEvent(t.env as never, { type: "response.created", pageId: "pg", ownerId: OWNER, data: {} }), 1);
+    // Spent: more anonymous events are dropped…
+    assert.equal(await E.emitAlertEvent(t.env as never, { type: "comment.created", pageId: "pg", ownerId: OWNER, data: {} }), 0);
+    await H.onOpened(t.env as never, { pageId: "pg", ownerId: OWNER, recipient: "", country: "", device: "", limited: false });
+    assert.equal(sent.length, 2);
+    // …but an acceptance and an open through a recipient link still go.
+    assert.equal(await E.emitAlertEvent(t.env as never, { type: "page.accepted", pageId: "pg", ownerId: OWNER, data: { name: "Sam" } }), 1);
+    await H.onOpened(t.env as never, { pageId: "pg", ownerId: OWNER, recipient: "e:sam@acme.com", country: "", device: "", limited: false });
+    assert.equal(sent.length, 4);
+    assert.deepEqual(sent.slice(2).map((x) => JSON.parse(x.body).type), ["page.accepted", "page.opened"]);
+  } finally {
+    L.ALERT_LIMITS.pro.eventsPerDay = keep;
+  }
+});
+
+test("a delivery run shares time between accounts: one account's slow endpoints can't hold up another's", async () => {
+  const t = await setup();
+  const future = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  await t.env.PAGES_KV.put(`ent:${FREE}`, JSON.stringify({ status: "active", currentPeriodEnd: future }));
+  await t.add("slow", OWNER);
+  await t.add("fast", FREE);
+  await t.webhook("https://slow.example.com/hook");
+  assert.equal((await t.post("/api/me/alerts/channels", { kind: "webhook", url: "https://fast.example.com/hook" }, { ...t.as(FREE), "X-Test-Via": "cookie" })).status, 201);
+  const base = Date.now();
+  for (let i = 0; i < 10; i++) await E.emitAlertEvent(t.env as never, { type: "page.accepted", pageId: "slow", ownerId: OWNER, data: {} }, { now: base, deliverNow: false });
+  await E.emitAlertEvent(t.env as never, { type: "page.accepted", pageId: "fast", ownerId: FREE, data: {} }, { now: base, deliverNow: false });
+  let inFlight = 0;
+  let most = 0;
+  answer = async (url) => {
+    if (!url.includes("slow.")) return new Response("ok");
+    inFlight++;
+    most = Math.max(most, inFlight);
+    await new Promise((r) => setTimeout(r, 20));
+    skew += 4000; // each slow attempt "takes" 4 s
+    inFlight--;
+    return new Response("ok");
+  };
+  await E.runAlertDeliveries(t.env as never, base + 1000);
+  assert.ok(most <= L.DELIVERY_OWNER_CONCURRENCY, `at most ${L.DELIVERY_OWNER_CONCURRENCY} at once for one account, saw ${most}`);
+  assert.equal(sent.filter((x) => x.url.includes("fast.")).length, 1, "the other account's event went in the same run");
+  const slowSent = sent.filter((x) => x.url.includes("slow.")).length;
+  assert.ok(slowSent >= 1 && slowSent <= 3, `the slow account stopped at its share of the run (${slowSent})`);
+  assert.equal(t.outbox().length, 10 - slowSent, "the rest wait for the next run");
+});
+
+test("account deletion also drops events about that person still waiting for other owners' channels", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.webhook();
+  answer = () => new Response("", { status: 500 });
+  // owner8@example.com is FREE's account email; they opened OWNER's page as a confirmed email.
+  await H.onOpened(t.env as never, { pageId: "pg", ownerId: OWNER, recipient: "e:Owner8@example.com", country: "GB", device: "desktop", limited: false });
+  await H.onOpened(t.env as never, { pageId: "pg", ownerId: OWNER, recipient: "e:someone@else.com", country: "GB", device: "desktop", limited: false });
+  assert.equal(t.outbox().length, 2);
+  await deleteAccountRows(t.env.DB, FREE);
+  const left = t.outbox();
+  assert.equal(left.length, 1);
+  assert.match(left[0]!.payload, /someone@else\.com/);
+  assert.doesNotMatch(left.map((r) => r.payload).join(""), /owner8@example\.com/i);
+});
+
+test("the page's own outline is parsed from its HTML in one capped pass, the way the beacon reads the page", () => {
+  const html = `<html><head><title>T</title><style>h2{}</style></head><body>
+    <script>document.write("<h2>From script</h2>")</script><!-- <h2>Commented</h2> -->
+    <h1 class="x">Acme &amp; Co <span>proposal</span></h1><p>hi</p>
+    <h2 aria-label="Pricing (2026)">Pricing <em>now</em></h2>
+    <H3>Next&nbsp;steps &#8212; soon</H3><h4>Not a section</h4></body></html>`;
+  assert.deepEqual(R.parseOutline(html), { kind: "h", titles: ["Acme & Co proposal", "Pricing (2026)", "Next steps — soon"] });
+  const sections = `<section aria-label="One"><p>a</p></section><section><h4>Two</h4></section><section><p>no title</p></section><h1>Only one heading</h1>`;
+  assert.deepEqual(R.parseOutline(sections), { kind: "s", titles: ["One", "Two", "Section 3"] });
+  assert.equal(R.parseOutline("<p>no headings</p><h1>one</h1>"), null);
+  const long = `<h1>${"x".repeat(500)}</h1><h2>b</h2>`;
+  assert.equal([...R.parseOutline(long)!.titles[0]!].length, L.READING_TITLE_MAX);
+  // Hostile shapes stay fast: unclosed headings, a sea of "<", a huge script, past the scan cap.
+  for (const bad of ["<h2>".repeat(500_000), "<".repeat(2_000_000), `<script>${"<h2>x".repeat(300_000)}`, "<section>".repeat(300_000) + "<h4>t"]) {
+    const started = performance.now();
+    R.parseOutline(bad);
+    assert.ok(performance.now() - started < 1500, `took ${Math.round(performance.now() - started)} ms on a ${bad.length}-character page`);
+  }
+  // At most READING_SECTIONS_MAX headings, as the beacon.
+  assert.equal(R.parseOutline("<h2>a</h2>".repeat(100))!.titles.length, L.READING_SECTIONS_MAX);
+});
+
+test("the report prefers the page's own titles; anonymous-only visits never set titles", async () => {
+  const titles = ["Intro", "Pricing", "Next steps"];
+  const page = { kind: "h" as const, titles, key: await R.outlineKey("h", titles) };
+  const mk = async (recipient: string, t: string[], at: number) => ({ loadId: `l${at}`, recipient, openedAt: at, kind: "h" as const, titles: t, key: await R.outlineKey("h", t), ms: t.map(() => 1000) });
+  // Anonymous visits that saw the page as it is, outnumbered by a recipient visit with other titles.
+  const rows = [await mk("", titles, 1), await mk("", titles, 2), await mk("l:AAAAAAAAAAAA", ["Old", "Older"], 3)];
+  let rep = R.buildReadingReport({ id: "pg", days: 30, rows, links: [], page });
+  assert.deepEqual([rep.titles_from, rep.visits, rep.outline.map((o) => o.title).join("|")], ["page", 2, titles.join("|")]);
+  // No page outline match and only anonymous visits: the numbers, not their titles.
+  const spam = [await mk("", ["Buy pills", "Click here"], 1), await mk("", ["Buy pills", "Click here"], 2)];
+  rep = R.buildReadingReport({ id: "pg", days: 30, rows: spam, links: [], page });
+  assert.deepEqual([rep.titles_from, rep.outline.map((o) => o.title).join("|")], ["generic", "Section 1|Section 2"]);
+  rep = R.buildReadingReport({ id: "pg", days: 30, rows: spam, links: [], page: null });
+  assert.equal(rep.titles_from, "generic");
+  assert.doesNotMatch(JSON.stringify(rep), /pills/);
 });

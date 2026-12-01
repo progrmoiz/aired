@@ -9,17 +9,17 @@ import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { pageFor } from "../lib/pages-service.ts";
 import { sourcesKeySet } from "../lib/source-secrets.ts";
 import { assertPublicHost, dohResolver, SourceFetchError } from "../lib/source-net.ts";
-import { ALERT_EVENTS } from "../lib/alert-limits.ts";
+import { ALERT_EVENTS, AWAITING_CONFIRMATION } from "../lib/alert-limits.ts";
 import {
   CHANNEL_ID, checkSlackUrl, checkWebhookUrl, cleanChannelName, newChannelId, newSigningSecret, parseEvents, type ChannelKind,
 } from "../lib/alert-channels.ts";
-import { alertNet, openChannel, sealChannel, sendTest } from "../lib/alert-events.ts";
+import { alertNet, later, openChannel, sealChannel, sendTest, tellOwnerAdded } from "../lib/alert-events.ts";
 import {
   deleteChannel, getChannel, getDigest, insertChannel, listChannels, listDeliveries, setDigest, turnOffDigest, updateChannel, type Channel, type Delivery, type DigestSetting,
 } from "../lib/alert-store.ts";
 import { checkDigestOff, nextDigestAt, validTimezone } from "../lib/digest.ts";
 import { ownerEmail, listLinks } from "../lib/opens-store.ts";
-import { buildReadingReport, readingRows } from "../lib/reading-map.ts";
+import { buildReadingReport, outlineKey, parseOutline, readingRows } from "../lib/reading-map.ts";
 
 /**
  * Alerts beyond email (lib/alert-channels.ts, lib/alert-events.ts), the digest
@@ -75,7 +75,7 @@ const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOStrin
 function channelOut(ch: Channel) {
   return {
     id: ch.id, kind: ch.kind, name: ch.name, url_hint: ch.urlHint, events: ch.events, status: ch.status, paused_reason: ch.pausedReason,
-    failures: ch.failures, signed: ch.kind === "webhook", created_at: iso(ch.createdAt), last_success_at: iso(ch.lastSuccessAt), last_failure_at: iso(ch.lastFailureAt),
+    failures: ch.failures, signed: ch.kind === "webhook", awaiting_confirmation: ch.status === "paused" && ch.pausedReason === AWAITING_CONFIRMATION, created_at: iso(ch.createdAt), last_success_at: iso(ch.lastSuccessAt), last_failure_at: iso(ch.lastFailureAt),
   };
 }
 
@@ -146,10 +146,14 @@ alertsApi.post("/me/alerts/channels", async (c) => {
   try {
     const sealed = await sealChannel(c.env, id, check.url, secret);
     const now = Date.now();
-    const ok = await insertChannel(c.env.DB, { id, ownerId: uid, kind: kind as ChannelKind, name, sealed, urlHint: check.hint, events: events.events, now }, ent.alerts.channels);
+    // Outside the website (API key, CLI, a connected app) it starts paused until the owner confirms it there.
+    const web = c.get("via") === "cookie";
+    const ok = await insertChannel(c.env.DB, { id, ownerId: uid, kind: kind as ChannelKind, name, sealed, urlHint: check.hint, events: events.events, now, pausedReason: web ? null : AWAITING_CONFIRMATION }, ent.alerts.channels);
     if (!ok) return apiError(c, 409, "limit_reached", `You have ${ent.alerts.channels} alert channels, the most an account can have.`, { limit: ent.alerts.channels });
-    const ch = await getChannel(c.env.DB, uid, id);
-    return c.json({ ...channelOut(ch!), ...(secret !== null ? { secret } : {}) }, 201);
+    const ch = (await getChannel(c.env.DB, uid, id))!;
+    // The owner hears about every new channel, wherever it was added from.
+    later(c, tellOwnerAdded(c.env, ch, c.get("via")));
+    return c.json({ ...channelOut(ch), ...(secret !== null ? { secret } : {}) }, 201);
   } catch (err) {
     return unavailable(c, "alert_channel_create_failed", err);
   }
@@ -183,10 +187,15 @@ alertsApi.patch("/me/alerts/channels/:channel", async (c) => {
   }
   if (body.status !== undefined) {
     if (body.status !== "active" && body.status !== "paused") return apiError(c, 400, "invalid_input", "status must be active or paused", { field: "status" });
+    const awaiting = own.ch.status === "paused" && own.ch.pausedReason === AWAITING_CONFIRMATION;
+    if (awaiting && body.status === "active" && c.get("via") !== "cookie") {
+      return apiError(c, 403, "confirm_on_website", "Confirm this channel on the aired website (Settings, Alerts). It was added outside the website, so only a signed-in browser can turn it on.");
+    }
     if (body.status === "active" && (await getEntitlements(c.env, own.uid)).alerts.channels <= 0) {
       return locked(c, "alert_channels", "alerts", "Slack and webhook alerts are part of Pro.");
     }
-    change.status = body.status;
+    // Pausing one that waits for confirmation keeps it waiting (its reason isn't replaced).
+    if (!(awaiting && body.status === "paused")) change.status = body.status;
   }
   try {
     const ch = await updateChannel(c.env.DB, own.uid, own.ch.id, change, Date.now());
@@ -309,9 +318,16 @@ alertsApi.get("/pages/:id/reading", async (c) => {
   const ent = await getEntitlements(c.env, uid);
   if (!ent.alerts.readingMap) return locked(c, "reading_map", "reading-map", "The reading map is part of Pro: see which sections each person reached and how long they spent on each.");
   try {
-    const [rows, links] = await Promise.all([readingRows(c.env.DB, id, uid, Date.now() - days * 86_400_000), listLinks(c.env.DB, id, uid)]);
+    const [rows, links, stored] = await Promise.all([
+      readingRows(c.env.DB, id, uid, Date.now() - days * 86_400_000),
+      listLinks(c.env.DB, id, uid),
+      // The owner's own HTML: the titles to trust when visits saw the same outline.
+      c.env.PAGES_BUCKET.get(`pages/${id}/index.html`).then((o) => (o === null ? null : o.text())).catch(() => null),
+    ]);
+    const parsed = stored === null ? null : parseOutline(stored);
+    const page = parsed === null ? null : { ...parsed, key: await outlineKey(parsed.kind, parsed.titles) };
     c.header("Cache-Control", "private, no-store");
-    return c.json(buildReadingReport({ id, days, rows, links }));
+    return c.json(buildReadingReport({ id, days, rows, links, page }));
   } catch (err) {
     return unavailable(c, "reading_report_failed", err);
   }
