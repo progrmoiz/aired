@@ -1418,3 +1418,25 @@ test("Accept on a site: every page of the site links the version of its index.ht
     assert.ok(html.includes(`/p/${id}/accept?v=${version}`), `${path} links the site's version`);
   }
 });
+
+test("a site behind the lead gate: no file before the form; after it, the site under a grant", async () => {
+  const t = await setup({ billing: true });
+  proOwner(t, 7);
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = res.body.id as string;
+  setClosing(t, id, { lead: { company: false } });
+  assert.equal((await t.fetch(`/p/${id}/assets/app.css`)).status, 403, "files wait for the form");
+  const gate = await t.fetch(`/p/${id}/`);
+  assert.ok((await gate.text()).includes("lead-form"));
+  const { leadCookieName, leadCookieValue } = await import("../src/lib/closing.ts");
+  const cookie = `${leadCookieName(id)}=${await leadCookieValue(t.env.SESSION_SECRET, id, "sam@acme.io", Math.floor(Date.now() / 1000) + 3600)}`;
+  const into = await t.fetch(`/p/${id}/`, { headers: { Cookie: cookie } });
+  assert.equal(into.status, 302);
+  const loc = into.headers.get("Location")!;
+  assert.match(loc, new RegExp(`^/p/${id}/~\\d+\\.[A-Za-z0-9_-]+/$`));
+  assert.equal((await t.fetch(`${loc}assets/app.css`)).status, 200);
+  // Turning the gate off ends the grants made under it.
+  setClosing(t, id, { lead: null });
+  const after = await t.fetch(`${loc}assets/app.css`);
+  assert.notEqual(after.status, 200);
+});

@@ -62,7 +62,10 @@ function b64url(bytes: Uint8Array): string {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export type GrantGate = { pin: string | null; access?: "people" | null | undefined; reads: number | null };
+export type GrantGate = { pin: string | null; access?: "people" | null | undefined; reads: number | null; closing?: { lead: unknown } | null };
+
+/** The page asks for name and email first (lib/access-list.ts leadGated, inlined: no imports here). */
+const leadOn = (gate: GrantGate): boolean => gate.access !== "people" && gate.closing != null && gate.closing.lead != null;
 
 /**
  * What else a grant is tied to: the people list as it is now, the visitor's
@@ -118,17 +121,20 @@ async function mac(secret: string, id: string, exp: number, gate: GrantGate, bin
   // A room grant: a different message, so a plain grant never passes for one, nor a locked site's for an unlocked one's.
   const rooms = room === null ? "" : room.lock === null ? `\nroom-visit\n${viaText(room.via)}` : `\nrooms\n${viaText(room.via)}\n${room.lock}`;
   const host = bind.host ? `\nhost\n${bind.host}` : "";
-  const msg = `aired-site-grant\n${id}\n${exp}\n${gate.pin ?? ""}\n${people}\n${gate.reads ?? ""}\n${net}${rooms}${host}`;
+  // A lead gate (lib/lead-gate.ts) too: grants minted before it was turned on or off end with it.
+  const lead = leadOn(gate) ? "\nlead" : "";
+  const msg = `aired-site-grant\n${id}\n${exp}\n${gate.pin ?? ""}\n${people}\n${gate.reads ?? ""}\n${net}${rooms}${host}${lead}`;
   const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(msg)));
   return b64url(sig.subarray(0, 18));
 }
 
 /**
  * Whether a site page needs a grant for its files: a PIN, "only these
- * people", a view limit, or a lock to data rooms (`roomLocked`, from D1).
+ * people", a view limit, a lock to data rooms (`roomLocked`, from D1), or
+ * the lead gate (name and email first), so no file loads before the form.
  */
 export function siteNeedsGrant(meta: GrantGate, roomLocked = false): boolean {
-  return meta.pin !== null || meta.access === "people" || meta.reads !== null || roomLocked;
+  return meta.pin !== null || meta.access === "people" || meta.reads !== null || roomLocked || leadOn(meta);
 }
 
 /** A grant segment (without the ~), good for grantSeconds(gate). `room` for a site locked to rooms. */
