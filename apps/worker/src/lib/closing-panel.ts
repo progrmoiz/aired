@@ -40,6 +40,8 @@ export type ClosingPanelConfig = {
   owner: boolean;
   /** The version of the page being served (lib/closing.ts versionOf): the accept window signs this one or none. */
   version: string;
+  /** The data room item link (?rk=) the page was opened with: a page locked to rooms accepts only through it. */
+  roomLink?: string | null;
 };
 
 const CSS = `
@@ -83,7 +85,7 @@ export function closingPanelScript(cfg: ClosingPanelConfig): string {
     click: cfg.token === null ? null : `${cfg.origin}/c/${encodeURIComponent(cfg.id)}/closing/cta`,
     token: cfg.token,
     cta: cfg.cta,
-    accept: cfg.accept === null || full ? null : { label: cfg.accept.label, href: `${cfg.origin}/p/${encodeURIComponent(cfg.id)}/accept?v=${encodeURIComponent(cfg.version)}` },
+    accept: cfg.accept === null || full ? null : { label: cfg.accept.label, href: `${cfg.origin}/p/${encodeURIComponent(cfg.id)}/accept?v=${encodeURIComponent(cfg.version)}${cfg.roomLink ? `&rk=${encodeURIComponent(cfg.roomLink)}` : ""}` },
     done: acceptedWords(cfg),
     owner: cfg.owner,
     css: CSS,
@@ -128,6 +130,8 @@ export async function closingPanelFor(opts: {
   viewerId: number | null;
   gate: string | null;
   version: string;
+  /** The room item link the page was opened with, if any (ClosingPanelConfig.roomLink). */
+  roomLink?: string | null;
   recipient: string;
   accepted: () => Promise<Array<{ name: string; at: number }>>;
   nowMs: number;
@@ -151,6 +155,6 @@ export async function closingPanelFor(opts: {
     origin: opts.origin, id: opts.id, token, cta,
     accept: accept === null ? null : { label: accept.label, signers: accept.signers, show: accept.show },
     accepted: accept !== null && accept.show ? list.map((a) => shortName(a.name)).filter((n) => n !== "") : [],
-    count: list.length, owner, version: opts.version,
+    count: list.length, owner, version: opts.version, roomLink: opts.roomLink ?? null,
   });
 }

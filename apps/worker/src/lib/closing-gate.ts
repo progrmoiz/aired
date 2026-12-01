@@ -28,7 +28,7 @@ var n=$("name").value.trim(),m=$("email").value.trim();
 if(!n){$("err").textContent="Add your name.";$("name").focus();return}
 if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(m)){$("err").textContent="Enter your email address.";$("email").focus();return}
 var b=$("go");b.disabled=true;b.textContent="Opening…";
-try{var r=await fetch(${path},{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:n,email:m}),credentials:"same-origin"});
+try{var r=await fetch(${path}+location.search,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:n,email:m}),credentials:"same-origin"});
 if(r.ok){location.reload();return}var j={};try{j=await r.json()}catch(x){}
 $("err").textContent=(typeof j.error==="string"?j.error:j.error&&j.error.message)||"Could not open the page. Try again."}
 catch(x){$("err").textContent="Could not reach aired. Check your connection and try again."}

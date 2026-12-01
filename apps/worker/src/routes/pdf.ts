@@ -174,7 +174,7 @@ function unavailable(err: BrowserUnavailable): Response {
  * page's button carries), the email-code cookie of someone still on the list,
  * and the lead cookie when the page asks for name and email first. Not for the owner, who is let in before this.
  */
-export async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage): Promise<boolean | Response> {
+export async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage, opts: { downloads: boolean } = { downloads: true }): Promise<boolean | Response> {
   const { row } = page;
   const nowSec = Math.floor(Date.now() / 1000);
   if (
@@ -189,8 +189,9 @@ export async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage):
     if (gate instanceof Response) return gate.status === 503 ? gate : false;
   }
   // Data rooms (routes/rooms.ts): a page locked to rooms, or in a room with
-  // downloads off, has no visitor exports. A D1 error refuses too.
-  if (row.ownerId !== null) {
+  // downloads off, has no visitor exports. A D1 error refuses too. Not for
+  // the accept window (downloads: false), which checks rooms itself.
+  if (opts.downloads && row.ownerId !== null) {
     const rules = await roomRulesFor(c, row.id).catch(() => ({ roomOnly: true, noDownload: true }));
     if (rules.roomOnly || rules.noDownload) return false;
   }

@@ -40,6 +40,7 @@ import { CLOSING_WRITE_LIMITS, LEAD_COOKIE_SECONDS, RECEIPT_LINK_SECONDS } from 
 import { acceptedSummary, getAcceptance, insertAcceptance, insertCtaClick, upsertLead, type AcceptanceRow } from "../lib/closing-store.ts";
 import { receiptResponse, sendAcceptanceAlert } from "./closing.ts";
 import { callerOf, viewerUnlocked } from "./pdf.ts";
+import { roomRulesFor, roomVisitFor } from "./rooms.ts";
 
 /**
  * Closing tools, the viewer's side (lib/closing.ts has the rules):
@@ -227,14 +228,33 @@ async function acceptable(c: Ctx, id: string): Promise<{ page: LoadedPage; owner
 }
 
 /**
+ * A page locked to data rooms (lib/room-lock.ts) opens only through a live
+ * room that holds it, and so do its accept window and lead form: they need
+ * the room's item link (?rk=, carried from the page) like the page itself.
+ * True when the page isn't locked or the link is good, false when it's
+ * refused, null on a D1 error (fail closed).
+ */
+async function roomOnlyAllows(c: Ctx, id: string, ownerId: number | null): Promise<boolean | null> {
+  if (ownerId === null) return true;
+  try {
+    if (!(await roomRulesFor(c, id)).roomOnly) return true;
+    return (await roomVisitFor(c, id, ownerId)) !== null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Whether this browser may accept: the same PIN, list and lead cookies as
  * the page (routes/pdf.ts viewerUnlocked; Path=/p/<id> covers /p/<id>/accept),
  * and on an "only these people" page the email it confirmed.
  */
 async function acceptAccess(c: Ctx, page: LoadedPage): Promise<{ ok: true; email: string | null } | { ok: false; status: 403 | 503 }> {
-  const unlocked = await viewerUnlocked(c, page);
+  const unlocked = await viewerUnlocked(c, page, { downloads: false });
   if (unlocked instanceof Response) return { ok: false, status: 503 };
   if (!unlocked) return { ok: false, status: 403 };
+  const inRoom = await roomOnlyAllows(c, page.row.id, page.row.ownerId);
+  if (inRoom !== true) return { ok: false, status: inRoom === null ? 503 : 403 };
   if (page.row.access !== "people") return { ok: true, email: null };
   const gate = await accessGate(c, page.row.id, page.row.ownerId);
   if (gate instanceof Response) return { ok: false, status: gate.status === 503 ? 503 : 403 };
@@ -381,6 +401,13 @@ closingViewer.post("/p/:id/lead", async (c) => {
   const lead = meta.closing?.lead ?? null;
   const ent = await getEntitlements(c.env, meta.ownerId);
   if (lead === null || !ent.closing.leads || meta.access === "people") return apiError(c, 409, "lead_off", "This page doesn't ask for your details any more. Reload it.");
+  // A page locked to rooms: only through a room, like the page (the form posts the room link it was opened with).
+  const user = c.get("user");
+  if (user === null || user === undefined || user.id !== meta.ownerId) {
+    const inRoom = await roomOnlyAllows(c, id, meta.ownerId);
+    if (inRoom === null) return unavailable(c);
+    if (!inRoom) return apiError(c, 403, "room_only", "This page opens only through its data room.");
+  }
   // The form comes after the PIN (the page asks for the PIN first), and not once the page's views are used up.
   if (meta.pin !== null && !(await verifyPinCookie(c.env.SESSION_SECRET, id, getCookie(c, `pin_${id}`), Math.floor(Date.now() / 1000)))) {
     return apiError(c, 403, "pin_required", "Enter the page's PIN first. Reload the page.");

@@ -79,7 +79,7 @@ if(!b.name){err.textContent="Add your full name.";$("name").focus();return}if(!b
 if(!b.signature){err.textContent="Type your name to sign.";$("sig").focus();return}if(!b.agree){err.textContent="Tick \\u201cI agree\\u201d to accept.";return}
 if(!$("pad").hidden&&strokes.length)b.drawn=strokes.filter(function(s){return s.length>=2});
 var go=$("go");go.disabled=true;go.textContent="Accepting\\u2026";
-try{var r=await fetch("/p/"+encodeURIComponent(C.id)+"/accept",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"same-origin"});var j={};try{j=await r.json()}catch(x){}
+try{var r=await fetch("/p/"+encodeURIComponent(C.id)+"/accept"+location.search,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),credentials:"same-origin"});var j={};try{j=await r.json()}catch(x){}
 if(r.ok){$("step-form").hidden=true;$("step-done").hidden=false;$("done-name").textContent=j.acceptance.name;var a=$("receipt");a.href=j.receipt_url;return}
 err.textContent=(typeof j.error==="string"?j.error:j.error&&j.error.message)||"Could not accept. Try again."}
 catch(x){err.textContent="Could not reach aired. Check your connection and try again."}

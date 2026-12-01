@@ -870,3 +870,50 @@ test("closing tools on a page locked to a room: the bar's calls pass the gate th
   assert.equal(click.status, 204);
   assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM page_cta_clicks WHERE page_id = 'ctapage1'").get() as Json).n, 1);
 });
+
+test("Accept and the lead form on a page locked to a room: only through the room; a room with downloads off doesn't stop accepting", async () => {
+  const t = await setup({ pro: [OWNER] });
+  const signer = { name: "Dana Client", email: "dana@acme.com", signature: "Dana Client", agree: true };
+  const acceptPost = (path: string, body: Record<string, unknown>) =>
+    t.call(path, { method: "POST", headers: { "Content-Type": "application/json", Origin: "null", "Sec-Fetch-Site": "same-origin", "User-Agent": CHROME, "CF-Connecting-IP": "203.0.113.9" }, body: JSON.stringify(body) });
+  const formToken = (html: string) => /"token":"(a1\.[^"]+)"/.exec(html)?.[1] ?? null;
+  await t.addPage("locked01", OWNER);
+  assert.equal((await t.post("/api/pages/locked01/closing", { accept: { signers: 2 } }, t.as(OWNER), "PUT")).status, 200);
+  const room = (await makeRoom(t, { name: "Deal", items: ["locked01"], room_only: true })).body;
+  const D2 = await import("../src/lib/closing.ts");
+  const version = D2.versionOf((await t.bucket.head("pages/locked01/index.html"))!.etag);
+  // Outside the room: no window.
+  const outside = await t.view(`/p/locked01/accept?v=${version}`);
+  assert.equal(outside.res.status, 403);
+  assert.equal(formToken(outside.html), null);
+  // Inside: the page's Accept link carries the room link, and the window and its post take it.
+  const links = itemLinks((await t.view(`/r/${room.id}`)).html);
+  const page = await t.view(t.pathOf(links.get("locked01")!));
+  const href = /"href":"(https:\/\/aired\.test\/p\/locked01\/accept\?[^"]+)"/.exec(page.html)?.[1];
+  assert.ok(href && href.includes("&rk="), "the Accept link keeps the room");
+  const win = await t.view(t.pathOf(href!));
+  assert.equal(win.res.status, 200);
+  const tok = formToken(win.html);
+  assert.ok(tok);
+  const search = new URL(href!).search;
+  assert.equal((await acceptPost(`/p/locked01/accept`, { t: tok, ...signer })).status, 403, "the post needs the room link too");
+  assert.equal((await acceptPost(`/p/locked01/accept${search}`, { t: tok, ...signer })).status, 201);
+
+  // The lead form on a locked page: refused without the room link.
+  await t.post("/api/pages/locked01/closing", { lead: { company: false } }, t.as(OWNER), "PUT");
+  const leadPost = (path: string) => t.call(path, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://aired.test" }, body: JSON.stringify({ name: "Sam", email: "sam@acme.io" }) });
+  const refused = await leadPost("/p/locked01/lead");
+  assert.equal(refused.status, 403);
+  const body = await json(refused);
+  assert.equal(body.code ?? body.error?.code, "room_only");
+  assert.equal((await leadPost(`/p/locked01/lead?rk=${new URL(links.get("locked01")!).searchParams.get("rk")}`)).status, 200);
+
+  // A room with downloads off (the page isn't locked to it): the plain link still accepts.
+  await t.addPage("open0001", OWNER);
+  await t.post("/api/pages/open0001/closing", { accept: { signers: 1 } }, t.as(OWNER), "PUT");
+  await makeRoom(t, { name: "Read only", items: ["open0001"], room_only: false, allow_download: false });
+  const v2 = D2.versionOf((await t.bucket.head("pages/open0001/index.html"))!.etag);
+  const plain = await t.view(`/p/open0001/accept?v=${v2}`);
+  assert.equal(plain.res.status, 200);
+  assert.ok(formToken(plain.html), "downloads off isn't a reason to refuse accepting");
+});
