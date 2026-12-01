@@ -46,6 +46,8 @@ export async function deleteAccountRows(
     // Slack/webhook events about their opens still waiting to go to other owners' channels name
     // the confirmed email: those go (migrations/0047_alerts_reading_map.sql).
     db.prepare(`DELETE FROM alert_outbox WHERE event = 'page.opened' AND json_extract(payload, '$.data.recipient.kind') = 'email' AND lower(json_extract(payload, '$.data.recipient.name')) IN (${theirEmails})`).bind(uid, uid),
+    // And acceptances they made on other owners' pages (closing tools), which carry their name and email.
+    db.prepare(`DELETE FROM alert_outbox WHERE event = 'page.accepted' AND lower(json_extract(payload, '$.data.email')) IN (${theirEmails})`).bind(uid, uid),
     // What viewers saved on the account's pages, and their live data: the
     // pages become anonymous, and anonymous pages hold no responses.
     db.prepare('DELETE FROM responses WHERE owner_id = ?').bind(uid),

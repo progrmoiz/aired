@@ -868,3 +868,15 @@ test("after a page changes owner, events still queued for the previous owner's c
   assert.equal(sent.length, before, "nothing about the page reaches the old owner's webhook");
   assert.equal(t.outbox().length, 0);
 });
+
+test("account deletion also drops acceptances that person made, still waiting for other owners' channels", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.webhook();
+  answer = () => new Response("", { status: 500 });
+  await E.emitAlertEvent(t.env as never, { type: "page.accepted", pageId: "pg", ownerId: OWNER, data: { name: "U8", email: "owner8@example.com" } });
+  await E.emitAlertEvent(t.env as never, { type: "page.accepted", pageId: "pg", ownerId: OWNER, data: { name: "Dana", email: "dana@acme.com" } });
+  assert.equal(t.outbox().length, 2);
+  await deleteAccountRows(t.env.DB, FREE);
+  assert.deepEqual(t.outbox().map((r) => JSON.parse(r.payload).data.email), ["dana@acme.com"]);
+});
