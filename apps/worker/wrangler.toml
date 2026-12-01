@@ -268,6 +268,14 @@ zone_name = "aired.sh"
 pattern = "aired.sh"
 zone_name = "aired.sh"
 
+# Owners' custom domains (Cloudflare for SaaS on this zone, fallback origin
+# customers.aired.sh): their requests reach the Worker through this catch-all,
+# and routes/host-dispatch.ts sends them to routes/custom-host.ts. Other
+# proxied names on the zone (www, the wildcard) get a plain 404 there.
+[[routes]]
+pattern = "*/*"
+zone_name = "aired.sh"
+
 # Expired-page file cleanup (src/lib/expired-sweep.ts): 40 files every 5
 # minutes (11,520 a day). A file goes after two sightings a day or more
 # apart, so deletion takes about two passes; the run logs each pass's length
