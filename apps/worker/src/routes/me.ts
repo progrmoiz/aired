@@ -667,12 +667,13 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     console.error('Failed to read MCP sign-ins to revoke during account deletion:', err);
   }
   // Receipt PDFs of acceptances on the account's pages (lib/closing-receipt.ts):
-  // read before the batch deletes the rows, the files deleted after it.
-  let receiptKeys: string[] = [];
+  // deleted before the rows, so a failure further on never leaves a receipt
+  // without its record (a receipt can always be printed again from its row).
   try {
-    receiptKeys = (await accountAcceptanceIds(c.env.DB, userId)).map((r) => receiptKey(r.pageId, r.id));
+    const receiptKeys = (await accountAcceptanceIds(c.env.DB, userId)).map((r) => receiptKey(r.pageId, r.id));
+    for (let i = 0; i < receiptKeys.length; i += 1000) await c.env.PAGES_BUCKET.delete(receiptKeys.slice(i, i + 1000));
   } catch (err) {
-    console.error('Failed to read acceptance receipts during account deletion:', err);
+    console.error('Failed to delete acceptance receipts during account deletion:', err);
   }
   try {
     const now = Date.now();
@@ -695,13 +696,6 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     await c.env.PAGES_KV.delete(`ent:${userId}`);
   } catch (err) {
     console.error('Failed to delete entitlement during account deletion:', err);
-  }
-  for (let i = 0; i < receiptKeys.length; i += 1000) {
-    try {
-      await c.env.PAGES_BUCKET.delete(receiptKeys.slice(i, i + 1000));
-    } catch (err) {
-      console.error('Failed to delete acceptance receipts during account deletion:', err);
-    }
   }
   if (brandLogoKeys.length > 0) {
     try {

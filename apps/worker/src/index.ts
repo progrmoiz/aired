@@ -391,13 +391,10 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     return 0;
   });
   // Acceptances, leads and CTA clicks of pages that are gone or changed owner, and clicks past 90 days;
-  // the receipt files of the acceptances removed go with them.
-  const closingRows = await pruneClosing(env.DB, now)
-    .then(async (r) => {
-      if (r.receipts.length > 0) await env.PAGES_BUCKET.delete(r.receipts.map((x) => receiptKey(x.pageId, x.id)));
-      return r.rows;
-    })
-    .catch((err) => {
+  // the receipt files of the acceptances removed go first, then their rows.
+  const closingRows = await pruneClosing(env.DB, now, async (gone) => {
+    await env.PAGES_BUCKET.delete(gone.map((x) => receiptKey(x.pageId, x.id)));
+  }).catch((err) => {
       log("error", "closing_prune_failed", { err: String(err) });
       return 0;
     });

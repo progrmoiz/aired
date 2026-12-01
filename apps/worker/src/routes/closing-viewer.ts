@@ -241,9 +241,12 @@ closingViewer.get("/p/:id/accept", async (c) => {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return c.notFound();
   const nonce = newNonce();
-  const notice = (status: 200 | 403 | 404 | 410 | 503, title: string, message: string) =>
+  const notice = (status: 200 | 400 | 403 | 404 | 409 | 410 | 503, title: string, message: string) =>
     new Response(acceptNotice({ id, title, message, nonce }), { status, headers: gateHeaders(nonce) });
   if (!usableSecret(c.env.SESSION_SECRET)) return notice(503, "aired", "Accepting isn't set up on this server.");
+  // The version the viewer read: the page's Accept link carries it (lib/closing-panel.ts).
+  const shown = c.req.query("v") ?? "";
+  if (!/^[A-Za-z0-9]{1,64}$/.test(shown)) return notice(400, "aired", "Open the page and press Accept on it.");
   const open = await acceptable(c, id);
   if (!("page" in open)) return notice(open.status, "aired", open.message);
   const { page, accept } = open;
@@ -263,6 +266,8 @@ closingViewer.get("/p/:id/accept", async (c) => {
     const head = await c.env.PAGES_BUCKET.head(`pages/${id}/index.html`);
     if (head === null) return notice(410, title, "This page is gone.");
     version = versionOf(head.etag);
+    // Accept what was read, or nothing: a page republished since it was opened needs a reload first.
+    if (version !== shown) return notice(409, title, "This page changed since you opened it. Reload it to read the latest version, then press Accept again.");
     gate = await gateOf(c, page);
     count = (await acceptedSummary(c.env.DB, id, open.ownerId)).length;
   } catch {

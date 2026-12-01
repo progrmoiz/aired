@@ -725,3 +725,60 @@ test("comments left under an earlier owner stay hidden; releasing pages on accou
   const released = await releaseOwnerPages(t.env.DB, OWNER, Date.now());
   assert.equal(released[0]!.allowComments, false);
 });
+
+test("a page that patches DOM prototypes before the panel builds never gets a handle on its nodes", async () => {
+  const window = new Window({ url: "https://aired.test/p/pg", width: 1200, height: 800 });
+  const doc = window.document;
+  doc.write("<!doctype html><html><head></head><body><p>Hello</p></body></html>");
+  const w = window as unknown as Record<string, any>;
+  const sent: string[] = [];
+  w.fetch = async (_url: string, init: { body: string }) => {
+    sent.push(init.body);
+    return new w.Response(JSON.stringify({ threads: [], thread: { id: "cm_aaaaaaaaaaaa", status: "open", anchor: null, author: { name: "Dana", is_owner: false }, body: "x", created_at: new Date().toISOString(), resolved_at: null, replies: [] } }), { status: 201 });
+  };
+  const roots: any[] = [];
+  const attach = w.Element.prototype.attachShadow;
+  w.Element.prototype.attachShadow = function (this: unknown, o: unknown) { const r = attach.call(this, o); roots.push(r); return r; };
+  // The panel's script runs while the document is still loading (it's injected in <head>).
+  Object.defineProperty(doc, "readyState", { get: () => "loading", configurable: true });
+  const TOKEN = "m1.pg.0.9999999999.AAAAAAAAAAA.-.sig_SECRET_TOKEN";
+  const html = commentPanelScript({ origin: "https://aired.test", id: "pg", token: TOKEN, open: 0, owner: false, verifiedEmail: null, raised: true });
+  w.eval(/<script>([\s\S]*)<\/script>/.exec(html)![1]!);
+  assert.equal(roots.length, 0, "not built yet");
+
+  // Then the page's own scripts run, and patch every DOM accessor the panel uses.
+  const grabbed: unknown[] = [];
+  const grab = (o: unknown) => grabbed.push(o);
+  const N = w.Node.prototype, E = w.Element.prototype, H = w.HTMLElement.prototype;
+  const contains = N.contains;
+  const appendChild = N.appendChild;
+  N.appendChild = function (this: unknown, c: unknown) { grab(this); grab(c); return appendChild.call(this, c); };
+  const setAttribute = E.setAttribute;
+  E.setAttribute = function (this: unknown, n: string, v: string) { grab(this); return setAttribute.call(this, n, v); };
+  const focus = H.focus;
+  H.focus = function (this: unknown) { grab(this); return focus.call(this); };
+  for (const [proto, prop] of [[N, "textContent"], [E, "innerHTML"], [E, "className"], [w.HTMLTextAreaElement.prototype, "value"], [w.HTMLInputElement.prototype, "value"]] as const) {
+    const desc = Object.getOwnPropertyDescriptor(proto, prop);
+    if (!desc) continue;
+    Object.defineProperty(proto, prop, { get(this: unknown) { grab(this); return desc.get?.call(this); }, set(this: unknown, v: unknown) { grab(this); desc.set?.call(this, v); }, configurable: true });
+  }
+  const stop = w.Event.prototype.stopPropagation;
+  w.Event.prototype.stopPropagation = function (this: any) { grab(this.target); return stop.call(this); };
+
+  delete (doc as any).readyState;
+  doc.dispatchEvent(new w.Event("DOMContentLoaded"));
+  const root = roots[0];
+  assert.ok(root, "the panel built after DOMContentLoaded");
+  const inside = (n: unknown) => n === root || (n instanceof w.Node && n !== doc.getElementById("__aired-comments") && contains.call(root, n));
+  assert.ok(!grabbed.some(inside), "no patched accessor saw one of the panel's own nodes while it was built");
+
+  // A person opens it (a trusted click): the panel lists, draws and focuses through its own captured accessors too.
+  grabbed.length = 0;
+  const trusted = (el: any) => { const e = new w.MouseEvent("click", { bubbles: true, cancelable: true }); Object.defineProperty(e, "isTrusted", { value: true }); el.dispatchEvent(e); };
+  trusted(root.querySelector(".fab"));
+  await waitFor(() => sent.length >= 1, "the list call");
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(!grabbed.some(inside), "opening, rendering and focusing leaked no node either");
+  assert.equal(JSON.parse(sent[0]!).token, TOKEN);
+  await window.happyDOM.close();
+});

@@ -378,11 +378,13 @@ export async function receiptFingerprint(secret: string, f: AcceptanceFacts): Pr
  * and the last name's initial ("Dana C."), never the full name or email.
  */
 export function shortName(name: string): string {
-  const words = name.replace(/\s+/g, " ").trim().split(" ").filter((w) => w !== "");
+  // Letters only (with ' and - inside a name): no digits, dots, slashes or
+  // other marks, so a "name" can't put a link or an instruction on the page.
+  const words = name.normalize("NFC").split(/\s+/).map((w) => w.replace(/[^\p{L}\p{M}'’-]/gu, "").replace(/^['’-]+|['’-]+$/g, "")).filter((w) => /\p{L}/u.test(w));
   if (words.length === 0) return "";
-  const first = Array.from(words[0]!).slice(0, 40).join("");
+  const first = Array.from(words[0]!).slice(0, 20).join("");
   if (words.length === 1) return first;
-  const initial = Array.from(words[words.length - 1]!)[0] ?? "";
+  const initial = (words[words.length - 1]!.match(/\p{L}/u) ?? [""])[0]!;
   return `${first} ${initial.toUpperCase()}.`;
 }
 

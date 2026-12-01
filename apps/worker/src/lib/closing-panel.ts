@@ -38,6 +38,8 @@ export type ClosingPanelConfig = {
   count: number;
   /** The signed-in owner is looking: a preview, nothing counts. */
   owner: boolean;
+  /** The version of the page being served (lib/closing.ts versionOf): the accept window signs this one or none. */
+  version: string;
 };
 
 const CSS = `
@@ -81,7 +83,7 @@ export function closingPanelScript(cfg: ClosingPanelConfig): string {
     click: cfg.token === null ? null : `${cfg.origin}/c/${encodeURIComponent(cfg.id)}/closing/cta`,
     token: cfg.token,
     cta: cfg.cta,
-    accept: cfg.accept === null || full ? null : { label: cfg.accept.label, href: `${cfg.origin}/p/${encodeURIComponent(cfg.id)}/accept` },
+    accept: cfg.accept === null || full ? null : { label: cfg.accept.label, href: `${cfg.origin}/p/${encodeURIComponent(cfg.id)}/accept?v=${encodeURIComponent(cfg.version)}` },
     done: acceptedWords(cfg),
     owner: cfg.owner,
     css: CSS,
@@ -149,6 +151,6 @@ export async function closingPanelFor(opts: {
     origin: opts.origin, id: opts.id, token, cta,
     accept: accept === null ? null : { label: accept.label, signers: accept.signers, show: accept.show },
     accepted: accept !== null && accept.show ? list.map((a) => shortName(a.name)).filter((n) => n !== "") : [],
-    count: list.length, owner,
+    count: list.length, owner, version: opts.version,
   });
 }

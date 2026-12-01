@@ -233,19 +233,28 @@ export const CTA_CLICKS_KEEP_DAYS = 90;
  * Hourly housekeeping: rows of pages that are gone (deleted, expired, or
  * missing) or have a different owner now, and CTA clicks past 90 days.
  * Acceptances of a live page stay as long as the page and its owner do.
- * Answers the acceptances it removed, so their receipt files go too.
+ * The receipt files of the acceptances it removes are deleted first, by
+ * `forgetFiles`, and only then their rows: a failure leaves the rows to
+ * try again next hour, never a file without its row (a receipt can always
+ * be printed again from its row).
  */
-export async function pruneClosing(db: D1Database, nowMs: number): Promise<{ rows: number; receipts: Array<{ pageId: string; id: string }> }> {
-  const staleWhere = (t: string) =>
-    `SELECT x.rowid FROM ${t} x LEFT JOIN pages p ON p.id = x.page_id
+export async function pruneClosing(db: D1Database, nowMs: number, forgetFiles: (acceptances: Array<{ pageId: string; id: string }>) => Promise<void>): Promise<number> {
+  const staleWhere = (t: string, cols: string) =>
+    `SELECT ${cols} FROM ${t} x LEFT JOIN pages p ON p.id = x.page_id
      WHERE p.id IS NULL OR p.deleted_at IS NOT NULL OR (p.expires_at IS NOT NULL AND p.expires_at <= ?) OR p.owner_id IS NULL OR p.owner_id <> x.owner_id
      LIMIT 500`;
-  const gone = await db.prepare(`DELETE FROM page_acceptances WHERE rowid IN (${staleWhere("page_acceptances")}) RETURNING page_id, id`).bind(nowMs).all<{ page_id: string; id: string }>();
+  const stale = await db.prepare(staleWhere("page_acceptances", "x.page_id, x.id")).bind(nowMs).all<{ page_id: string; id: string }>();
+  const acceptances = (stale.results ?? []).map((x) => ({ pageId: x.page_id, id: x.id }));
+  let removed = 0;
+  if (acceptances.length > 0) {
+    await forgetFiles(acceptances);
+    const r = await db.prepare(`DELETE FROM page_acceptances WHERE id IN (${acceptances.map(() => "?").join(", ")})`).bind(...acceptances.map((a) => a.id)).run();
+    removed += r.meta.changes ?? 0;
+  }
   const results = await db.batch([
-    db.prepare(`DELETE FROM page_leads WHERE rowid IN (${staleWhere("page_leads")})`).bind(nowMs),
-    db.prepare(`DELETE FROM page_cta_clicks WHERE rowid IN (${staleWhere("page_cta_clicks")})`).bind(nowMs),
+    db.prepare(`DELETE FROM page_leads WHERE rowid IN (${staleWhere("page_leads", "x.rowid")})`).bind(nowMs),
+    db.prepare(`DELETE FROM page_cta_clicks WHERE rowid IN (${staleWhere("page_cta_clicks", "x.rowid")})`).bind(nowMs),
     db.prepare("DELETE FROM page_cta_clicks WHERE at < ?").bind(nowMs - CTA_CLICKS_KEEP_DAYS * 86_400_000),
   ]);
-  const receipts = (gone.results ?? []).map((x) => ({ pageId: x.page_id, id: x.id }));
-  return { rows: receipts.length + results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0), receipts };
+  return removed + results.reduce((n, r) => n + (r.meta?.changes ?? 0), 0);
 }

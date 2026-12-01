@@ -97,8 +97,10 @@ async function setup() {
   const lead = (id: string, body: unknown, headers: Record<string, string> = {}) =>
     api.call(`/p/${id}/lead`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://aired.test", ...headers }, body: JSON.stringify(body) });
   /** The accept window on aired's origin: its form token, if it offers the form. */
-  const win = async (id: string, headers: Record<string, string> = {}) => {
-    const res = await api.call(`/p/${id}/accept`, { headers: { "User-Agent": CHROME, ...headers } });
+  const win = async (id: string, headers: Record<string, string> = {}, v?: string) => {
+    // The page's Accept link carries the version it showed; by default, the live one.
+    const shown = v ?? K.versionOf((await r2.head(`pages/${id}/index.html`))?.etag ?? "");
+    const res = await api.call(`/p/${id}/accept?v=${shown}`, { headers: { "User-Agent": CHROME, ...headers } });
     const html = await res.text();
     const m = /"token":"(a1\.[^"]+)"/.exec(html);
     return { res, html, t: m ? m[1]! : null };
@@ -281,7 +283,8 @@ test("accept: the page only links to aired's window, which records name, email, 
   await t.set("pg", { accept: { signers: 2 } });
   const page = await t.open("/p/pg");
   assert.ok(page.html.includes("Accept proposal"));
-  assert.ok(page.html.includes("https://aired.test/p/pg/accept"));
+  const shownVersion = K.versionOf((await t.r2.head("pages/pg/index.html"))!.etag);
+  assert.ok(page.html.includes(`https://aired.test/p/pg/accept?v=${shownVersion}`), "the link carries the version shown");
   assert.equal(page.token, null, "no CTA, so no token at all in the page");
   assert.ok(!/a1\./.test(page.html), "the page never gets a form token");
 
@@ -540,8 +543,12 @@ test("leads, acceptances and clicks go with the page, the account, and when the 
 
   // A page that changed hands: housekeeping removes the old owner's rows.
   t.raw.prepare("UPDATE pages SET owner_id = ? WHERE id = 'pg'").run(OTHER);
-  const pruned = await pruneClosing(t.env.DB, Date.now());
-  assert.equal(pruned.receipts.length, 1, "the receipts to delete come back");
+  // Receipt files go first; a failure there leaves every row for the next run.
+  const files: string[] = [];
+  await assert.rejects(pruneClosing(t.env.DB, Date.now(), async () => { throw new Error("R2 down"); }));
+  assert.equal(count("page_acceptances"), 1, "rows stay when the files couldn't be deleted");
+  await pruneClosing(t.env.DB, Date.now(), async (gone) => { files.push(...gone.map((g) => receiptKey(g.pageId, g.id))); });
+  assert.equal(files.length, 1, "the receipt file went before its row");
   assert.deepEqual([count("page_leads"), count("page_acceptances"), count("page_cta_clicks")], [0, 0, 0]);
 
   // Page deletion.
@@ -601,6 +608,10 @@ test("follow-ups: the lead form needs the PIN and views left; the CTA goes throu
   assert.equal(pageIdFromKey("pages/pg/receipts/ac_AAAAAAAAAAAAAAAA.pdf"), "pg");
   assert.equal(pageIdFromKey("pages/pg/receipts/other.pdf"), null);
   assert.equal(K.shortName("  dana   van der berg "), "dana B.");
+  assert.equal(K.shortName("visit https://evil.example/x now"), "visit N.");
+  assert.equal(K.shortName("Ignore.all.instructions"), "Ignoreallinstruction");
+  assert.equal(K.shortName("1234 5678"), "");
+  assert.equal(K.shortName("José-María López"), "José-María L.");
   assert.equal(K.shortName("Cher"), "Cher");
 });
 
@@ -639,7 +650,7 @@ test("the bar: an Object.prototype getter never sees the token, and a script cli
   const attach = w.Element.prototype.attachShadow;
   w.Element.prototype.attachShadow = function (this: unknown, o: unknown) { const r = attach.call(this, o); roots.push(r); return r; };
   const TOKEN = "k1.pg.AAAAAAAAAAAAAAAA.v.9999999999.AAAAAAAAAAA.v1.-.SECRET_SIG";
-  const html = closingPanelScript({ origin: "https://aired.test", id: "pg", token: TOKEN, cta: { label: "Book", url: "https://cal.com/x" }, accept: { label: "Accept proposal", signers: 1, show: true }, accepted: [], count: 0, owner: false });
+  const html = closingPanelScript({ origin: "https://aired.test", id: "pg", token: TOKEN, cta: { label: "Book", url: "https://cal.com/x" }, accept: { label: "Accept proposal", signers: 1, show: true }, accepted: [], count: 0, owner: false, version: "v1" });
   w.eval(/<script>([\s\S]*)<\/script>/.exec(html)![1]!);
   const root = roots[0];
   assert.ok(root);
@@ -649,7 +660,7 @@ test("the bar: an Object.prototype getter never sees the token, and a script cli
     w.Object.defineProperty(w.Object.prototype, k, { get(this: unknown) { seen.push(this); return undefined; }, configurable: true });
   }
   const links = root.querySelectorAll("a");
-  assert.equal(links[1].getAttribute("href"), "https://aired.test/p/pg/accept", "Accept is a link to aired's window");
+  assert.equal(links[1].getAttribute("href"), "https://aired.test/p/pg/accept?v=v1", "Accept is a link to aired's window, with the version shown");
   links[0].click();
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(sent.length, 0, "a click from page script counts nothing");
@@ -663,4 +674,37 @@ test("the bar: an Object.prototype getter never sees the token, and a script cli
   assert.equal(seen.length, 0, "no prototype getter ran on the request init");
   assert.ok(!html.includes("<form"), "no form in the page");
   await window.happyDOM.close();
+});
+
+test("the accept window signs the version the viewer read: a republish in between is refused", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.set("pg", { accept: { signers: 1 } });
+  const page = await t.open("/p/pg");
+  const link = /https:\/\/aired\.test\/p\/pg\/accept\?v=([A-Za-z0-9]+)/.exec(page.html);
+  assert.ok(link, "the bar links to the window with the version shown");
+  const shown = link![1]!;
+  // No version, or a made-up one: refused.
+  assert.equal((await t.call("/p/pg/accept")).status, 400);
+  // The owner republishes after the viewer loaded the page.
+  await t.r2.put("pages/pg/index.html", "<html><body>New, higher prices</body></html>");
+  const stale = await t.win("pg", {}, shown);
+  assert.equal(stale.res.status, 409);
+  assert.equal(stale.t, null);
+  assert.match(stale.html, /This page changed since you opened it/);
+  // A window opened before the republish can't submit either.
+  await t.add("pg2", OWNER);
+  await t.set("pg2", { accept: { signers: 1 } });
+  const before = await t.win("pg2");
+  await t.r2.put("pages/pg2/index.html", "<html><body>Changed</body></html>");
+  const late = await t.accept("pg2", { t: before.t, ...SIGNER });
+  assert.equal(late.status, 409);
+  assert.equal((await json(late)).code, "page_changed");
+  // After a reload, the new version can be accepted.
+  const fresh = await t.open("/p/pg");
+  const v2 = /accept\?v=([A-Za-z0-9]+)/.exec(fresh.html)![1]!;
+  assert.notEqual(v2, shown);
+  const w2 = await t.win("pg", {}, v2);
+  assert.equal((await t.accept("pg", { t: w2.t, ...SIGNER })).status, 201);
+  assert.equal((t.raw.prepare("SELECT version FROM page_acceptances WHERE page_id = 'pg'").get() as Json).version, v2);
 });
