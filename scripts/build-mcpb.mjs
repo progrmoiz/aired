@@ -11,8 +11,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, wr
 import { join } from 'node:path'
 import { ROOT } from './sync-plugin-skills.mjs'
 
-// Pinned so a new CLI release can't change the bundle format under us.
-const MCPB = '@anthropic-ai/mcpb@2.1.2'
+// @anthropic-ai/mcpb is a root devDependency, pinned in pnpm-lock.yaml, so the
+// packer can't change under us or be fetched at build time.
+const MCPB = join(ROOT, 'node_modules/.bin/mcpb')
 const SRC = join(ROOT, 'integrations/claude-desktop')
 const DIST = join(ROOT, 'apps/cli/dist')
 const STAGE = join(DIST, 'mcpb')
@@ -26,6 +27,7 @@ if (!process.argv.includes('--no-build')) {
 }
 const server = join(DIST, 'mcp.cjs')
 if (!existsSync(server)) throw new Error('apps/cli/dist/mcp.cjs is missing. Run without --no-build.')
+if (!existsSync(MCPB)) throw new Error('node_modules/.bin/mcpb is missing. Run pnpm install at the repo root.')
 
 /** The server's own tool list, so the manifest can't drift from the code. */
 function listTools(entry) {
@@ -71,7 +73,7 @@ manifest.tools = (await listTools(join(STAGE, 'server/index.cjs'))).map((t) => (
 if (manifest.tools.length === 0) throw new Error('The MCP server listed no tools')
 writeFileSync(join(STAGE, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
 
-run('npx', ['-y', MCPB, 'validate', join(STAGE, 'manifest.json')])
+run(MCPB, ['validate', join(STAGE, 'manifest.json')])
 rmSync(OUT, { force: true })
-run('npx', ['-y', MCPB, 'pack', STAGE, OUT])
+run(MCPB, ['pack', STAGE, OUT])
 console.log(`Built ${OUT} — aired ${version}, ${manifest.tools.length} tools, ${(statSync(OUT).size / 1024).toFixed(0)} KB`)
