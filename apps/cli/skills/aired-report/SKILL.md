@@ -109,6 +109,21 @@ Give each person their own recipient link, so the user sees who opened it, when,
 - `aired links <id> rm <link>` turns a link off: it still opens the page but stops counting. To stop someone opening it, use a PIN or "only these people".
 - Free: total opens and a first-open email. Recipient links, per-recipient detail and every-visit alerts are Pro.
 
+## Help them say yes
+
+For a proposal or quote, put the next step on the page:
+
+| | CLI | MCP |
+|---|---|---|
+| A book-a-call button (every plan) | `aired closing <id> --cta "Book a call" --cta-url https://cal.com/you` | `set_closing_tools` with `{ "id": "<id>", "cta": { "label": "Book a call", "url": "https://..." } }` |
+| An Accept button with a typed signature (Pro) | `aired closing <id> --accept` (`--signers 2` for two people) | `set_closing_tools` with `{ "id": "<id>", "accept": { "signers": 1 } }` |
+| Ask for name and email before viewing (Pro) | `aired closing <id> --lead` (`--work-email`) | `set_closing_tools` with `{ "id": "<id>", "lead": {} }` |
+| Who accepted, who looked | `aired acceptances <id>`, `aired leads <id>` | `list_acceptances`, `list_leads` |
+
+- Ask the user for their booking link; never make one up. Only https:// links work.
+- Accept records name, email, time and the page version, emails the user, and gives both sides a receipt PDF. Say it's an acceptance record, not a legal e-signature.
+- The lead gate verifies nothing. To let only certain people open it, use "only these people" instead.
+
 ## Send it as a PDF
 
 Clients often want a file they can forward or keep. Make one from the published report:
