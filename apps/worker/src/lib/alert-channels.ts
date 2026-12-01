@@ -187,10 +187,10 @@ export function slackEscape(v: string, max = 300): string {
 /**
  * Words a visitor wrote (or a name they gave), for Slack: escaped as above, and
  * with a zero-width space after "://" and after each dot between letters or
- * digits, so Slack doesn't turn a bare address or domain into a link.
+ * digits (any script), so Slack doesn't turn a bare address or domain into a link.
  */
 export function slackVisitor(v: string, max = 300): string {
-  return slackEscape(v, max).replace(/:\/\//g, ":\u200b//").replace(/(?<=[A-Za-z0-9])\.(?=[A-Za-z0-9])/g, ".\u200b");
+  return slackEscape(v, max).replace(/:\/\//g, ":\u200b//").replace(/(?<=[\p{L}\p{N}])\.(?=[\p{L}\p{N}])/gu, ".\u200b");
 }
 
 /** A link Slack shows as text: the URL is ours (https, no |, < or >), the label escaped. */

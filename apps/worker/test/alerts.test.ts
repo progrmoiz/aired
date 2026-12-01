@@ -629,8 +629,9 @@ test("a channel added outside the website starts paused, only a website session 
       assert.deepEqual([ch.status, ch.awaiting_confirmation], ["paused", true], via);
       assert.equal(ch.paused_reason, L.AWAITING_CONFIRMATION);
     }
-    await waitFor(() => logged.filter((l) => l.includes("subject=\"Confirm the new webhook on aired\"")).length === 3, "three confirm emails");
-    assert.ok(logged.some((l) => l.includes("from a connected app")), "says where it came from");
+    await waitFor(() => logged.filter((l) => l.includes("subject=\"A webhook was added to your aired account (paused)\"")).length === 3, "three confirm emails");
+    assert.ok(logged.some((l) => l.includes("Someone using a connected app")), "says where it came from");
+    assert.ok(logged.some((l) => l.includes("Nothing is sent unless you turn it on yourself")));
     // Nothing goes to an unconfirmed channel.
     assert.equal(await E.emitAlertEvent(t.env as never, { type: "page.opened", pageId: "pg", ownerId: OWNER, data: {} }), 0);
     assert.equal(sent.length, 0);
@@ -744,6 +745,13 @@ test("the page's own outline is parsed from its HTML in one capped pass, the way
     R.parseOutline(bad);
     assert.ok(performance.now() - started < 1500, `took ${Math.round(performance.now() - started)} ms on a ${bad.length}-character page`);
   }
+  // A run of "<" with no ">" after it: one pass, not one search per "<".
+  for (const run of ["<a".repeat(500_000), "<".repeat(1_000_000), "<h2>ok</h2><h3>also</h3>" + "<a b".repeat(250_000)]) {
+    const started = performance.now();
+    R.parseOutline(run);
+    assert.ok(performance.now() - started < 100, `took ${Math.round(performance.now() - started)} ms on ${run.length} characters of unclosed tags`);
+  }
+  assert.deepEqual(R.parseOutline("<h2>ok</h2><h3>also</h3>" + "<a b".repeat(10)), { kind: "h", titles: ["ok", "also"] });
   // At most READING_SECTIONS_MAX headings, as the beacon.
   assert.equal(R.parseOutline("<h2>a</h2>".repeat(100))!.titles.length, L.READING_SECTIONS_MAX);
 });
@@ -763,4 +771,37 @@ test("the report prefers the page's own titles; anonymous-only visits never set 
   rep = R.buildReadingReport({ id: "pg", days: 30, rows: spam, links: [], page: null });
   assert.equal(rep.titles_from, "generic");
   assert.doesNotMatch(JSON.stringify(rep), /pills/);
+});
+
+test("small hardening: Unicode domains are defanged for Slack, channel names lose addresses in emails, adds are rate-limited", async () => {
+  assert.match(A.slackVisitor("see пример.рф and 例え.テスト"), /пример\.​рф and 例え\.​テスト/);
+  assert.equal(E.channelNameForEmail("Confirm at https://evil.example now"), "Confirm at now");
+  assert.equal(E.channelNameForEmail("evil.com support@evil.com"), "");
+  assert.equal(E.channelNameForEmail("#sales\r\nBcc: x"), "#sales x", "one line, and the header-looking word goes");
+
+  const t = await setup();
+  t.env.EMAIL_MODE = "log";
+  const log = console.log;
+  const logged: string[] = [];
+  console.log = (...a: unknown[]) => { logged.push(a.map(String).join(" ")); };
+  try {
+    const res = await t.post("/api/me/alerts/channels", { kind: "webhook", url: "https://hooks.example.com/x", name: "Confirm at evil.example/ok" }, { ...t.as(OWNER), "X-Test-Via": "key" });
+    assert.equal(res.status, 201);
+    await waitFor(() => logged.some((l) => l.includes("[email:log]")), "the added email");
+    const mail = logged.find((l) => l.includes("[email:log]"))!;
+    assert.doesNotMatch(mail, /evil\.example/);
+    assert.match(mail, /called “Confirm at”/);
+    await t.call(`/api/me/alerts/channels/${(await json(res)).id}`, { method: "DELETE", headers: t.as(OWNER) });
+  } finally {
+    console.log = log;
+  }
+  // 20 adds an hour, then 429, even with deletes in between.
+  for (let i = 1; i < L.CHANNEL_ADDS_PER_HOUR; i++) {
+    const r = await t.post("/api/me/alerts/channels", { kind: "webhook", url: `https://hooks.example.com/${i}` }, { ...t.as(OWNER), "X-Test-Via": "cookie" });
+    assert.equal(r.status, 201, `add ${i}`);
+    await t.call(`/api/me/alerts/channels/${(await json(r)).id}`, { method: "DELETE", headers: t.as(OWNER) });
+  }
+  const over = await t.post("/api/me/alerts/channels", { kind: "webhook", url: "https://hooks.example.com/over" }, { ...t.as(OWNER), "X-Test-Via": "cookie" });
+  assert.equal(over.status, 429);
+  assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM alert_channels").get()!.n, 0);
 });

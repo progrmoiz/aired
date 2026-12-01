@@ -170,25 +170,40 @@ export async function tellOwnerAdded(env: AlertsEnv, ch: Channel, via: string | 
   const to = await ownerEmail(env.DB, ch.ownerId);
   if (sender === null || to === null) return;
   const origin = siteOrigin(env);
-  const name = ch.name.replace(/[\r\n]+/g, " ").slice(0, 60);
   const what = ch.kind === "slack" ? "Slack channel" : "webhook";
+  const name = channelNameForEmail(ch.name);
   const waits = ch.status === "paused";
   const settings = `${origin}/dashboard#settings/alerts`;
-  const lines = [
-    `A ${what} “${name}” (${ch.urlHint}) was added to your aired account from ${viaWords(via)}.`,
-    `It gets these events from all your pages: ${ch.events.join(", ")}.`,
-    waits ? `It stays paused until you confirm it in Settings: ${settings}` : `See or remove it in Settings: ${settings}`,
-    ``,
-    `If this wasn't you, delete it there and replace your API keys.`,
-    ``,
-    `aired · aired.sh`,
-  ];
+  // Our words only, plus the channel's name with anything that looks like an address taken out:
+  // the email never reads as a request to visit or confirm something elsewhere.
+  const intro = `Someone using ${viaWords(via)} added a ${what}${name ? ` called “${name}”` : ""} to your aired account. It would send events from your pages (${ch.events.join(", ")}) to ${ch.urlHint}.`;
+  const status = waits
+    ? "It is paused. Nothing is sent unless you turn it on yourself in your aired dashboard, under Settings, Alerts."
+    : "It is on. You can pause or delete it in your aired dashboard, under Settings, Alerts.";
+  const notYou = "If you didn't add it, delete it there and replace your API keys.";
+  const text = [intro, "", status, settings, "", notYou, "", "aired · aired.sh"].join("\n");
   const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
   const html = `<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#18181b;padding:24px">
-${lines.filter((l) => l !== "" && !l.startsWith("aired ·")).map((l) => `<p>${esc(l).replace(esc(settings), `<a href="${esc(settings)}">Settings</a>`)}</p>`).join("\n")}</body></html>`;
+<p>${esc(intro)}</p>
+<p>${esc(status)} <a href="${esc(settings)}">Open Settings</a></p>
+<p>${esc(notYou)}</p></body></html>`;
   await sender
-    .send({ to, subject: waits ? `Confirm the new ${what} on aired` : `A ${what} was added to your aired account`, text: lines.join("\n"), html })
+    .send({ to, subject: waits ? `A ${what} was added to your aired account (paused)` : `A ${what} was added to your aired account`, text, html })
     .catch((err) => console.error({ event: "alert_added_email_failed", error: String(err) }));
+}
+
+/**
+ * A channel's name for an email: one line, and without any word that looks
+ * like an address (has a dot, colon, slash or @), so a name can't put a link
+ * or a domain in an email from aired. Empty when nothing is left.
+ */
+export function channelNameForEmail(name: string): string {
+  return name
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w !== "" && !/[.:/@\\]/.test(w))
+    .join(" ")
+    .slice(0, 60);
 }
 
 /** One attempt at one queued row: claim it, send, record, then finish, retry later or pause. */

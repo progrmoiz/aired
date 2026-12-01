@@ -37,6 +37,18 @@ export const ALERT_LIMITS: { free: AlertLimits; pro: AlertLimits } = {
  */
 export const AWAITING_CONFIRMATION = "Waiting for you to confirm it on the aired website.";
 
+/**
+ * Whether this caller may turn on a channel: only the website's own session
+ * (auth middleware sets via "cookie" only for a web token in the cookie; a CLI
+ * token sent as the cookie stays "cli", an API key "key", MCP "oauth").
+ */
+export function canConfirmChannel(via: string | null | undefined): boolean {
+  return via === "cookie";
+}
+
+/** Channels one account can add in an hour (each sends the owner an email). */
+export const CHANNEL_ADDS_PER_HOUR = 20;
+
 /** Events a channel can choose. "ping" is the test event, always sent. */
 export const ALERT_EVENTS = ["page.opened", "comment.created", "response.created", "page.accepted"] as const;
 export type AlertEvent = (typeof ALERT_EVENTS)[number] | "ping";

@@ -154,7 +154,9 @@ export function parseOutline(html: string): { kind: "h" | "s"; titles: string[] 
     while (n < low.length && n - lt <= 10 && /[a-z0-9]/.test(low[n]!)) n++;
     const name = low.slice(lt + 1, n);
     const gt = low.indexOf(">", n);
-    if (name === "" || gt < 0) { i = lt + 1; continue; }
+    // No ">" anywhere after this: no more whole tags, so stop (searching again from each later "<" would be quadratic).
+    if (gt < 0) break;
+    if (name === "") { i = lt + 1; continue; }
     if (SKIP_TAGS.has(name)) {
       const close = low.indexOf(`</${name}`, gt);
       i = close < 0 ? low.length : close + name.length + 2;

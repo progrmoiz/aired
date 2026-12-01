@@ -9,7 +9,7 @@ import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { pageFor } from "../lib/pages-service.ts";
 import { sourcesKeySet } from "../lib/source-secrets.ts";
 import { assertPublicHost, dohResolver, SourceFetchError } from "../lib/source-net.ts";
-import { ALERT_EVENTS, AWAITING_CONFIRMATION } from "../lib/alert-limits.ts";
+import { ALERT_EVENTS, AWAITING_CONFIRMATION, CHANNEL_ADDS_PER_HOUR, canConfirmChannel } from "../lib/alert-limits.ts";
 import {
   CHANNEL_ID, checkSlackUrl, checkWebhookUrl, cleanChannelName, newChannelId, newSigningSecret, parseEvents, type ChannelKind,
 } from "../lib/alert-channels.ts";
@@ -141,13 +141,18 @@ alertsApi.post("/me/alerts/channels", async (c) => {
     if (err instanceof SourceFetchError && err.code === "blocked_url") return apiError(c, 400, "invalid_input", "That host points at a private address, so it can't be used for a webhook.", { field: "url" });
     return apiError(c, 400, "invalid_input", "That host doesn't resolve. Check the URL.", { field: "url" });
   }
+  // Each add emails the owner: an add/delete loop can't flood their inbox.
+  if (!(await takeDurableSlot(c.env.DB, `alertadd:o:${uid}`, { limit: CHANNEL_ADDS_PER_HOUR, windowSeconds: 3600 }, Date.now()))) {
+    c.header("Retry-After", "900");
+    return apiError(c, 429, "rate_limited", `That's ${CHANNEL_ADDS_PER_HOUR} channels added in an hour. Try again later.`);
+  }
   const id = newChannelId();
   const secret = kind === "webhook" ? newSigningSecret() : null;
   try {
     const sealed = await sealChannel(c.env, id, check.url, secret);
     const now = Date.now();
     // Outside the website (API key, CLI, a connected app) it starts paused until the owner confirms it there.
-    const web = c.get("via") === "cookie";
+    const web = canConfirmChannel(c.get("via"));
     const ok = await insertChannel(c.env.DB, { id, ownerId: uid, kind: kind as ChannelKind, name, sealed, urlHint: check.hint, events: events.events, now, pausedReason: web ? null : AWAITING_CONFIRMATION }, ent.alerts.channels);
     if (!ok) return apiError(c, 409, "limit_reached", `You have ${ent.alerts.channels} alert channels, the most an account can have.`, { limit: ent.alerts.channels });
     const ch = (await getChannel(c.env.DB, uid, id))!;
@@ -188,7 +193,7 @@ alertsApi.patch("/me/alerts/channels/:channel", async (c) => {
   if (body.status !== undefined) {
     if (body.status !== "active" && body.status !== "paused") return apiError(c, 400, "invalid_input", "status must be active or paused", { field: "status" });
     const awaiting = own.ch.status === "paused" && own.ch.pausedReason === AWAITING_CONFIRMATION;
-    if (awaiting && body.status === "active" && c.get("via") !== "cookie") {
+    if (awaiting && body.status === "active" && !canConfirmChannel(c.get("via"))) {
       return apiError(c, 403, "confirm_on_website", "Confirm this channel on the aired website (Settings, Alerts). It was added outside the website, so only a signed-in browser can turn it on.");
     }
     if (body.status === "active" && (await getEntitlements(c.env, own.uid)).alerts.channels <= 0) {
