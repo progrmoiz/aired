@@ -112,6 +112,7 @@ import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING
 import { registerBrandTools } from "../lib/mcp-brand.ts";
 import { registerSourceTools } from "../lib/mcp-sources.ts";
 import { registerOpensTools } from "../lib/mcp-opens.ts";
+import { registerAlertsTools } from "../lib/mcp-alerts.ts";
 import { registerTransferTools } from "../lib/mcp-transfer.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
 import { SKILL_FILES } from "../lib/skill-files.ts";
@@ -810,6 +811,7 @@ export function createAiredMcpServer(
   registerSourceTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // "See who opened it": recipient links and who opened a page (lib/mcp-opens.ts).
   registerOpensTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
+  registerAlertsTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Ownership transfer: transfer_page offers only; accepting is never a tool (lib/mcp-transfer.ts).
   registerTransferTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Brand kits: get_brand_kit and set_brand_kit (lib/mcp-brand.ts).

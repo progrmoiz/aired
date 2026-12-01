@@ -36,6 +36,7 @@ import { makeSourceCommand } from './commands/source.js'
 import { makePushCommand, makeScheduleCommand } from './commands/schedule.js'
 import { makeTransferCommand } from './commands/transfer.js'
 import { makeThumbnailCommand } from './commands/thumbnail.js'
+import { makeWebhooksCommand, makeSlackCommand, makeDigestCommand, makeReadingCommand } from './commands/webhooks.js'
 
 // Handle --mcp flag before Commander parses
 if (process.argv.includes('--mcp')) {
@@ -110,6 +111,10 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeLinksCommand(getGlobalOpts))
   program.addCommand(makeOpensCommand(getGlobalOpts))
   program.addCommand(makeAlertsCommand(getGlobalOpts))
+  program.addCommand(makeReadingCommand(getGlobalOpts))
+  program.addCommand(makeWebhooksCommand(getGlobalOpts))
+  program.addCommand(makeSlackCommand(getGlobalOpts))
+  program.addCommand(makeDigestCommand(getGlobalOpts))
   program.addCommand(makeFeedbackCommand(getGlobalOpts))
   program.addCommand(makeNewCommand(getGlobalOpts))
   program.addCommand(makeBrandCommand(getGlobalOpts))
