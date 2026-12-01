@@ -41,6 +41,7 @@ import { acceptedSummary, getAcceptance, insertAcceptance, insertCtaClick, upser
 import { receiptResponse, sendAcceptanceAlert } from "./closing.ts";
 import { callerOf, viewerUnlocked } from "./pdf.ts";
 import { roomRulesFor, roomVisitFor } from "./rooms.ts";
+import { emitAlertEvent } from "../lib/alert-events.ts";
 
 /**
  * Closing tools, the viewer's side (lib/closing.ts has the rules):
@@ -369,6 +370,8 @@ closingViewer.post("/p/:id/accept", async (c) => {
   if (result === "full") return apiError(c, 409, "accept_full", accept.signers === 1 ? "This page has already been accepted." : `All ${accept.signers} people this page asks for have accepted it.`);
   const count = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM page_acceptances WHERE page_id = ? AND owner_id = ?").bind(id, ownerId).first<{ n: number }>().then((r) => r?.n ?? 1).catch(() => 1);
   c.executionCtx.waitUntil(sendAcceptanceAlert(c, page.row, acc, count).catch((err) => console.error({ event: "acceptance_alert_failed", id, error: String(err) })));
+  // The owner's Slack and webhook channels (lib/alert-events.ts): page.accepted, from its own budget.
+  c.executionCtx.waitUntil(emitAlertEvent(c.env, { type: "page.accepted", pageId: id, ownerId, data: { name: acc.name, email: acc.email, version: acc.version, accepted: count, signers: accept.signers } }).catch((err) => console.error({ event: "acceptance_event_failed", id, error: String(err) })));
   const t = await receiptLinkToken(c.env.SESSION_SECRET, id, acc.id, Math.floor(now / 1000) + RECEIPT_LINK_SECONDS);
   console.log({ event: "acceptance", id, count, signers: accept.signers, drawn: acc.drawn !== null });
   c.header("Cache-Control", "no-store");

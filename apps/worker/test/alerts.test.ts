@@ -7,6 +7,7 @@ import { waitFor } from "./helpers/wait.ts";
 const { viewer } = await import("../src/routes/viewer.ts");
 const { openBeacon } = await import("../src/routes/opens.ts");
 const { digestOff } = await import("../src/routes/alerts.ts");
+const { closingViewer } = await import("../src/routes/closing-viewer.ts");
 const { insertPageRow, rowFromMetadata } = await import("../src/lib/pages-store.ts");
 const { serializeMetadata, hashToken } = await import("@aired/core");
 const { buildContent } = await import("../src/lib/page-content.ts");
@@ -62,7 +63,7 @@ function fakeR2() {
 
 async function setup() {
   reset();
-  const api = setupApi({ routes: (app) => { app.route("/", digestOff as never); app.route("/", openBeacon as never); app.route("/", viewer as never); } });
+  const api = setupApi({ routes: (app) => { app.route("/", digestOff as never); app.route("/", closingViewer as never); app.route("/", openBeacon as never); app.route("/", viewer as never); } });
   const env = api.env as Record<string, any>;
   env.PAGES_BUCKET = fakeR2();
   env.SITE_ORIGIN = "https://aired.test";
@@ -804,4 +805,50 @@ test("small hardening: Unicode domains are defanged for Slack, channel names los
   const over = await t.post("/api/me/alerts/channels", { kind: "webhook", url: "https://hooks.example.com/over" }, { ...t.as(OWNER), "X-Test-Via": "cookie" });
   assert.equal(over.status, 429);
   assert.equal(t.raw.prepare("SELECT COUNT(*) AS n FROM alert_channels").get()!.n, 0);
+});
+
+// --- With the closing tools, transfers and account deletion ----------------------------------
+
+test("an acceptance from the accept window posts page.accepted to the owner's channels", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.webhook("https://hooks.example.com/accepts", ["page.accepted"]);
+  assert.equal((await t.post("/api/pages/pg/closing", { accept: { signers: 1 } }, t.as(OWNER), "PUT")).status, 200);
+  const page = await t.open("/p/pg");
+  const href = /"href":"https:\/\/aired\.test(\/p\/pg\/accept\?[^"]+)"/.exec(page.html)?.[1];
+  assert.ok(href, "the page links the accept window");
+  const win = await (await t.call(href!, { headers: { "User-Agent": CHROME } })).text();
+  const tok = /"token":"(a1\.[^"]+)"/.exec(win)?.[1];
+  assert.ok(tok);
+  const res = await t.call("/p/pg/accept", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: "null", "Sec-Fetch-Site": "same-origin", "User-Agent": CHROME, "CF-Connecting-IP": "203.0.113.9" },
+    body: JSON.stringify({ t: tok, name: "Dana Client", email: "dana@acme.com", signature: "Dana Client", agree: true }),
+  });
+  assert.equal(res.status, 201);
+  await waitFor(() => sent.some((x) => JSON.parse(x.body).type === "page.accepted"), "the page.accepted delivery");
+  const ev = JSON.parse(sent.find((x) => JSON.parse(x.body).type === "page.accepted")!.body);
+  assert.equal(ev.page.id, "pg");
+  assert.equal(ev.data.name, "Dana Client");
+  assert.equal(ev.data.email, "dana@acme.com");
+});
+
+test("an email typed at the lead gate is anonymous to alerts: no name in the event, and the anonymous budget", async () => {
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.webhook("https://hooks.example.com/opens", ["page.opened"]);
+  const keep = L.ALERT_LIMITS.pro.eventsPerDay;
+  L.ALERT_LIMITS.pro.eventsPerDay = 1;
+  try {
+    await H.onOpened(t.env as never, { pageId: "pg", ownerId: OWNER, recipient: "d:sam@acme.io", country: "", device: "", limited: false });
+    assert.equal(sent.length, 1);
+    assert.equal(JSON.parse(sent[0]!.body).data.recipient, null, "a typed email isn't named");
+    // That took the one anonymous slot: another typed open is dropped, a confirmed one still goes.
+    await H.onOpened(t.env as never, { pageId: "pg", ownerId: OWNER, recipient: "d:lee@acme.io", country: "", device: "", limited: false });
+    assert.equal(sent.length, 1);
+    await H.onOpened(t.env as never, { pageId: "pg", ownerId: OWNER, recipient: "e:sam@acme.com", country: "", device: "", limited: false });
+    assert.equal(sent.length, 2);
+  } finally {
+    L.ALERT_LIMITS.pro.eventsPerDay = keep;
+  }
 });
