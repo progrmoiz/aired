@@ -129,7 +129,7 @@ async function tellOwnerPaused(env: AlertsEnv, ch: Channel, reason: string): Pro
   if (sender === null || to === null) return;
   const origin = siteOrigin(env);
   const name = ch.name.replace(/[\r\n]+/g, " ").slice(0, 60);
-  const what = ch.kind === "slack" ? "Slack alerts" : "webhook";
+  const what = ch.kind === "slack" ? "Slack channel" : "webhook";
   const text = [
     `Your ${what} “${name}” (${ch.urlHint}) is paused: ${reason}`,
     ``,
