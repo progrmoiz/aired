@@ -396,6 +396,11 @@ test("lead gate: the form first, no code; then the page, the open under that ema
   // CSRF-safe: JSON only, from aired's own origin.
   assert.equal((await t.call("/p/pg/lead", { method: "POST", headers: { "Content-Type": "text/plain" }, body: "{}" })).status, 415);
   assert.equal((await t.lead("pg", { name: "Sam", email: "sam@acme.io" }, { Origin: "https://evil.example" })).status, 403);
+  assert.equal((await t.lead("pg", { name: "Sam", email: "sam@acme.io" }, { Origin: "null", "Sec-Fetch-Site": "cross-site" })).status, 403);
+  // The gate's own post: no-referrer makes the browser send Origin: null, same-origin.
+  const own = await t.lead("pg", { name: "Sam", email: "sam@gmail.com" }, { Origin: "null", "Sec-Fetch-Site": "same-origin" });
+  assert.equal(own.status, 400, "past the origin check, refused only for the webmail address");
+  assert.equal((await json(own)).error, "Use your work email (not Gmail, Outlook or similar)");
   // Company email asked for: Gmail refused.
   const webmail = await t.lead("pg", { name: "Sam", email: "sam@gmail.com" });
   assert.equal(webmail.status, 400);

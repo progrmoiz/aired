@@ -20,7 +20,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const USER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>`;
 
 function script(id: string): string {
-  const path = JSON.stringify(`/p/${id}/lead`);
+  const path = JSON.stringify(`/p/${id}/lead`).replace(/</g, "\\u003c");
   return `(function(){
 var d=document,$=function(s){return d.getElementById(s)};
 $("lead-form").addEventListener("submit",async function(e){e.preventDefault();$("err").textContent="";
@@ -30,7 +30,7 @@ if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(m)){$("err").textContent="Enter your e
 var b=$("go");b.disabled=true;b.textContent="Opening…";
 try{var r=await fetch(${path},{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:n,email:m}),credentials:"same-origin"});
 if(r.ok){location.reload();return}var j={};try{j=await r.json()}catch(x){}
-$("err").textContent=(j.error&&j.error.message)||"Could not open the page. Try again."}
+$("err").textContent=(typeof j.error==="string"?j.error:j.error&&j.error.message)||"Could not open the page. Try again."}
 catch(x){$("err").textContent="Could not reach aired. Check your connection and try again."}
 b.disabled=false;b.textContent="View page"});
 })();`;

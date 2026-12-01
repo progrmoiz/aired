@@ -46,7 +46,7 @@ import { callerOf } from "./pdf.ts";
  * page was served with, no cookies. The token is what makes them safe from
  * other sites (it's only in the served page). /p/:id/lead is a same-origin
  * JSON post from the gate page: a cross-site form can't send JSON without a
- * preflight, and a request whose Origin is another site is refused.
+ * preflight, and a request another site sent (Sec-Fetch-Site, Origin) is refused.
  *
  * Every POST is rate limited: COMMENT_BURST per network (shared with
  * comments, its own key prefix), then durable limits in D1.
@@ -244,8 +244,14 @@ closingViewer.post("/p/:id/lead", async (c) => {
   const id = c.req.param("id") ?? "";
   if (!PAGE_ID.test(id)) return apiError(c, 404, "not_found", "Page not found");
   if (!(c.req.header("Content-Type") ?? "").toLowerCase().startsWith("application/json")) return apiError(c, 415, "unsupported_media_type", "Send JSON");
+  // Same-origin only. The gate page's no-referrer policy makes browsers send
+  // "Origin: null" on its own POST, so Sec-Fetch-Site decides when present,
+  // and only a real other origin is refused. A cross-site page can't send
+  // JSON here without a preflight this route never answers.
+  const fetchSite = c.req.header("Sec-Fetch-Site");
   const origin = c.req.header("Origin");
-  if (origin !== undefined && origin !== siteOrigin(c.env)) return apiError(c, 403, "forbidden", "Send this from the page itself.");
+  if (fetchSite !== undefined && fetchSite !== "same-origin") return apiError(c, 403, "forbidden", "Send this from the page itself.");
+  if (origin !== undefined && origin !== "null" && origin !== siteOrigin(c.env) && origin !== new URL(c.req.url).origin) return apiError(c, 403, "forbidden", "Send this from the page itself.");
   const network = await networkKey(c.env.SESSION_SECRET, c.req.header("CF-Connecting-IP") ?? "unknown");
   if (!(await underBurstLimit(c.env.COMMENT_BURST, `lead:${network}`))) return rateLimited(c);
   if (!usableSecret(c.env.SESSION_SECRET)) return apiError(c, 503, "unavailable", "This isn't set up on this server.");
