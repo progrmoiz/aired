@@ -111,11 +111,12 @@ async function sendForPage(env: OpenAlertsEnv, pageId: string, now: number, send
       continue;
     }
     const parsed = parseRecipientKey(open.recipient);
-    const name = parsed === null ? null : parsed.kind === "email" ? parsed.email : (links.get(parsed.token) ?? null);
+    const name = parsed === null ? null : parsed.kind === "email" ? parsed.email : parsed.kind === "typed" ? `${parsed.email} (typed at the page, not verified)` : (links.get(parsed.token) ?? null);
     ready.push({
       loadId: q.loadId,
       key: `${open.recipient}|${visit.startedAt}`,
-      named: open.recipient !== "",
+      // An email typed at the lead gate is anyone's to type: it uses the anonymous allowance.
+      named: open.recipient !== "" && !open.recipient.startsWith("d:"),
       item: {
         // Free alerts say that it was opened, not who opened it (lib/open-limits.ts perRecipient).
         who: lim.perRecipient ? name : null,

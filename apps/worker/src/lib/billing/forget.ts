@@ -1,10 +1,11 @@
 import { emailKey } from '../email-key.ts';
-
 import { accountRoomDeletes } from '../rooms-store.ts';
+import { deleteAccountClosingStatements } from '../closing-store.ts';
 /**
  * Account deletion: remove everything D1 holds about the user's billing and
- * sign-in, and the data-layer entries on their pages. Link (Stripe) keeps its own record of each sale. Imports only
- * lib/email-key.ts, so tests run it against the real migrations on node:sqlite.
+  * sign-in, and the data-layer entries on their pages. Link (Stripe) keeps its own record of each sale. Imports only
+ * modules without runtime imports of their own (lib/email-key.ts, the rooms and closing stores), so tests run it
+ * against the real migrations on node:sqlite.
  */
 export async function deleteAccountRows(
   db: D1Database,
@@ -40,7 +41,7 @@ export async function deleteAccountRows(
     // Opens this person made on other owners' pages as a confirmed email ("only these
     // people"): the open stays in the owner's totals, without the address. Alerts set
     // for that address go too.
-    db.prepare(`UPDATE page_opens SET recipient = '' WHERE recipient LIKE 'e:%' AND substr(recipient, 3) IN (${theirEmails})`).bind(uid, uid),
+    db.prepare(`UPDATE page_opens SET recipient = '' WHERE (recipient LIKE 'e:%' OR recipient LIKE 'd:%') AND substr(recipient, 3) IN (${theirEmails})`).bind(uid, uid),
     db.prepare(`DELETE FROM open_alerts WHERE scope LIKE 'e:%' AND substr(scope, 3) IN (${theirEmails})`).bind(uid, uid),
     // What viewers saved on the account's pages, and their live data: the
     // pages become anonymous, and anonymous pages hold no responses.
@@ -84,6 +85,9 @@ export async function deleteAccountRows(
     // Comments on the account's pages: viewers' names and emails go with it.
     db.prepare('DELETE FROM comment_replies WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM comment_threads WHERE owner_id = ?').bind(uid),
+    // Closing tools: acceptances, leads and CTA clicks on the account's pages,
+    // and leads this person left elsewhere (lib/closing-store.ts). Before identities go.
+    ...deleteAccountClosingStatements(db, uid),
     // API keys stop working with the account.
     // The account's brand kits (their logo files go from R2 in routes/me.ts).
     db.prepare('DELETE FROM brand_kits WHERE owner_id = ?').bind(uid),

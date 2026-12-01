@@ -117,6 +117,7 @@ import { registerRoomTools } from "../lib/mcp-rooms.ts";
 import { registerTransferTools } from "../lib/mcp-transfer.ts";
 import { registerDomainTools } from "../lib/mcp-domains.ts";
 import { registerWorkspaceTools, WORKSPACE_INPUT, workspaceHeaders } from "../lib/mcp-workspaces.ts";
+import { registerClosingTools } from "../lib/mcp-closing.ts";
 // The aired skills, bundled as text (wrangler.toml [[rules]]), served as resources.
 import { SKILL_FILES } from "../lib/skill-files.ts";
 
@@ -826,6 +827,8 @@ export function createAiredMcpServer(
   registerDomainTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Team workspaces: list_workspaces and share_page (lib/mcp-workspaces.ts).
   registerWorkspaceTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
+  // Closing tools: Accept, the book-a-call button and the lead gate (lib/mcp-closing.ts).
+  registerClosingTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Brand kits: get_brand_kit and set_brand_kit (lib/mcp-brand.ts).
   registerBrandTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   registerPrompts(server);

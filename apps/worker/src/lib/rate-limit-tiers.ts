@@ -73,6 +73,8 @@ export const TIERS = {
   opens:         { bucketPrefix: 'rl:opens',  limit: 300, windowSeconds: 3600 },
   // Data rooms, owner side (routes/rooms.ts): the dashboard's room view makes a few calls per change.
   rooms:         { bucketPrefix: 'rl:rooms',  limit: 300, windowSeconds: 3600 },
+  // Closing tools, the owner's side (routes/closing.ts): settings, acceptances, leads, receipts.
+  closing:       { bucketPrefix: 'rl:close',  limit: 300, windowSeconds: 3600 },
   // Page checks (POST /api/pages/:id/check) each run a browser. The shared
   // daily browser budget (lib/page-check.ts) is the real cap; CHECK_BURST
   // adds a per-minute guard per caller, signed in or not.

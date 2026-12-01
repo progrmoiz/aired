@@ -106,6 +106,7 @@ import { registerOpensTools } from "../../worker/src/lib/mcp-opens.ts";
 import { registerSiteTool } from "../../worker/src/lib/mcp-site.ts";
 import { registerRoomTools } from "../../worker/src/lib/mcp-rooms.ts";
 import { registerDomainTools } from "../../worker/src/lib/mcp-domains.ts";
+import { registerClosingTools } from "../../worker/src/lib/mcp-closing.ts";
 // The aired skills, bundled as text (esbuild/tsup loader for .md).
 import { SKILL_FILES } from "../../worker/src/lib/skill-files.ts";
 
@@ -972,6 +973,7 @@ registerOpensTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST 
 registerRoomTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readPdf: readPdfArg });
 // Custom domains: add, list, status, map a page, remove.
 registerDomainTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
+registerClosingTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // Brand kits: get_brand_kit and set_brand_kit; a logo can be a local file here.
 registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg });
 

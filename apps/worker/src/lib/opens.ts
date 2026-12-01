@@ -151,16 +151,23 @@ export function cleanLinkName(v: unknown): string | null {
   return [...s].slice(0, 80).join("").trim();
 }
 
-export type RecipientKey = { kind: "link"; token: string } | { kind: "email"; email: string };
+/**
+ * Who an open is under: a recipient link, a confirmed email ("only these
+ * people"), or an email typed at the lead gate (lib/lead-gate.ts), which is
+ * not verified and so kept apart (`d:`): it never sets off alerts for a
+ * confirmed address and shares the anonymous budgets.
+ */
+export type RecipientKey = { kind: "link"; token: string } | { kind: "email"; email: string } | { kind: "typed"; email: string };
 
 export function recipientKey(r: RecipientKey | null): string {
   if (r === null) return "";
-  return r.kind === "link" ? `l:${r.token}` : `e:${r.email}`;
+  return r.kind === "link" ? `l:${r.token}` : r.kind === "typed" ? `d:${r.email}` : `e:${r.email}`;
 }
 
 export function parseRecipientKey(key: string): RecipientKey | null {
   if (key.startsWith("l:") && LINK_TOKEN.test(key.slice(2))) return { kind: "link", token: key.slice(2) };
   if (key.startsWith("e:") && key.length > 4 && key.length <= 322) return { kind: "email", email: key.slice(2) };
+  if (key.startsWith("d:") && key.length > 4 && key.length <= 322) return { kind: "typed", email: key.slice(2) };
   return null;
 }
 
@@ -396,7 +403,8 @@ export type VisitOut = {
 
 export type RecipientOut = {
   key: string;
-  kind: "link" | "email";
+  /** typed: an email given at the lead gate, not verified. */
+  kind: "link" | "email" | "typed";
   name: string;
   link_id: string | null;
   /** The recipient link was turned off (it no longer counts). */

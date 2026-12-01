@@ -68,12 +68,21 @@ export function onList(email: string, entries: readonly string[]): boolean {
  * pageGate): the PIN alone, as before, for public and PIN pages; for an
  * "only these people" page also the list. So a token minted while the page
  * was public, or before someone was taken off the list, stops working when
- * the mode or the list changes. People still on it get a fresh token the
+ * the mode or the list changes, or when the lead gate is turned on (`lead`). People still on it get a fresh token the
  * next time the page loads.
  */
-export function gateMaterial(pin: string | null, access: "people" | null | undefined, entries: readonly string[]): string | null {
-  if (access !== "people") return pin;
+export function gateMaterial(pin: string | null, access: "people" | null | undefined, entries: readonly string[], lead = false): string | null {
+  if (access !== "people") return lead ? `${pin ?? ""}\nlead` : pin;
   return `${pin ?? ""}\npeople\n${entries.join(",")}`;
+}
+
+/**
+ * Whether the page asks for name and email before viewing (lib/lead-gate.ts):
+ * part of the gate material (gateMaterial's `lead`), so tokens minted before
+ * the gate was turned on stop working. Never on an "only these people" page.
+ */
+export function leadGated(page: { access?: "people" | null; closing?: { lead: unknown } | null }): boolean {
+  return page.access !== "people" && page.closing != null && page.closing.lead != null;
 }
 
 /** The stored entries for a list: emails as they are, domains with a leading @. */

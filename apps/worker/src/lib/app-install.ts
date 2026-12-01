@@ -74,10 +74,12 @@ export type InstallPage = {
   expiresAt: string | null;
   /** The owner's switch. Only true is on: pages from before the feature have none, and stay off. */
   installable?: boolean;
+  /** The closing tools (lib/closing.ts): a page that asks for name and email first is never installed (an offline copy would skip the form). */
+  closing?: { lead: unknown } | null;
 };
 
 /** Why a page can't be installed now. */
-export type InstallRefusal = "expired" | "anonymous" | "pin" | "people" | "view_limit" | "off";
+export type InstallRefusal = "expired" | "anonymous" | "pin" | "people" | "view_limit" | "lead" | "off";
 
 export function installRefusal(page: InstallPage, nowMs: number): InstallRefusal | null {
   if (!page.permanent && page.expiresAt !== null) {
@@ -88,6 +90,7 @@ export function installRefusal(page: InstallPage, nowMs: number): InstallRefusal
   if (page.access === "people") return "people";
   if (page.pin !== null) return "pin";
   if (page.reads !== null) return "view_limit";
+  if (page.closing != null && page.closing.lead != null) return "lead";
   if (page.installable !== true) return "off";
   return null;
 }
@@ -99,6 +102,7 @@ export const INSTALL_REFUSAL_TEXT: Record<InstallRefusal, string> = {
   pin: "it needs a PIN",
   people: "only the people on its list can open it",
   view_limit: "it has a view limit",
+  lead: "it asks for name and email before viewing",
   off: "installing is turned off for it",
 };
 

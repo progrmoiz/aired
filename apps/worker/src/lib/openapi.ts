@@ -328,6 +328,139 @@ const COMMENT_OPERATIONS: Record<string, Op> = {
   },
 };
 
+// Closing tools (routes/closing.ts): Accept with a typed signature, a book-a-call button, ask for name and email.
+const CLOSING_SETTINGS = obj(
+  {
+    accept: nullable({ ...obj({ signers: int("How many different people may accept, 1 to 20."), show: bool("Show \"Accepted by …\" on the page."), label: str("The button's words, up to 40 characters.") }), type: "object" }),
+    cta: nullable({ ...obj({ label: str("The button's words, up to 40 characters."), url: str("An https:// link (Calendly, Cal.com, any page).") }), type: "object" }),
+    lead: nullable({ ...obj({ company: bool("Refuse webmail addresses (Gmail, Outlook, …).") }), type: "object" }),
+  },
+  ["accept", "cta", "lead"],
+);
+const CLOSING_OUT = obj(
+  {
+    id: str(),
+    url: str(),
+    closing: CLOSING_SETTINGS,
+    plan: obj({ cta: bool(), accept: bool(), leads: bool() }, ["cta", "accept", "leads"], { description: "What the account's plan allows: the CTA is on every plan; Accept and the lead gate are Pro." }),
+    counts: obj({ acceptances: int(), leads: int(), cta_clicks: int() }, ["acceptances", "leads", "cta_clicks"]),
+    lead_active: bool("The lead gate asks visitors now (on, on Pro, and not an \"only these people\" page)."),
+    upgrade_url: nullable(str()),
+  },
+  ["id", "url", "closing", "plan", "counts", "lead_active", "upgrade_url"],
+);
+const ACCEPTANCE = obj(
+  {
+    id: str("ac_…"),
+    name: str(),
+    email: str(),
+    signature: str("The typed signature."),
+    drawn: bool("They also drew a signature (it's on the receipt)."),
+    version: str("The version of the page they had open (its stored HTML's hash)."),
+    ip_key: str("A keyed hash of the address it came from; the address itself isn't kept."),
+    accepted_at: str(),
+    receipt_url: str("The receipt PDF (owner, signed in)."),
+  },
+  ["id", "name", "email", "signature", "drawn", "version", "ip_key", "accepted_at", "receipt_url"],
+);
+const LEAD = obj(
+  {
+    id: str("ld_…"),
+    name: str(),
+    email: str("As typed; not verified."),
+    first_seen_at: str(),
+    last_seen_at: str(),
+    visits: int("Times they filled in the form."),
+    opens: int("Opens recorded under this email (see GET /api/pages/:id/opens)."),
+    last_opened_at: nullable(str()),
+    total_seconds: int(),
+    cta_clicks: int(),
+  },
+  ["id", "name", "email", "first_seen_at", "last_seen_at", "visits", "opens", "last_opened_at", "total_seconds", "cta_clicks"],
+);
+const CLOSING_AUTH: Auth[] = ["apiKey", "cliSession", "session"];
+
+const CLOSING_OPERATIONS: Record<string, Op> = {
+  "GET /api/pages/:id/closing": {
+    summary: "A page's closing tools",
+    description: "Accept, the book-a-call (CTA) button and the lead gate: settings, what the plan allows, and counts. Signed-in owner only; someone else's page is a 404.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "The settings.", schema: CLOSING_OUT },
+    errors: [401, 404, 429, 503],
+  },
+  "PUT /api/pages/:id/closing": {
+    summary: "Turn closing tools on or off",
+    description:
+      "Each key given replaces that tool; null (or false) turns it off; keys left out stay. cta.url must be https:// (javascript:, data: and http: are refused). " +
+      "The CTA is on every plan; accept and lead need Pro (402 plan_limit). Only pages in an account. Accept keeps an acceptance record, not a legal e-signature.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    body: obj({
+      accept: nullable({ ...obj({ signers: int("1 to 20, default 1."), show: bool("Default true."), label: str("Default \"Accept proposal\".") }), type: "object" }),
+      cta: nullable({ ...obj({ label: str(), url: str() }, ["label", "url"]), type: "object" }),
+      lead: nullable({ ...obj({ company: bool("Default false.") }), type: "object" }),
+    }),
+    ok: { description: "The settings now, and which tools changed.", schema: { ...CLOSING_OUT, properties: { ...(CLOSING_OUT.properties as Record<string, Schema>), changed: arr(str()) } } },
+    errors: [400, 401, 402, 404, 429, 503],
+  },
+  "GET /api/pages/:id/acceptances": {
+    summary: "Who accepted a page",
+    description: "Oldest first, with each receipt's link. Acceptance records, not legal e-signatures: nobody's identity was checked.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "The acceptances.", schema: obj({ id: str(), accept: { type: ["object", "null"] }, acceptances: arr(ACCEPTANCE), note: str() }, ["id", "acceptances"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/pages/:id/acceptances/:acc/receipt": {
+    summary: "An acceptance's receipt PDF",
+    description: "Who accepted, when, the page version, the agreed statement and the record's fingerprint. Made once with the PDF browser (its daily budget applies), then served from storage.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "The PDF.", type: "application/pdf" },
+    errors: [401, 404, 429, 502, 503],
+  },
+  "DELETE /api/pages/:id/acceptances/:acc": {
+    summary: "Delete an acceptance",
+    description: "Removes the record and its receipt for good (a test, a mistake). Frees the place for another signer.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "What was deleted.", schema: obj({ id: str(), page_id: str(), deleted: bool() }, ["id", "page_id", "deleted"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "DELETE /api/pages/:id/acceptances": {
+    summary: "Reset a page's acceptances",
+    description: "Removes every acceptance of the page and their receipts in one go, so its signer places are free again.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "How many were removed.", schema: obj({ id: str(), deleted: int() }, ["id", "deleted"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/pages/:id/leads": {
+    summary: "Who gave their name and email",
+    description: "Newest first, each with the opens recorded under their email. Names and emails are what people typed; nothing is verified.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "The leads.", schema: obj({ id: str(), lead: { type: ["object", "null"] }, leads: arr(LEAD), csv_url: str(), note: str() }, ["id", "leads", "csv_url"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/pages/:id/leads.csv": {
+    summary: "A page's leads as CSV",
+    description: "Cells that start like a formula (= + - @) get a leading ' so a spreadsheet shows them as text.",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "name, email, first_seen_at, last_seen_at, visits, opens, last_opened_at, total_seconds, cta_clicks.", type: "text/csv" },
+    errors: [401, 404, 429, 503],
+  },
+  "DELETE /api/pages/:id/leads/:lead": {
+    summary: "Delete a lead",
+    tags: ["Closing tools"],
+    auth: CLOSING_AUTH,
+    ok: { description: "What was deleted.", schema: obj({ id: str(), page_id: str(), deleted: bool() }, ["id", "page_id", "deleted"]) },
+    errors: [401, 404, 429, 503],
+  },
+};
+
 // "See who opened it" (routes/opens.ts): recipient links, opens and alerts.
 const RECIPIENT_LINK = obj(
   {
@@ -1147,6 +1280,7 @@ const OPERATIONS: Record<string, Op> = {
   ...DS_OPERATIONS,
   ...DOMAIN_OPERATIONS,
   ...COMMENT_OPERATIONS,
+  ...CLOSING_OPERATIONS,
   ...OPENS_OPERATIONS,
   ...THUMB_TRANSFER_OPERATIONS,
   ...SITE_OPERATIONS,
@@ -2039,6 +2173,8 @@ const PARAM_TEXT: Record<string, string> = {
   cid: "The connection id (con_…), from POST or GET /api/sources/connections.",
   name: "A project's name (URL-encoded), or a dataset's name, by the path.",
   thread: "The comment thread's id (cm_…), from GET /api/pages/:id/comments.",
+  acc: "The acceptance's id (ac_…), from GET /api/pages/:id/acceptances.",
+  lead: "The lead's id (ld_…), from GET /api/pages/:id/leads.",
   variant: "light (the logo for light backgrounds) or dark.",
   hostname: "A custom domain on your account, e.g. share.yourco.com.",
   path: "A path on the custom domain: 1 to 64 lowercase letters, digits and dashes.",

@@ -8,7 +8,7 @@ import { apiError } from "../lib/errors.ts";
 import { pageFor, readJson } from "../lib/pages-service.ts";
 import { loadPage, type LoadedPage } from "../lib/page-write.ts";
 import { pageGate, usableSecret, verifyCommentToken } from "../lib/collect-token.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { underBurstLimit } from "../lib/burst-limit.ts";
@@ -285,7 +285,7 @@ async function visit(c: Ctx): Promise<Visit | Response> {
   let gate: string;
   try {
     const entries = page.row.access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
-    gate = await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(page.row.pin, page.row.access, entries)));
+    gate = await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(page.row.pin, page.row.access, entries, leadGated(page.row))));
   } catch {
     return unavailable(c);
   }

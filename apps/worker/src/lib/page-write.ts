@@ -27,6 +27,8 @@ import { VERSION_LIMITS } from "./version-limits.ts";
 import { getEntitlements } from "./entitlements.js";
 import { deletePageAccessData } from "./access-store.ts";
 import { deletePageOpens } from "./opens-store.ts";
+import { deletePageClosing } from "./closing-store.ts";
+import { forgetReceipts } from "./closing-receipt.ts";
 import { deletePageSources } from "./source-store.ts";
 import { dropPageViewers } from "./viewer-sources.ts";
 import { pendingPageRevokes, sendRevokes, type PendingRevoke } from "./source-revoke.ts";
@@ -399,6 +401,14 @@ export async function deletePage(env: PageEnv, page: LoadedPage, later: (work: P
     await deletePageOpens(env.DB, row.id);
   } catch (err) {
     console.error("opens cleanup failed on delete", { id: row.id, err });
+  }
+  // Its acceptances (and their receipt PDFs), leads and CTA clicks (lib/closing-store.ts
+  // pruneClosing catches a failure here).
+  try {
+    await deletePageClosing(env.DB, row.id);
+    await forgetReceipts(env.PAGES_BUCKET, row.id);
+  } catch (err) {
+    console.error("closing tools cleanup failed on delete", { id: row.id, err });
   }
   // Its data sources (and their encrypted tokens). Housekeeping catches a failure here too.
   // Viewers' own sign-ins and rows go first, while their sources still say whose they are.

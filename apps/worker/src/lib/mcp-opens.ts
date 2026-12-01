@@ -48,7 +48,7 @@ function apiFail(status: number, body: unknown): ToolResult {
 const slidesShape = z.array(z.object({ slide: z.number(), seconds: z.number() })).nullable().describe("Decks: seconds on each slide seen. null when the plan doesn't show slides");
 
 const recipientShape = z.object({
-  kind: z.enum(["link", "email"]).describe("A recipient link, or a person on an \"only these people\" page (their confirmed email)"),
+  kind: z.enum(["link", "email", "typed"]).describe("A recipient link, a person on an \"only these people\" page (their confirmed email), or an email typed at the page's name-and-email form (not verified)"),
   name: z.string().describe("The link's name, or the email"),
   link_id: z.string().nullable(),
   url: z.string().nullable().describe("The recipient link to send them (null for an email recipient)"),
@@ -102,7 +102,7 @@ export function listLinksOut(pageId: string, body: unknown): ListOut {
     const linkId = str(r.link_id);
     const slides = Array.isArray(r.slides) ? r.slides.filter(isObj).map((s) => ({ slide: num(s.slide) ?? 0, seconds: num(s.seconds) ?? 0 })) : null;
     return {
-      kind: r.kind === "email" ? ("email" as const) : ("link" as const),
+      kind: r.kind === "email" ? ("email" as const) : r.kind === "typed" ? ("typed" as const) : ("link" as const),
       name: String(r.name ?? ""),
       link_id: linkId,
       url: linkId !== null ? (str(links.get(linkId)?.url) ?? null) : null,
@@ -160,7 +160,7 @@ export function listLinksText(o: ListOut): string {
   if (o.recipients.length === 0) lines.push("No recipient links yet. create_recipient_link makes one per person.");
   for (const r of o.recipients) {
     const bits = [
-      r.kind === "email" ? `email ${q(r.name)}` : `link ${q(r.name)} (${r.link_id})${r.revoked ? " turned off" : ""}`,
+      r.kind === "email" ? `email ${q(r.name)}` : r.kind === "typed" ? `typed email ${q(r.name)} (not verified)` : `link ${q(r.name)} (${r.link_id})${r.revoked ? " turned off" : ""}`,
       o.per_recipient ? (r.opens === 0 ? "not opened yet" : `${r.opens} open${r.opens === 1 ? "" : "s"}, ${r.visits} visit${r.visits === 1 ? "" : "s"}, last ${ago(r.last_opened_at)}${r.total_seconds !== null ? `, ${secs(r.total_seconds)}` : ""}`) : null,
       r.slides && r.slides.length > 0 ? `slides ${r.slides.map((s) => `${s.slide} (${s.seconds}s)`).join(", ")}` : null,
       r.url ? r.url : null,

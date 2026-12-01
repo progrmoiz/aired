@@ -25,6 +25,9 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired export <id>` | Download the page as PNG, PowerPoint (decks), PDF, Markdown or HTML (`--format`, or `-o deck.pptx`) |
 | `aired links <id>` | Recipient links: `add "Acme – Sarah"` makes a named link for one person, no action lists them with opens, `rename <link> <name>`, `rm <link>` turns one off. Free: 1 per page; Pro: 200. Signed in |
 | `aired opens <id>` | Who opened the page: opens, visits, time on page, slides, per recipient link or confirmed email (`--days 7`, `30` or `90`). Signed in |
+| `aired closing <id>` | Closing tools: `--cta "Book a call" --cta-url https://...` (every plan), `--accept [--signers 2]` (Pro), `--lead [--work-email]` (Pro), `--no-cta` / `--no-accept` / `--no-lead`. No flags shows what's on. Signed in |
+| `aired acceptances <id>` | Who accepted: `receipt <acc> -o receipt.pdf` saves a receipt, `rm <acc>` deletes one, `reset` removes all so people can accept again. Signed in |
+| `aired leads <id>` | Who gave their name and email, with their opens: `--csv [-o leads.csv]`, `rm <lead>`. Signed in |
 | `aired alerts <id> [off\|first\|every]` | Email me when it's opened (`--digest`, `--link <link>`, `--email <email>`). Signed in |
 | `aired thumbnail <id> [file]` | The image the dashboard and link previews show: a PNG, JPEG or WebP file (up to 3 MB), `--slide N` of a deck, `--scroll PX` down the page, or `--reset` to the automatic screenshot. Pages with a PIN, named people or a view limit keep a title card in link previews. Owner or update token |
 | `aired transfer <id> [<id>…] <email>` | Give pages to another aired account: they get an Accept / Decline email, nothing moves until they accept (7 days). `list`, `cancel <offer>`; the recipient runs `accept <code>` or `decline <code>`. Owner, signed in (an update token can't; API keys can offer but not accept) |
@@ -141,6 +144,21 @@ aired links abc123 rm Xk3pQ9aB2cDe        # turn it off: still opens the page, s
 ```
 
 Send each person their own link. An open counts only in a real browser after about 1.5 s on screen: link previews, bots, email scanners and you never count. On a page shared with named people, the recipient is the confirmed email. Free shows total opens, sends a first-open email, and gives 1 recipient link per page with who opened it, when and how often; more links, time on page, slides and every-visit alerts are Pro. `--json` prints the API's answer.
+
+## aired closing, aired acceptances, aired leads
+
+```bash
+aired closing abc123 --cta "Book a call" --cta-url https://cal.com/you   # a button on the page (every plan)
+aired closing abc123 --accept --signers 2      # Accept with a typed signature, two people (Pro)
+aired closing abc123 --lead --work-email       # ask for name and work email before viewing (Pro)
+aired closing abc123                           # what's on, with counts
+aired acceptances abc123                       # who accepted, when, which page version
+aired acceptances abc123 receipt ac_Xk3pQ9aB2cDe1234 -o receipt.pdf
+aired leads abc123 --csv -o leads.csv          # leads with their opens (formula-guarded CSV)
+aired closing abc123 --no-lead                 # stop asking
+```
+
+The button only takes https:// links. Accept keeps an acceptance record (name, email, typed signature, time, page version, a keyed hash of the network), not a legal e-signature; the owner gets an email and both sides get a receipt PDF. The lead gate asks without a code and verifies nothing; for a page only certain people may open, use `aired set --only`. Book-a-call clicks show per person in `aired opens`.
 
 
 ## aired room

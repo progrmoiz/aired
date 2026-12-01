@@ -22,6 +22,9 @@ import { pruneGallery } from "./lib/gallery.ts";
 import { pruneViewerSources } from "./lib/viewer-sources.ts";
 import { prunePageDb } from "./lib/db-store.ts";
 import { pageComments } from "./routes/comments.ts";
+import { closingViewer } from "./routes/closing-viewer.ts";
+import { pruneClosing } from "./lib/closing-store.ts";
+import { receiptKey } from "./lib/closing-receipt.ts";
 import { pruneCollectData } from "./lib/collect-store.ts";
 import { viewer } from "./routes/viewer.js";
 import { siteServe } from "./routes/site-serve.ts";
@@ -265,6 +268,9 @@ app.route("/", collect);
 // The comment panel's calls (POST /c/:id/comments/*), after the data layer,
 // whose /c/* middleware (body cap, CORS, no-store) they share (routes/comments.ts).
 app.route("/", pageComments);
+// The closing bar's calls (POST /c/:id/closing/*), the receipt link and the
+// lead gate's form (POST /p/:id/lead), before the viewer (routes/closing-viewer.ts).
+app.route("/", closingViewer);
 
 // PDF documents: the file behind a document (GET /p/:id/doc.pdf) and pdf.js
 // (/vendor/pdfjs/...), and data rooms (/r/:id and its gate and beacon).
@@ -443,7 +449,15 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "gallery_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
+  // Acceptances, leads and CTA clicks of pages that are gone or changed owner, and clicks past 90 days;
+  // the receipt files of the acceptances removed go first, then their rows.
+  const closingRows = await pruneClosing(env.DB, now, async (gone) => {
+    await env.PAGES_BUCKET.delete(gone.map((x) => receiptKey(x.pageId, x.id)));
+  }).catch((err) => {
+      log("error", "closing_prune_failed", { err: String(err) });
+      return 0;
+    });
+  log("info", "housekeeping", { closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
 }
 
 /**

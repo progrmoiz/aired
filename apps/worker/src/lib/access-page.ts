@@ -6,11 +6,11 @@
  * this script runs.
  */
 
-const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>`;
+export const MARK = `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>`;
 const LOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
 const MAIL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>`;
 
-const CSS = `
+export const GATE_CSS = `
 :root{color-scheme:dark;--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--border-strong:#3b3b40;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--mark:#7c6aef;--ring:rgba(124,106,239,.4);--danger:#f87171}
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -94,7 +94,7 @@ export function accessGatePage(opts: { id: string; nonce: string }): string {
 <title>Private page · aired</title>
 <link rel="preload" href="/fonts/inter-latin-v20.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts/fonts.css">
-<style>${CSS}</style>
+<style>${GATE_CSS}</style>
 </head>
 <body>
 <header><a class="logo" href="/">${MARK}aired</a></header>

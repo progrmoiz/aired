@@ -7,7 +7,10 @@
  * before the page's own scripts, carrying a signed comment token
  * (lib/collect-token.ts). It keeps the token and fetch in a closure and
  * removes its own <script> tag, so the page's scripts can't read either
- * from the DOM. The button and panel live in a closed shadow root, so the
+ * from the DOM, and sends it with a null-prototype request init, so no
+ * Object.prototype getter the page adds can read it. Posting, replying,
+ * resolving and deleting only run for a trusted event (a person, not page
+ * script), so the page can't post in a viewer's name. The button and panel live in a closed shadow root, so the
  * page's CSS can't restyle them and theirs can't leak into the page; keys
  * and touches inside never reach the page (a deck doesn't turn its slides
  * while someone types).
@@ -127,77 +130,90 @@ export function commentPanelScript(cfg: CommentPanelConfig): string {
 var me=document.currentScript;if(me&&me.parentNode)me.parentNode.removeChild(me);
 var C=${scriptJson(C)},F=window.fetch&&window.fetch.bind(window),d=document;
 var W=window,RA=W.Reflect&&Reflect.apply,JS=JSON.stringify,OC=Object.create,OK=Object.keys,GD=Object.getOwnPropertyDescriptor,
-AS=Element.prototype.attachShadow,CE=Document.prototype.createElement,AEL=EventTarget.prototype.addEventListener,RJ=W.Response&&Response.prototype.json,TR=String.prototype.trim,
-TAV=GD(HTMLTextAreaElement.prototype,"value"),INV=GD(HTMLInputElement.prototype,"value");TAV=TAV&&TAV.get;INV=INV&&INV.get;
-if(!F||!RA||!AS||!RJ||!TAV||!INV)return;
+AS=Element.prototype.attachShadow,CE=Document.prototype.createElement,CTN=Document.prototype.createTextNode,AEL=EventTarget.prototype.addEventListener,RJ=W.Response&&Response.prototype.json,TR=String.prototype.trim,
+AP=Node.prototype.appendChild,CN=Node.prototype.contains,SA=Element.prototype.setAttribute,RMA=Element.prototype.removeAttribute,FO=HTMLElement.prototype.focus,
+SP=Event.prototype.stopPropagation,PD=Event.prototype.preventDefault,STO=W.setTimeout,
+TC=GD(Node.prototype,"textContent"),IH=GD(Element.prototype,"innerHTML"),STP=GD(Element.prototype,"scrollTop"),
+TAV=GD(HTMLTextAreaElement.prototype,"value"),INV=GD(HTMLInputElement.prototype,"value"),KEY=GD(KeyboardEvent.prototype,"key"),CK=GD(KeyboardEvent.prototype,"ctrlKey"),MKK=GD(KeyboardEvent.prototype,"metaKey");
+var TAS=TAV&&TAV.set;TAV=TAV&&TAV.get;INV=INV&&INV.get;TC=TC&&TC.set;IH=IH&&IH.set;STP=STP&&STP.set;KEY=KEY&&KEY.get;CK=CK&&CK.get;MKK=MKK&&MKK.get;
+if(!F||!RA||!AS||!RJ||!TAV||!TAS||!INV||!TC||!IH||!AP||!SA)return;
+/* Every DOM call on the panel's own nodes goes through these, captured before the page's scripts run, so a page that patches prototypes later never gets a handle on them. */
 function tr(v){return RA(TR,String(v),[])}function vta(x){return RA(TAV,x,[])}function vin(x){return RA(INV,x,[])}
 function on(t,type,fn,o){RA(AEL,t,o===undefined?[type,fn]:[type,fn,o])}
+function ap(p,c){RA(AP,p,[c]);return c}function txt(e,v){RA(TC,e,[v])}function att(e,n,v){RA(SA,e,[n,String(v)])}function rma(e,n){RA(RMA,e,[n])}
+function hid(e,b){if(b)att(e,"hidden","");else rma(e,"hidden")}function dis(e,b){if(b)att(e,"disabled","");else rma(e,"disabled")}
+function html(e,v){RA(IH,e,[v])}function fo(e){try{RA(FO,e,[])}catch(x){}}function stop(e){RA(SP,e,[])}function prevent(e){RA(PD,e,[])}
+function key(e){return KEY?RA(KEY,e,[]):e.key}function mod(e){return!!(MKK?RA(MKK,e,[]):e.metaKey)||!!(CK?RA(CK,e,[]):e.ctrlKey)}
 function bag(){return OC(null)}
-var threads=null,tab="open",quote="",slideNow=0,host,root,fab,count,panel,shade,list,tabs,ta,nm,em,chipRow,err,post,busy=false;
-function el(t,c,x){var e=RA(CE,d,[t]);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+/* Plain loops, never Array.prototype methods: a page that patches them never receives the panel's nodes or callbacks. */
+function each(a,fn){for(var i=0;i<a.length;i++)fn(a[i],i)}function keep(a,fn){var o=[];for(var i=0;i<a.length;i++)if(fn(a[i]))o[o.length]=a[i];return o}
+var threads=null,tab="open",quote="",slideNow=0,isOpen=false,host,root,fab,count,panel,shade,list,tabs,ta,nm,em,chipRow,err,post,busy=false;
+function el(t,c,x){var e=RA(CE,d,[t]);if(c)att(e,"class",c);if(x!=null)txt(e,x);return e}
+function btn(c,x){var b=el("button",c,x);att(b,"type","button");return b}
 function call(op,b){var o=bag(),k=OK(b);for(var i=0;i<k.length;i++)o[k[i]]=b[k[i]];o.token=C.token;
-return F(C.base+"/"+op,{method:"POST",headers:{"Content-Type":"text/plain"},body:JS(o),credentials:"omit",cache:"no-store"})
+var h=bag();h["Content-Type"]="text/plain";var init=bag();init.method="POST";init.headers=h;init.body=JS(o);init.credentials="omit";init.cache="no-store";
+return F(C.base+"/"+op,init)
 .then(function(r){return RA(RJ,r,[]).catch(function(){return{}}).then(function(j){if(!r.ok)throw new Error(j&&typeof j.error==="string"?j.error:"Something went wrong. Try again.");return j})})}
 function deckSlide(){var s=d.querySelector("[data-aired-slide]:not(.aired-off)");return s?parseInt(s.getAttribute("data-aired-slide"),10)||0:0}
 function ago(iso){var s=(Date.now()-Date.parse(iso))/1e3;if(!(s>=0))s=0;if(s<60)return"just now";if(s<3600)return Math.floor(s/60)+"m ago";if(s<86400)return Math.floor(s/3600)+"h ago";if(s<604800)return Math.floor(s/86400)+"d ago";return new Date(iso).toLocaleDateString()}
 function toSlide(n){try{location.hash="#/"+n}catch(e){}}
-function anchorChips(a,box){if(!a)return;if(a.slide){var s=el("button","chip","Slide "+a.slide);s.type="button";s.title="Go to slide "+a.slide;on(s,"click",function(){toSlide(a.slide)});box.appendChild(s);box.appendChild(d.createTextNode(" "))}
-if(a.quote){var q=el("span","chip q","\\u201c"+a.quote+"\\u201d");q.title=a.quote;box.appendChild(q)}}
-function who(a,iso){var w=el("div","who");w.appendChild(el("b",null,a.name));if(a.is_owner)w.appendChild(el("span","tag","Owner"));w.appendChild(el("span","when",ago(iso)));return w}
+function anchorChips(a,box){if(!a)return false;var any=false;if(a.slide){var s=btn("chip","Slide "+a.slide);att(s,"title","Go to slide "+a.slide);on(s,"click",function(){toSlide(a.slide)});ap(box,s);ap(box,RA(CTN,d,[" "]));any=true}
+if(a.quote){var q=el("span","chip q","\\u201c"+a.quote+"\\u201d");att(q,"title",a.quote);ap(box,q);any=true}return any}
+function who(a,iso){var w=el("div","who");ap(w,el("b",null,a.name));if(a.is_owner)ap(w,el("span","tag","Owner"));ap(w,el("span","when",ago(iso)));return w}
 function viewerFields(){var o=bag();if(C.owner)return o;var n=tr(vin(nm)),e=C.email||(em?tr(vin(em)):"");if(!n||!e){throw new Error(C.email?"Add your name below, so the owner knows who wrote it.":"Add your name and email below, so the owner knows who wrote it.")}o.name=n;if(!C.email)o.email=e;return o}
-function setCount(){var n=threads?threads.filter(function(t){return t.status==="open"}).length:C.open;count.textContent=n>0?String(n):"";count.hidden=n<=0;fab.setAttribute("aria-label",n>0?"Comments ("+n+" open)":"Comments")}
-function render(){list.textContent="";var open=0,done=0;(threads||[]).forEach(function(t){if(t.status==="open")open++;else done++});
-tabs[0].textContent="Open"+(open?" ("+open+")":"");tabs[1].textContent="Resolved"+(done?" ("+done+")":"");tabs[0].setAttribute("aria-selected",tab==="open");tabs[1].setAttribute("aria-selected",tab==="resolved");
-if(threads===null){list.appendChild(el("div","empty","Loading\\u2026"));return}
-var shown=threads.filter(function(t){return t.status===tab});
-if(!shown.length){list.appendChild(el("div","empty",tab==="open"?(C.owner?"No open comments.":"No comments yet. Be the first."):"Nothing resolved yet."));return}
-shown.forEach(function(t){list.appendChild(threadEl(t))});setCount()}
-function threadEl(t){var box=el("div","t"+(t.status==="resolved"?" done":""));box.appendChild(who(t.author,t.created_at));var an=el("div");anchorChips(t.anchor,an);if(an.childNodes.length)box.appendChild(an);
-box.appendChild(el("p","body",t.body));
-if(t.replies.length){var reps=el("div","reps");t.replies.forEach(function(r){var e=el("div","rep");e.appendChild(who(r.author,r.created_at));e.appendChild(el("p","body",r.body));reps.appendChild(e)});box.appendChild(reps)}
-var acts=el("div","acts"),rb=el("button","link","Reply");rb.type="button";acts.appendChild(rb);
-if(C.owner){var sb=el("button","link",t.status==="open"?"Resolve":"Reopen");sb.type="button";on(sb,"click",function(){sb.disabled=true;call("resolve",{thread:t.id,resolved:t.status==="open"}).then(function(j){swap(j.thread)},function(e){sb.disabled=false;showErr(e.message)})});acts.appendChild(sb);
-var db=el("button","link","Delete");db.type="button";var armed=false;on(db,"click",function(){if(!armed){armed=true;db.textContent="Delete for good?";return}db.disabled=true;call("delete",{thread:t.id}).then(function(){if(threads){threads=threads.filter(function(x){return x.id!==t.id})}showErr("");render();setCount()},function(e){db.disabled=false;showErr(e.message)})});acts.appendChild(db)}
-box.appendChild(acts);
-on(rb,"click",function(){if(box.querySelector(".mini"))return;var m=el("div","mini"),x=el("textarea");x.maxLength=C.max.body;x.placeholder="Reply\\u2026";x.setAttribute("aria-label","Reply");var g=el("div","go"),send=el("button","btn","Reply");send.type="button";g.appendChild(send);m.appendChild(x);m.appendChild(g);box.appendChild(m);x.focus();
-on(send,"click",function(){var body=tr(vta(x));if(!body)return;var b;try{b=viewerFields()}catch(e){showErr(e.message);return}b.thread=t.id;b.body=body;send.disabled=true;
-call("reply",b).then(function(j){swap(j.thread)},function(e){send.disabled=false;showErr(e.message)})})});
+function setCount(){var n=threads?keep(threads,function(t){return t.status==="open"}).length:C.open;txt(count,n>0?String(n):"");hid(count,n<=0);att(fab,"aria-label",n>0?"Comments ("+n+" open)":"Comments")}
+function render(){txt(list,"");var open=0,done=0;each(threads||[],function(t){if(t.status==="open")open++;else done++});
+txt(tabs[0],"Open"+(open?" ("+open+")":""));txt(tabs[1],"Resolved"+(done?" ("+done+")":""));att(tabs[0],"aria-selected",tab==="open");att(tabs[1],"aria-selected",tab==="resolved");
+if(threads===null){ap(list,el("div","empty","Loading\\u2026"));return}
+var shown=keep(threads,function(t){return t.status===tab});
+if(!shown.length){ap(list,el("div","empty",tab==="open"?(C.owner?"No open comments.":"No comments yet. Be the first."):"Nothing resolved yet."));return}
+each(shown,function(t){ap(list,threadEl(t))});setCount()}
+function threadEl(t){var box=el("div","t"+(t.status==="resolved"?" done":""));ap(box,who(t.author,t.created_at));var an=el("div");if(anchorChips(t.anchor,an))ap(box,an);
+ap(box,el("p","body",t.body));
+if(t.replies.length){var reps=el("div","reps");each(t.replies,function(r){var e=el("div","rep");ap(e,who(r.author,r.created_at));ap(e,el("p","body",r.body));ap(reps,e)});ap(box,reps)}
+var acts=el("div","acts"),rb=btn("link","Reply");ap(acts,rb);
+if(C.owner){var sb=btn("link",t.status==="open"?"Resolve":"Reopen");on(sb,"click",function(e){if(!e.isTrusted)return;dis(sb,true);call("resolve",{thread:t.id,resolved:t.status==="open"}).then(function(j){swap(j.thread)},function(e){dis(sb,false);showErr(e.message)})});ap(acts,sb);
+var db=btn("link","Delete");var armed=false;on(db,"click",function(e){if(!e.isTrusted)return;if(!armed){armed=true;txt(db,"Delete for good?");return}dis(db,true);call("delete",{thread:t.id}).then(function(){if(threads){threads=keep(threads,function(x){return x.id!==t.id})}showErr("");render();setCount()},function(e){dis(db,false);showErr(e.message)})});ap(acts,db)}
+ap(box,acts);var mini=false;
+on(rb,"click",function(){if(mini)return;mini=true;var m=el("div","mini"),x=el("textarea");att(x,"maxlength",C.max.body);att(x,"placeholder","Reply\\u2026");att(x,"aria-label","Reply");var g=el("div","go"),send=btn("btn","Reply");ap(g,send);ap(m,x);ap(m,g);ap(box,m);fo(x);
+on(send,"click",function(e){if(!e.isTrusted)return;var body=tr(vta(x));if(!body)return;var b;try{b=viewerFields()}catch(e){showErr(e.message);return}b.thread=t.id;b.body=body;dis(send,true);
+call("reply",b).then(function(j){swap(j.thread)},function(e){dis(send,false);showErr(e.message)})})});
 return box}
 function swap(t){if(!threads)return;for(var i=0;i<threads.length;i++)if(threads[i].id===t.id){threads[i]=t;break}showErr("");render()}
-function showErr(m){err.textContent=m||"";err.hidden=!m}
+function showErr(m){txt(err,m||"");hid(err,!m)}
 function load(){call("list",{}).then(function(j){threads=j.threads||[];render();setCount()},function(e){threads=[];render();showErr(e.message)})}
-function readSelection(){try{var s=window.getSelection&&window.getSelection();if(!s||s.isCollapsed||!s.rangeCount)return"";var n=s.anchorNode;if(n&&host.contains(n))return"";return String(s).replace(/\\s+/g," ").trim().slice(0,C.max.quote)}catch(e){return""}}
-function drawAnchor(){chipRow.textContent="";var a={slide:slideNow||null,quote:quote||null};var any=false;
-if(a.slide){chipRow.appendChild(el("span","chip","On slide "+a.slide));any=true}
-if(a.quote){var q=el("span","chip q","\\u201c"+a.quote+"\\u201d");q.title=a.quote;chipRow.appendChild(q);var rm=el("button","link","Remove");rm.type="button";rm.setAttribute("aria-label","Don't quote this text");on(rm,"click",function(){quote="";drawAnchor()});chipRow.appendChild(rm);any=true}
-if(!any&&!slideNow)chipRow.appendChild(el("span","hint","Select text on the page to quote it."));}
-function openPanel(){slideNow=deckSlide();var s=readSelection();if(s)quote=s;drawAnchor();panel.classList.add("on");shade.hidden=false;fab.setAttribute("aria-expanded","true");if(threads===null)load();setTimeout(function(){ta.focus()},50)}
-function closePanel(){panel.classList.remove("on");shade.hidden=true;fab.setAttribute("aria-expanded","false");fab.focus()}
-function submit(){if(busy)return;var body=tr(vta(ta));if(!body){ta.focus();return}var b;try{b=viewerFields()}catch(e){showErr(e.message);return}
-b.body=body;var a=bag();if(slideNow)a.slide=slideNow;if(quote)a.quote=quote;if(a.slide||a.quote)b.anchor=a;busy=true;post.disabled=true;showErr("");
-call("new",b).then(function(j){busy=false;post.disabled=false;ta.value="";quote="";drawAnchor();threads=(threads||[]);threads.unshift(j.thread);tab="open";render();setCount();list.scrollTop=0},function(e){busy=false;post.disabled=false;showErr(e.message)})}
+function readSelection(){try{var s=window.getSelection&&window.getSelection();if(!s||s.isCollapsed||!s.rangeCount)return"";var n=s.anchorNode;if(n&&RA(CN,host,[n]))return"";return String(s).replace(/\\s+/g," ").trim().slice(0,C.max.quote)}catch(e){return""}}
+function drawAnchor(){txt(chipRow,"");var any=false;
+if(slideNow){ap(chipRow,el("span","chip","On slide "+slideNow));any=true}
+if(quote){var q=el("span","chip q","\\u201c"+quote+"\\u201d");att(q,"title",quote);ap(chipRow,q);var rm=btn("link","Remove");att(rm,"aria-label","Don't quote this text");on(rm,"click",function(){quote="";drawAnchor()});ap(chipRow,rm);any=true}
+if(!any)ap(chipRow,el("span","hint","Select text on the page to quote it."));}
+function openPanel(){slideNow=deckSlide();var s=readSelection();if(s)quote=s;drawAnchor();isOpen=true;att(panel,"class","panel on");hid(shade,false);att(fab,"aria-expanded","true");if(threads===null)load();RA(STO,W,[function(){fo(ta)},50])}
+function closePanel(){isOpen=false;att(panel,"class","panel");hid(shade,true);att(fab,"aria-expanded","false");fo(fab)}
+function submit(){if(busy)return;var body=tr(vta(ta));if(!body){fo(ta);return}var b;try{b=viewerFields()}catch(e){showErr(e.message);return}
+b.body=body;var a=bag();if(slideNow)a.slide=slideNow;if(quote)a.quote=quote;if(a.slide||a.quote)b.anchor=a;busy=true;dis(post,true);showErr("");
+call("new",b).then(function(j){busy=false;dis(post,false);RA(TAS,ta,[""]);quote="";drawAnchor();var nt=[j.thread];each(threads||[],function(x){nt[nt.length]=x});threads=nt;tab="open";render();setCount();if(STP)RA(STP,list,[0])},function(e){busy=false;dis(post,false);showErr(e.message)})}
 function build(){if(!d.body||d.getElementById("__aired-comments"))return;
-host=el("div");host.id="__aired-comments";root=RA(AS,host,[{mode:"closed"}]);
-var st=el("style");st.textContent=C.css;root.appendChild(st);var r=el("div","r"+(d.querySelector("[data-aired-slide]")?" deck":""));r.style.setProperty("--b",C.b+"px");root.appendChild(r);
-fab=el("button","fab");fab.type="button";fab.setAttribute("aria-haspopup","dialog");fab.setAttribute("aria-expanded","false");fab.innerHTML=C.icon;fab.appendChild(el("span",null,"Comment"));count=el("span","n");fab.appendChild(count);r.appendChild(fab);
-shade=el("div","shade");shade.hidden=true;r.appendChild(shade);
-panel=el("div","panel");panel.setAttribute("role","dialog");panel.setAttribute("aria-label","Comments");r.appendChild(panel);
-var head=el("div","head");head.appendChild(el("h2",null,"Comments"));var x=el("button","x");x.type="button";x.setAttribute("aria-label","Close comments");x.innerHTML=C.close;head.appendChild(x);panel.appendChild(head);
-var tb=el("div","tabs");tb.setAttribute("role","tablist");tabs=[el("button","tab","Open"),el("button","tab","Resolved")];tabs.forEach(function(b,i){b.type="button";b.setAttribute("role","tab");on(b,"click",function(){tab=i?"resolved":"open";render()});tb.appendChild(b)});panel.appendChild(tb);
-list=el("div","list");panel.appendChild(list);
-var cp=el("div","compose");chipRow=el("div","anchor");cp.appendChild(chipRow);
-ta=el("textarea");ta.maxLength=C.max.body;ta.placeholder="Add a comment\\u2026";ta.setAttribute("aria-label","Comment");cp.appendChild(ta);
-if(!C.owner){var row=el("div","row");nm=el("input");nm.maxLength=C.max.name;nm.placeholder="Your name";nm.setAttribute("aria-label","Your name");nm.autocomplete="name";row.appendChild(nm);if(!C.email){em=el("input");em.type="email";em.maxLength=C.max.email;em.placeholder="Your email";em.setAttribute("aria-label","Your email, only the page's owner sees it");em.autocomplete="email";row.appendChild(em)}cp.appendChild(row)}
-err=el("div","err");err.hidden=true;err.setAttribute("role","alert");cp.appendChild(err);
-var go=el("div","go");go.appendChild(el("span","hint",C.owner?"Commenting as the page's owner":C.email?"As "+C.email+", the email you confirmed. Others who can open the page see your name and comment.":"Anyone who can open this page sees your name and comment. Only the owner sees your email."));post=el("button","btn","Post");post.type="button";go.appendChild(post);cp.appendChild(go);panel.appendChild(cp);
+host=el("div");att(host,"id","__aired-comments");root=RA(AS,host,[{mode:"closed"}]);
+var st=el("style");txt(st,C.css);ap(root,st);var r=el("div","r"+(d.querySelector("[data-aired-slide]")?" deck":""));att(r,"style","--b:"+C.b+"px");ap(root,r);
+fab=btn("fab");att(fab,"aria-haspopup","dialog");att(fab,"aria-expanded","false");html(fab,C.icon);ap(fab,el("span",null,"Comment"));count=ap(fab,el("span","n"));ap(r,fab);
+shade=el("div","shade");hid(shade,true);ap(r,shade);
+panel=el("div","panel");att(panel,"role","dialog");att(panel,"aria-label","Comments");ap(r,panel);
+var head=el("div","head");ap(head,el("h2",null,"Comments"));var x=btn("x");att(x,"aria-label","Close comments");html(x,C.close);ap(head,x);ap(panel,head);
+var tb=el("div","tabs");att(tb,"role","tablist");tabs=[btn("tab","Open"),btn("tab","Resolved")];each(tabs,function(b,i){att(b,"role","tab");on(b,"click",function(){tab=i?"resolved":"open";render()});ap(tb,b)});ap(panel,tb);
+list=ap(panel,el("div","list"));
+var cp=el("div","compose");chipRow=ap(cp,el("div","anchor"));
+ta=el("textarea");att(ta,"maxlength",C.max.body);att(ta,"placeholder","Add a comment\\u2026");att(ta,"aria-label","Comment");ap(cp,ta);
+if(!C.owner){var row=el("div","row");nm=el("input");att(nm,"maxlength",C.max.name);att(nm,"placeholder","Your name");att(nm,"aria-label","Your name");att(nm,"autocomplete","name");ap(row,nm);if(!C.email){em=el("input");att(em,"type","email");att(em,"maxlength",C.max.email);att(em,"placeholder","Your email");att(em,"aria-label","Your email, only the page's owner sees it");att(em,"autocomplete","email");ap(row,em)}ap(cp,row)}
+err=el("div","err");hid(err,true);att(err,"role","alert");ap(cp,err);
+var go=el("div","go");ap(go,el("span","hint",C.owner?"Commenting as the page's owner":C.email?"As "+C.email+", the email you confirmed. Others who can open the page see your name and comment.":"Anyone who can open this page sees your name and comment. Only the owner sees your email."));post=btn("btn","Post");ap(go,post);ap(cp,go);ap(panel,cp);
 on(fab,"pointerdown",function(){var s=readSelection();if(s)quote=s});
-on(fab,"click",function(){panel.classList.contains("on")?closePanel():openPanel()});
-on(x,"click",closePanel);on(shade,"click",closePanel);on(post,"click",submit);
-on(ta,"keydown",function(e){if(e.key==="Enter"&&(e.metaKey||e.ctrlKey)){e.preventDefault();submit()}});
-["keydown","keyup","keypress","touchstart","touchmove","touchend","wheel"].forEach(function(t){on(r,t,function(e){if(t==="keydown"&&e.key==="Escape"&&panel.classList.contains("on")){closePanel()}e.stopPropagation()},{passive:t!=="keydown"})});
-on(d,"selectionchange",function(){if(!panel.classList.contains("on"))return;var s=readSelection();if(s&&s!==quote){quote=s;drawAnchor()}});
-on(W,"hashchange",function(){if(panel.classList.contains("on")){var n=deckSlide();if(n!==slideNow){slideNow=n;drawAnchor()}}});
-setCount();d.body.appendChild(host)}
+on(fab,"click",function(){isOpen?closePanel():openPanel()});
+on(x,"click",closePanel);on(shade,"click",closePanel);on(post,"click",function(e){if(e.isTrusted)submit()});
+on(ta,"keydown",function(e){if(e.isTrusted&&key(e)==="Enter"&&mod(e)){prevent(e);submit()}});
+each(["keydown","keyup","keypress","touchstart","touchmove","touchend","wheel"],function(t){on(r,t,function(e){if(t==="keydown"&&isOpen&&key(e)==="Escape"){closePanel()}stop(e)},{passive:t!=="keydown"})});
+on(d,"selectionchange",function(){if(!isOpen)return;var s=readSelection();if(s&&s!==quote){quote=s;drawAnchor()}});
+on(W,"hashchange",function(){if(isOpen){var n=deckSlide();if(n!==slideNow){slideNow=n;drawAnchor()}}});
+setCount();ap(d.body,host)}
 if(d.readyState==="loading")on(d,"DOMContentLoaded",build);else build();
 })();</script>`;
 }

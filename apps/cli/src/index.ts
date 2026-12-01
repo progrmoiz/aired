@@ -23,6 +23,7 @@ import { makeExportCommand } from './commands/export.js'
 import { makeEmbedCommand } from './commands/embed.js'
 import { makeCommentsCommand } from './commands/comments.js'
 import { makeLinksCommand, makeOpensCommand, makeAlertsCommand } from './commands/links.js'
+import { makeClosingCommand, makeAcceptancesCommand, makeLeadsCommand } from './commands/closing.js'
 import { makeNewCommand } from './commands/new.js'
 import { makeBrandCommand } from './commands/brand.js'
 import { normalizeBrandArgv } from './lib/brand-format.js'
@@ -113,6 +114,9 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeLinksCommand(getGlobalOpts))
   program.addCommand(makeOpensCommand(getGlobalOpts))
   program.addCommand(makeAlertsCommand(getGlobalOpts))
+  program.addCommand(makeClosingCommand(getGlobalOpts))
+  program.addCommand(makeAcceptancesCommand(getGlobalOpts))
+  program.addCommand(makeLeadsCommand(getGlobalOpts))
   program.addCommand(makeFeedbackCommand(getGlobalOpts))
   program.addCommand(makeNewCommand(getGlobalOpts))
   program.addCommand(makeBrandCommand(getGlobalOpts))

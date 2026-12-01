@@ -5,7 +5,7 @@ import { getCookie } from "hono/cookie";
 import type { AppBindings } from "../types.js";
 import { kvKeys, parseMetadata, type PageMetadata } from "@aired/core";
 import { pageGate, usableSecret, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { verifyDbToken, consentCookieName, consentCookieValue, consentGrant, consentNonce, verifyConsentCookie, verifyConsentGrant, verifyConsentNonce, cleanName, type Viewer } from "../lib/viewer-identity.ts";
@@ -133,9 +133,9 @@ async function readBody(c: Context<AppBindings>): Promise<Record<string, unknown
 }
 
 /** The page's gate as tokens are tied to it (same as routes/collect.ts). Throws on a D1 error. */
-async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined): Promise<string> {
+async function currentGate(c: Context<AppBindings>, id: string, pin: string | null, access: "people" | null | undefined, lead: boolean): Promise<string> {
   const entries = access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
-  return pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(pin, access, entries)));
+  return pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(pin, access, entries, lead)));
 }
 
 
@@ -241,7 +241,7 @@ async function dbCaller(c: Context<AppBindings>, op: string): Promise<DbCaller |
     }
     const entries = access === "people" ? ((await entriesRead()) ?? (await getAccessEntries(env.DB, id, teamPlanEnabled(env)))) : [];
     const lock = await lockRead();
-    const material = withRoomLock(gateMaterial(pin, access, entries), lock);
+    const material = withRoomLock(gateMaterial(pin, access, entries, leadGated(page.row)), lock);
     if ((await pageGate(env.SESSION_SECRET, id, material)) !== check.gate) return GATE_CHANGED(c);
   } catch {
     return unavailable(c);
@@ -534,7 +534,7 @@ pageDb.post("/c/:id/dataset", async (c) => {
   if (live === null || live.ownerId === null || (live.expiresAt !== null && Date.parse(live.expiresAt) <= Date.now())) return problem(c, 410, "gone", "This page is gone.");
   try {
     if (await viewsUsedUp(c.env.DB, id, live.reads, live.readCount)) return problem(c, 410, "gone", "This page is gone.");
-    if ((await currentGate(c, id, live.pin, live.access)) !== check.gate) return GATE_CHANGED(c);
+    if ((await currentGate(c, id, live.pin, live.access, leadGated(live))) !== check.gate) return GATE_CHANGED(c);
     // A per-viewer source (lib/viewer-sources.ts) has no page dataset: the runtime asks /c/:id/vsource for this viewer's own state.
     const perViewer = await c.env.DB.prepare("SELECT 1 AS y FROM page_sources WHERE page_id = ? AND name = ? AND kind = 'mcp' AND json_extract(config, '$.per_viewer') = 1").bind(id, name).first<{ y: number }>();
     if (perViewer !== null) return c.json({ version: 0, value: null, meta: null, updated_at: null, per_viewer: true });
@@ -586,7 +586,7 @@ pageDb.get("/c/:id/ws", async (c) => {
     page = await loadPage(c.env, id);
     if (page === null) return problem(c, 410, "gone", "This page is gone.");
     if (await viewsUsedUp(c.env.DB, id, page.row.reads, page.kv?.readCount ?? 0)) return problem(c, 410, "gone", "This page is gone.");
-    if ((await currentGate(c, id, page.row.pin, page.row.access)) !== gate) return GATE_CHANGED(c);
+    if ((await currentGate(c, id, page.row.pin, page.row.access, leadGated(page.row))) !== gate) return GATE_CHANGED(c);
   } catch {
     return unavailable(c);
   }

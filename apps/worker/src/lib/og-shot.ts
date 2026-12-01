@@ -97,6 +97,8 @@ export type ShotPage = {
   expiresAt: string | null;
   /** The owner's custom thumbnail (lib/thumbnail.ts): an upload isn't drawn; a moment is drawn there. */
   thumb?: PageThumb | null;
+  /** The closing tools (lib/closing.ts): a page that asks for name and email first gets no public screenshot. */
+  closing?: { lead: unknown } | null;
 };
 
 /** Whether this page is drawn at all (its owner's tile): live and not too big. */
@@ -111,10 +113,12 @@ export function renderAllowed(page: ShotPage, nowMs: number): boolean {
 
 /**
  * Whether this page may have a public link-preview screenshot, both when
- * taking and when serving it: never with a PIN, a list of people or a view limit.
+ * taking and when serving it: never with a PIN, a list of people, a view limit
+ * or a name-and-email gate.
  */
 export function shotAllowed(page: ShotPage, nowMs: number): boolean {
   if (page.pin !== null || page.access === "people" || page.reads !== null) return false;
+  if (page.closing != null && page.closing.lead != null) return false;
   return renderAllowed(page, nowMs);
 }
 

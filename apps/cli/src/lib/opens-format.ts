@@ -6,7 +6,7 @@ export type RecipientLink = { id: string; name: string; url: string; created_at:
 export type Visit = { started_at: string; ended_at: string; opens: number; seconds: number | null; country: string | null; device: string | null; slides: Array<{ slide: number; seconds: number }> | null; limited: boolean }
 export type Recipient = {
   key: string
-  kind: 'link' | 'email'
+  kind: 'link' | 'email' | 'typed'
   name: string
   link_id: string | null
   revoked: boolean
@@ -89,7 +89,7 @@ export function reportLines(r: OpensReport, now = Date.now()): string[] {
   } else if (r.recipients.length > 0) {
     out.push('')
     for (const p of r.recipients) {
-      const who = p.kind === 'email' ? clean(p.name) : `${clean(p.name)} (${p.link_id})${p.revoked ? ' turned off' : ''}`
+      const who = p.kind === 'email' ? clean(p.name) : p.kind === 'typed' ? `${clean(p.name)} (typed, not verified)` : `${clean(p.name)} (${p.link_id})${p.revoked ? ' turned off' : ''}`
       if (p.opens === 0) {
         out.push(`${who}: not opened yet`)
         continue

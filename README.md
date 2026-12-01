@@ -341,6 +341,18 @@ npx aired logout
 
 Managing API keys, billing and deleting the account only work on the website, not from the CLI, an API key or a connected app. Sign out everywhere (under Account in the dashboard) ends every session, CLI login and connected app; API keys keep working until you revoke them. Deleting the account ends all of them and deletes the keys.
 
+**Closing tools (proposals and quotes).** Turn on per page, signed in:
+
+```bash
+npx aired closing abc123 --cta "Book a call" --cta-url https://cal.com/you   # a book-a-call button (free, https only)
+npx aired closing abc123 --accept                # an Accept button with a typed signature (Pro)
+npx aired closing abc123 --lead --work-email     # ask for name and email before viewing (Pro)
+npx aired acceptances abc123                     # who accepted; receipt <acc> saves the receipt PDF
+npx aired leads abc123 --csv -o leads.csv        # who gave their name and email, with their opens
+```
+
+Accept keeps an acceptance record (name, email, typed signature, time, page version, a keyed hash of the network address) and gives both sides a receipt PDF. It is not a legal e-signature: nobody's identity is checked. MCP: `set_closing_tools`, `list_acceptances`, `list_leads`. API: `GET/PUT /api/pages/:id/closing`. Details: [aired.sh/docs#closing](https://aired.sh/docs#closing).
+
 ---
 
 ## Self-hosting

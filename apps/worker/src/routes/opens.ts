@@ -12,7 +12,7 @@ import { underBurstLimit } from "../lib/burst-limit.ts";
 import { visitorNetwork } from "../lib/pin-guess.ts";
 import { takeDurableSlot } from "../lib/durable-limit.ts";
 import { pageGate, usableSecret } from "../lib/collect-token.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { getAccessEntries } from "../lib/access-store.ts";
 import { teamPlanEnabled } from "../lib/entitlements.ts";
 import { isEmail, normalizeEmail } from "../lib/access-list.ts";
@@ -28,6 +28,7 @@ import {
   type AlertSetting,
 } from "../lib/opens-store.ts";
 import { openBeaconFor } from "../lib/open-beacon.ts";
+import { ctaClicks } from "../lib/closing-store.ts";
 import { servedIsDeck } from "../lib/slide-beacon.ts";
 
 /**
@@ -109,7 +110,7 @@ openBeacon.post("/c/:id/open", async (c) => {
   const ownerId = live.ownerId;
   try {
     const entries = live.access === "people" ? await getAccessEntries(c.env.DB, id, teamPlanEnabled(c.env)) : [];
-    const gate = await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(live.pin, live.access, entries)));
+    const gate = await pageGate(c.env.SESSION_SECRET, id, await lockedGateMaterial(c.env.DB, id, gateMaterial(live.pin, live.access, entries, leadGated(live))));
     // The PIN or list changed since the page was served: this load no longer counts.
     if (gate !== check.gate) return beaconProblem(c, 403, "pin_changed", "This page's access changed. Reload it.");
   } catch {
@@ -146,7 +147,9 @@ openBeacon.post("/c/:id/open", async (c) => {
     const day = { windowSeconds: 86_400 };
     // Recipient opens have their own budgets too: per recipient (someone holding one link
     // can only crowd out that link), per network, then the page's.
-    const caps: Array<[string, number]> = recipient === ""
+    // An email typed at the lead gate (d:) isn't verified: it shares the anonymous budgets.
+    const typed = recipient.startsWith("d:");
+    const caps: Array<[string, number]> = recipient === "" || typed
       ? [[`opens:n:${id}:${network}`, OPENS_PER_NETWORK_DAY], [`opens:p:${id}`, OPENS_PER_PAGE_DAY]]
       : [
           [`opens:rn:${id}:${network}`, RECIPIENT_OPENS_PER_NETWORK_DAY],
@@ -163,7 +166,7 @@ openBeacon.post("/c/:id/open", async (c) => {
     const newVisit = await startsVisit(c.env.DB, id, ownerId, recipient, check.loadId, now);
     const ent = await getEntitlements(c.env, ownerId);
     const fire = await fireAlerts(c.env.DB, {
-      pageId: id, ownerId, recipient, newVisit, everyVisit: ent.opens.everyVisitAlerts, recipientAlerts: ent.opens.recipientAlerts, now,
+      pageId: id, ownerId, recipient: typed ? "" : recipient, newVisit, everyVisit: ent.opens.everyVisitAlerts, recipientAlerts: ent.opens.recipientAlerts, now,
     });
     if (fire) await queueAlert(c.env.DB, id, check.loadId, ownerId, now);
   } catch (err) {
@@ -183,17 +186,19 @@ openBeacon.on(["GET", "PUT", "PATCH", "DELETE"], "/c/:id/open", (c) => beaconPro
  */
 export async function openBeaconForRequest(
   c: Ctx,
-  o: { id: string; ownerId: number | null; tokenHash: string; visitorEmail: string | null; html: string; embed: boolean; gate: string | null; nowMs: number },
-): Promise<{ script: string; recipient: boolean }> {
-  if (o.ownerId === null || o.embed) return { script: "", recipient: false };
+  o: { id: string; ownerId: number | null; tokenHash: string; visitorEmail: string | null; typedEmail?: string | null; html: string; embed: boolean; gate: string | null; nowMs: number },
+): Promise<{ script: string; recipient: boolean; recipientKey: string }> {
+  if (o.ownerId === null || o.embed) return { script: "", recipient: false, recipientKey: "" };
   const user = c.get("user");
   let isOwner = user !== null && user !== undefined && user.id === o.ownerId;
   // The owner's own tools: a request carrying the page's update token.
   const bearer = bearerToken(c.req.header("Authorization"));
   if (!isOwner && bearer !== null && o.tokenHash) isOwner = await verifyToken(bearer, o.tokenHash).catch(() => false);
-  if (isOwner) return { script: "", recipient: false };
+  if (isOwner) return { script: "", recipient: false, recipientKey: "" };
   let recipient = "";
   if (o.visitorEmail !== null) recipient = `e:${o.visitorEmail}`;
+  // The lead gate's email, as typed: its own namespace (lib/opens.ts RecipientKey).
+  else if (o.typedEmail != null) recipient = `d:${o.typedEmail}`;
   else {
     const r = new URL(c.req.url).searchParams.get("r");
     if (r !== null && LINK_TOKEN.test(r)) {
@@ -208,7 +213,8 @@ export async function openBeaconForRequest(
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id: o.id, ownerId: o.ownerId, isOwner: false, embed: o.embed,
     headers: c.req.raw.headers, recipient, deck: servedIsDeck(o.html), gate: o.gate, nowMs: o.nowMs,
   });
-  return { script, recipient: recipient !== "" };
+  // The key goes to the closing bar too (lib/closing-panel.ts), so a CTA click counts under the same person.
+  return { script, recipient: recipient !== "", recipientKey: recipient };
 }
 
 // --- The owner's API ----------------------------------------------------------------
@@ -263,16 +269,19 @@ opensApi.get("/pages/:id/opens", async (c) => {
   if (![7, 30, 90].includes(days)) return apiError(c, 400, "invalid_input", "days must be 7, 30 or 90", { field: "days" });
   try {
     const now = Date.now();
-    const [rows, links, alerts, ent, email] = await Promise.all([
+    const [rows, links, alerts, ent, email, cta] = await Promise.all([
       openRows(c.env.DB, page.id, page.ownerId, now - days * 86_400_000),
       listLinks(c.env.DB, page.id, page.ownerId),
       listAlerts(c.env.DB, page.id, page.ownerId),
       getEntitlements(c.env, page.ownerId),
       ownerEmail(c.env.DB, page.ownerId),
+      ctaClicks(c.env.DB, page.id, page.ownerId, now - days * 86_400_000),
     ]);
     const report = buildReport({ id: page.id, origin: siteOrigin(c.env), days, rows, links, limits: ent.opens });
+    // Book-a-call clicks (routes/closing-viewer.ts), per recipient where the plan shows recipients.
+    const withCta = { ...report, recipients: report.recipients === null ? null : report.recipients.map((r) => ({ ...r, cta_clicks: cta.byRecipient[r.key] ?? 0 })) };
     c.header("Cache-Control", "private, no-store");
-    return c.json({ ...report, alerts: alerts.map(alertOut), alert_email: email, upgrade_url: ent.paid ? null : planLimitError("open_details", siteOrigin(c.env), "opens").upgrade_url });
+    return c.json({ ...withCta, cta_clicks: { total: cta.total, others: cta.byRecipient[""] ?? 0 }, alerts: alerts.map(alertOut), alert_email: email, upgrade_url: ent.paid ? null : planLimitError("open_details", siteOrigin(c.env), "opens").upgrade_url });
   } catch (err) {
     return unavailable(c, "opens_report_failed", page.id, err);
   }

@@ -23,7 +23,7 @@ import { releasePinAttempt, reservePinAttempt } from "../lib/pin-failures.js";
 import { dataLayerFor, VIEWER_COOKIE } from "../lib/collect-page.ts";
 import { usesDataLayer } from "../lib/collect-runtime.ts";
 import { accessGate, logVisit } from "./access.ts";
-import { gateMaterial } from "../lib/access-list.ts";
+import { gateMaterial, leadGated } from "../lib/access-list.ts";
 import { viewerPdfHref } from "../lib/pdf-export.ts";
 import { servedKind, viewerDownloadLinks } from "../lib/export-formats.ts";
 import { liveReloadFor } from "../lib/live-reload.ts";
@@ -40,6 +40,11 @@ import { roomLockMaterial } from "../lib/rooms-store.ts";
 import { docViewFor } from "../lib/doc-serve.ts";
 import { commentPanelFor } from "../lib/comment-panel.ts";
 import { commentCounts } from "../lib/comments-store.ts";
+import { leadGate } from "../lib/lead-gate.ts";
+import { closingPanelFor } from "../lib/closing-panel.ts";
+import { acceptedSummary } from "../lib/closing-store.ts";
+import { versionOf } from "../lib/closing.ts";
+import { CLOSING_LIMITS } from "../lib/closing-limits.ts";
 import { embedCard, embedRefusal, oembedDiscoveryTags } from "../lib/embed.ts";
 import { pageDataFlags } from "../lib/source-store.ts";
 import { dataPanelFor } from "../lib/data-panel.ts";
@@ -221,9 +226,15 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
     return embed ? embedCard(origin, id, "refused") : roomOnlyRefusal(!custom && pagesOriginConfig(c.env) !== null ? origin : null);
   }
   const allowPdf = metadata.allowPdf === true && roomVisit?.download !== false && !(roomVisit === null && !pageOwner && rules.noDownload);
+  // "Ask for name and email before viewing" (lib/lead-gate.ts): the form,
+  // until this browser has given them. Not on a people-only page, not for
+  // the signed-in owner. The email given links the visitor's opens to the lead.
+  const lead = await leadGate(c, { id, title: metadata.title, ownerId: metadata.ownerId, access: metadata.access, closing: metadata.closing });
+  if (lead instanceof Response) return lead;
+  const leadEmail = lead === null ? null : lead.email;
   // Every token this load gets is tied to the page's gate; a locked page's gate
   // also holds its rooms, so changing or deleting a room ends them (lib/room-lock.ts).
-  let gateMat = gateMaterial(metadata.pin, metadata.access, entries);
+  let gateMat = gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata));
   let roomLock: string | null = null;
   if (rules.roomOnly) {
     try {
@@ -363,6 +374,8 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
       else headers.set("X-Frame-Options", "SAMEORIGIN");
     }
   }
+  // Nor a page behind the lead gate: a cached copy would skip the form.
+  if (metadata.closing?.lead != null) headers.set("Cache-Control", "private, no-store");
 
   // Extract title from HTML for OG tags (linear: a crafted page can't make this slow).
   const pageTitle = extractTitle(html) || metadata.title || "Shared page";
@@ -478,11 +491,11 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   // owner or a bot reports an open once it has been on screen a moment,
   // under the visitor's confirmed email or recipient link (?r=) if any.
   // One open per visit to a site: its other pages opened under the grant don't report another.
-  const openBeacon = site !== undefined && site.granted && site.key !== null ? { script: "", recipient: false } : await openBeaconForRequest(c, {
-    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor ?? roomVisit?.email ?? null, html, embed, gate: gateMat, nowMs: now,
+  const openBeacon = site !== undefined && site.granted && site.key !== null ? { script: "", recipient: false, recipientKey: "" } : await openBeaconForRequest(c, {
+    id, ownerId: metadata.ownerId, tokenHash: metadata.tokenHash, visitorEmail: visitor ?? roomVisit?.email ?? null, typedEmail: leadEmail, html, embed, gate: gateMat, nowMs: now,
   }).catch((err) => {
     console.error("open beacon failed", { id, err: String(err) });
-    return { script: "", recipient: false };
+    return { script: "", recipient: false, recipientKey: "" };
   });
   // A token per page load: no cache may hand one load's beacon to another.
   if (openBeacon.script !== "") headers.set("Cache-Control", "private, no-store");
@@ -498,6 +511,18 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
     return "";
   });
   if (commentPanel !== "") headers.set("Cache-Control", "private, no-store");
+
+  // Closing tools (lib/closing-panel.ts): the book-a-call button and, on
+  // Pro, "Accept". A token per load, tied to the gate and the version shown.
+  const closingPanel = await closingPanelFor({
+    secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id, ownerId: metadata.ownerId, closing: metadata.closing, acceptAllowed: CLOSING_LIMITS[plan].accept, embed,
+    viewerId: viewerUser ? viewerUser.id : null, gate: gateMaterial(metadata.pin, metadata.access, entries, leadGated(metadata)), version: versionOf(obj.etag), recipient: openBeacon.recipientKey,
+    accepted: () => acceptedSummary(c.env.DB, id, metadata.ownerId!), nowMs: now,
+  }).catch((err) => {
+    console.error("closing panel failed", { id, err: String(err) });
+    return "";
+  });
+  if (closingPanel !== "") headers.set("Cache-Control", "private, no-store");
 
   // The Data button and table downloads (lib/data-panel.ts), for a page
   // with sources or named datasets whose owner shows them to this visitor.
@@ -563,7 +588,7 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
     // Tell oEmbed consumers (WordPress; Iframely for Notion and Coda once it
     // approves the domain) how to embed it, when it can be: first in <head>.
     (!embed && refusal === null && !rules.roomOnly ? oembedDiscoveryTags(siteOrigin(c.env), id, pageTitle) : "") +
-      appTags + (embed ? "" : standaloneNotice(pageBase(c.env, siteOrigin(c.env)), id)) + SANDBOX_SHIM + docView.script + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + dataPanel,
+      appTags + (embed ? "" : standaloneNotice(pageBase(c.env, siteOrigin(c.env)), id)) + SANDBOX_SHIM + docView.script + channel + (dataLayer?.script ?? "") + liveReload + slideBeacon + openBeacon.script + commentPanel + closingPanel + dataPanel,
   );
 
   return new Response(wrappedHtml, { status: 200, headers });

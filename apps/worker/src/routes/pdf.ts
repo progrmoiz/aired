@@ -38,6 +38,7 @@ import {
   type PdfVariant,
 } from "../lib/pdf-export.ts";
 import { accessGate } from "./access.ts";
+import { leadUnlocked } from "../lib/lead-gate.ts";
 import { ownerAccess, pageFor, sentUpdateToken } from "../lib/pages-service.ts";
 
 /**
@@ -170,7 +171,8 @@ function unavailable(err: BrowserUnavailable): Response {
 /**
  * Whether this browser could open the page right now, as the viewer
  * decides (routes/viewer.ts): the PIN cookie (or the grant the unlocked
- * page's button carries), and the email-code cookie of someone still on the list. Not for the owner, who is let in before this.
+ * page's button carries), the email-code cookie of someone still on the list,
+ * and the lead cookie when the page asks for name and email first. Not for the owner, who is let in before this.
  */
 export async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage): Promise<boolean | Response> {
   const { row } = page;
@@ -192,6 +194,8 @@ export async function viewerUnlocked(c: Context<AppBindings>, page: LoadedPage):
     const rules = await roomRulesFor(c, row.id).catch(() => ({ roomOnly: true, noDownload: true }));
     if (rules.roomOnly || rules.noDownload) return false;
   }
+  // "Ask for name and email first" (lib/lead-gate.ts): the same cookie as the page.
+  if (!(await leadUnlocked(c, row))) return false;
   return true;
 }
 
