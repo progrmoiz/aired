@@ -60,6 +60,28 @@ jobs:
         working-directory: apps/worker
         run: pnpm exec wrangler deploy --dry-run --outdir "$RUNNER_TEMP/worker-dist"
 
+  # actionlint (with shellcheck, which the runner image has) on every workflow.
+  workflows:
+    name: Lint workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      # SHA-256 of actionlint_1.7.12_linux_amd64.tar.gz from its release's checksums file.
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl --fail --location --silent --show-error --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
+          echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check --strict
+          tar xzf "$archive" actionlint
+          ./actionlint -color
+
   # Manual only, from main, after CI passes on that commit. Give the
   # production environment a required reviewer (docs/deploy.md) so a run
   # waits for a click before it touches aired.sh.

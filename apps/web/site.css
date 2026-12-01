@@ -890,6 +890,7 @@ select.field option { background: var(--surface); }
 .cx-agent > p { font-size: 14px; color: var(--text-2); margin-top: 8px; }
 .cx-agent a { color: var(--text-1); text-decoration: underline; text-decoration-color: var(--border-2); text-underline-offset: 3px; }
 .cx-agent .cx-note { margin-top: 10px; }
+.cx-agent .cx-sub { margin-top: 40px; }
 .cx-prompt { position: relative; margin-top: 14px; }
 .cx-prompt .btn { position: absolute; top: 8px; right: 8px; }
 .cx-prompt pre { margin: 0; padding: 16px; padding-right: 120px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }

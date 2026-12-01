@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { CheckIcon, ChevronDownIcon, CompassIcon, KeyRoundIcon, PlusIcon, TerminalIcon, XIcon } from 'lucide-react'
+import { CheckIcon, ChevronDownIcon, CompassIcon, DownloadIcon, KeyRoundIcon, PlusIcon, TerminalIcon, XIcon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -18,31 +18,54 @@ import { type ApiKey, mutate, readJson } from '@/lib/api'
 
 export const CONNECTOR = 'https://aired.sh/mcp/account'
 
-type Tool = { key: string; name: string; sub: string; icon: React.ReactNode; steps: React.ReactNode[]; rows: { text: string; label: string }[]; ask: string }
+export const MCPB_URL = 'https://github.com/progrmoiz/aired/releases/latest/download/aired.mcpb'
+export const PLUGIN_INSTALL = '/plugin install aired --marketplace progrmoiz/aired'
+
+type Row = { text: string; label: string }
+type Step = { text: React.ReactNode; rows?: Row[]; download?: { href: string; label: string } }
+type Tool = { key: string; name: string; sub: string; icon: React.ReactNode; steps: Step[]; ask: string }
 
 const TOOLS: Tool[] = [
   {
     key: 'claude', name: 'Claude', sub: 'claude.ai and the Claude app', icon: <ClaudeMark className="size-4" />,
-    steps: ['In Claude’s settings, add a custom connector.', <>Paste this link, then sign in to aired and choose <b className="font-medium text-foreground">Allow</b>.</>],
-    rows: [{ text: CONNECTOR, label: 'Copy the connector link for Claude' }],
+    steps: [
+      { text: 'In Claude’s settings, add a custom connector.' },
+      { text: <>Paste this link, then sign in to aired and choose <b className="font-medium text-foreground">Allow</b>.</>, rows: [{ text: CONNECTOR, label: 'Copy the connector link for Claude' }] },
+    ],
     ask: 'Then ask: “Publish this as a link.”',
   },
   {
+    key: 'desktop', name: 'Claude Desktop', sub: 'One-click extension for the Mac and Windows app', icon: <ClaudeMark className="size-4" />,
+    steps: [
+      { text: 'Download the aired extension.', download: { href: MCPB_URL, label: 'Download aired.mcpb' } },
+      { text: <>Open it. Claude Desktop shows aired with an <b className="font-medium text-foreground">Install</b> button.</> },
+      { text: <>Optional: paste a developer key (below) so pages land in this account. Leave it empty for pages that last 7 days.</> },
+    ],
+    ask: 'Then ask: “Publish this as a link.” The Claude tab’s connector works in the desktop app too.',
+  },
+  {
     key: 'chatgpt', name: 'ChatGPT', sub: 'chatgpt.com and the ChatGPT app', icon: <ChatGPTMark className="size-4" />,
-    steps: ['In ChatGPT’s settings, add a custom connector. Some plans ask you to turn on developer mode first.', <>Paste this link, then sign in to aired and choose <b className="font-medium text-foreground">Allow</b>.</>],
-    rows: [{ text: CONNECTOR, label: 'Copy the connector link for ChatGPT' }],
+    steps: [
+      { text: 'In ChatGPT’s settings, add a custom connector. Some plans ask you to turn on developer mode first.' },
+      { text: <>Paste this link, then sign in to aired and choose <b className="font-medium text-foreground">Allow</b>.</>, rows: [{ text: CONNECTOR, label: 'Copy the connector link for ChatGPT' }] },
+    ],
     ask: 'Then ask: “Put this page online with aired.”',
   },
   {
     key: 'cursor', name: 'Cursor', sub: 'The Cursor editor', icon: <CursorMark className="size-4" />,
-    steps: ['In Cursor’s settings, add a new tool and paste this link.', <>When Cursor asks, sign in to aired and choose <b className="font-medium text-foreground">Allow</b>.</>],
-    rows: [{ text: CONNECTOR, label: 'Copy the connector link for Cursor' }],
+    steps: [
+      { text: 'In Cursor’s settings, add a new tool and paste this link.', rows: [{ text: CONNECTOR, label: 'Copy the connector link for Cursor' }] },
+      { text: <>When Cursor asks, sign in to aired and choose <b className="font-medium text-foreground">Allow</b>.</> },
+    ],
     ask: 'Then ask the agent to publish the page you’re working on.',
   },
   {
     key: 'code', name: 'Claude Code', sub: 'Also Codex, Windsurf and other coding agents', icon: <TerminalIcon className="size-4" />,
-    steps: ['Run this once in your terminal. It teaches your agent to publish.', 'Then sign in, so pages land in this account.'],
-    rows: [{ text: 'npx skills add progrmoiz/aired -g', label: 'Copy the skill install command' }, { text: 'npx aired login', label: 'Copy the sign-in command' }],
+    steps: [
+      { text: 'In Claude Code, type this. It adds aired’s tools, the skills and /aired:publish.', rows: [{ text: PLUGIN_INSTALL, label: 'Copy the Claude Code plugin command' }] },
+      { text: 'Other coding agents: run this once in your terminal instead. It teaches your agent to publish.', rows: [{ text: 'npx skills add progrmoiz/aired -g', label: 'Copy the skill install command' }] },
+      { text: 'Then sign in, so pages land in this account.', rows: [{ text: 'npx aired login', label: 'Copy the sign-in command' }] },
+    ],
     ask: 'Then ask: “Publish this as a link.”',
   },
 ]
@@ -50,7 +73,7 @@ const TOOLS: Tool[] = [
 export function ConnectView({ onSetup, sub }: { onSetup?: () => void; sub?: string }) {
   return (
     <div className="grid min-w-0 gap-5">
-      <ViewHeader title="Connect your AI tools" description="Let Claude, ChatGPT or Cursor publish for you. Ask for a link and the page lands here, in your account."
+      <ViewHeader title="Connect your AI tools" description="Let Claude, Claude Code, ChatGPT or Cursor publish for you. Ask for a link and the page lands here, in your account."
         action={onSetup && <Button variant="outline" onClick={onSetup}><CompassIcon />Help me choose</Button>} />
 
       <Card className="gap-0 py-0">
@@ -77,9 +100,10 @@ export function ConnectView({ onSetup, sub }: { onSetup?: () => void; sub?: stri
                   <li key={i} className="grid gap-2">
                     <span className="grid grid-cols-[22px_1fr] gap-2 text-sm text-muted-foreground">
                       <span className="grid size-[22px] place-items-center rounded-md border border-input text-[11px] font-medium text-foreground">{i + 1}</span>
-                      <span>{s}</span>
+                      <span>{s.text}</span>
                     </span>
-                    {t.key === 'code' ? t.rows[i] && <CopyRow {...t.rows[i]} /> : i === 1 && t.rows.map((r) => <CopyRow key={r.text} {...r} />)}
+                    {s.rows?.map((r) => <CopyRow key={r.text} {...r} />)}
+                    {s.download && <Button variant="outline" className="justify-self-start" nativeButton={false} render={<a href={s.download.href} download />}><DownloadIcon />{s.download.label}</Button>}
                   </li>
                 ))}
               </ol>

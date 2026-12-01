@@ -1,0 +1,19 @@
+{
+  "name": "aired",
+  "version": "1.18.0",
+  "description": "Publish HTML, Markdown and slide decks to shareable links with aired.sh. Adds the aired MCP server, the aired skills and /aired:publish.",
+  "author": {
+    "name": "Abdul Moiz",
+    "url": "https://aired.sh"
+  },
+  "homepage": "https://aired.sh/publish-from-claude-code",
+  "repository": "https://github.com/progrmoiz/aired",
+  "license": "MIT",
+  "keywords": ["html", "publish", "share", "link", "slides", "dashboard", "mcp"],
+  "mcpServers": {
+    "aired": {
+      "command": "npx",
+      "args": ["-y", "aired@1.18.0", "--mcp"]
+    }
+  }
+}

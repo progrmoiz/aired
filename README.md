@@ -104,13 +104,27 @@ Two transports: **Streamable HTTP** (remote, zero install) and **STDIO** (local,
 
 #### Claude Code
 
+The plugin sets up the local MCP server, the five skills and `/aired:publish` in one step. In Claude Code, type:
+
+```
+/plugin install aired --marketplace progrmoiz/aired
+```
+
+On Claude Code older than 2.1.275: `/plugin marketplace add progrmoiz/aired`, then `/plugin install aired@aired`. It uses the local server because Claude Code works on your files: `publish_html` can take a `file_path` or a whole folder instead of pasting the HTML into the chat, and it shares your `aired login`. The source is in [`plugins/aired`](plugins/aired).
+
+Or add only the MCP server:
+
 ```bash
-# Remote (recommended)
+# Remote
 claude mcp add aired --transport http https://aired.sh/mcp
 
 # Local
 claude mcp add aired -- npx aired --mcp
 ```
+
+#### Claude Desktop
+
+One click, no Node needed: download [aired.mcpb](https://github.com/progrmoiz/aired/releases/latest/download/aired.mcpb) and open it, then click **Install**. Paste an API key (dashboard → Connect → Developer keys) in the optional field so pages land in your account, or leave it empty for 7-day pages. Or add the connector `https://aired.sh/mcp/account` under Settings → Connectors, which also works on claude.ai.
 
 #### Cursor
 

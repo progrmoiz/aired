@@ -10,9 +10,12 @@
     "build": "pnpm run build:css && pnpm -r build",
     "build:css": "npx tailwindcss -c apps/web/tailwind.config.js -i apps/web/src/input.css -o apps/web/style.css --minify",
     "typecheck": "pnpm --filter @aired/core build && pnpm -r typecheck",
-    "test": "pnpm --filter @aired/worker test"
+    "test": "pnpm --filter @aired/worker test",
+    "build:mcpb": "node scripts/build-mcpb.mjs",
+    "version:bump": "node scripts/bump-version.mjs"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
     "tailwindcss": "3",
     "typescript": "^5.7.0"
   },

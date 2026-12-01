@@ -140,6 +140,18 @@ interface PublishResult {
 const apiBase = () => process.env["AIRED_API_URL"] ?? DEFAULT_API_URL;
 
 /**
+ * AIRED_API_KEY, or undefined when it's unset or blank. The Claude Desktop
+ * extension (aired.mcpb) always sets it from an optional field, so a blank
+ * value, or the unfilled `${user_config.api_key}` placeholder some app
+ * versions pass, means "no key", not a wrong one.
+ */
+function apiKeyEnv(): string | undefined {
+  const raw = process.env["AIRED_API_KEY"];
+  if (raw === undefined || raw.trim() === "" || raw.trim().startsWith("${user_config.")) return undefined;
+  return raw;
+}
+
+/**
  * Who the call is from: the aired CLI's sign-in (`aired login`) and, if set,
  * AIRED_API_KEY (CI, agents). A set-but-wrong key is an error, never a quiet
  * anonymous call.
@@ -153,7 +165,7 @@ function authHeaders(): Record<string, string> {
     headers[AUTH_HEADER] = jwt;
     headers[CSRF_HEADER] = "1";
   }
-  const rawKey = process.env["AIRED_API_KEY"];
+  const rawKey = apiKeyEnv();
   if (rawKey !== undefined) {
     const apiKey = rawKey.trim().replace(/^bearer\s+/i, "");
     if (!apiKey.startsWith("aired_sk_")) {
@@ -263,7 +275,7 @@ async function apiCall(method: string, path: string, body?: unknown, extra: Reco
 
 /** Signed in here: the CLI's sign-in or an API key. */
 function signedIn(): boolean {
-  return readCliSession(apiBase()) !== null || (process.env["AIRED_API_KEY"] ?? "").trim() !== "";
+  return readCliSession(apiBase()) !== null || apiKeyEnv() !== undefined;
 }
 
 async function publishHTML(
