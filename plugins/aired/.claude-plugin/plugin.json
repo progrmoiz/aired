@@ -13,7 +13,7 @@
   "mcpServers": {
     "aired": {
       "command": "npx",
-      "args": ["-y", "aired@latest", "--mcp"]
+      "args": ["-y", "aired@1.18.0", "--mcp"]
     }
   }
 }

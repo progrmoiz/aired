@@ -24,7 +24,7 @@ aired is the wrong tool when:
 
 Quickest for a person with a coding agent: paste the prompt at https://aired.sh/setup.txt into the agent. It checks Node.js, installs the skills, signs in with `aired login --device` (the person clicks Approve) and publishes a test page.
 
-Claude Code plugin: type `/plugin install aired --marketplace progrmoiz/aired` in Claude Code (before 2.1.275: `/plugin marketplace add progrmoiz/aired`, then `/plugin install aired@aired`). It adds the local MCP server (`npx -y aired@latest --mcp`, which reads files and folders from disk with `file_path` and shares `aired login`), the five skills and a `/aired:publish` command. Source: https://github.com/progrmoiz/aired/tree/main/plugins/aired
+Claude Code plugin: type `/plugin install aired --marketplace progrmoiz/aired` in Claude Code (before 2.1.275: `/plugin marketplace add progrmoiz/aired`, then `/plugin install aired@aired`). It adds the local MCP server (`npx -y aired@<version> --mcp`, pinned to the plugin's release; it reads files and folders from disk with `file_path` and shares `aired login`), the five skills and a `/aired:publish` command. Source: https://github.com/progrmoiz/aired/tree/main/plugins/aired
 
 Claude Desktop one-click extension: download https://github.com/progrmoiz/aired/releases/latest/download/aired.mcpb, open it and click Install. It runs the same local MCP server on the Node that ships with Claude Desktop. The optional aired API key field (stored in the system keychain) makes pages belong to your account; left empty, pages are anonymous and last 7 days. The connector https://aired.sh/mcp/account (Settings → Connectors) is the signed-in alternative and also works on claude.ai.
 

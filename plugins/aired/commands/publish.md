@@ -12,4 +12,4 @@ What to publish: $ARGUMENTS
 3. Pass a PIN, an expiry or a title if I gave one. Leave the rest at the defaults.
 4. Reply with the URL on its own line. Keep the `update_token` and `id` from the result so you can update the same link later instead of making a new one.
 
-If the `publish_html` tool isn't available, run `npx -y aired@latest <path>` instead; it prints the link. Pages from an anonymous session expire after 7 days. Run `npx aired login` once to keep them in your aired dashboard.
+If the `publish_html` tool isn't available, run `npx -y aired@1.18.0 <path>` instead; it prints the link. Pages from an anonymous session expire after 7 days. Run `npx aired login` once to keep them in your aired dashboard.

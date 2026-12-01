@@ -22,6 +22,10 @@ const SPOTS = [
   json('apps/cli/package.json'),
   json('server.json'),
   json('plugins/aired/.claude-plugin/plugin.json'),
+  // The plugin runs this exact npm version, so installing it never pulls a
+  // release the plugin wasn't published with.
+  pinned('plugins/aired/.claude-plugin/plugin.json', /("aired@)([^"]+)(")/g),
+  pinned('plugins/aired/commands/publish.md', /(aired@)(\d[^\s`]*)()/g),
   {
     file: 'apps/worker/src/routes/mcp.ts',
     read: (s) => s.match(MCP_VERSION)?.[2],
@@ -52,8 +56,23 @@ function json(file) {
   }
 }
 
+/** Every `aired@<version>` match of `pattern` in `file`; reads as one version only if they all agree. */
+function pinned(file, pattern) {
+  return {
+    file,
+    label: `${file} (aired@ pins)`,
+    read: (s) => {
+      const all = [...s.matchAll(pattern)].map((m) => m[2])
+      if (all.length === 0) return undefined
+      return all.every((v) => v === all[0]) ? all[0] : `mixed (${all.join(', ')})`
+    },
+    // Each pattern has three groups: before, the version, after.
+    write: (s, v) => s.replace(pattern, (_m, before, _old, after) => `${before}${v}${after}`),
+  }
+}
+
 const read = (f) => readFileSync(join(ROOT, f), 'utf8')
-const current = () => SPOTS.map((spot) => ({ file: spot.file, version: spot.read(read(spot.file)) }))
+const current = () => SPOTS.map((spot) => ({ file: spot.label ?? spot.file, path: spot.file, version: spot.read(read(spot.file)) }))
 
 function next(from, kind) {
   const [maj, min, pat] = from.split('-')[0].split('.').map(Number)
@@ -95,7 +114,7 @@ for (const spot of SPOTS) {
   const after = spot.write(before, to, old)
   if (spot.read(after) !== to) fail(`Couldn't set the version in ${spot.file}`)
   writeFileSync(join(ROOT, spot.file), after)
-  console.log(`${spot.file}: ${old} → ${to}`)
+  console.log(`${spot.label ?? spot.file}: ${old} → ${to}`)
 }
 syncSkills()
 console.log('plugins/aired/skills: copied from apps/cli/skills')
