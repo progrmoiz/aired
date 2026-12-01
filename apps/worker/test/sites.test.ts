@@ -1440,3 +1440,20 @@ test("a site behind the lead gate: no file before the form; after it, the site u
   const after = await t.fetch(`${loc}assets/app.css`);
   assert.notEqual(after.status, 200);
 });
+
+test("the reading map on a site: its pages carry the open beacon and section watcher; a lead-gated site's only after the form", async () => {
+  const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const t = await setup({ billing: true });
+  proOwner(t, 7);
+  const res = await t.publishZip(makeZip(BASIC), {}, { user: 7 });
+  const id = res.body.id as string;
+  for (const path of [`/p/${id}/`, `/p/${id}/about.html`]) {
+    const html = await (await t.fetch(path, { headers: { "User-Agent": UA } })).text();
+    assert.match(html, /"token":"o1\./, `${path} gets an open beacon`);
+    assert.match(html, /function rsec\(\)/, `${path} gets the section watcher`);
+  }
+  setClosing(t, id, { lead: { company: false } });
+  const gate = await (await t.fetch(`/p/${id}/`, { headers: { "User-Agent": UA } })).text();
+  assert.ok(gate.includes("lead-form"));
+  assert.doesNotMatch(gate, /o1\.|function rsec\(\)/);
+});

@@ -917,3 +917,34 @@ test("Accept and the lead form on a page locked to a room: only through the room
   assert.equal(plain.res.status, 200);
   assert.ok(formToken(plain.html), "downloads off isn't a reason to refuse accepting");
 });
+
+test("the reading map on a page locked to a room: the beacon from the room's link is kept; nothing reaches it before the lead form", async () => {
+  const t = await setup({ pro: [OWNER] });
+  const html = "<html><head><title>Plan</title></head><body><h1>Intro</h1><p>Hi</p><h2>Pricing</h2><p>$</p></body></html>";
+  await t.addPage("readme01", OWNER, {}, html);
+  const room = (await makeRoom(t, { name: "Deal", items: ["readme01"], room_only: true })).body;
+  const links = itemLinks((await t.view(`/r/${room.id}`)).html);
+  const realNow = Date.now;
+  try {
+    const page = await t.view(t.pathOf(links.get("readme01")!));
+    const token = /"token":"(o1\.[^"]+)"/.exec(page.html)?.[1];
+    assert.ok(token, "the room visit gets its open beacon");
+    assert.match(page.html, /function rsec\(\)/, "and the section watcher");
+    const later = realNow() + 5000;
+    Date.now = () => later;
+    const beacon = await t.call("/c/readme01/open", {
+      method: "POST",
+      headers: { "Content-Type": "text/plain", Origin: "null", "User-Agent": CHROME, "CF-Connecting-IP": "203.0.113.9" },
+      body: JSON.stringify({ token, phase: "open", ms: 2000, read: { k: "h", t: ["Intro", "Pricing"], ms: [1200, 800] } }),
+    });
+    assert.equal(beacon.status, 204);
+    assert.equal((t.raw.prepare("SELECT COUNT(*) AS n FROM page_reading WHERE page_id = 'readme01'").get() as Json).n, 1);
+  } finally {
+    Date.now = realNow;
+  }
+  // Behind the lead form: no beacon or section watcher until it's filled in.
+  assert.equal((await t.post("/api/pages/readme01/closing", { lead: { company: false } }, t.as(OWNER), "PUT")).status, 200);
+  const gated = await t.view(t.pathOf(links.get("readme01")!));
+  assert.ok(gated.html.includes("lead-form"));
+  assert.doesNotMatch(gated.html, /o1\.|function rsec\(\)/);
+});
