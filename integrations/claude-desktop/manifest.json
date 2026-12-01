@@ -1,0 +1,52 @@
+{
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/main/dist/mcpb-manifest.schema.json",
+  "manifest_version": "0.3",
+  "name": "aired",
+  "display_name": "aired",
+  "version": "0.0.0",
+  "description": "Publish HTML, Markdown and slide decks from Claude to a shareable link.",
+  "long_description": "aired turns what Claude makes into a link anyone can open: a page, a report, a dashboard, a slide deck or a form. Ask Claude to \"publish this as a link\". Pages can have a PIN, an expiry or a view limit, and Claude can update the same link later.\n\nWorks without an account: pages from an anonymous session last 7 days. To keep pages in your aired dashboard, paste an API key (aired.sh/dashboard#connect/keys) when you install, or sign in once with `npx aired login`.",
+  "author": {
+    "name": "Abdul Moiz",
+    "url": "https://aired.sh"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/progrmoiz/aired"
+  },
+  "homepage": "https://aired.sh",
+  "documentation": "https://aired.sh/docs#claude-desktop-extension",
+  "support": "https://github.com/progrmoiz/aired/issues",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.cjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.cjs"],
+      "env": {
+        "AIRED_API_KEY": "${user_config.api_key}"
+      }
+    }
+  },
+  "tools": [],
+  "prompts_generated": true,
+  "keywords": ["html", "publish", "share", "link", "slides", "dashboard", "report"],
+  "license": "MIT",
+  "privacy_policies": ["https://aired.sh/privacy"],
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  },
+  "user_config": {
+    "api_key": {
+      "type": "string",
+      "title": "aired API key (optional)",
+      "description": "An aired_sk_ key from aired.sh/dashboard → Connect → Developer keys, so pages belong to your account and don't expire. Leave it empty to publish 7-day pages without an account.",
+      "sensitive": true,
+      "required": false
+    }
+  }
+}

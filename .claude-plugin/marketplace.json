@@ -1,0 +1,20 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "aired",
+  "owner": {
+    "name": "Abdul Moiz",
+    "url": "https://aired.sh"
+  },
+  "metadata": {
+    "description": "aired publishes HTML and Markdown to shareable links from Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "aired",
+      "source": "./plugins/aired",
+      "description": "Publish HTML, Markdown and slide decks to shareable links. Adds the aired MCP server, the aired skills and /aired:publish.",
+      "category": "productivity",
+      "homepage": "https://aired.sh/publish-from-claude-code"
+    }
+  ]
+}
