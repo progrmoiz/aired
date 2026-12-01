@@ -308,6 +308,7 @@ export const OWNED_TABLES = [
   "page_opens",
   "open_alerts",
   "open_alert_queue",
+  "page_reading",
   "source_runs",
   "page_data_settings",
   "comment_threads",

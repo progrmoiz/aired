@@ -1,4 +1,6 @@
 import { Hono, type Context } from "hono";
+import { later } from "../lib/alert-events.ts";
+import { onResponse } from "../lib/alert-hooks.ts";
 import type { AppBindings } from "../types.js";
 import { pageGate, usableSecret, verifySlideToken, verifyViewerToken, verifyWatchToken } from "../lib/collect-token.ts";
 import { gateMaterial } from "../lib/access-list.ts";
@@ -212,6 +214,8 @@ collect.post("/c/:id/save", async (c) => {
     log("info", "collect_limit", { pageId: who.id, ownerId: page.ownerId, reason: saved.reason, plan: ent.plan });
     return problem(c, { status: 409, code: "limit", error: "This page can't take more entries right now. Its owner has been told." });
   }
+  // Slack and webhooks (lib/alert-events.ts): a new entry, not an edit of one.
+  if (!saved.replaced) later(c, onResponse(c.env, { pageId: who.id, ownerId: page.ownerId, key: key.key, json: record.json }));
   return c.json({ entry: viewerEntry(saved.entry, who.viewer), replaced: saved.replaced });
 });
 

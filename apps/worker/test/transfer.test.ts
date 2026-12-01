@@ -76,6 +76,7 @@ function seedOwned(raw: any, id: string, uid: number) {
   r("INSERT INTO page_opens (page_id, load_id, owner_id, recipient, opened_at, last_at) VALUES (?, 'l1', ?, 'l:Xk3pQ9aB2cDe', 1, 1)", id, uid);
   r("INSERT INTO open_alerts (page_id, scope, owner_id, mode, created_at) VALUES (?, '', ?, 'first', 1)", id, uid);
   r("INSERT INTO open_alert_queue (page_id, load_id, owner_id, queued_at) VALUES (?, 'l1', ?, 1)", id, uid);
+  r("INSERT INTO page_reading (page_id, load_id, owner_id, kind, outline, outline_key, ms, updated_at) VALUES (?, 'l1', ?, 'h', '[\"A\",\"B\"]', 'hx', '[1000,-1]', 1)", id, uid);
   r("INSERT INTO page_data_settings (page_id, owner_id, updated_at) VALUES (?, ?, 1)", id, uid);
   r("INSERT INTO comment_threads (id, page_id, owner_id, author_name, body, created_at, last_activity_at) VALUES (?, ?, ?, 'Sam', 'Nice', 1, 1)", `cm_${id}`, id, uid);
   r("INSERT INTO comment_replies (id, thread_id, page_id, owner_id, author_user_id, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, 'Kim', 'Thanks', 1)", `cr_${id}`, `cm_${id}`, id, uid, uid);

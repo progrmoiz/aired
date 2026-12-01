@@ -31,6 +31,8 @@ import {
   type Author,
   type ThreadRow,
 } from "../lib/comments.ts";
+import { later } from "../lib/alert-events.ts";
+import { onComment } from "../lib/alert-hooks.ts";
 import { commentCounts, deleteThread, getThread, insertReply, insertThread, listThreads, repliesOf, setResolved } from "../lib/comments-store.ts";
 
 /**
@@ -368,6 +370,7 @@ pageComments.post("/c/:id/comments/new", async (c) => {
       THREADS_PER_PAGE,
     );
     if (thread === null) return apiError(c, 409, "comments_full", "This page can't take more comments.");
+    if (!v.isOwner) later(c, onComment(c.env, { pageId: v.id, ownerId: v.ownerId, threadId: thread.id, author: author.name, body: body.body, quote: anchor.anchor.quote ?? null, reply: false }));
     return c.json({ thread: viewerThread(thread, [], v.ownerId) }, 201);
   } catch {
     return unavailable(c);
@@ -395,6 +398,7 @@ pageComments.post("/c/:id/comments/reply", async (c) => {
     const thread = await getThread(c.env.DB, tid);
     if (thread === null || thread.pageId !== v.id) return apiError(c, 404, "not_found", "That comment is gone.");
     if (reply === null) return apiError(c, 409, "comments_full", "This thread can't take more replies.");
+    if (!v.isOwner) later(c, onComment(c.env, { pageId: v.id, ownerId: v.ownerId, threadId: tid, author: author.name, body: body.body, quote: null, reply: true }));
     return c.json({ thread: viewerThread(thread, await repliesOf(c.env.DB, tid), v.ownerId) }, 201);
   } catch {
     return unavailable(c);

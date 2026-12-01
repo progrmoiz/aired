@@ -14,6 +14,10 @@ import { pruneOpens } from "./lib/opens-store.ts";
 import { prunePromptData } from "./lib/upgrade-prompts.ts";
 import { goPro } from "./routes/upgrade-prompts.ts";
 import { runOpenAlerts } from "./lib/open-alerts.ts";
+import { runAlertDeliveries } from "./lib/alert-events.ts";
+import { runDigests } from "./lib/digest.ts";
+import { pruneAlerts } from "./lib/alert-store.ts";
+import { digestOff } from "./routes/alerts.ts";
 import { viewerSources } from "./routes/viewer-sources.ts";
 import { pruneViewerSources } from "./lib/viewer-sources.ts";
 import { prunePageDb } from "./lib/db-store.ts";
@@ -209,6 +213,8 @@ app.route("/", goPro);
 app.route("/", dashboard);
 // The link in an ownership transfer email (/transfer#<code>): hands the code to the dashboard.
 app.route("/", transferPage);
+// The digest email's turn-off link: GET asks, POST turns it off (routes/alerts.ts).
+app.route("/", digestOff);
 // The CLI device sign-in page (served with no-framing headers)
 app.get("/device", devicePage);
 
@@ -367,6 +373,11 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const connections = await pruneConnections(env.DB, now);
   // Opens past 90 days, and recipient links, opens and alerts of pages that are gone or changed owner.
   const opens = await pruneOpens(env.DB, now);
+  // Alert deliveries past 30 days, stale outbox rows, and reading-map rows whose open is gone (after pruneOpens).
+  const alerts = await pruneAlerts(env.DB, now).catch((err) => {
+    log("error", "alerts_prune_failed", { err: String(err) });
+    return 0;
+  });
   // Upgrade prompt marks past 30 days, and their anonymous totals past 400.
   const prompts = await prunePromptData(env.DB, now);
   // Viewers' own sign-ins and rows: pages, sources or people gone, or unused for a month.
@@ -384,7 +395,7 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "transfers_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
+  log("info", "housekeeping", { alerts, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, viewerSourceRows });
 }
 
 /**
@@ -413,6 +424,10 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["data_sources", runDataSources],
     // "Email me when it's opened": visits that have gone quiet (lib/open-alerts.ts).
     ["open_alerts", (e) => runOpenAlerts(e).then(() => undefined)],
+    // Slack and webhook deliveries that are due, with retries (lib/alert-events.ts).
+    ["alert_deliveries", (e) => runAlertDeliveries(e).then(() => undefined)],
+    // Daily and weekly digest emails that are due (lib/digest.ts).
+    ["digests", (e) => runDigests(e).then(() => undefined)],
     // Link-preview screenshots put off by a burst of updates (lib/og-render.ts).
     ["og_shots_due", (e) => runDueShots(e, parseMetadata).then(() => undefined)],
   ];

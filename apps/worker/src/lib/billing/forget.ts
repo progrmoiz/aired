@@ -48,6 +48,13 @@ export async function deleteAccountRows(
     // Recipient links, who opened the account's pages, open alerts and queued alerts.
     db.prepare('DELETE FROM recipient_links WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM page_opens WHERE owner_id = ?').bind(uid),
+    // Slack and webhook channels (their sealed URLs and secrets), what they had waiting,
+    // their delivery log, the digest setting and the reading map (migrations/0042).
+    db.prepare('DELETE FROM alert_channels WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM alert_outbox WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM alert_deliveries WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM digest_settings WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM page_reading WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM open_alerts WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM open_alert_queue WHERE owner_id = ?').bind(uid),
     // Data sources: their encrypted tokens, run history and page settings.
