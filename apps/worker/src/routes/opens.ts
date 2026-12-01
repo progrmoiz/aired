@@ -30,6 +30,9 @@ import {
 import { openBeaconFor } from "../lib/open-beacon.ts";
 import { ctaClicks } from "../lib/closing-store.ts";
 import { servedIsDeck } from "../lib/slide-beacon.ts";
+import { parseReading } from "../lib/reading-map.ts";
+import { keepReading, onOpened } from "../lib/alert-hooks.ts";
+import { later } from "../lib/alert-events.ts";
 
 /**
  * "See who opened it" (lib/opens.ts says what counts as an open).
@@ -122,9 +125,12 @@ openBeacon.post("/c/:id/open", async (c) => {
   const sinceServed = now - (check.exp - OPEN_TOKEN_SECONDS) * 1000;
   const b = capBeacon(fields.beacon, sinceServed + OPEN_CLOCK_SLACK_MS);
   const limited = b.limited || privacySignal(c.req.raw.headers);
+  // The reading map's totals (lib/reading-map.ts): never with Do Not Track / GPC.
+  const reading = limited ? null : parseReading(body.read, b.ms);
   try {
     if (b.phase !== "open") {
-      await updateOpen(c.env.DB, id, check.loadId, ownerId, b.ms, b.slides, now);
+      const updated = await updateOpen(c.env.DB, id, check.loadId, ownerId, b.ms, b.slides, now);
+      if (updated) await keepReading(c.env, { pageId: id, loadId: check.loadId, ownerId, reading, now });
       return c.body(null, 204);
     }
     // The browser said it was visible long enough; a beacon that says less isn't an open.
@@ -169,6 +175,9 @@ openBeacon.post("/c/:id/open", async (c) => {
       pageId: id, ownerId, recipient: typed ? "" : recipient, newVisit, everyVisit: ent.opens.everyVisitAlerts, recipientAlerts: ent.opens.recipientAlerts, now,
     });
     if (fire) await queueAlert(c.env.DB, id, check.loadId, ownerId, now);
+    await keepReading(c.env, { pageId: id, loadId: check.loadId, ownerId, reading, now, pro: ent.alerts.readingMap });
+    // Slack and webhooks (lib/alert-events.ts): one event per new visit.
+    if (newVisit) later(c, onOpened(c.env, { pageId: id, ownerId, recipient, country: countryOf(c.req.raw.headers), device: deviceOf(ua), limited }));
   } catch (err) {
     console.error({ event: "open_record_failed", id, error: String(err) });
     return beaconProblem(c, 503, "unavailable", "Couldn't count that right now.");
@@ -212,6 +221,8 @@ export async function openBeaconForRequest(
   const script = await openBeaconFor({
     secret: c.env.SESSION_SECRET, origin: siteOrigin(c.env), id: o.id, ownerId: o.ownerId, isOwner: false, embed: o.embed,
     headers: c.req.raw.headers, recipient, deck: servedIsDeck(o.html), gate: o.gate, nowMs: o.nowMs,
+    // The reading map's section watcher only goes to Pro owners' pages.
+    reading: (await getEntitlements(c.env, o.ownerId)).alerts.readingMap,
   });
   // The key goes to the closing bar too (lib/closing-panel.ts), so a CTA click counts under the same person.
   return { script, recipient: recipient !== "", recipientKey: recipient };

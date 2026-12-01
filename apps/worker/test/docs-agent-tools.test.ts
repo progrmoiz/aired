@@ -11,13 +11,14 @@ const toolsIn = (code: string) => [...code.matchAll(/registerTool\(\s*"(\w+)"/g)
 
 test("the docs name every MCP tool both servers register", () => {
   // get_template and the data source tools are registered from files both servers share.
-  const shared = [...toolsIn(read("apps/worker/src/lib/mcp-templates.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-site.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-rooms.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-domains.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-closing.ts"))];
+  const shared = [...toolsIn(read("apps/worker/src/lib/mcp-templates.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-site.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-rooms.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-domains.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-closing.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-alerts.ts"))];
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-site.ts")), ["publish_site"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-rooms.ts")), ["publish_document", "list_rooms", "create_room", "update_room", "get_room_activity"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-domains.ts")), ["add_domain", "list_domains", "domain_status", "set_domain_page", "remove_domain"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ["get_brand_kit", "set_brand_kit", "list_design_systems", "get_design_system", "set_design_system", "import_design_system"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ["create_recipient_link", "list_recipient_links"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-closing.ts")), ["set_closing_tools", "list_acceptances", "list_leads"]);
+  assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-alerts.ts")), ["get_reading_map", "list_alert_channels", "add_alert_channel", "set_digest"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ["add_source", "list_sources", "refresh_source", "remove_source", "list_source_tools", "connect_source_server", "get_source_runs"]);
   const hosted = [...toolsIn(read("apps/worker/src/routes/mcp.ts")), ...shared];
   const stdio = [...toolsIn(read("apps/mcp/src/index.ts")), ...shared];
@@ -155,4 +156,31 @@ test("the docs say hiding the Data button doesn't hide the data, warn about serv
   assert.match(docs, /SOURCES_KEY/);
   assert.match(read("README.md"), /wrangler secret put SOURCES_KEY/);
   assert.match(read("apps/dashboard/src/components/sources/data-settings-card.tsx"), /the page still gets the rows/);
+});
+
+test("the docs cover webhooks, Slack, the digest and the reading map, with the numbers the code has", async () => {
+  const L = await import("../src/lib/alert-limits.ts");
+  for (const f of [SKILLS, "apps/web/docs.html", "apps/web/llms.txt", "apps/web/llms-full.txt", "README.md"]) {
+    const s = read(f);
+    for (const want of ["aired webhooks", "aired slack", "aired digest", "aired reading", "X-Aired-Signature"]) assert.ok(s.includes(want), `${f} misses ${want}`);
+  }
+  for (const f of ["apps/web/docs.html", "apps/web/llms.txt", "apps/web/llms-full.txt"]) {
+    const s = read(f);
+    for (const want of ["/api/pages/:id/reading", "/api/me/alerts", "/api/me/alerts/channels/:channel", "/api/me/digest", ...L.ALERT_EVENTS]) assert.ok(s.includes(want), `${f} misses ${want}`);
+  }
+  // Retries, pausing and the verification snippet match lib/alert-limits.ts and lib/alert-channels.ts.
+  assert.deepEqual(L.DELIVERY_BACKOFF_MS, [60_000, 300_000, 1_800_000, 7_200_000, 21_600_000]);
+  assert.equal(L.PAUSE_AFTER_FAILURES, 15);
+  assert.equal(L.DELIVERY_TIMEOUT_MS, 5000);
+  for (const f of ["apps/web/docs.html", "apps/web/llms-full.txt"]) {
+    const s = read(f);
+    assert.match(s, /1 min(ute)?, 5 min(utes)?, 30 min(utes)?, 2 h(ours)? and 6 h(ours)?/, f);
+    assert.ok(s.includes("15 failures in a row"), f);
+    assert.ok(s.includes('createHmac("sha256", secret).update(`${t}.${raw}`)'), `${f} has the verification snippet`);
+  }
+  const p = read("apps/web/privacy.html");
+  assert.match(p, /isn't recorded at all if your browser sends Do Not Track or Global Privacy Control/);
+  assert.match(p, /log of delivery attempts[^<]*never what was sent[^<]*30 days/);
+  assert.match(p, /stored encrypted/);
+  assert.match(p, /digest email[^<]*own account email[^<]*link to turn it off/);
 });

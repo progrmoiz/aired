@@ -29,6 +29,10 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `aired acceptances <id>` | Who accepted: `receipt <acc> -o receipt.pdf` saves a receipt, `rm <acc>` deletes one, `reset` removes all so people can accept again. Signed in |
 | `aired leads <id>` | Who gave their name and email, with their opens: `--csv [-o leads.csv]`, `rm <lead>`. Signed in |
 | `aired alerts <id> [off\|first\|every]` | Email me when it's opened (`--digest`, `--link <link>`, `--email <email>`). Signed in |
+| `aired reading <id>` | The reading map: which sections people reached and how long they spent on each, a bar per section and a strip per recipient (`--days 7`, `30` or `90`). Pro, signed in |
+| `aired webhooks [action]` | Webhooks and Slack channels: no action lists them, `add <url>` (prints the signing secret once; it stays paused until the user confirms it on the website), `rm`, `test`, `pause`, `resume`, `rotate`, `deliveries` with the channel id (`--events`, `--name`). Pro, signed in |
+| `aired slack <url>` | Post opens, comments, form responses and acceptances to a Slack channel through its incoming webhook URL (`--name`, `--events`). Pro, signed in |
+| `aired digest [daily\|weekly\|off]` | A daily or weekly summary email of opens and comments (`--hour`, `--weekday`, `--tz`; this computer's time zone by default). Free, signed in |
 | `aired thumbnail <id> [file]` | The image the dashboard and link previews show: a PNG, JPEG or WebP file (up to 3 MB), `--slide N` of a deck, `--scroll PX` down the page, or `--reset` to the automatic screenshot. Pages with a PIN, named people or a view limit keep a title card in link previews. Owner or update token |
 | `aired transfer <id> [<id>…] <email>` | Give pages to another aired account: they get an Accept / Decline email, nothing moves until they accept (7 days). `list`, `cancel <offer>`; the recipient runs `accept <code>` or `decline <code>`. Owner, signed in (an update token can't; API keys can offer but not accept) |
 | `aired workspace list\|use\|create\|invite` | Team workspaces: `list` yours, `use <slug>` (or `personal`) to publish, list and update there from then on, `create <name>` a team (you're its Owner), `invite <email> --role member\|admin\|viewer` or `invite --link`. `AIRED_WORKSPACE=<slug>` picks one for a single command; an API key always acts in its own workspace. Off until Team launches |
@@ -172,6 +176,21 @@ aired room Xk3pQ9aB2cDe activity          # each person: visits, time, time on e
 ```
 
 A room is one link (`/r/<id>`) for a set of your pages and PDFs. Visitors see an index beside the item they picked. Pages added to a room that isn't public are locked to rooms (their plain link opens only for you): `aired room <id> unlock <page>` lets a page's own link work again, `lock` locks one. A page keeps its own PIN or list inside a room, and downloads are on only where the page allows them. Free keeps 1 room of 3 items; Pro 100 rooms of 200.
+## aired reading, aired webhooks, aired slack, aired digest
+
+```bash
+aired reading abc123 --days 7             # sections reached and time on each, overall and per person (Pro)
+aired slack https://hooks.slack.com/services/T000/B000/XXXX --name "#sales"   # events to Slack (Pro)
+aired webhooks add https://example.com/aired-hook --events page.opened,comment.created
+aired webhooks                            # every channel, Slack included, with its id and state
+aired webhooks test ch_0123456789abcdef   # send a ping event now
+aired webhooks deliveries ch_0123456789abcdef
+aired webhooks rotate ch_0123456789abcdef # a new signing secret, shown once
+aired digest weekly --weekday monday --hour 8   # a summary email (free); aired digest off stops it
+```
+
+Events: `page.opened`, `comment.created`, `response.created`, `page.accepted` (all four unless `--events` picks some). A webhook gets a signed JSON POST; its secret (`whsec_…`) is printed once, so tell the user to store it. Check `X-Aired-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` on the receiving side. Failed deliveries retry for about 9 hours; 15 failures in a row pause the channel and email the user. The reading map uses the page's headings (else its `<section>`s, else screen-height bands) and is never recorded with Do Not Track or Global Privacy Control. On Free, `aired webhooks add`, `aired slack` and `aired reading` print the upgrade link: a person has to open it.
+
 
 ## aired thumbnail, aired transfer
 

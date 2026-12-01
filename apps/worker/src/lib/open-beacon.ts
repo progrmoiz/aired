@@ -20,6 +20,7 @@
  */
 
 import { OPEN_MIN_MS, OPEN_TOKEN_SECONDS } from "./open-limits.ts";
+import { READING_BANDS_MAX, READING_SECTIONS_MAX, READING_TITLE_MAX } from "./alert-limits.ts";
 import { isBotAgent, isPrefetch, mintOpenToken, newLoadId } from "./opens.ts";
 import { pageGate, usableSecret } from "./collect-token.ts";
 import { scriptJson } from "./collect-runtime.ts";
@@ -36,19 +37,41 @@ export function openBeaconWanted(o: { ownerId: number | null; isOwner: boolean; 
   return !isBotAgent(o.headers.get("User-Agent"));
 }
 
-export function openBeaconScript(cfg: { origin: string; id: string; token: string; deck: boolean }): string {
+/**
+ * The reading map's part of the beacon (lib/reading-map.ts says what it
+ * measures): sections are h1–h3 headings (two or more), else <section>s, else
+ * viewport-height bands. An IntersectionObserver moves the current section
+ * (headings: crossing a line 30% down; sections: the middle); bands follow the
+ * scroll. tick() adds visible time to it; send() adds `read`. R.m is -1 for a
+ * section never reached. Set up once the page has loaded, so late-drawn
+ * pages count their headings.
+ */
+const READING_JS = `function rsec(){if(R)return;var e=d.querySelectorAll("h1,h2,h3"),k="h",i;if(e.length<2){e=d.querySelectorAll("section");k="s"}
+if(e.length<2||typeof IntersectionObserver==="undefined")k="b";var r={k:k,m:[],t:[],c:-1,e:[]};
+if(k==="b"){var h=innerHeight||1,nb=Math.min(${READING_BANDS_MAX},Math.max(1,Math.ceil((d.documentElement.scrollHeight||h)/h)));for(i=0;i<nb;i++)r.m.push(-1);R=r;band();addEventListener("scroll",band,{passive:true});return}
+for(i=0;i<e.length&&i<${READING_SECTIONS_MAX};i++){var el=e[i],hd=k==="s"?(el.querySelector("h1,h2,h3,h4")||el):el;r.e.push(el);r.m.push(-1);r.t.push((el.getAttribute("aria-label")||hd.textContent||"").replace(/\\s+/g," ").trim().slice(0,${READING_TITLE_MAX}))}
+if(k==="h"){r.c=0;r.m[0]=0}R=r;
+var io=new IntersectionObserver(function(es){tick();for(var j=0;j<es.length;j++){var x=es[j],ix=R.e.indexOf(x.target);if(ix<0)continue;
+if(x.isIntersecting){R.c=ix;if(R.m[ix]<0)R.m[ix]=0}else if(k==="h"&&R.c===ix&&x.boundingClientRect.top>0)R.c=Math.max(0,ix-1)}},{rootMargin:k==="h"?"0px 0px -70% 0px":"-50% 0px -50% 0px"});
+for(i=0;i<r.e.length;i++)io.observe(r.e[i])}
+function band(){var h=innerHeight||1,b=Math.min(R.m.length-1,Math.floor(((w.scrollY||0)+h/2)/h));if(b!==R.c){tick();R.c=b;if(R.m[b]<0)R.m[b]=0}}
+if(d.readyState==="complete")rsec();else addEventListener("load",rsec);
+`;
+
+export function openBeaconScript(cfg: { origin: string; id: string; token: string; deck: boolean; reading?: boolean }): string {
   const O = { url: `${cfg.origin}/c/${encodeURIComponent(cfg.id)}/open`, token: cfg.token, deck: cfg.deck };
   return `<script>(function(){
 var O=${scriptJson(O)},d=document,n=navigator,w=window;
 if(n.webdriver)return;try{if(!screen.width||!screen.height)return}catch(e){return}
 var priv=n.globalPrivacyControl===true||n.doNotTrack==="1"||w.doNotTrack==="1";
-var vis=0,t0=0,opened=false,sent=0,sl={},cur=0,stopped=false;
+var vis=0,t0=0,opened=false,sent=0,sl={},cur=0,stopped=false,R=null;
 function shown(){return d.visibilityState==="visible"&&!d.prerendering}
-function tick(){if(!t0)return;var t=Date.now(),dt=t-t0;t0=t;vis+=dt;if(cur)sl[cur]=(sl[cur]||0)+dt}
+function tick(){if(!t0)return;var t=Date.now(),dt=t-t0;t0=t;vis+=dt;if(cur)sl[cur]=(sl[cur]||0)+dt;if(R&&R.c>=0)R.m[R.c]=Math.max(0,R.m[R.c])+dt}
 function go(){if(!t0&&shown())t0=Date.now()}
 function halt(){tick();t0=0}
 function send(p){if(sent>=${MAX_PER_LOAD}||stopped)return;sent++;var b={token:O.token,phase:p,ms:Math.round(vis)};
 if(priv){b.gpc=true;if(p!=="open")return}else if(O.deck){var s={};for(var k in sl)s[k]=Math.round(sl[k]);b.slides=s}
+if(R&&!priv){tick();var m=[];for(var q=0;q<R.m.length;q++)m.push(Math.round(R.m[q]));b.read={k:R.k,t:R.t,ms:m}}
 var j=JSON.stringify(b);
 try{if(n.sendBeacon&&n.sendBeacon(O.url,new Blob([j],{type:"text/plain"})))return}catch(e){}
 try{fetch(O.url,{method:"POST",body:j,headers:{"Content-Type":"text/plain"},credentials:"omit",keepalive:true}).catch(function(){})}catch(e){}}
@@ -62,7 +85,7 @@ function slide(){var s=d.querySelector("[data-aired-slide]:not(.aired-off)");ret
 function watch(){var all=d.querySelectorAll("[data-aired-slide]");if(!all.length||typeof MutationObserver==="undefined")return;
 var mo=new MutationObserver(function(){tick();cur=slide()});for(var i=0;i<all.length;i++)mo.observe(all[i],{attributes:true,attributeFilter:["class"]});cur=slide()}
 if(O.deck){if(d.readyState==="loading")d.addEventListener("DOMContentLoaded",watch);else watch()}
-go();
+${cfg.reading && !cfg.deck ? READING_JS : ""}go();
 })();</script>`;
 }
 
@@ -82,6 +105,8 @@ export async function openBeaconFor(opts: {
   headers: HeaderReader;
   recipient: string;
   deck: boolean;
+  /** Add the reading map's section watcher (the owner is on Pro). */
+  reading?: boolean;
   /** The page's gate material (lib/access-list.ts gateMaterial). */
   gate: string | null;
   nowMs: number;
@@ -89,5 +114,5 @@ export async function openBeaconFor(opts: {
   if (!usableSecret(opts.secret) || !openBeaconWanted(opts)) return "";
   const gate = await pageGate(opts.secret, opts.id, opts.gate);
   const token = await mintOpenToken(opts.secret, opts.id, newLoadId(), opts.recipient, Math.floor(opts.nowMs / 1000) + OPEN_TOKEN_SECONDS, gate);
-  return openBeaconScript({ origin: opts.origin, id: opts.id, token, deck: opts.deck });
+  return openBeaconScript({ origin: opts.origin, id: opts.id, token, deck: opts.deck, reading: opts.reading === true });
 }

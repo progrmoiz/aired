@@ -40,6 +40,7 @@ import { makeThumbnailCommand } from './commands/thumbnail.js'
 import { makeRoomCommand } from './commands/room.js'
 import { makeDomainCommand } from './commands/domain.js'
 import { makeWorkspaceCommand } from './commands/workspace.js'
+import { makeWebhooksCommand, makeSlackCommand, makeDigestCommand, makeReadingCommand } from './commands/webhooks.js'
 
 // Handle --mcp flag before Commander parses
 if (process.argv.includes('--mcp')) {
@@ -117,6 +118,10 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeClosingCommand(getGlobalOpts))
   program.addCommand(makeAcceptancesCommand(getGlobalOpts))
   program.addCommand(makeLeadsCommand(getGlobalOpts))
+  program.addCommand(makeReadingCommand(getGlobalOpts))
+  program.addCommand(makeWebhooksCommand(getGlobalOpts))
+  program.addCommand(makeSlackCommand(getGlobalOpts))
+  program.addCommand(makeDigestCommand(getGlobalOpts))
   program.addCommand(makeFeedbackCommand(getGlobalOpts))
   program.addCommand(makeNewCommand(getGlobalOpts))
   program.addCommand(makeBrandCommand(getGlobalOpts))

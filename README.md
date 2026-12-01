@@ -337,6 +337,18 @@ npx aired logout
 
 **API keys (CI and agents).** Create one under API keys in the dashboard and set `AIRED_API_KEY`; the CLI, the local MCP server and the HTTP API (`Authorization: Bearer aired_sk_…`) then publish to your account.
 
+**See who opened it.** Pages in your account record opens. Send each person their own link and get told when they read it:
+```bash
+npx aired links <id> add "Acme – Sarah"   # a link for one person (Pro)
+npx aired opens <id>                      # who opened it, when, for how long
+npx aired alerts <id> first               # email me on the first open
+npx aired reading <id>                    # which sections each person reached (Pro)
+npx aired slack https://hooks.slack.com/services/…   # opens, comments and responses in Slack (Pro)
+npx aired webhooks add https://example.com/hook      # the same as a signed POST; prints the secret once (Pro)
+npx aired digest weekly                   # a weekly summary email (free)
+```
+Webhooks carry `X-Aired-Signature: t=<unix>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`. See [aired.sh/docs#alerts](https://aired.sh/docs#alerts) for the payload and a verification snippet.
+
 **Signed-in MCP.** Add `https://aired.sh/mcp/account` as a connector (Claude, ChatGPT, Cursor, VS Code): you sign in on aired and the server works as your account, adding `list_pages`, `update_page`, `delete_page` and `get_account`. `https://aired.sh/mcp` stays anonymous unless you send an API key; anonymous callers still get `get_page` and `set_options` with a page's update token, and `send_feedback`.
 
 Managing API keys, billing and deleting the account only work on the website, not from the CLI, an API key or a connected app. Sign out everywhere (under Account in the dashboard) ends every session, CLI login and connected app; API keys keep working until you revoke them. Deleting the account ends all of them and deletes the keys.
@@ -377,7 +389,7 @@ wrangler secret put SESSION_SECRET        # 32+ random characters
 wrangler secret put SESSION_VALID_SINCE   # ISO date; sessions, API keys and MCP connections created before it stop working
 wrangler secret put GITHUB_CLIENT_ID      # a GitHub OAuth app, callback <your origin>/auth/callback
 wrangler secret put GITHUB_CLIENT_SECRET
-wrangler secret put SOURCES_KEY           # 32+ random characters; encrypts data sources' tokens (required to save a source with secrets)
+wrangler secret put SOURCES_KEY           # 32+ random characters; encrypts data sources' tokens and alert webhook URLs and secrets (required to save either)
 
 # Deploy: checks, D1 migrations, a deploy tagged with the commit, then /health
 # (scripts/deploy.sh; set DEPLOY_ORIGIN to your origin for the health check)

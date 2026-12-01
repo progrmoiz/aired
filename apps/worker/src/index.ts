@@ -16,6 +16,10 @@ import { pruneWaitlist } from "./lib/team-waitlist.ts";
 import { pruneFounding } from "./lib/founding.ts";
 import { goPro } from "./routes/upgrade-prompts.ts";
 import { runOpenAlerts } from "./lib/open-alerts.ts";
+import { runAlertDeliveries } from "./lib/alert-events.ts";
+import { runDigests } from "./lib/digest.ts";
+import { pruneAlerts } from "./lib/alert-store.ts";
+import { digestOff } from "./routes/alerts.ts";
 import { viewerSources } from "./routes/viewer-sources.ts";
 import { gallerySite } from "./routes/gallery.ts";
 import { pruneGallery } from "./lib/gallery.ts";
@@ -235,6 +239,8 @@ app.route("/", goPro);
 app.route("/", dashboard);
 // The link in an ownership transfer email (/transfer#<code>): hands the code to the dashboard.
 app.route("/", transferPage);
+// The digest email's turn-off link: GET asks, POST turns it off (routes/alerts.ts).
+app.route("/", digestOff);
 // The CLI device sign-in page (served with no-framing headers)
 app.get("/device", devicePage);
 
@@ -408,6 +414,11 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
   const connections = await pruneConnections(env.DB, now);
   // Opens past 90 days, and recipient links, opens and alerts of pages that are gone or changed owner.
   const opens = await pruneOpens(env.DB, now);
+  // Alert deliveries past 30 days, stale outbox rows, and reading-map rows whose open is gone (after pruneOpens).
+  const alerts = await pruneAlerts(env.DB, now).catch((err) => {
+    log("error", "alerts_prune_failed", { err: String(err) });
+    return 0;
+  });
   // Upgrade prompt marks past 30 days, and their anonymous totals past 400.
   const prompts = await prunePromptData(env.DB, now);
   // Team waitlist entries past 12 months (lib/team-waitlist.ts, privacy policy).
@@ -457,7 +468,7 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
       log("error", "closing_prune_failed", { err: String(err) });
       return 0;
     });
-  log("info", "housekeeping", { closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
+  log("info", "housekeeping", { alerts, closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
 }
 
 /**
@@ -512,6 +523,10 @@ async function runScheduled(cron: string, env: Env): Promise<void> {
     ["open_alerts", (e) => runOpenAlerts(e).then(() => undefined)],
     // Data rooms that expired since the last run: their pages' open tabs re-check their gate (lib/room-lock.ts).
     ["room_expiry", (e) => pushExpiredRoomGates(e).then(() => undefined)],
+    // Slack and webhook deliveries that are due, with retries (lib/alert-events.ts).
+    ["alert_deliveries", (e) => runAlertDeliveries(e).then(() => undefined)],
+    // Daily and weekly digest emails that are due (lib/digest.ts).
+    ["digests", (e) => runDigests(e).then(() => undefined)],
     // Link-preview screenshots put off by a burst of updates (lib/og-render.ts).
     ["og_shots_due", (e) => runDueShots(e, parseMetadata).then(() => undefined)],
     // Custom domains: pending ones checked with Cloudflare, removals finished (lib/custom-domains.ts).

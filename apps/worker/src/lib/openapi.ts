@@ -129,7 +129,7 @@ const ERROR_TEXT: Record<number, string> = {
   400: "Invalid input: invalid_json, invalid_input (with field), invalid_html, invalid_idempotency_key.",
   401: "No credential where one is needed (token_required), an invalid or revoked API key (unauthorized), or, for oEmbed, a page that can't be embedded (not_embeddable).",
   402: "plan_limit: needs Pro. Carries limit and upgrade_url, for a person to open. limit live_pages (Free keeps 25 pages that never expire: publish with a ttl instead) or protected_pages (Free keeps 3 pages with a PIN) also carries max.",
-  403: "invalid_token, not_owner, owner_required, sign_in_required (a PIN, no expiry or more than 30 days on a page published without an account), or forbidden (a signed-in browser without X-Aired-Request: 1).",
+  403: "invalid_token, not_owner, owner_required, confirm_on_website (an alert channel added outside the website), sign_in_required (a PIN, no expiry or more than 30 days on a page published without an account), or forbidden (a signed-in browser without X-Aired-Request: 1).",
   404: "not_found: no such page, or it expired or was deleted.",
   405: "method_not_allowed: the path exists with other methods (see Allow).",
   409: "A conflict, with a code: idempotency_in_progress, already_current, key_limit, already_pro, comments_full, not_expired, not_restorable.",
@@ -1274,9 +1274,143 @@ const DOMAIN_OPERATIONS: Record<string, Op> = {
   },
 };
 
+// Alerts beyond email and the reading map (routes/alerts.ts).
+const ALERT_CHANNEL = obj(
+  {
+    id: str("ch_ and 16 letters/digits."),
+    kind: { type: "string", enum: ["slack", "webhook"] },
+    name: str(),
+    url_hint: str("The host and the last 4 characters; the URL itself is never handed back."),
+    events: arr({ type: "string", enum: ["page.opened", "comment.created", "response.created", "page.accepted"] }),
+    status: { type: "string", enum: ["active", "paused"] },
+    paused_reason: nullable(str("Why it's paused: by you, or after repeated failures, or the endpoint said it's gone.")),
+    failures: int("Failed attempts in a row."),
+    signed: bool("Webhooks are signed (X-Aired-Signature); Slack isn't."),
+    awaiting_confirmation: bool("Added outside the website: paused until the owner confirms it there."),
+    created_at: str(),
+    last_success_at: nullable(str()),
+    last_failure_at: nullable(str()),
+  },
+  ["id", "kind", "name", "url_hint", "events", "status", "failures", "created_at"],
+);
+const DIGEST = obj(
+  {
+    frequency: { type: "string", enum: ["off", "daily", "weekly"] },
+    hour: int("0 to 23, in timezone."),
+    weekday: int("0 (Sunday) to 6, for weekly."),
+    timezone: str("IANA name, default UTC."),
+    next_at: nullable(str()),
+    last_sent_at: nullable(str()),
+    email: nullable(str("Where it goes: the account's email.")),
+  },
+  ["frequency", "hour", "weekday", "timezone", "next_at", "email"],
+);
+const ALERTS_AUTH: Auth[] = ["apiKey", "cliSession", "session"];
+const ALERT_OPERATIONS: Record<string, Op> = {
+  "GET /api/me/alerts": {
+    summary: "Your alert channels and digest",
+    description: "Slack and webhook channels (Pro), the digest email setting (free) and which of these the plan includes.",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    ok: { description: "Channels and digest.", schema: obj({ channels: arr(ALERT_CHANNEL), digest: DIGEST, events: arr(str()), plan: looseObject("channels, digest, digest_names, reading_map."), upgrade_url: nullable(str()) }, ["channels", "digest", "events", "plan"]) },
+    errors: [401, 429, 503],
+  },
+  "POST /api/me/alerts/channels": {
+    summary: "Connect Slack or add a webhook",
+    description:
+      "kind slack: a Slack incoming webhook URL (https://hooks.slack.com/services/…). kind webhook: any https endpoint on a public host (Zapier, Make, n8n, your server); private, loopback, link-local and metadata addresses are refused, and redirects aren't followed. " +
+      "events defaults to all: page.opened (a new visit), comment.created (a viewer's comment or reply), response.created (a new entry from the page's form or data layer), page.accepted. " +
+      "Webhooks get a JSON body signed with X-Aired-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, \"<t>.<body>\")>; the secret (whsec_…) is in this answer only. " +
+      "Added with an API key, the CLI or MCP, it starts paused (awaiting_confirmation true) until the owner confirms it on the website; the owner is emailed about every new channel. Pro (402 plan_limit, limit alert_channels).",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    body: obj({ kind: { type: "string", enum: ["slack", "webhook"] }, url: str(), name: str("1 to 60 characters."), events: arr(str()) }, ["kind", "url"]),
+    ok: { status: 201, description: "The channel, plus secret for a webhook.", schema: { ...ALERT_CHANNEL, properties: { ...(ALERT_CHANNEL.properties as Record<string, Schema>), secret: str("whsec_…, shown once.") } } },
+    errors: [400, 401, 402, 409, 429, 503],
+  },
+  "PATCH /api/me/alerts/channels/:channel": {
+    summary: "Rename, change events, pause or resume a channel",
+    description: "status active resumes a paused channel and clears its failure count. A channel awaiting confirmation can only be turned on from a signed-in browser (403 confirm_on_website otherwise).",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    body: obj({ name: str(), events: arr(str()), status: { type: "string", enum: ["active", "paused"] } }),
+    ok: { description: "The channel.", schema: ALERT_CHANNEL },
+    errors: [400, 401, 402, 403, 404, 429, 503],
+  },
+  "DELETE /api/me/alerts/channels/:channel": {
+    summary: "Remove a channel",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    ok: { description: "Removed, with what it had waiting and its log.", schema: obj({ id: str(), deleted: bool() }, ["id", "deleted"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "POST /api/me/alerts/channels/:channel/test": {
+    summary: "Send a test event",
+    description: "A ping event, sent now; the answer says what the endpoint answered. Logged in deliveries; never counts toward pausing.",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    ok: { description: "The result.", schema: obj({ id: str(), ok: bool(), status: int("The endpoint's HTTP status, 0 for no answer."), error: nullable(str()), ms: int() }, ["id", "ok", "status"]) },
+    errors: [401, 402, 404, 429, 503],
+  },
+  "POST /api/me/alerts/channels/:channel/secret": {
+    summary: "Rotate a webhook's signing secret",
+    description: "A new secret, in this answer only; the old one stops working at once.",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    ok: { description: "The channel and its new secret.", schema: { ...ALERT_CHANNEL, properties: { ...(ALERT_CHANNEL.properties as Record<string, Schema>), secret: str() } } },
+    errors: [400, 401, 404, 409, 429, 503],
+  },
+  "GET /api/me/alerts/channels/:channel/deliveries": {
+    summary: "A channel's recent deliveries",
+    description: "The latest 50 attempts, newest first: event, attempt number, the endpoint's status, our reason when it failed. Failed events are retried after 1 min, 5 min, 30 min, 2 h and 6 h; 15 failures in a row pause the channel.",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    ok: { description: "Attempts.", schema: obj({ id: str(), deliveries: arr(looseObject("event_id, event, attempt, ok, status, error, ms, at.")) }, ["id", "deliveries"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/me/digest": {
+    summary: "Your digest email setting",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    ok: { description: "The setting.", schema: DIGEST },
+    errors: [401, 429, 503],
+  },
+  "PUT /api/me/digest": {
+    summary: "Turn the digest on or off",
+    description: "A daily or weekly email of who opened what, at hour (and weekday) in timezone, to the account's email. Free on every plan; Pro names the people. Skipped when nothing happened. Every email has a turn-off link.",
+    tags: ["Alerts"],
+    auth: ALERTS_AUTH,
+    body: obj({ frequency: { type: "string", enum: ["off", "daily", "weekly"] }, hour: int(), weekday: int(), timezone: str() }, ["frequency"]),
+    ok: { description: "The setting now.", schema: DIGEST },
+    errors: [400, 401, 422, 429, 503],
+  },
+  "GET /api/pages/:id/reading": {
+    summary: "A page's reading map",
+    description:
+      "Which sections each viewer reached and the seconds on each: the page's h1–h3 headings, else its <section>s, else screen-height bands. all sums every visit; people is per recipient link or confirmed email. " +
+      "Recorded only for counted opens without Do Not Track or Global Privacy Control, only while you're on Pro. Pro (402 plan_limit, limit reading_map).",
+    tags: ["Opens"],
+    auth: ALERTS_AUTH,
+    query: [{ name: "days", schema: { type: "integer", enum: [7, 30, 90] }, description: "How far back (default 30)." }],
+    ok: {
+      description: "The report.",
+      schema: obj({
+        id: str(), days: int(), kind: nullable({ type: "string", enum: ["h", "s", "b"] }),
+        outline: arr(obj({ index: int(), title: str() })),
+        titles_from: { type: "string", enum: ["page", "recipients", "generic"], description: "page: from your page's own HTML; recipients: as recipient-link visitors' browsers saw them; generic: Section n or Screen n (only anonymous visits, or bands)." },
+        visits: int(), other_layouts: int("Visits that saw a different outline (the page changed), not included."),
+        all: arr(looseObject("index, title, reached, reached_pct, seconds, average_seconds.")),
+        people: arr(looseObject("key, kind, name, visits, last_at, furthest, sections [{index, seconds, reached}].")),
+      }, ["id", "days", "kind", "outline", "visits", "all", "people"]),
+    },
+    errors: [400, 401, 402, 404, 429, 503],
+  },
+};
+
 const OPERATIONS: Record<string, Op> = {
   ...DOC_ROOM_OPERATIONS,
   ...GALLERY_OPERATIONS,
+  ...ALERT_OPERATIONS,
   ...DS_OPERATIONS,
   ...DOMAIN_OPERATIONS,
   ...COMMENT_OPERATIONS,
@@ -2258,7 +2392,7 @@ export function openApiDocument(origin: string): Schema {
     },
     servers: [{ url: origin }],
     externalDocs: { url: `${origin}/docs#api` },
-    tags: ["Pages", "History", "Data", "Sources", "Comments", "Opens", "Rooms", "Brand", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
+    tags: ["Pages", "History", "Data", "Sources", "Comments", "Opens", "Rooms", "Alerts", "Brand", "Account", "Analytics", "Billing", "Other"].map((name) => ({ name })),
     paths,
     components: {
       securitySchemes: {

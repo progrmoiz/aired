@@ -7,6 +7,7 @@ import { SITE_LIMITS, type SiteLimits } from './site-limits.ts';
 import { DOC_LIMITS, ROOM_LIMITS, type DocLimits, type RoomLimits } from './doc-limits.ts';
 import { CUSTOM_DOMAIN_LIMITS } from './domain-limits.ts';
 import { CLOSING_LIMITS, type ClosingLimits } from './closing-limits.ts';
+import { ALERT_LIMITS, type AlertLimits } from './alert-limits.ts';
 
 /**
  * 'team': a team workspace's pages (lib/workspace-access.ts), with Pro's
@@ -51,6 +52,8 @@ export type Entitlements = {
   customDomains: number;
   /** Closing tools: Accept, the CTA button, the lead gate (lib/closing-limits.ts). */
   closing: ClosingLimits;
+  /** Slack, webhooks, the digest and the reading map (lib/alert-limits.ts). */
+  alerts: AlertLimits;
 };
 
 /** Free accounts: pages that never expire, and pages with a PIN (pricing study v2, 1 Dec 2026). */
@@ -76,8 +79,8 @@ export function upgradeUrl(origin: string, ref: string): string {
 
 const PAID_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
-const FREE: Entitlements = { plan: 'free', paid: false, badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: FREE_LIVE_PAGES, protectedPages: FREE_PROTECTED_PAGES, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free, customDomains: CUSTOM_DOMAIN_LIMITS.free, closing: CLOSING_LIMITS.free };
-const PRO: Entitlements = { plan: 'pro', paid: true, badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro, customDomains: CUSTOM_DOMAIN_LIMITS.pro, closing: CLOSING_LIMITS.pro };
+const FREE: Entitlements = { plan: 'free', paid: false, badge: true, maxBytes: FREE_MAX_BYTES, publishTier: 'authenticated', collect: COLLECT_LIMITS.free, access: ACCESS_LIMITS.free, db: DB_LIMITS.free, opens: OPEN_LIMITS.free, designSystems: DESIGN_SYSTEM_LIMITS.free, livePages: FREE_LIVE_PAGES, protectedPages: FREE_PROTECTED_PAGES, sites: SITE_LIMITS.free, docs: DOC_LIMITS.free, rooms: ROOM_LIMITS.free, customDomains: CUSTOM_DOMAIN_LIMITS.free, closing: CLOSING_LIMITS.free, alerts: ALERT_LIMITS.free };
+const PRO: Entitlements = { plan: 'pro', paid: true, badge: false, maxBytes: PRO_MAX_BYTES, publishTier: 'pro', collect: COLLECT_LIMITS.pro, access: ACCESS_LIMITS.pro, db: DB_LIMITS.pro, opens: OPEN_LIMITS.pro, designSystems: DESIGN_SYSTEM_LIMITS.pro, livePages: null, protectedPages: null, sites: SITE_LIMITS.pro, docs: DOC_LIMITS.pro, rooms: ROOM_LIMITS.pro, customDomains: CUSTOM_DOMAIN_LIMITS.pro, closing: CLOSING_LIMITS.pro, alerts: ALERT_LIMITS.pro };
 
 /** Team: Pro's limits for every editor, no badge. */
 const TEAM: Entitlements = { ...PRO, plan: 'team' };
@@ -105,7 +108,7 @@ export function entitlementsFor(state: SubscriptionState | null, now: Date): Ent
 
 /** Body of the 402 a signed-in user gets when a free-plan limit blocks the request. */
 export function planLimitError(
-  limit: 'page_size' | 'publish_rate' | 'analytics' | 'slide_analytics' | 'responses' | 'live_data' | 'page_db' | 'access_people' | 'access_domains' | 'recipient_links' | 'open_alerts' | 'open_details' | 'design_systems' | 'live_pages' | 'protected_pages' | 'document_size' | 'document_pages' | 'rooms' | 'room_items' | 'room_people' | 'custom_domains' | 'accept' | 'lead_capture',
+  limit: 'page_size' | 'publish_rate' | 'analytics' | 'slide_analytics' | 'responses' | 'live_data' | 'page_db' | 'access_people' | 'access_domains' | 'recipient_links' | 'open_alerts' | 'open_details' | 'design_systems' | 'live_pages' | 'protected_pages' | 'document_size' | 'document_pages' | 'rooms' | 'room_items' | 'room_people' | 'custom_domains' | 'accept' | 'lead_capture' | 'alert_channels' | 'reading_map',
   origin: string,
   ref?: string,
 ): { error: string; code: 'plan_limit'; limit: string; upgrade_url: string } {

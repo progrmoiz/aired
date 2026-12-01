@@ -25,6 +25,7 @@ import { TeamView } from '@/views/team-view'
 import { JoinDialog, TeamSwitcher } from '@/components/team-switcher'
 import { type Joinable, type Workspace, clearJoinToken, currentWorkspace, joinByDomain, listJoinable, listWorkspaces, setCurrentWorkspace, takeJoinToken } from '@/lib/workspaces'
 import { toast } from 'sonner'
+import { SettingsView } from '@/views/settings-view'
 
 // The Views page (charts, flags, brand icons) loads only when it's opened.
 const ViewsView = lazy(() => import('@/views/views-view').then((m) => ({ default: m.ViewsView })))
@@ -197,6 +198,7 @@ export default function App() {
         {view === 'team' && (inTeam
           ? <TeamView key={current} workspace={current} meId={user?.id ?? null} onLeft={() => { listWorkspaces().then((r) => setWorkspaces(r.workspaces)).catch(() => {}); switchTo('personal') }} />
           : <p className="text-sm text-muted-foreground">Switch to a team workspace to see its members.</p>)}
+        {view === 'settings' && <SettingsView sub={sub} />}
       </main>
       <SiteFooter />
       {teamEnabled && joinToken !== null && <JoinDialog open token={joinToken} onOpenChange={(o) => { if (!o) { clearJoinToken(); setJoinToken(null) } }} onJoined={joined} />}

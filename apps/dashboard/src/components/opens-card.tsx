@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { CopyButton } from '@/components/common'
 import { getJson, mutate, readJson } from '@/lib/api'
 import { UpgradePrompt, usePromptVisible } from '@/components/upgrade-prompt'
+import { ReadingMap } from '@/components/reading-map'
 import { goPro, useUpgradePrompts } from '@/hooks/use-upgrade-prompts'
 import { plural, relativeAge } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -131,6 +132,8 @@ export function OpensCard({ pageId }: { pageId: string }) {
       {report.plan.per_recipient
         ? <Recipients report={report} base={base} onChange={load} pages={lastPage(report)} />
         : <Locked report={report} />}
+
+      <ReadingMap pageId={pageId} days={90} />
     </Card>
   )
 }
@@ -240,6 +243,7 @@ function AlertRow({ pageId, alert, digest, email, everyAllowed, upgrade, onChang
           {mode === 'first' && alert?.fired_at ? `Sent ${relativeAge(alert.fired_at)}. Pick First open again to re-arm it. ` : ''}
           {email ? <>To {email}. After the visit ends, with how long and which slides.</> : 'Your account has no email address to send alerts to.'}
           {!everyAllowed && upgrade && <> <a href="#billing" className="text-foreground underline-offset-4 hover:underline">Every visit with Pro</a></>}
+          {' · '}<a href="#settings/alerts" className="text-foreground underline-offset-4 hover:underline">Slack, webhooks and a digest</a>
         </span>
         {mode !== 'off' && (
           <label className="inline-flex cursor-pointer items-center gap-1.5">

@@ -29,6 +29,7 @@ const { authDevice, pollNativeDevice } = await import("../src/routes/auth-device
 const { insertKey } = await import("../src/lib/api-keys.ts");
 const { revokeAllSessions, sessionsValidSinceKey } = await import("../src/lib/revocation.ts");
 const { parseUserRecord } = await import("../src/lib/user-record.ts");
+const { canConfirmChannel } = await import("../src/lib/alert-limits.ts");
 // Same construction as withMcpOAuthUser in routes/mcp-oauth.ts (which needs the Workers runtime to import).
 const withMcpOAuthUser = (env: object, userId: number) => Object.create(env, { AIRED_MCP_OAUTH_USER: { value: userId, enumerable: false } });
 const { generateApiKey, hashToHex, apiKeyDisplayPrefix } = await import("../../../packages/core/src/index.ts");
@@ -233,6 +234,9 @@ test("a CLI token sent as the session cookie is still a CLI caller: no keys, bil
   const cookie = { Cookie: `aired_session=${cli}`, "X-Aired-Request": "1" };
   assert.equal((await who(await call("/who", cookie))).via, "cli");
   assert.equal((await call("/web-only", cookie)).status, 403);
+  // Nor can it turn on an alert channel waiting for confirmation (routes/alerts.ts answers confirm_on_website).
+  assert.equal(canConfirmChannel((await who(await call("/who", cookie))).via), false);
+  assert.equal(canConfirmChannel((await who(await call("/who", { Cookie: `aired_session=${await session()}` }))).via), true);
   // Tokens from before the kind claim: a CLI lifetime means CLI, a web lifetime means the website.
   assert.equal((await who(await call("/who", { Cookie: `aired_session=${await legacyToken(365 * 86400)}` }))).via, "cli");
   assert.equal((await who(await call("/who", { Cookie: `aired_session=${await legacyToken(30 * 86400)}` }))).via, "cookie");

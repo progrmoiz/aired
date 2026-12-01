@@ -43,6 +43,9 @@ export async function deleteAccountRows(
     // for that address go too.
     db.prepare(`UPDATE page_opens SET recipient = '' WHERE (recipient LIKE 'e:%' OR recipient LIKE 'd:%') AND substr(recipient, 3) IN (${theirEmails})`).bind(uid, uid),
     db.prepare(`DELETE FROM open_alerts WHERE scope LIKE 'e:%' AND substr(scope, 3) IN (${theirEmails})`).bind(uid, uid),
+    // Slack/webhook events about their opens still waiting to go to other owners' channels name
+    // the confirmed email: those go (migrations/0047_alerts_reading_map.sql).
+    db.prepare(`DELETE FROM alert_outbox WHERE event = 'page.opened' AND json_extract(payload, '$.data.recipient.kind') = 'email' AND lower(json_extract(payload, '$.data.recipient.name')) IN (${theirEmails})`).bind(uid, uid),
     // What viewers saved on the account's pages, and their live data: the
     // pages become anonymous, and anonymous pages hold no responses.
     db.prepare('DELETE FROM responses WHERE owner_id = ?').bind(uid),
@@ -60,6 +63,13 @@ export async function deleteAccountRows(
     // Recipient links, who opened the account's pages, open alerts and queued alerts.
     db.prepare('DELETE FROM recipient_links WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM page_opens WHERE owner_id = ?').bind(uid),
+    // Slack and webhook channels (their sealed URLs and secrets), what they had waiting,
+    // their delivery log, the digest setting and the reading map (migrations/0047_alerts_reading_map.sql).
+    db.prepare('DELETE FROM alert_channels WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM alert_outbox WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM alert_deliveries WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM digest_settings WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM page_reading WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM open_alerts WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM open_alert_queue WHERE owner_id = ?').bind(uid),
     // Data sources: their encrypted tokens, run history and page settings.

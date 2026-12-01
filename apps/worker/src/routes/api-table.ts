@@ -36,6 +36,7 @@ import { galleryApi } from "./gallery.ts";
 import { domains } from "./domains.ts";
 import { workspaces } from "./workspaces.ts";
 import { business } from "./business.ts";
+import { alertsApi } from "./alerts.ts";
 
 type Router = Hono<AppBindings>;
 
@@ -67,6 +68,9 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // WorkOS Directory Sync webhook. Before workspaces, so /api/workspaces/joinable isn't read as a slug.
   ["/api", business],
   ["/api", workspaces],
+  // Slack, webhooks and the digest (/api/me/alerts..., /api/me/digest) and the
+  // reading map (/api/pages/:id/reading): before /api/me, like library (routes/alerts.ts).
+  ["/api", alertsApi],
   ["/api/me", me],
   ["/api", pageTools],
   // Custom thumbnails (/api/pages/:id/thumbnail) and ownership transfers (/api/transfers...).
