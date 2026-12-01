@@ -764,12 +764,18 @@ test("a page that patches DOM prototypes before the panel builds never gets a ha
   }
   const stop = w.Event.prototype.stopPropagation;
   w.Event.prototype.stopPropagation = function (this: any) { grab(this.target); return stop.call(this); };
+  // Array methods too: any array the panel walks would hand them its elements and callbacks.
+  const A = w.Array.prototype;
+  for (const m of ["forEach", "filter", "map", "some", "every", "find", "push", "unshift", "indexOf", "includes", "reduce"]) {
+    const orig = A[m];
+    A[m] = function (this: unknown[], ...args: unknown[]) { grab(this); for (const x of this) grab(x); return orig.apply(this, args); };
+  }
 
   delete (doc as any).readyState;
   doc.dispatchEvent(new w.Event("DOMContentLoaded"));
   const root = roots[0];
   assert.ok(root, "the panel built after DOMContentLoaded");
-  const inside = (n: unknown) => n === root || (n instanceof w.Node && n !== doc.getElementById("__aired-comments") && contains.call(root, n));
+  const inside = (n: unknown): boolean => n === root || (Array.isArray(n) ? n.some(inside) : n instanceof w.Node && n !== doc.getElementById("__aired-comments") && contains.call(root, n));
   assert.ok(!grabbed.some(inside), "no patched accessor saw one of the panel's own nodes while it was built");
 
   // A person opens it (a trusted click): the panel lists, draws and focuses through its own captured accessors too.

@@ -20,8 +20,7 @@ import { clearSessionCookie, readSessionCookie, readWorkosSessionCookie, clearWo
 import { billingEnabled, getEntitlements, isEntitled } from '../lib/entitlements.js';
 import { getCustomerId, getSubscription } from '../lib/billing/store.js';
 import { blocksAccountDeletion, deleteAccountRows } from '../lib/billing/forget.js';
-import { accountAcceptanceIds } from '../lib/closing-store.ts';
-import { receiptKey } from '../lib/closing-receipt.ts';
+import { forgetAccountReceipts } from '../lib/closing-receipt.ts';
 import { deleteOwnerKits, ownerLogoKeys } from '../lib/brand-store.ts';
 import { deleteRemovedVersions, removeOwnerVersionsStatement } from '../lib/page-versions.ts';
 import { identityEmails, workosUserIds } from '../lib/users.js';
@@ -667,13 +666,15 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
     console.error('Failed to read MCP sign-ins to revoke during account deletion:', err);
   }
   // Receipt PDFs of acceptances on the account's pages (lib/closing-receipt.ts):
-  // deleted before the rows, so a failure further on never leaves a receipt
-  // without its record (a receipt can always be printed again from its row).
+  // deleted before the rows. If they can't be, stop here with the rows kept,
+  // so a retry finds them: never a receipt file left without its record.
   try {
-    const receiptKeys = (await accountAcceptanceIds(c.env.DB, userId)).map((r) => receiptKey(r.pageId, r.id));
-    for (let i = 0; i < receiptKeys.length; i += 1000) await c.env.PAGES_BUCKET.delete(receiptKeys.slice(i, i + 1000));
+    await forgetAccountReceipts(c.env.DB, c.env.PAGES_BUCKET, userId);
   } catch (err) {
     console.error('Failed to delete acceptance receipts during account deletion:', err);
+    // The marker above already ended every session, this one included.
+    clearSessionCookie(c);
+    return c.json({ error: 'Could not delete your acceptance receipts. Sign in again and retry.' }, 503);
   }
   try {
     const now = Date.now();

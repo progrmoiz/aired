@@ -13,9 +13,22 @@
  */
 
 import { RECEIPT_NOTE, drawnPath, DRAWN_HEIGHT, DRAWN_WIDTH } from "./closing.ts";
+import { accountAcceptanceIds } from "./closing-store.ts";
 
 export const receiptPrefix = (pageId: string): string => `pages/${pageId}/receipts/`;
 export const receiptKey = (pageId: string, acceptanceId: string): string => `${receiptPrefix(pageId)}${acceptanceId}.pdf`;
+
+/**
+ * Delete the receipt files of every acceptance on an account's pages
+ * (account deletion), before the rows go. Throws when any delete fails, so
+ * the caller stops and the rows stay for a retry: never a receipt file
+ * without its record. Answers how many files were asked to go.
+ */
+export async function forgetAccountReceipts(db: D1Database, bucket: R2Bucket, ownerId: number): Promise<number> {
+  const keys = (await accountAcceptanceIds(db, ownerId)).map((r) => receiptKey(r.pageId, r.id));
+  for (let i = 0; i < keys.length; i += 1000) await bucket.delete(keys.slice(i, i + 1000));
+  return keys.length;
+}
 
 /** Delete every receipt of a page (page deletion). */
 export async function forgetReceipts(bucket: R2Bucket, pageId: string): Promise<void> {

@@ -708,3 +708,23 @@ test("the accept window signs the version the viewer read: a republish in betwee
   assert.equal((await t.accept("pg", { t: w2.t, ...SIGNER })).status, 201);
   assert.equal((t.raw.prepare("SELECT version FROM page_acceptances WHERE page_id = 'pg'").get() as Json).version, v2);
 });
+
+test("account deletion: receipt files go before the rows, and a failed delete stops it with the rows kept", async () => {
+  const { forgetAccountReceipts } = await import("../src/lib/closing-receipt.ts");
+  const t = await setup();
+  await t.add("pg", OWNER);
+  await t.set("pg", { accept: { signers: 2 } });
+  const body = await json(await t.sign("pg", SIGNER));
+  await t.r2.put(receiptKey("pg", body.acceptance.id), "%PDF-1.7");
+  const failing = { async delete() { throw new Error("R2 down"); } } as unknown as R2Bucket;
+  await assert.rejects(forgetAccountReceipts(t.env.DB, failing, OWNER));
+  assert.equal(await forgetAccountReceipts(t.env.DB, t.env.PAGES_BUCKET, OWNER), 1);
+  assert.equal(t.r2.objects.has(receiptKey("pg", body.acceptance.id)), false);
+  // me.ts stops with a 503 before deleteAccountRows when the files can't be deleted.
+  const { readFileSync } = await import("node:fs");
+  const code = readFileSync(new URL("../src/routes/me.ts", import.meta.url), "utf8");
+  const files = code.indexOf("await forgetAccountReceipts(c.env.DB, c.env.PAGES_BUCKET, userId);");
+  assert.ok(files > 0 && files < code.indexOf("await deleteAccountRows(c.env.DB, userId, "), "receipts are deleted before the rows");
+  const handler = code.slice(files, code.indexOf("await deleteAccountRows(c.env.DB, userId, "));
+  assert.match(handler, /return c\.json\(\{ error: 'Could not delete your acceptance receipts\. Sign in again and retry\.' \}, 503\);/);
+});
