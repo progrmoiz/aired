@@ -35,7 +35,7 @@ publish waits for you:
 Nothing else on GitHub needs changing: the workflow asks for the permissions it
 needs. Only three jobs can get an OIDC token (npm, registry, and the one that
 signs `aired.mcpb`'s provenance), and none of them installs dependencies or runs
-repo code. The npm tarball is built in a separate job with install scripts off.
+repo code. The npm tarball and `aired.mcpb` are built in a separate job with install scripts off.
 `contents: write` is only on the job that makes the GitHub release.
 
 ## 3. MCP registry: nothing to do
@@ -52,7 +52,7 @@ namespace because the repo belongs to `progrmoiz`. No secret, no device code.
    git tag aired-v1.18.0
    git push origin aired-v1.18.0
    ```
-3. Open https://github.com/progrmoiz/aired/actions/workflows/release.yml. The **Check versions, test, build aired.mcpb** job runs first (about 5 minutes).
+3. Open https://github.com/progrmoiz/aired/actions/workflows/release.yml. The **Check versions and test** job runs first (about 5 minutes), then **Build the npm tarball and aired.mcpb**.
 4. **Publish to npm** and **Publish to the MCP registry** wait for you: click **Review deployments** → tick `release` → **Approve and deploy**.
 5. Check it worked:
    - https://www.npmjs.com/package/aired shows 1.18.0 with a **Provenance** badge

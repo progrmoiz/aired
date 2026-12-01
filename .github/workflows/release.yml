@@ -1,9 +1,9 @@
 # Releases aired when a version tag is pushed: v1.19.0, or aired-v1.19.0 like
 # the earlier releases. Bump first with `node scripts/bump-version.mjs <version>`.
 #
-#   verify    tag on main, every version spot matches the tag, typecheck,
-#             tests, build aired.mcpb
-#   pack      build the npm tarball with install scripts off, no OIDC token
+#   verify    tag on main, every version spot matches the tag, typecheck, tests
+#   pack      build the npm tarball and aired.mcpb with install scripts off,
+#             no OIDC token
 #   npm       publish that tarball through trusted publishing (OIDC, no token)
 #   registry  MCP registry publish, logged in with GitHub OIDC
 #   attest    build provenance for aired.mcpb
@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Check versions, test, build aired.mcpb
+    name: Check versions and test
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -93,20 +93,12 @@ jobs:
         run: pnpm test
 
       # Builds dist/cli.cjs and dist/mcp.cjs, then runs the CLI tests on them.
+      # What ships is built again in the pack job, with install scripts off.
       - name: CLI build and tests
         run: pnpm --filter aired test
 
-      - name: Build aired.mcpb
-        run: node scripts/build-mcpb.mjs --no-build
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: aired-mcpb
-          path: apps/cli/dist/aired.mcpb
-          if-no-files-found: error
-
   pack:
-    name: Build the npm tarball
+    name: Build the npm tarball and aired.mcpb
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -121,9 +113,11 @@ jobs:
         with:
           node-version: 22
 
-      # Only what the CLI build needs: the CLI and its workspace packages, the
-      # stdio MCP server, and the worker's dependencies (the MCP server bundles
-      # files from apps/worker/src/lib). No install scripts run.
+      # Only what the builds need: the CLI and its workspace packages (the
+      # filter also matches the root package, named aired too, which brings the
+      # lockfile-pinned mcpb packer), the stdio MCP server, and the worker's
+      # dependencies (the MCP server bundles files from apps/worker/src/lib).
+      # No install scripts run.
       - name: Install
         run: pnpm install --frozen-lockfile --ignore-scripts --filter 'aired...' --filter '@aired/mcp...' --filter '@aired/worker'
 
@@ -152,6 +146,16 @@ jobs:
         with:
           name: aired-npm
           path: ${{ runner.temp }}/aired-${{ needs.verify.outputs.version }}.tgz
+          if-no-files-found: error
+
+      # From the same dist/mcp.cjs that went into the tarball.
+      - name: Build aired.mcpb
+        run: node scripts/build-mcpb.mjs --no-build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aired-mcpb
+          path: apps/cli/dist/aired.mcpb
           if-no-files-found: error
 
   npm:
@@ -250,7 +254,7 @@ jobs:
 
   attest:
     name: Attest aired.mcpb
-    needs: verify
+    needs: pack
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -268,7 +272,7 @@ jobs:
 
   release:
     name: GitHub release
-    needs: [verify, npm, attest]
+    needs: [verify, pack, npm, attest]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
