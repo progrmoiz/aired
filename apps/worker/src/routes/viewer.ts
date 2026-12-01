@@ -159,7 +159,8 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   }
 
   // A gate needs a cookie, and custom domains never get one: the gate is on aired.sh.
-  if (custom && (metadata.pin !== null || metadata.access === "people")) {
+  // The lead gate's form sets one too (lib/lead-gate.ts), so it goes there as well.
+  if (custom && (metadata.pin !== null || metadata.access === "people" || leadGated(metadata))) {
     return gateRedirect(origin, id, new URL(c.req.url).searchParams.get("r"));
   }
 

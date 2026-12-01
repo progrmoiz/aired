@@ -610,6 +610,7 @@ async function hostSetup() {
   await add("dataPage01", PRO, {}, DATA_PAGE);
   await add("pinPage001", PRO, { pin: "pbkdf2$x" });
   await add("peoplePg01", PRO, { access: "people" });
+  await add("leadPage01", PRO, { closing: { cta: null, accept: { signers: 1, show: true, label: "Accept" }, lead: { company: false } } });
   await add("expired001", PRO, { permanent: false, expiresAt: new Date(NOW - 1000).toISOString() });
   await add("theirPage1", OTHER_PRO);
   await add("anonPage01", null);
@@ -843,4 +844,15 @@ test("suspended: if Cloudflare's delete failed, the cron retries it until the ho
   } finally {
     t.restore();
   }
+});
+
+test("serving: a page behind the lead gate sends the visitor to its form on aired.sh; no accept window or lead post on a custom domain", async () => {
+  const t = await hostSetup();
+  const res = await t.get("https://share.acme.com/leadPage01", { headers: { Cookie: "lead_leadPage01=whatever" } });
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("Location"), `${SITE}/p/leadPage01`);
+  assert.equal(res.headers.get("Set-Cookie"), null);
+  assert.ok(!(await (await t.get("https://share.acme.com/p/leadPage01/accept?v=x")).text()).includes("I agree"));
+  assert.notEqual((await t.get("https://share.acme.com/p/leadPage01/accept?v=x")).status, 200);
+  assert.equal((await t.get("https://share.acme.com/p/leadPage01/lead", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 405);
 });
