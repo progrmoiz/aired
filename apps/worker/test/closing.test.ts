@@ -728,3 +728,12 @@ test("account deletion: receipt files go before the rows, and a failed delete st
   const handler = code.slice(files, code.indexOf("await deleteAccountRows(c.env.DB, userId, "));
   assert.match(handler, /return c\.json\(\{ error: 'Could not delete your acceptance receipts\. Sign in again and retry\.' \}, 503\);/);
 });
+
+test("the Accept link opens where the page's cookies are (the pages origin when it's on) and keeps a room's link", async () => {
+  const { closingPanelScript } = await import("../src/lib/closing-panel.ts");
+  const base = { origin: "https://aired.test", id: "pg", token: null, cta: null, accept: { label: "Accept", signers: 1, show: true }, accepted: [], count: 0, owner: false, version: "v1" };
+  assert.ok(closingPanelScript(base).includes("https://aired.test/p/pg/accept?v=v1\""));
+  const moved = closingPanelScript({ ...base, token: "k1.x", cta: { label: "Call", url: "https://cal.example/me" }, pageOrigin: "https://aired.page", roomLink: "rk.1" });
+  assert.ok(moved.includes("https://aired.page/p/pg/accept?v=v1&rk=rk.1\""), "the page's origin, with the room link");
+  assert.ok(moved.includes("https://aired.test/c/pg/closing/cta"), "the click count stays on aired's origin");
+});

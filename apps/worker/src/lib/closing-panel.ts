@@ -42,6 +42,11 @@ export type ClosingPanelConfig = {
   version: string;
   /** The data room item link (?rk=) the page was opened with: a page locked to rooms accepts only through it. */
   roomLink?: string | null;
+  /**
+   * Where the page's own cookies live (lib/pages-origin.ts pageBase): the
+   * accept window opens there, so it sees the PIN and lead cookies. Default: origin.
+   */
+  pageOrigin?: string;
 };
 
 const CSS = `
@@ -85,7 +90,7 @@ export function closingPanelScript(cfg: ClosingPanelConfig): string {
     click: cfg.token === null ? null : `${cfg.origin}/c/${encodeURIComponent(cfg.id)}/closing/cta`,
     token: cfg.token,
     cta: cfg.cta,
-    accept: cfg.accept === null || full ? null : { label: cfg.accept.label, href: `${cfg.origin}/p/${encodeURIComponent(cfg.id)}/accept?v=${encodeURIComponent(cfg.version)}${cfg.roomLink ? `&rk=${encodeURIComponent(cfg.roomLink)}` : ""}` },
+    accept: cfg.accept === null || full ? null : { label: cfg.accept.label, href: `${cfg.pageOrigin ?? cfg.origin}/p/${encodeURIComponent(cfg.id)}/accept?v=${encodeURIComponent(cfg.version)}${cfg.roomLink ? `&rk=${encodeURIComponent(cfg.roomLink)}` : ""}` },
     done: acceptedWords(cfg),
     owner: cfg.owner,
     css: CSS,
@@ -132,6 +137,8 @@ export async function closingPanelFor(opts: {
   version: string;
   /** The room item link the page was opened with, if any (ClosingPanelConfig.roomLink). */
   roomLink?: string | null;
+  /** Where the accept window opens (ClosingPanelConfig.pageOrigin). */
+  pageOrigin?: string;
   recipient: string;
   accepted: () => Promise<Array<{ name: string; at: number }>>;
   nowMs: number;
@@ -155,6 +162,6 @@ export async function closingPanelFor(opts: {
     origin: opts.origin, id: opts.id, token, cta,
     accept: accept === null ? null : { label: accept.label, signers: accept.signers, show: accept.show },
     accepted: accept !== null && accept.show ? list.map((a) => shortName(a.name)).filter((n) => n !== "") : [],
-    count: list.length, owner, version: opts.version, roomLink: opts.roomLink ?? null,
+    count: list.length, owner, version: opts.version, roomLink: opts.roomLink ?? null, ...(opts.pageOrigin !== undefined ? { pageOrigin: opts.pageOrigin } : {}),
   });
 }

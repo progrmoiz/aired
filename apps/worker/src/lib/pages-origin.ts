@@ -83,8 +83,11 @@ const ID = "[A-Za-z0-9_-]{1,64}";
 const PAGE_GETS = new RegExp(
   `^/(?:p/${ID}/?|embed/${ID}|p/${ID}/(?:app|manifest\\.webmanifest|sw\\.js|icon-(?:180|192|512)(?:-maskable)?\\.png|pdf|png|pptx|source(?:/[^/]{1,200})?|as-me/accept)|connect/mcp/callback/ocl_[A-Za-z0-9_-]{12})$`,
 );
-/** POST paths: the PIN and "only these people" gates, and a person's own data source page, whose cookies live on the page's origin. */
-const PAGE_POSTS = new RegExp(`^/p/${ID}/(?:verify-pin|access/send|access/verify|source/[a-z][a-z0-9_]{0,39})$`);
+/**
+ * POST paths: the PIN and "only these people" gates, a person's own data source page, and the closing tools'
+ * lead form and accept window (routes/closing-viewer.ts), whose cookies live on the page's origin.
+ */
+const PAGE_POSTS = new RegExp(`^/p/${ID}/(?:verify-pin|access/send|access/verify|lead|accept|source/[a-z][a-z0-9_]{0,39})$`);
 /**
  * A multi-file site's pages and files (routes/site-serve.ts): anything under
  * /p/<id>/ or /embed/<id>/, the signed /~<grant>/ form included. Not the

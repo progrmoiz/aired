@@ -35,6 +35,10 @@ const RESERVED_TOP = new Set([
   "presenter",
   "verify-pin",
   "as-me",
+  // Closing tools (routes/closing-viewer.ts): the accept window, receipts and the lead form.
+  "accept",
+  "receipt",
+  "lead",
 ]);
 const RESERVED_ICON = /^icon-(?:180|192|512)(?:-maskable)?\.png$/;
 

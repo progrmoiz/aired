@@ -233,4 +233,7 @@ test("on: a multi-file site's pages and files, its signed grant paths and the ga
   assert.equal(po.pagesOriginServes("GET", "/p/abc123/as-me/accept"), true);
   assert.equal(po.pagesOriginServes("DELETE", "/p/abc123/assets/app.css"), false);
   assert.equal(po.pagesOriginServes("POST", "/p/abc123/assets/app.css"), false);
+  // The closing tools' lead form and accept window post where the page's cookies are.
+  assert.equal(po.pagesOriginServes("POST", "/p/abc123/lead"), true);
+  assert.equal(po.pagesOriginServes("POST", "/p/abc123/accept"), true);
 });

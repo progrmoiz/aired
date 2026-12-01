@@ -143,7 +143,7 @@ test("site paths: anything that could climb out is refused", () => {
 });
 
 test("site paths: aired's own names at the top, and ~, are refused; inside a folder they're fine", () => {
-  for (const bad of ["sw.js", "manifest.webmanifest", "app", "pdf", "pdf/x.pdf", "source/a.js", "icon-192.png", "~x/a.css", "verify-pin"]) {
+  for (const bad of ["sw.js", "manifest.webmanifest", "app", "pdf", "pdf/x.pdf", "source/a.js", "icon-192.png", "~x/a.css", "verify-pin", "accept", "receipt", "lead", "accept/index.html"]) {
     assert.equal(checkSitePath(bad).ok, false, bad);
   }
   for (const ok of ["js/sw.js", "assets/icon-192.png", "docs/pdf/x.pdf", "a~b.css", "index.html", "fonts/Inter Var.woff2", "café/menü.html"]) {
