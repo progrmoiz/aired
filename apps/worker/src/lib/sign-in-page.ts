@@ -143,7 +143,7 @@ try{var r=await fetch("/auth/cli/continue",{method:"POST",headers:{"Content-Type
 if(r.ok&&typeof j.redirect==="string"){location.assign(j.redirect);return}m.textContent=j.error||"That didn’t work. Reload the page and try again.";}catch(x){m.textContent="Couldn’t reach aired. Check your connection and try again."}b.disabled=false});`
     : '';
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="daylight">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -158,7 +158,7 @@ if(r.ok&&typeof j.redirect==="string"){location.assign(j.redirect);return}m.text
   <style>${STYLE}</style>
 </head>
 <body>
-<header><div class="wrap"><a class="logo" href="/" aria-label="aired home">${LOGO}aired</a></div></header>
+<header class="top"><div class="frame"><a class="logo" href="/" aria-label="aired home">${LOGO}aired</a></div></header>
 <main class="wrap"><section class="si"><div class="si-card">
   <h1>${escapeHtml(copy.title)}</h1>
   <p class="lede">${escapeHtml(copy.lede)}</p>

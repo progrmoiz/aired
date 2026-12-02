@@ -1,37 +1,9 @@
-/* Homepage only. Light (Daylight tokens via data-theme="daylight" on <html>)
+/* Homepage only (the shared light grid frame, header and footer live in
+   site.css). Light (Daylight tokens via data-theme="daylight" on <html>)
    with a framed block layout: one bordered column, numbered sections, and
    grids whose cells share one hairline. Loaded after site.css, so it only
    overrides what the homepage needs. */
 
-.home {
-  --line: #e6e6ea;
-  --cross: #a1a1aa;
-  --tint-bg: #fafafa;
-  --dot: rgba(10, 10, 20, 0.1);
-  --soft: color-mix(in srgb, var(--mark) 8%, #fff);
-  --soft-line: color-mix(in srgb, var(--mark) 22%, #fff);
-  background: #fff;
-  font-size: 15px;
-}
-.home .frame { width: min(1120px, calc(100% - 48px)); margin: 0 auto; border-left: 1px solid var(--line); border-right: 1px solid var(--line); background: #fff; }
-@media (max-width: 680px) { .home .frame { width: 100%; border-left: 0; border-right: 0; } }
-
-/* Header */
-.home header.top { position: sticky; top: 0; z-index: 50; border-bottom: 1px solid var(--line); background: rgba(255, 255, 255, 0.8); -webkit-backdrop-filter: saturate(1.4) blur(12px); backdrop-filter: saturate(1.4) blur(12px); }
-.home header.top .frame { display: flex; align-items: center; gap: 24px; height: 60px; padding: 0 20px; background: transparent; }
-.home .logo { color: var(--text-1); }
-.home .start { color: #fff; padding: 7px 14px; }
-@media (max-width: 680px) { .home header nav a:nth-child(4) { display: none; } }
-
-/* Blocks: a hairline on top, a "+" where it meets each rail, a mono label bar */
-.blk { position: relative; border-top: 1px solid var(--line); }
-.blk::before, .blk::after { content: ''; position: absolute; top: -6px; width: 11px; height: 11px; z-index: 3; pointer-events: none;
-  background: linear-gradient(var(--cross), var(--cross)) center / 1px 100% no-repeat, linear-gradient(var(--cross), var(--cross)) center / 100% 1px no-repeat; }
-.blk::before { left: -6px; } .blk::after { right: -6px; }
-main.frame > .blk:first-child { border-top: 0; }
-@media (max-width: 680px) { .blk::before, .blk::after { display: none; } }
-
-.home .eyebrow { font: 500 11.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mark); }
 .home h2 { font-size: clamp(28px, 3.6vw, 40px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; margin-top: 10px; }
 .blk-head { text-align: center; max-width: 660px; margin: 0 auto; padding: 80px 24px 56px; }
 .blk-head > p:not(.eyebrow):not(.live) { color: var(--text-2); margin-top: 12px; font-size: 16px; }
@@ -244,19 +216,6 @@ main.frame > .blk:first-child { border-top: 0; }
   .cta2 .btns, .cta2 .ticks { justify-content: center; }
 }
 
-/* Footer: grouped links inside the frame */
-.home footer.foot { margin-top: 0; padding: 0; border-top: 1px solid var(--line); }
-.foot .frame { display: grid; grid-template-columns: 1fr 2.8fr; gap: 40px; padding: 48px 32px 64px; }
-.foot-brand p { margin-top: 10px; font-size: 13px; color: var(--text-3); max-width: 18em; }
-.foot-brand .gh { display: inline-block; margin-top: 16px; font-size: 13px; color: var(--text-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
-.foot-brand .gh:hover { color: var(--text-1); border-color: var(--border-2); }
-.home .foot nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 28px; font-size: 13px; color: var(--text-2); }
-.foot nav div { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; }
-.foot nav p { font: 500 11px/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--text-1); margin-bottom: 3px; }
-.foot nav p.sp { margin-top: 16px; }
-.foot nav a:hover { color: var(--text-1); }
-@media (max-width: 860px) { .foot .frame { grid-template-columns: 1fr; padding: 36px 20px 48px; } .home .foot nav { grid-template-columns: 1fr 1fr; } .foot nav a { padding: 3px 0; } }
-
 /* Phones: tighter section space */
 @media (max-width: 680px) {
   .hero2 { padding: 48px 20px 40px; }
@@ -267,12 +226,7 @@ main.frame > .blk:first-child { border-top: 0; }
   .stage { padding: 24px 12px 0; }
 }
 
-/* Brand mentions carry the brand's logo */
-.foot-brand .gh { display: inline-flex; align-items: center; gap: 8px; }
-.foot-brand .gh svg { width: 15px; height: 15px; color: var(--text-1); }
-.foot nav a:has(svg) { display: inline-flex; align-items: flex-start; gap: 7px; }
-.foot nav a svg { width: 13px; height: 13px; margin-top: 3px; flex: none; color: var(--text-3); transition: color var(--aired-dur); }
-.foot nav a:hover svg { color: var(--text-1); }
+/* Two-logo icon (Gemini + ChatGPT) */
 .acell .aic.pair { display: flex; align-items: center; justify-content: center; gap: 3px; }
 .acell .aic.pair span { display: grid; }
 .acell .aic.pair .gem { color: #4285f4; }

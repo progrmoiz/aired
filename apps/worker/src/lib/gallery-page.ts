@@ -158,7 +158,7 @@ export function galleryPage(input: GalleryPageInput): string {
         mainEntity: { "@type": "ItemList", itemListElement: items.slice(0, 24).map((it, i) => ({ "@type": "ListItem", position: i + 1, url: `${origin}/p/${it.id}`, name: it.title ?? "Untitled page" })) },
       }).replace(/</g, "\\u003c")}</script>`;
   return `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="daylight">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -180,9 +180,9 @@ export function galleryPage(input: GalleryPageInput): string {
   ${STYLE}
 </head>
 <body>
-<header><div class="wrap">
+<header class="top"><div class="frame">
   <a class="logo" href="/" aria-label="aired home">${LOGO}aired</a>
-  <nav aria-label="Main"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/gallery" aria-current="page" class="on">Gallery</a></nav>
+  <nav aria-label="Main"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a><a href="/gallery" aria-current="page" class="on">Gallery</a></nav>
   <div class="right"><a class="login" id="nav-auth" href="/auth/login?return=/dashboard">Log in</a><a class="start" href="/#publish">Start free</a></div>
 </div></header>
 
@@ -198,9 +198,14 @@ export function galleryPage(input: GalleryPageInput): string {
   ${more}
 </main>
 ${DIALOG}
-<footer><div class="wrap">
-  <span>aired</span>
-  <nav aria-label="Footer"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a><a href="/gallery">Gallery</a><a href="/trending">Trending</a><a href="/alternatives">Alternatives</a><a href="/abuse">Report abuse</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a></nav>
+<footer class="foot"><div class="frame">
+  <div class="foot-brand"><a class="logo" href="/" aria-label="aired home">${LOGO}aired</a><p>Turn HTML into a link anyone can open.</p></div>
+  <nav aria-label="Footer">
+    <div><p>Product</p><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a></div>
+    <div><p>Gallery</p><a href="/gallery">Gallery</a><a href="/trending">Trending</a></div>
+    <div><p>Compare</p><a href="/alternatives">Alternatives</a></div>
+    <div><p>Legal</p><a href="/abuse">Report abuse</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a></div>
+  </nav>
 </div></footer>
 ${SCRIPT}
 <script src="/app.js"></script>

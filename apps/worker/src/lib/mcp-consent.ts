@@ -19,7 +19,7 @@ export function escapeHtml(value: string): string {
 }
 
 const HEAD = (title: string) => `<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="daylight">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -41,7 +41,7 @@ const HEAD = (title: string) => `<!DOCTYPE html>
   </style>
 </head>
 <body>
-<header><div class="wrap">
+<header class="top"><div class="frame">
   <a class="logo" href="/" aria-label="aired home"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>aired</a>
 </div></header>
 <main class="wrap"><section class="consent">`;
