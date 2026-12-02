@@ -43,7 +43,7 @@ aired from [aired's pricing page](https://aired.sh/pricing). Prices in USD, befo
 | Parts that use Claude | Don't work for people opening a public link | Not supported. There's no Claude inside an aired page |
 | Password | No | Free PIN |
 | Expiry | Stays until you unpublish | You choose: 1 hour to never |
-| Custom domain | No | Not yet. Listed as Soon on Pro |
+| Custom domain | No | Pro: 1 subdomain, like share.yourco.com |
 | Views and who opened it | No | View count free. Names, time on page and slides on Pro |
 | Comments from viewers | Not for people opening a public link | Viewers comment with a name and email (pages in an account) |
 | Publish from Claude Code, the API or CI | No Share button outside the Claude apps | Yes, through MCP, the CLI or the HTTP API |

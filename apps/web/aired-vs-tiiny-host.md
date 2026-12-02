@@ -8,7 +8,7 @@ Source: https://aired.sh/aired-vs-tiiny-host
 
 - **No sign-up to publish** Paste and publish. Tiiny asks for an email first.
 - **A password for free** Tiiny puts passwords on Solo. aired includes a PIN on Free.
-- **Custom domain: Tiiny wins** aired's own-domain option is still marked Soon.
+- **Custom domain on both** Tiiny puts it on Solo. aired Pro connects one subdomain.
 
 Checked on 30 November 2026 against [Tiiny Host's public pricing page](https://tiiny.host/pricing). Prices change; check theirs before you buy.
 
@@ -37,7 +37,7 @@ Tiiny Host's pricing page opens on yearly prices; monthly billing costs more. ai
 | --- | --- | --- |
 | Sign-up to publish | Email verification | None |
 | Password | Solo and up | Free PIN |
-| Custom domain | Solo and up | Not yet. Listed as Soon on Pro |
+| Custom domain | Solo and up | Pro: 1 subdomain, like share.yourco.com |
 | Branding on free pages | Tiiny banner | Small “Shared with aired” badge. Off on Pro |
 | Visitor analytics | From Tiny | View count free. Views over time, countries and referring sites on Pro |
 | Who opened it, by name | Not listed (Solo lists “link tracking”) | Pro: a link per person, time on page, slides seen, an email after each visit. Free: open counts and an email on the first open |
@@ -94,7 +94,7 @@ It depends on what you need. For a password, aired is free and Tiiny starts at $
 
 ### Does aired support custom domains?
 
-Not yet. It's listed as coming soon on Pro. If you need your own domain today, Tiiny Host has one from its Solo plan.
+Yes, on Pro: one subdomain like share.yourco.com, connected with a CNAME and a TXT record. Apex domains like yourco.com aren't supported. Tiiny Host has them from its Solo plan.
 
 ### Can aired host a PDF or a zip?
 

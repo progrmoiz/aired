@@ -40,7 +40,7 @@ Netlify spends credits on deploys (15 each), bandwidth (20 per GB), requests and
 | How long the link lasts | 1 hour unless claimed. Unclaimed sites are later deleted | You choose: 1 hour to never |
 | What you drop | A folder or zip. A single file has to be named index.html | One HTML file on the web. A folder with the CLI |
 | Password on a kept site | Pro, $20 a month | Free PIN |
-| Custom domain | Free, with an account | Not yet. Listed as Soon on Pro |
+| Custom domain | Free, with an account | Pro: 1 subdomain, like share.yourco.com |
 | Builds (React, Vite) | Runs your build when you're logged in | `npx aired ./app --build` builds it into one page |
 | Analytics | Kept 1 day on Free, 7 days on Personal, 30 days on Pro | View count free. Charts and who opened it on Pro |
 | Who opened it, by name | Not listed | Pro: a link per person, time on page, slides seen, email alerts |
@@ -105,4 +105,4 @@ Its pricing page lists monthly prices only: Personal at $9 and Pro at $20.
 
 ### Does aired support custom domains?
 
-Not yet. It's listed as coming soon on Pro. Netlify includes one on its free plan.
+Yes, on Pro: one subdomain like share.yourco.com, connected with a CNAME and a TXT record. Apex domains like yourco.com aren't supported. Netlify includes one on its free plan.

@@ -104,7 +104,7 @@ Also worth knowing: Gemini Canvas gives a public snapshot link even on its free 
 - **Sharing a PDF, a zip or mixed files?** Tiiny Host for hosting, DocSend or Papermark if you need to know who read it.
 - **Putting up a whole site you'll keep building?** Netlify.
 - **Need a data room, an NDA or watermarks?** DocSend or Papermark.
-- **Need your own domain today?** Tiiny Host (Solo), Netlify, Pagelive or ChatGPT Sites. aired's is still coming.
+- **Need your own domain today?** Tiiny Host (Solo), Netlify, Pagelive, ChatGPT Sites, or aired Pro (one subdomain).
 - **Your viewers already use Claude or ChatGPT?** The app's own Share button may be enough.
 - **Sending a web page, deck or report to someone outside, and want a password, an expiry or to know who opened it at a flat price?** That's what aired is for.
 
@@ -132,7 +132,7 @@ DocSend on every plan, Papermark on its free plan, Pagelive on paid plans, and a
 
 ### Which have custom domains?
 
-Tiiny Host from Solo, Netlify on its free plan with an account, Pagelive on paid plans, Papermark on Business, DocSend as a branded subdomain from Standard, and ChatGPT Sites for credits. aired's is coming soon.
+Tiiny Host from Solo, Netlify on its free plan with an account, Pagelive on paid plans, Papermark on Business, DocSend as a branded subdomain from Standard, and ChatGPT Sites for credits. aired has one subdomain on Pro.
 
 ### Is aired open source?
 

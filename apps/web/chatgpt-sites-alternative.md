@@ -35,7 +35,7 @@ A small site may fit inside the allowance and cost nothing extra. Moving makes s
 | Cost of hosting | Free until 31 January 2027, then credits above your allowance | Free. Pro adds bigger pages and visitor charts |
 | Who can open it | Starts as just you. Share with invited people, your workspace, or anyone if public publishing is on | Anyone with the link, or only people with your PIN |
 | Database and sign-in | Built in | No sign-in. Pages from an account can save what viewers enter (forms, polls, sign-up sheets), not a full database. See [saving data](https://aired.sh/docs#data) |
-| Custom domain | Yes, 25 credits a month (not for Enterprise at launch) | Not yet |
+| Custom domain | Yes, 25 credits a month (not for Enterprise at launch) | Pro: 1 subdomain, like share.yourco.com |
 | Visitor numbers | Unique visitors and page views (not for Enterprise sites) | A view count on every page, charts on Pro |
 | What it hosts | Sites built in ChatGPT or Codex | Any HTML page: from ChatGPT, Claude, Gemini or your editor |
 | Deleting | Permanent. A deleted site can't be restored | With the update token, or from the dashboard |
@@ -77,7 +77,7 @@ Yes. Ask ChatGPT for one HTML file in a code block, paste it here and publish. N
 
 ### Does aired support custom domains?
 
-Not yet. Pages live at `aired.sh/p/…`. If you need your own domain today, ChatGPT Sites offers one for 25 credits a month.
+Yes, on Pro: one subdomain like share.yourco.com, connected with a CNAME and a TXT record. Apex domains like yourco.com aren't supported. ChatGPT Sites offers one for 25 credits a month.
 
 ### Is aired free?
 

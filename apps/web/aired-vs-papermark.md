@@ -41,7 +41,7 @@ Papermark read with its USD and monthly/yearly switches. aired from [aired's pri
 | Password and expiry | Free | Free, plus view limits |
 | Downloads | Can be blocked, free | Off unless you turn on PDF, PowerPoint or PNG downloads |
 | Checked viewer email | Business | Free for 3 people a page. 500 people and 25 domains on Pro |
-| Custom domain | Business | Not yet. Listed as Soon on Pro |
+| Custom domain | Business | Pro: 1 subdomain, like share.yourco.com |
 | NDA and watermark | Data Rooms plan | No |
 | Screenshot protection | Business | No |
 | API, MCP and CLI | Business | Every plan, including Free |

@@ -35,7 +35,7 @@ Sign in and your pages are listed in a dashboard, with the opens counted for eac
 
 ## How it looks to your client
 
-They see your page exactly as you built it, full screen, in their own browser. Free pages show a small "Shared with aired" badge in the bottom-right corner. [Pro](https://aired.sh/pricing) pages have no badge, and your own domain is coming to Pro.
+They see your page exactly as you built it, full screen, in their own browser. Free pages show a small "Shared with aired" badge in the bottom-right corner. [Pro](https://aired.sh/pricing) pages have no badge and can open at your own domain, like share.yourco.com.
 
 ## Good for
 

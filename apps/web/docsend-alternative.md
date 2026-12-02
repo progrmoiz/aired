@@ -32,7 +32,7 @@ Read on [docsend.com/pricing](https://www.docsend.com/pricing/) and [papermark.c
 | Password | Link access controls, every plan | Free | PIN, free on 3 pages |
 | Email check before opening | Advanced | Business | Free for 3 people a page; Pro 500 people and 25 domains |
 | Expiry and view limits | Not checked | Expiry free | Both free |
-| Your own domain | Branded subdomain, from Standard | Business | Not yet |
+| Your own domain | Branded subdomain, from Standard | Business | Pro: 1 subdomain, like share.yourco.com |
 | Data rooms | Advanced and Advanced Data Rooms | On every plan; NDAs and watermarks on Data Rooms plans | No |
 | Screenshot protection, watermarks | Advanced | Business (screenshots), Data Rooms (watermark) | No |
 | Viewer downloads | Not checked | Can be blocked, free | PDF, PowerPoint and PNG when you turn them on |

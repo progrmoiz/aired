@@ -40,7 +40,7 @@ DocSend read with its monthly and yearly switch. aired from [aired's pricing pag
 | Alerts | Real-time notifications on every plan | Email after the visit: first open on Free, every visit or one person on Pro |
 | Link controls | Email gate, passcode, expiry and revoke on Personal | PIN, expiry and view limits on Free |
 | Checked viewer email | Advanced | Free for 3 people a page. 500 people and 25 domains on Pro |
-| Your own domain | Branded subdomain from Standard | Not yet. Listed as Soon on Pro |
+| Your own domain | Branded subdomain from Standard | Pro: 1 subdomain, like share.yourco.com |
 | Data rooms | Standard and up. Room audit logs on Advanced Data Rooms | No |
 | NDA, watermark, screenshot protection | Advanced | No |
 | eSignatures | 4 a month on Personal | No |

@@ -21,7 +21,7 @@ Source: https://aired.sh/tiiny-host-alternative
 | Branding on free pages | Tiiny banner | Small corner badge |
 | Password protection | Solo plan: $13/mo billed yearly, $18 monthly | Free PIN on 3 pages, with a free account |
 | How long free links last | While you log in every 3 months | Up to 30 days without an account; 25 permanent links with a free one |
-| Custom domain | Solo plan: $13/mo billed yearly, $18 monthly | Not yet |
+| Custom domain | Solo plan: $13/mo billed yearly, $18 monthly | Pro: 1 subdomain, like share.yourco.com |
 | Visitor analytics | Tiny plan: $5/mo billed yearly, $9 monthly | View count on every page |
 | Publish from AI agents | API on Solo and up; MCP connector | Free: command line, MCP server for AI apps, and HTTP API |
 | File types | HTML, zip, PDF and more | HTML (folders bundled by the CLI) |
@@ -57,7 +57,7 @@ Yes. Publishing and viewing are free, with no email sign-up. PIN protection is f
 
 ### Can I use my own domain on aired?
 
-Not yet. Pages live at `aired.sh/p/…`. If you need a custom domain today, Tiiny Host offers one on its Solo plan.
+Yes, on Pro: one subdomain like share.yourco.com, connected with a CNAME and a TXT record. Apex domains like yourco.com aren't supported. Tiiny Host offers one on its Solo plan.
 
 ### Can I upload a zip file?
 

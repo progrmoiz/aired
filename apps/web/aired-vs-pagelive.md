@@ -8,7 +8,7 @@ Source: https://aired.sh/aired-vs-pagelive
 
 - **$3 a month less** Billed monthly. Billed yearly: $150 vs $108.
 - **A bigger free plan** Pagelive Free keeps 2 live pages, plus 2 new ones every 30 days.
-- **Own domain: Pagelive** aired's custom domain is still marked Soon.
+- **Own domain on both** aired Pro connects one subdomain, like share.yourco.com.
 
 Checked on 30 November 2026 against [Pagelive's public pricing page](https://pagelive.io). Prices change; check theirs before you buy.
 
@@ -38,17 +38,16 @@ aired from [aired's pricing page](https://aired.sh/pricing). Prices in USD, befo
 | Password | Paid plans | Free PIN |
 | Who opened it | Paid plans: open alerts and full tracking | Free: open counts and an email on the first open. Pro: names through a link per person, time on page, slides, an email after every visit |
 | Checked viewer email | Paid plans | Free for 3 people a page. 500 people and 25 domains on Pro |
-| Custom domain | Paid plans | Not yet. Listed as Soon on Pro |
+| Custom domain | Paid plans | Pro: 1 subdomain, like share.yourco.com |
 | Comments | Comments and approvals | Comments on pages in an account |
 | Team plan | Open now, $49 a month | Coming soon |
 
 ## What both do
 
-Both take an HTML page, often one Claude or ChatGPT made, and turn it into a link you can send to a client or investor. Both can tell you when it was opened, ask viewers to confirm their email, protect a page with a password and collect comments. If you only need those basics, either works, and the choice comes down to price and domain.
+Both take an HTML page, often one Claude or ChatGPT made, and turn it into a link you can send to a client or investor. Both can tell you when it was opened, ask viewers to confirm their email, protect a page with a password and collect comments. If you only need those basics, either works, and the choice comes down to price.
 
 ## Where Pagelive is better
 
-- **Your own domain today.** aired's custom domain is still coming.
 - **Approvals.** Clients can approve a page, not just comment on it.
 - **A team plan you can buy now.** Pagelive Team is $49 a month. aired's Team plan isn't open yet.
 - **A trial.** 7 days of the paid features before you pay. aired has no trial, but it has a free plan and a 14-day refund.
@@ -87,7 +86,7 @@ Yes, on paid plans: $12 vs $15 a month billed monthly, and $108 vs $150 a year.
 
 ### Does aired have custom domains like Pagelive?
 
-Not yet. It's listed as coming soon on Pro. If you need your own domain today, Pagelive has one.
+Yes, on Pro: one subdomain like share.yourco.com, connected with a CNAME and a TXT record. Apex domains like yourco.com aren't supported. Pagelive has them on paid plans.
 
 ### Does Pagelive have a free plan?
 

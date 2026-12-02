@@ -49,7 +49,7 @@ From OpenAI's Sites usage and cost page. “Plans to” is OpenAI's wording, and
 | Who can open it | A public site opens without signing in. Named viewers must sign in | Anyone with the link, only people with your PIN, or named people who confirm their email with a code |
 | Password | Not offered | Free PIN |
 | Expiry | Not offered | You choose: 1 hour to never |
-| Custom domain | Yes, 25 credits a month | Not yet. Listed as Soon on Pro |
+| Custom domain | Yes, 25 credits a month | Pro: 1 subdomain, like share.yourco.com |
 | Visitor numbers | Unique visitors and page views (not for Enterprise sites) | View count free. Charts and who opened it on Pro |
 | Who opened it, by name | Not offered | Pro: a link per person, time on page, slides seen |
 | Database and sign-in | Built in | No sign-in. Pages can save what viewers enter (forms, polls) and show live data |
@@ -112,4 +112,4 @@ Yes. Connect aired in ChatGPT once and ask it to publish. See [connect your AI a
 
 ### Does aired support custom domains?
 
-Not yet. It's listed as coming soon on Pro. ChatGPT Sites offers one for 25 credits a month.
+Yes, on Pro: one subdomain like share.yourco.com, connected with a CNAME and a TXT record. Apex domains like yourco.com aren't supported. ChatGPT Sites offers one for 25 credits a month.
