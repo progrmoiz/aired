@@ -83,7 +83,7 @@
 
 <main class="frame">
   <section class="blk" id="publish" aria-labelledby="h-hero">
-    <div class="blk-bar" aria-hidden="true"><span>[ 01 / 09 ]</span><span>Publish</span></div>
+    <div class="hero-grid" aria-hidden="true"></div>
     <div class="hero2">
       <a class="news" href="/pricing"><b>New</b>Pro is live: no badge, 10 MB pages <span aria-hidden="true">→</span></a>
       <h1 id="h-hero">Turn HTML into <em>a link</em> anyone can open.</h1>
@@ -153,7 +153,6 @@
   </section>
 
   <section class="blk" aria-labelledby="h-how">
-    <div class="blk-bar" aria-hidden="true"><span>[ 02 / 09 ]</span><span>How it works</span></div>
     <div class="blk-head">
       <p class="eyebrow">How it works</p>
       <h2 id="h-how">From any AI tool to anyone</h2>
@@ -175,8 +174,7 @@
     </div>
   </section>
 
-  <section class="blk tint" aria-labelledby="h-feat">
-    <div class="blk-bar" aria-hidden="true"><span>[ 03 / 09 ]</span><span>Features</span></div>
+  <section class="blk" aria-labelledby="h-feat">
     <div class="blk-head">
       <p class="eyebrow">Share anything</p>
       <h2 id="h-feat">Everything you need to send a page</h2>
@@ -185,7 +183,7 @@
     <div class="bento">
 
       <div class="card tall">
-        <div class="card-text"><h3>Same link, new version</h3><p>Publish an update and everyone with the link sees it.</p></div>
+        <div class="card-text"><h3>Same link, new version</h3><p>Publish an update and everyone with the link sees it.</p><a class="more" href="/docs#history">Learn more <span aria-hidden="true">→</span></a></div>
         <div class="vis"><div class="vers" aria-hidden="true">
           <div class="vlink"><span class="mono">aired.sh/p/q3-northwind</span></div>
           <div class="v live"><i></i><div><b>Final numbers</b><span>Today, 9:41 · live</span></div></div>
@@ -195,11 +193,11 @@
         </div></div>
       </div>
       <div class="card">
-        <div class="card-text"><h3>Password on a page</h3><p>Add a PIN and only people you tell can open it. Free on 3 pages, signed in.</p></div>
+        <div class="card-text"><h3>Password on a page</h3><p>Add a PIN and only people you tell can open it. Free on 3 pages, signed in.</p><a class="more" href="/password-protect-html">Learn more <span aria-hidden="true">→</span></a></div>
         <div class="vis nofade"><div class="pin" aria-hidden="true"><div class="pin-dots"><i>•</i><i>•</i><i>•</i><i class="cur"></i></div><button type="button" tabindex="-1">Open page</button></div></div>
       </div>
       <div class="card tall">
-        <div class="card-text"><h3>Publish from your agent</h3><p>Skill, CLI, MCP server or HTTP API. No account needed.</p></div>
+        <div class="card-text"><h3>Publish from your agent</h3><p>Skill, CLI, MCP server or HTTP API. No account needed.</p><a class="more" href="/docs#install">Learn more <span aria-hidden="true">→</span></a></div>
         <div class="vis"><div class="code">
           <div class="code-tabs" role="tablist" aria-label="Ways to publish"><button type="button" role="tab" aria-selected="true" data-code="skill">Skill</button><button type="button" role="tab" aria-selected="false" data-code="cli">CLI</button><button type="button" role="tab" aria-selected="false" data-code="mcp">MCP</button><button type="button" role="tab" aria-selected="false" data-code="api">API</button><button type="button" class="code-copy" data-code-copy aria-label="Copy command">Copy</button></div>
 <pre data-code-panel="skill" data-copy="npx skills add progrmoiz/aired -g"><span class="p">$</span> <span class="c">npx skills add progrmoiz/aired -g</span>
@@ -237,11 +235,11 @@
         </div></div>
       </div>
       <div class="card">
-        <div class="card-text"><h3>Links that expire</h3><p>From an hour to forever. 30 days without an account.</p></div>
+        <div class="card-text"><h3>Links that expire</h3><p>From an hour to forever. 30 days without an account.</p><a class="more" href="/pricing">Learn more <span aria-hidden="true">→</span></a></div>
         <div class="vis nofade"><div class="seg" aria-hidden="true"><span>1h</span><span>1d</span><span class="on">7d</span><span>30d</span><span>∞</span></div><p class="exp-note">Expires 30 Nov · update or delete anytime</p></div>
       </div>
       <div class="card wide">
-        <div class="card-text"><h3>See who opened it <span class="pro-tag">Pro</span></h3><p>Opens each day, which countries, and the site that sent them.</p></div>
+        <div class="card-text"><h3>See who opened it <span class="pro-tag">Pro</span></h3><p>Opens each day, which countries, and the site that sent them.</p><a class="more" href="/client-reports">Learn more <span aria-hidden="true">→</span></a></div>
         <div class="vis"><div class="chart" aria-hidden="true">
           <div class="area"><div class="top"><span>Q3 performance · 14 days</span><b>14 opens</b></div>
             <svg viewBox="0 0 400 110" preserveAspectRatio="none"><path d="M0 100 L30 96 L60 98 L90 80 L120 88 L150 70 L180 92 L210 60 L240 66 L270 50 L300 72 L330 40 L360 34 L400 10 L400 110 L0 110Z" fill="rgba(237,237,239,.08)"/><path d="M0 100 L30 96 L60 98 L90 80 L120 88 L150 70 L180 92 L210 60 L240 66 L270 50 L300 72 L330 40 L360 34 L400 10" fill="none" stroke="#ededef" stroke-width="1.5"/></svg></div>
@@ -249,7 +247,7 @@
         </div></div>
       </div>
       <div class="card">
-        <div class="card-text"><h3>Your own domain <span class="pro-tag">Pro · soon</span></h3><p>Send it under your name, without our badge.</p></div>
+        <div class="card-text"><h3>Your own domain <span class="pro-tag">Pro · soon</span></h3><p>Send it under your name, without our badge.</p><a class="more" href="/pricing">Learn more <span aria-hidden="true">→</span></a></div>
         <div class="vis nofade"><div class="domain" aria-hidden="true">
           <div class="urlbar old">aired.sh/p/q3-northwind</div>
           <div class="urlbar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>reports.youragency.com/q3</div>
@@ -259,7 +257,6 @@
   </section>
 
   <section class="blk" aria-labelledby="h-pages">
-    <div class="blk-bar" aria-hidden="true"><span>[ 04 / 09 ]</span><span>Your pages</span></div>
     <div class="split2">
       <div class="split-text">
         <p class="eyebrow">Your pages</p>
@@ -286,8 +283,7 @@
     </div>
   </section>
 
-  <section class="blk tint" aria-labelledby="h-small">
-    <div class="blk-bar" aria-hidden="true"><span>[ 05 / 09 ]</span><span>Details</span></div>
+  <section class="blk" aria-labelledby="h-small">
     <div class="blk-head">
       <p class="eyebrow">Built for sharing</p>
       <h2 id="h-small">The small things that matter</h2>
@@ -305,7 +301,6 @@
   </section>
 
   <section class="blk" aria-labelledby="h-live">
-    <div class="blk-bar" aria-hidden="true"><span>[ 06 / 09 ]</span><span>Live numbers</span></div>
     <div class="blk-head">
       <p class="live"><i></i>Live from aired.sh</p>
       <h2 id="h-live">Pages people actually open</h2>
@@ -320,8 +315,7 @@
     </div>
   </section>
 
-  <section class="blk tint" aria-labelledby="h-price">
-    <div class="blk-bar" aria-hidden="true"><span>[ 07 / 09 ]</span><span>Pricing</span></div>
+  <section class="blk" aria-labelledby="h-price">
     <div class="blk-head">
       <p class="eyebrow">Pricing</p>
       <h2 id="h-price">Free to share. Pay for your name on it.</h2>
@@ -342,7 +336,6 @@
   </section>
 
   <section class="blk" aria-labelledby="h-faq">
-    <div class="blk-bar" aria-hidden="true"><span>[ 08 / 09 ]</span><span>Questions</span></div>
     <div class="faq2">
       <div class="side">
         <p class="eyebrow">Questions</p>
@@ -362,7 +355,6 @@
   </section>
 
   <section class="blk cta-blk" aria-labelledby="h-cta">
-    <div class="blk-bar" aria-hidden="true"><span>[ 09 / 09 ]</span><span>Get started</span></div>
     <div class="cta2">
       <div>
         <p class="eyebrow">Works with your tools</p>
