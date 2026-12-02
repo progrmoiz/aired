@@ -266,3 +266,15 @@ main.frame > .blk:first-child { border-top: 0; }
   .blk-head { padding: 52px 20px 36px; }
   .stage { padding: 24px 12px 0; }
 }
+
+/* Brand mentions carry the brand's logo */
+.foot-brand .gh { display: inline-flex; align-items: center; gap: 8px; }
+.foot-brand .gh svg { width: 15px; height: 15px; color: var(--text-1); }
+.foot nav a.bl { display: inline-flex; align-items: flex-start; gap: 7px; }
+.foot nav a.bl svg { width: 13px; height: 13px; margin-top: 3px; flex: none; color: var(--text-3); transition: color var(--aired-dur); }
+.foot nav a.bl:hover svg { color: var(--text-1); }
+.acell .aic.pair { display: flex; align-items: center; justify-content: center; gap: 3px; }
+.acell .aic.pair span { display: grid; }
+.acell .aic.pair .gem { color: #4285f4; }
+.acell .aic.pair .gpt { color: #111113; }
+.acell .aic.pair svg { width: 13px; height: 13px; }
