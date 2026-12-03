@@ -52,7 +52,7 @@ h1 { font-size: clamp(32px, 4.2vw, 44px); line-height: 1.08; font-weight: 500; l
 .bars { display: flex; align-items: flex-end; gap: 6px; height: 96px; border-bottom: 1px solid #26262b; } .bars i { flex: 1; display: block; background: #5b7cfa; border-radius: 2px 2px 0 0; } .bars i:last-child { background: #8ea6ff; }
 .badge { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px 0 8px; border-radius: 6px;
          background: #1c1c20; color: #ececee; border: 1px solid #2e2e34; font: 500 12px Inter, sans-serif; white-space: nowrap; }
-.badge svg { width: 12px; height: 12px; color: #9d8ff5; }
+.badge svg { width: 12px; height: 12px; color: #74c0fc; }
 
 /* Works-with strip */
 .works { margin-top: 88px; text-align: center; }

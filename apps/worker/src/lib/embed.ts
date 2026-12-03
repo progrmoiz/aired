@@ -245,7 +245,7 @@ export function renderEmbedBadge(origin: string): string {
     backdrop-filter: saturate(160%) blur(10px); -webkit-backdrop-filter: saturate(160%) blur(10px); opacity: 0.78; transition: opacity 160ms ease; }
   #__aired-embed:hover, #__aired-embed:focus-visible { opacity: 1; }
   #__aired-embed:focus-visible { outline: 2px solid #4dabf7; outline-offset: 2px; }
-  #__aired-embed svg { width: 11px; height: 11px; flex: none; color: #9d8ff5; }
+  #__aired-embed svg { width: 11px; height: 11px; flex: none; color: #74c0fc; }
   #__aired-embed b { font-weight: 600; color: #ededef; }
   @media print { #__aired-embed { display: none; } }
 </style>
@@ -294,12 +294,12 @@ export function embedCard(origin: string, id: string, kind: "gone" | "refused"):
   .card { max-width: 340px; text-align: center; padding: 20px 22px; border: 1px solid rgba(10, 10, 11, 0.1); border-radius: 12px; background: #fff; }
   h1 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
   p { margin: 0; color: #52525b; }
-  a { color: #5b4bd6; font-weight: 500; text-underline-offset: 3px; }
+  a { color: #1971c2; font-weight: 500; text-underline-offset: 3px; }
   @media (prefers-color-scheme: dark) {
     body { background: #0a0a0b; color: #ededef; }
     .card { background: #141416; border-color: rgba(255, 255, 255, 0.1); }
     p { color: #a1a1aa; }
-    a { color: #a99cf7; }
+    a { color: #74c0fc; }
   }
 </style>
 </head>

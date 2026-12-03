@@ -89,7 +89,7 @@ const STYLE = `
 .si-box { margin-top: 24px; display: grid; gap: 10px; }
 .si-btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 46px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border-2); background: var(--surface); color: var(--text-1); font: 500 15px/1 var(--aired-font-sans); cursor: pointer; text-align: center; }
 .si-btn:hover { background: var(--surface-2); }
-.si-btn:focus-visible, .si-link:focus-visible, .si-keep input:focus-visible { outline: 2px solid var(--aired-ring, #8b5cf6); outline-offset: 2px; }
+.si-btn:focus-visible, .si-link:focus-visible, .si-keep input:focus-visible { outline: 2px solid var(--aired-ring, #1971c2); outline-offset: 2px; }
 .si-btn svg { width: 18px; height: 18px; flex: none; }
 .si-btn.primary { background: var(--btn); color: var(--bg); border-color: transparent; }
 .si-btn.primary:hover { background: var(--btn-hover); }

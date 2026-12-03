@@ -334,8 +334,8 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
   #__aired-bar.is-light:hover, #__aired-bar.is-light:focus-within, #__aired-bar.is-light.is-open { color: rgba(10, 10, 11, 0.85); }
   #__aired-bar a { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: inherit; }
   #__aired-bar a:focus-visible { outline: 2px solid #4dabf7; outline-offset: 3px; border-radius: 4px; }
-  #__aired-bar svg { width: 12px; height: 12px; flex: none; color: #9d8ff5; }
-  #__aired-bar.is-light svg { color: #6d5ce0; }
+  #__aired-bar svg { width: 12px; height: 12px; flex: none; color: #74c0fc; }
+  #__aired-bar.is-light svg { color: #1971c2; }
   #__aired-bar b { font-weight: 600; color: #ededef; }
   #__aired-bar.is-light b { color: #0a0a0b; }
   #__aired-bar .__aired-meta {
