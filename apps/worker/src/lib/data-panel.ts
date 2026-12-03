@@ -108,9 +108,9 @@ const CSS = `
 :host{all:initial}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-.r{--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--border-strong:#34343a;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--ring:#7c6aef;--danger:#f87171;--ok:#34d399;--warn:#fbbf24;--hl:rgba(124,106,239,.22);
+.r{--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--border-strong:#34343a;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--ring:#4dabf7;--danger:#f87171;--ok:#34d399;--warn:#fbbf24;--hl:rgba(77, 171, 247,.22);
 --ease:cubic-bezier(.16,1,.3,1);font:400 14px/1.5 'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;color:var(--text-1);-webkit-font-smoothing:antialiased;color-scheme:dark}
-@media (prefers-color-scheme:light){.r{--bg:#f7f7f8;--surface:#fff;--surface-2:#f1f1f3;--border:#e4e4e7;--border-strong:#d4d4d8;--text-1:#111113;--text-2:#52525b;--text-3:#6b6b73;--ring:#5b4bd0;--danger:#dc2626;--ok:#15803d;--warn:#b45309;--hl:rgba(91,75,208,.14);color-scheme:light}}
+@media (prefers-color-scheme:light){.r{--bg:#f7f7f8;--surface:#fff;--surface-2:#f1f1f3;--border:#e4e4e7;--border-strong:#d4d4d8;--text-1:#111113;--text-2:#52525b;--text-3:#6b6b73;--ring:#1971c2;--danger:#dc2626;--ok:#15803d;--warn:#b45309;--hl:rgba(25, 113, 194,.14);color-scheme:light}}
 button,a{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--ring);outline-offset:2px}

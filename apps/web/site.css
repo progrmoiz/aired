@@ -917,7 +917,7 @@ select.field option { background: var(--surface); }
 .g2 { --g2-body: color-mix(in srgb, var(--text-1) 78%, var(--text-2)); }
 .g2-top { max-width: 720px; margin: 0 auto; padding-top: 56px; }
 @media (max-width: 880px) { .g2-top { padding-top: 32px; } }
-.g2-title { margin-top: 18px; font-family: 'Instrument Serif', 'Iowan Old Style', Charter, Georgia, serif; font-weight: 400; font-size: clamp(44px, 7vw, 68px); line-height: 1.02; letter-spacing: -0.012em; color: var(--text-1); text-wrap: balance; }
+.g2-title { margin-top: 18px; font-family: 'Newsreader', 'Iowan Old Style', Charter, Georgia, serif; font-weight: 400; font-size: clamp(44px, 7vw, 68px); line-height: 1.02; letter-spacing: -0.012em; color: var(--text-1); text-wrap: balance; }
 .g2-lead { margin-top: 20px; font-size: 20px; line-height: 1.5; color: var(--g2-body); max-width: 34em; text-wrap: pretty; }
 .g2-lead b { color: var(--text-1); font-weight: 600; }
 .g2-meta { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--text-3); }
@@ -1249,8 +1249,8 @@ footer.foot { margin-top: 0; padding: 0; border-top: 1px solid var(--line); }
 /* Inner pages: card rows read as cells that share one line, like the homepage.
    Borders sit on the right and bottom of each cell (plus the row's top and
    left), so a row that doesn't fill its last line just stops there. */
-.gcards, .prose ol.steps, main.wrap .plans { gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
-.gcard, .prose ol.steps li, main.wrap .plan { border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; background: #fff; }
+.gcards, .prose:not(.g2-prose) ol.steps, main.wrap .plans { gap: 0; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.gcard, .prose:not(.g2-prose) ol.steps li, main.wrap .plan { border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; background: #fff; }
 .gcard { transition: background var(--aired-dur); }
 .gcard:hover { background: var(--tint-bg); }
 .gcard .ic, .prose ol.steps li::before { color: var(--mark); background: var(--soft); border-color: var(--soft-line); }
@@ -1263,3 +1263,65 @@ main.wrap .plan.pro { background: color-mix(in srgb, var(--mark) 4%, #fff); box-
 .words { border-radius: 0; border-color: var(--line); background: var(--line); }
 .words div { background: #fff; }
 .wall span.me { background: #fff; box-shadow: 0 0 0 6px var(--soft), 0 16px 30px -12px rgba(16, 16, 24, .25); }
+
+/* ───────────────────────────────────────────────────────────────
+   Blue site, every page (DESIGN.md changelog 2026-12-03). Newsreader
+   headlines, Open Color blue, cream panels, round buttons. No grid lines
+   and no boxed cells: this layer takes the frame above away.
+   ─────────────────────────────────────────────────────────────── */
+:root { --cream: #f8f5f0; --cream-2: #f1ebe2; --cream-line: #ece7de; --serif: var(--aired-font-serif); --soft: #e7f5ff; --soft-line: #d0ebff; --line: #ece7de; }
+h1, .g2-title { font-family: var(--serif); font-weight: 400; letter-spacing: -0.035em; }
+h1 { font-size: clamp(38px, 5vw, 60px); line-height: 1.04; }
+main h2, .sec h2, .band h2 { font-family: var(--serif); font-weight: 400; letter-spacing: -0.028em; line-height: 1.12; }
+.btn, .start, .publish, .go, a.solid, .wait button, .copy-btn, .again, .aimenu > button { border-radius: 999px; }
+.aimenu { border-radius: 999px; overflow: visible; } .aimenu > button:first-child { border-radius: 999px 0 0 999px; } .aimenu > button.aimenu-more { border-radius: 0 999px 999px 0; }
+.btn { height: 42px; padding: 0 19px; } .btn.sm { height: 36px; padding: 0 15px; }
+.btn.solid, .start, .publish, a.solid { color: #fff; }
+
+/* frame off */
+.frame { width: 100%; max-width: none; border: 0; background: none; }
+main.frame { max-width: 1248px; padding-left: max(28px, env(safe-area-inset-left, 0px)); padding-right: max(28px, env(safe-area-inset-right, 0px)); }
+.blk { border-top: 0; } .blk::before, .blk::after, .foot .frame::before, .foot .frame::after { content: none; display: none; }
+main.wrap { width: min(1192px, 100%); border: 0; padding: 20px max(28px, env(safe-area-inset-left, 0px)) 110px; }
+.eyebrow { font: 500 14px/1.4 var(--aired-font-sans); letter-spacing: 0; text-transform: none; }
+
+/* header: logo left, menu in the middle, buttons right */
+header.top { border-bottom: 0; background: rgba(255, 255, 255, 0.94); }
+header.top .frame { position: relative; height: 72px; padding: 0 max(28px, env(safe-area-inset-right, 0px)) 0 max(28px, env(safe-area-inset-left, 0px)); font-size: 16px; }
+header.top .logo { font-size: 19px; } header.top .logo svg { width: 20px; height: 20px; }
+header.top nav { position: absolute; left: 50%; transform: translateX(-50%); gap: 30px; font-size: 16px; font-weight: 500; color: var(--text-1); }
+header.top nav a:hover, header.top nav a.on { color: var(--mark); }
+header.top .right { flex-direction: row-reverse; gap: 10px; font-size: 16px; }
+header.top .login { padding: 8px 16px; border-radius: 999px; background: var(--cream); font-weight: 500; color: var(--text-1); }
+header.top .start { padding: 0 19px; height: 42px; display: inline-flex; align-items: center; }
+@media (max-width: 860px) { header.top nav { display: none; } }
+@media (max-width: 480px) { header.top .frame { height: 64px; } }
+
+/* panels and cards: soft cream, no shared lines */
+.gcards, .prose:not(.g2-prose) ol.steps, main.wrap .plans { gap: 14px; border: 0; }
+.gcard, .prose:not(.g2-prose) ol.steps li, main.wrap .plan { border: 0; border-radius: 12px; background: var(--cream); }
+.gcard:hover { background: #f4efe7; }
+.gcard .ic, .prose:not(.g2-prose) ol.steps li::before { border-color: transparent; background: #fff; }
+main.wrap .plan.pro { background: #fff; box-shadow: 0 34px 70px -34px rgba(24, 100, 171, .5), 0 0 0 1px #f1ece4; }
+main.wrap .plan.pro .amt, main.wrap .plan.pro .price { color: var(--mark); }
+.panel, .form { border-color: var(--cream-line); border-radius: 14px; }
+.words { border: 0; border-radius: 12px; overflow: hidden; background: var(--cream-line); }
+
+/* footer: the same sky as the homepage's ending */
+footer.foot { margin-top: 40px; border-top: 0; padding: 190px 0 0; color: #fff; background: linear-gradient(#fff 0, #fff4e6 50px, #ffe8cc 84px, #e7f5ff 118px, #a5d8ff 152px, #4dabf7 188px, #1c7ed6 226px, #1971c2 262px, #1864ab 100%); }
+.foot .frame { max-width: 1248px; margin: 0 auto; padding: 110px 28px 64px; }
+.foot .logo, .foot .logo svg, .foot nav, .foot nav p, .foot nav a, .foot-brand p, .foot nav a svg, .foot-brand .gh, .foot-brand .gh svg { color: #fff; }
+.foot-brand p { font: 400 21px/1.25 var(--serif); letter-spacing: -0.02em; max-width: 12em; }
+.foot nav { font-size: 15px; } .foot nav p { font: 400 18px/1.3 var(--serif); letter-spacing: 0; text-transform: none; }
+.foot nav > div { border-left: 1px solid rgba(255, 255, 255, .28); padding-left: 20px; }
+.foot nav a:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; } .foot nav a:hover svg { color: #fff; }
+.foot-brand .gh { border-color: rgba(255, 255, 255, .5); border-radius: 999px; padding: 9px 16px; } .foot-brand .gh:hover { color: #fff; border-color: #fff; }
+.foot a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+@media (max-width: 860px) { .foot .frame { padding: 100px 20px 48px; } }
+/* details */
+.eyebrow { display: block; margin-bottom: 10px; }
+.btn, .go, .plan .go, .plan button, .start, .publish, .copy-btn, .again, .wait button, .tabs-pill a { border-radius: 999px !important; }
+main h2 { font-weight: 400; }
+.g2-try-head h2 { font: 600 16px/1.4 var(--aired-font-sans); letter-spacing: 0; }
+@media (max-width: 680px) { main.wrap { padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); } }
+.billing small { color: #166534; }

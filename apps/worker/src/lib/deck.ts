@@ -475,7 +475,7 @@ html.aired-deck [data-aired-slide].aired-off{display:none!important}
 .aired-deck-ui{position:fixed;left:16px;bottom:16px;z-index:2147483000;display:flex;align-items:center;gap:2px;padding:4px;border-radius:999px;background:rgba(17,17,19,.78);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:0 0 0 1px rgba(255,255,255,.1),0 8px 24px -8px rgba(0,0,0,.6);font:500 13px/1 -apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif;color:#ededef;transition:opacity .2s cubic-bezier(.16,1,.3,1)}
 .aired-deck-ui button{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:32px;height:32px;padding:0 8px;border-radius:999px;color:#ededef;box-sizing:border-box}
 .aired-deck-ui button:hover{background:rgba(255,255,255,.1)}
-.aired-deck-ui button:focus-visible{outline:2px solid #7c6aef;outline-offset:1px}
+.aired-deck-ui button:focus-visible{outline:2px solid #4dabf7;outline-offset:1px}
 .aired-deck-ui button[disabled]{opacity:.35;cursor:default;background:none}
 .aired-deck-ui svg{width:16px;height:16px;flex:none}
 .aired-deck-ui .aired-count{min-width:56px;text-align:center;font-variant-numeric:tabular-nums;color:#a1a1a6;padding:0 4px}

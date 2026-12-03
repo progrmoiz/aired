@@ -583,7 +583,7 @@ export function shellHtml(opts: { id: string; look: AppLook; nonce: string; orig
   button,a.open{display:block;width:100%;padding:12px;border-radius:10px;font:600 15px/1.2 inherit;cursor:pointer;text-decoration:none;border:0}
   button{background:${fg};color:${look.background};margin-bottom:10px}
   a.open{color:${fg};border:1px solid ${dark ? "rgba(255,255,255,.18)" : "rgba(10,10,11,.16)"}}
-  button:focus-visible,a.open:focus-visible{outline:2px solid #7c6aef;outline-offset:2px}
+  button:focus-visible,a.open:focus-visible{outline:2px solid #4dabf7;outline-offset:2px}
   [hidden]{display:none!important}
   .steps{text-align:left;font-size:14px;color:${fg};margin:0 0 18px;padding-left:20px}
   .steps li{margin:4px 0}

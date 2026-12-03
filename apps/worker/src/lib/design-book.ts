@@ -193,7 +193,7 @@ ${filesSection(input)}
 }
 
 const BOOK_CSS = `
-:root{--bg:#f7f7f8;--panel:#fff;--line:#e4e4e7;--text:#111113;--muted:#5b5b63;--soft:#f1f1f3;--mark:#5b4bd0;color-scheme:light}
+:root{--bg:#f7f7f8;--panel:#fff;--line:#e4e4e7;--text:#111113;--muted:#5b5b63;--soft:#f1f1f3;--mark:#1971c2;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--bg:#0a0a0b;--panel:#111113;--line:#26262a;--text:#ededef;--muted:#a1a1a6;--soft:#18181b;--mark:#8b7cf6;color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:inherit}code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}

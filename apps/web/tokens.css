@@ -37,20 +37,21 @@
   --aired-primary: #ededef;          /* the light primary button */
   --aired-primary-hover: #ffffff;
   --aired-on-primary: #0a0a0b;
-  --aired-mark: #7c6aef;             /* purple: logo mark, eyebrows, focus only */
-  --aired-ring: #7c6aef;
+  --aired-mark: #4dabf7;             /* blue 4 of Open Color: logo mark, eyebrows, focus */
+  --aired-ring: #4dabf7;
   --aired-ok: #34d399;
   --aired-warn: #fbbf24;
   --aired-warn-bg: rgba(251, 191, 36, 0.12);
   --aired-danger: #f87171;
   --aired-chip-bg: #18181b;
   --aired-chip-text: #a1a1a6;
-  --aired-avatar-from: #8b7bf2;
-  --aired-avatar-to: #5b4bd0;
+  --aired-avatar-from: #4dabf7;
+  --aired-avatar-to: #1971c2;
   --aired-avatar-text: #ffffff;
 
   /* Type */
   --aired-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --aired-font-serif: 'Newsreader', 'Iowan Old Style', Charter, Georgia, serif;
   --aired-font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
   --aired-text-xs: 12px;
   --aired-text-sm: 13px;
@@ -109,19 +110,19 @@
   --aired-text-1: #111113;
   --aired-text-2: #52525b;
   --aired-text-3: #6b6b73;
-  --aired-primary: #111113;
-  --aired-primary-hover: #000000;
+  --aired-primary: #1971c2;
+  --aired-primary-hover: #1864ab;
   --aired-on-primary: #ffffff;
-  --aired-mark: #5b4bd0;
-  --aired-ring: #5b4bd0;
+  --aired-mark: #1971c2;
+  --aired-ring: #1971c2;
   --aired-ok: #15803d;
   --aired-warn: #8a4b0f;
   --aired-warn-bg: #fdecd5;
   --aired-danger: #dc2626;
   --aired-chip-bg: #f1f1f3;
   --aired-chip-text: #52525b;
-  --aired-avatar-from: #8b7bf2;
-  --aired-avatar-to: #5b4bd0;
+  --aired-avatar-from: #4dabf7;
+  --aired-avatar-to: #1971c2;
   --aired-avatar-text: #ffffff;
   --aired-radius-xl: 12px;
   --aired-radius-2xl: 16px;

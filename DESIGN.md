@@ -1,12 +1,12 @@
 # aired Design System
 
-*Version 2.1 — 2026-11-25*
+*Version 3.0 — 2026-12-03*
 
 The single reference for building any UI in aired. Read before writing any component, page, or layout. Updated when patterns evolve.
 
-**Stack:** pnpm monorepo. The site is vanilla HTML + JS (`apps/web/`): every page except the dashboard (homepage, pricing, guides, docs, claim, abuse, legal, 404) uses plain CSS in `apps/web/site.css`, with the tokens from `tailwind.config.js` as CSS variables. No page loads the Tailwind 3 build (`style.css`). The signed-in dashboard is a React + shadcn/ui (Base UI) + Tailwind v4 app in `apps/dashboard/`, built into `apps/web/` (§9.4).
+**Stack:** pnpm monorepo. The site is vanilla HTML + JS (`apps/web/`): every page except the dashboard (homepage, pricing, guides, docs, claim, abuse, legal, 404) uses plain CSS in `apps/web/site.css`, with the shared tokens as CSS variables. The homepage is the exception: it loads only `home.css` and `home.js` (plus `app.js` for publishing), because its layout shares nothing with the other pages. No page loads the Tailwind 3 build (`style.css`). The signed-in dashboard is a React + shadcn/ui (Base UI) + Tailwind v4 app in `apps/dashboard/`, built into `apps/web/` (§9.4).
 **Icons:** Inline SVG, hand-picked. No library.
-**Fonts:** Inter (400, 500, 600), JetBrains Mono (400, 500). Both self-hosted from `apps/web/fonts/` (latin variable woff2, OFL).
+**Fonts:** Newsreader (headlines, 400), Inter (400, 500, 600), JetBrains Mono (400, 500). All self-hosted from `apps/web/fonts/` (latin variable woff2, OFL).
 **Voice:** see §10 below
 **Audience:** Anyone who made a page with an AI tool and needs to send it: agency people sending client reports, makers sharing a game, developers whose agent publishes. Also developer mid-task. Pasted HTML from Claude, ran a script, generated an artifact — they want a shareable URL right now, then leaving in 30 seconds. Indie hackers shipping prototypes are a superset of the same need.
 **Brand keywords:** Instant. Trustworthy. Quiet.
@@ -21,7 +21,7 @@ Numbered, ordered by priority. When unsure, run the decision through these.
 
 1. **Speed is the feature.** Anything that delays the URL — modal, signup, toast, animation — is wrong. The page exists to turn HTML into a link in seconds. The one place motion is welcome is an explainer inside a guide article (see §9.3, Motion): it shows how something works and never stands between anyone and the publish box.
 2. **Dense, not loud.** On tool pages body text is 14px and the max heading is 24px. Marketing pages may go to 15px body and a 44px H1, but stay quiet: no gradient text, no glow, no emoji.
-3. **Quiet by default.** Neutrals carry the layout. The primary button is light (`text-primary` fill, `bg` text), not purple. Brand purple is the logo mark, focus rings and section eyebrows.
+3. **Quiet by default.** Neutrals carry the layout. On light pages the primary button is blue (`--aired-primary`); in Midnight it stays light. Brand blue is the logo mark, focus rings and section eyebrows.
 4. **States are not optional.** Every interactive element: default, hover, active, focus, disabled. Every async action: idle, pending, success, error.
 5. **Strong defaults, no configuration.** TTL has a default. Visibility has a default. Pin is empty. The form should produce a URL with one click.
 
@@ -58,35 +58,35 @@ aired: {
   'text-primary':   '#ededef',  // body, headings
   'text-secondary': '#a1a1a6',  // labels, captions (7.9:1 on bg)
   'text-tertiary':  '#84848a',  // placeholders, helper text (5.3:1 on bg)
-  accent:           '#7c6aef',  // brand purple — see usage table below
-  'accent-hover':   '#8b7bf2',  // hover state on primary action only
+  accent:           '#4dabf7',  // brand blue — see usage table below
+  'accent-hover':   '#74c0fc',  // hover state on primary action only
 }
 ```
 
-Status colors are not in the config (intentional — aired is mostly purple-or-neutral). When needed:
+Status colors are not in the config (intentional — aired is mostly blue-or-neutral). When needed:
 
 | Intent | Hex | Where it appears |
 |--------|-----|------------------|
 | Success | `#34d399` (emerald-400) | Copy button "copied" state, success toasts only |
 | Error | inherit Tailwind `red-400` | Inline form errors only |
 
-### Where the brand purple appears (exhaustive)
+### Where the brand blue appears
 
 | Context | How |
 |---------|-----|
-| Logo mark | `#7c6aef` on the signal icon only |
-| Section eyebrow (marketing pages) | 13px medium, `#7c6aef` |
-| Focus ring (form-container glow) | `rgba(124, 106, 239, 0.4)` at 2px outside, on `:focus-visible` |
+| Logo mark | `#4dabf7` on the signal icon only |
+| Section eyebrow (marketing pages) | 13px medium, `#4dabf7` |
+| Focus ring (form-container glow) | `rgba(77, 171, 247, 0.4)` at 2px outside, on `:focus-visible` |
 | Result URL link | `text-aired-accent` |
-| Form-container ambient glow on focus-within | `0 0 40px -12px rgba(124, 106, 239, 0.08)` |
+| Form-container ambient glow on focus-within | `0 0 40px -12px rgba(77, 171, 247, 0.08)` |
 
-**Brand purple does NOT appear in:** hover backgrounds, body text, borders (except focus), icons, secondary buttons, kbd hints, install-card hover, links inside prose.
+**Brand blue does NOT appear in:** hover backgrounds, body text, borders (except focus), icons, secondary buttons, kbd hints, install-card hover, links inside prose.
 
 ### 60-30-10
 
 - 60% `--bg` and `--surface` (the page itself)
 - 30% text in three tiers — primary, secondary, tertiary
-- 10% purple — one primary action per visible section, one result link
+- 10% blue — one primary action per visible section, one result link
 
 ---
 
@@ -171,7 +171,7 @@ Always 1px. 0.5px is forbidden (renders inconsistently across DPRs).
 | Input borders | `border border-aired-border` |
 | Input focus | `border-aired-border-focus` + ambient purple glow on parent `.form-container:focus-within` |
 | Dividers inside a panel | `border-t border-aired-border` |
-| Focus ring (`.focus-ring:focus-visible`) | `0 0 0 2px #0a0a0b, 0 0 0 4px rgba(124, 106, 239, 0.4)` — two-stop ring with bg gap |
+| Focus ring (`.focus-ring:focus-visible`) | `0 0 0 2px #0a0a0b, 0 0 0 4px rgba(77, 171, 247, 0.4)` — two-stop ring with bg gap |
 
 The two-stop focus ring (bg + purple) is signature. Don't replace it with a flat outline.
 
@@ -183,7 +183,7 @@ aired does not use elevation shadows. The only shadow in the system is the **foc
 
 ```css
 .form-container:focus-within {
-  box-shadow: 0 0 0 1px #3b3b40, 0 0 40px -12px rgba(124, 106, 239, 0.08);
+  box-shadow: 0 0 0 1px #3b3b40, 0 0 40px -12px rgba(77, 171, 247, 0.08);
 }
 ```
 
@@ -292,7 +292,7 @@ Wide layout, max-width 1120px, built from standard landing-page blocks in `apps/
 
 Built from the shared kit at the end of `site.css`. Same header, footer, cards and buttons as the homepage.
 
-- **Guides (`main.g2`):** answer first, then an article. A centred 720px top: breadcrumb with the Copy page menu, a serif title (Instrument Serif, self-hosted), a lead whose first sentence answers the search in bold, and "N min read · Updated". Then three pictured steps (`.g2-steps`; `.g2-facts` drops the numbers when the cards aren't a sequence), a compact "Do it here" panel holding the homepage publish form, and one 680px column of 17.5px, brighter text (`.g2-prose`) with few boxes: plain numbered lists, a borderless table, at most one picture (the guide's mockup as `.g2-shot`, or its explainer). The FAQ stays the accordion and matches the FAQPage JSON-LD. No side picture, no left contents list.
+- **Guides (`main.g2`):** answer first, then an article. A centred 720px top: breadcrumb with the Copy page menu, a serif title (Newsreader, self-hosted), a lead whose first sentence answers the search in bold, and "N min read · Updated". Then three pictured steps (`.g2-steps`; `.g2-facts` drops the numbers when the cards aren't a sequence), a compact "Do it here" panel holding the homepage publish form, and one 680px column of 17.5px, brighter text (`.g2-prose`) with few boxes: plain numbered lists, a borderless table, at most one picture (the guide's mockup as `.g2-shot`, or its explainer). The FAQ stays the accordion and matches the FAQPage JSON-LD. No side picture, no left contents list.
 - **Guides home (`/guides`):** breadcrumb, H1, lede, then the nine guides as card groups of three ("Start here", "Slides, apps and clients", "Privacy, and how aired compares"). Every guide's breadcrumb goes aired / Guides / title, and its closing cards pick six related guides plus "All 9 guides".
 - **Copy page menu:** the split button on the breadcrumb row of every guide and the docs (`.aimenu`, built by `app.js`). Copy page copies the guide's Markdown copy (`/<slug>.md`, written by `apps/worker/scripts/guide-md.ts`); the menu opens ChatGPT or Claude with the task typed in and copies install commands. Clicks count at `/api/site-event`.
 - **Explainers:** `figure.explain` inside a guide article, a picture of how something works with three numbered captions (PIN vs JavaScript password, the single-file build, Markdown to slides). Follows the Motion rule below.
@@ -420,11 +420,12 @@ Don't, unless the new feature can't live in a modal-less inline state. If it nee
 Append-only record of design decisions. One line per entry. Append on every notable change so future-you (or `/forge:design memorize`) has a trail.
 
 ```
-2026-05-09 — DESIGN.md bootstrapped from existing tokens in apps/web/tailwind.config.js. Dark-only, purple-accent (#7c6aef), 14px body, ease-out-expo motion.
+2026-05-09 — DESIGN.md bootstrapped from existing tokens in apps/web/tailwind.config.js. Dark-only, purple-accent (#4dabf7), 14px body, ease-out-expo motion.
 2026-05-10 — Empty-state rule softened: one inline factual line allowed (required) when user has no breadcrumb to the next action; decorative cards still forbidden. Dashboard 0-pages state is the canonical example.
 2026-11-25 — Live numbers: count up on view, static charts on the totals, the top three countries from /api/stats with SVG flags from flag-icons (images, not emoji, so they render on Windows).
 2026-11-25 — Homepage and /pricing rebuilt as marketing pages (site.css): wide layout, bento and feature grids, plan cards, logo-wall CTA. Primary button is now light; purple limited to the mark, focus and eyebrows. Text tokens raised for contrast (secondary #a1a1a6, tertiary #84848a). Globe and live title ticker removed.
-2026-11-28 — Guides v2: every guide answer-first and editorial (serif title, bold one-sentence answer, three pictured steps, compact publish panel, one brighter column, few boxes). Instrument Serif added to the self-hosted fonts for guide titles only.
+2026-12-03 — Blue site: the homepage is rebuilt (moving hero, globe, stacked panels, publish sheet around the same form), every page moves to Newsreader headlines, round buttons, soft cream panels and a sky footer, and the boxed grid lines are gone. Purple becomes blue everywhere in the product. Blues, greys and the warm sky tints are exact steps of Open Color (MIT): blue 8 `#1971c2` (main, light), blue 9 `#1864ab` (hover, small text), blue 4 `#4dabf7` (Midnight). Pick new shades from Open Color, don't mix them. Cream is `#f8f5f0` / `#f1ebe2`. Templates keep their own colours. The logo is unchanged, in blue.
+2026-11-28 — Guides v2: every guide answer-first and editorial (serif title, bold one-sentence answer, three pictured steps, compact publish panel, one brighter column, few boxes). Newsreader added to the self-hosted fonts for guide titles only.
 2026-11-27 — Guides: own hero per guide (a launch plan, a client's homepage, a private link's settings), a moving snake and deck, three article explainers, a /guides home, a Copy page menu with Markdown copies, plain words for the jargon, and an odd last step card spans both columns. Motion allowed only for explainers and heroes that show something that really moves (§1, §9.3).
 2026-11-27 — Guide /share-vite-app added. New side visual `.report.tool` (a design tool: dotted canvas drawn with a CSS mask, a control panel with sliders and an Export button) for guides about sharing working apps rather than documents. Code blocks in guides reuse the docs `.prose pre` style with `data-lang` and a copy button.
 2026-11-26 — One token source: packages/ui-tokens/tokens.css feeds site.css (via /tokens.css) and the dashboard theme; a dark default and a proposed warm light set ([data-theme="warm"]). Dashboard directions A/B/C rebuilt only from shadcn primitives + aired variants + shared components (§9.5). Test guards the copy and the mappings.

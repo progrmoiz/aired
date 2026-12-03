@@ -173,7 +173,7 @@ export function renderPdfButton(href: string): string {
     background: rgba(255, 255, 255, 0.9); color: rgba(10, 10, 11, 0.78); border: 1px solid rgba(10, 10, 11, 0.12);
     box-shadow: 0 1px 2px rgba(10, 10, 11, 0.06), 0 6px 20px rgba(10, 10, 11, 0.08); backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); }
   #__aired-pdf:hover { color: #0a0a0b; }
-  #__aired-pdf:focus-visible { outline: 2px solid #7c6aef; outline-offset: 2px; }
+  #__aired-pdf:focus-visible { outline: 2px solid #4dabf7; outline-offset: 2px; }
   #__aired-pdf svg { width: 13px; height: 13px; flex: none; }
   @media print { #__aired-pdf { display: none; } }
 </style>
@@ -197,7 +197,7 @@ export function renderDownloadMenu(links: DownloadLink[], standalone: boolean): 
   .__aired-dl { all: initial; position: relative; display: inline-flex; font: 500 12px/1 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; color: inherit; }
   .__aired-dl > summary { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; list-style: none; font-weight: 600; white-space: nowrap; }
   .__aired-dl > summary::-webkit-details-marker { display: none; }
-  .__aired-dl > summary:focus-visible { outline: 2px solid #7c6aef; outline-offset: 3px; border-radius: 4px; }
+  .__aired-dl > summary:focus-visible { outline: 2px solid #4dabf7; outline-offset: 3px; border-radius: 4px; }
   .__aired-dl > summary svg { width: 12px; height: 12px; flex: none; color: inherit; }
   .__aired-dl-menu { position: absolute; right: -10px; bottom: calc(100% + 12px); min-width: 168px; padding: 4px; border-radius: 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px;
     background: rgba(22, 22, 26, 0.94); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px); }
@@ -333,7 +333,7 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
   #__aired-bar:hover, #__aired-bar:focus-within, #__aired-bar.is-open { transform: translateY(-1px); color: rgba(237, 237, 239, 0.92); }
   #__aired-bar.is-light:hover, #__aired-bar.is-light:focus-within, #__aired-bar.is-light.is-open { color: rgba(10, 10, 11, 0.85); }
   #__aired-bar a { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: inherit; }
-  #__aired-bar a:focus-visible { outline: 2px solid #7c6aef; outline-offset: 3px; border-radius: 4px; }
+  #__aired-bar a:focus-visible { outline: 2px solid #4dabf7; outline-offset: 3px; border-radius: 4px; }
   #__aired-bar svg { width: 12px; height: 12px; flex: none; color: #9d8ff5; }
   #__aired-bar.is-light svg { color: #6d5ce0; }
   #__aired-bar b { font-weight: 600; color: #ededef; }
@@ -444,7 +444,7 @@ export function renderHeart(origin: string, id: string, count: number, token: st
   #__aired-heart svg { width: 13px; height: 13px; flex: none; color: #e5484d; transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1); }
   #__aired-heart[aria-pressed="true"] { --__aired-heart-fill: 1; }
   #__aired-heart:active svg { transform: scale(0.85); }
-  #__aired-heart:focus-visible { outline: 2px solid #7c6aef; outline-offset: 3px; border-radius: 4px; }
+  #__aired-heart:focus-visible { outline: 2px solid #4dabf7; outline-offset: 3px; border-radius: 4px; }
   #__aired-heart[disabled] { cursor: default; opacity: 0.7; }
   #__aired-bar #__aired-heart { margin-right: 8px; padding-right: 8px; border-right: 1px solid rgba(127, 127, 127, 0.35); }
   #__aired-heart.__aired-solo { position: fixed; right: 14px; bottom: ${where === "above" ? "50px" : "14px"}; z-index: 2147483647; height: 28px; padding: 0 10px; border-radius: 8px;

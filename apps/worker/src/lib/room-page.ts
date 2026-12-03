@@ -17,7 +17,7 @@ const LOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const json = (v: unknown) => JSON.stringify(v).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
-const BASE_CSS = `:root{color-scheme:dark;--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--border-strong:#3b3b40;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--mark:#7c6aef;--ring:rgba(124,106,239,.4);--danger:#f87171}
+const BASE_CSS = `:root{color-scheme:dark;--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--border-strong:#3b3b40;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--mark:#4dabf7;--ring:rgba(77, 171, 247,.4);--danger:#f87171}
 *{box-sizing:border-box}html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text-1);font:14px/1.5 'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased}
 .logo{display:inline-flex;align-items:center;gap:8px;color:var(--text-1);text-decoration:none;font-weight:500;font-size:15px}

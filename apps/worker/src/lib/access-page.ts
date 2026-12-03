@@ -11,7 +11,7 @@ const LOCK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const MAIL = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>`;
 
 export const GATE_CSS = `
-:root{color-scheme:dark;--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--border-strong:#3b3b40;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--mark:#7c6aef;--ring:rgba(124,106,239,.4);--danger:#f87171}
+:root{color-scheme:dark;--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--border-strong:#3b3b40;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--mark:#4dabf7;--ring:rgba(77, 171, 247,.4);--danger:#f87171}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text-1);font:14px/1.5 'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased;display:flex;flex-direction:column}

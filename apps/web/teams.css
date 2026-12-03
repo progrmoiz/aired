@@ -36,7 +36,7 @@
 .tm-share li .av { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 600; }
 .tm-share li small { display: block; color: var(--text-3); font-size: 12px; }
 .tm-share li em { font-style: normal; color: var(--text-2); }
-.tm-share .tag { font-size: 10.5px; color: #fbbf24; border: 1px solid color-mix(in srgb, #fbbf24 40%, transparent); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
+.tm-share .tag { font-size: 10.5px; color: #8a4b0f; border: 1px solid color-mix(in srgb, #fbbf24 40%, transparent); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
 .tm-share .gen { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 12px; display: flex; gap: 10px; align-items: center; color: var(--text-2); }
 .tm-share .gen i { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--aired-ok) 15%, transparent); color: var(--ok); font-style: normal; }
 

@@ -65,7 +65,7 @@ const STYLE = `<style>
   .gl-grid { list-style: none; padding: 0; margin: 24px 0 40px; display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
   .gl-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .gl-link { display: flex; flex-direction: column; gap: 10px; text-decoration: none; color: inherit; border-radius: 12px; }
-  .gl-link:focus-visible { outline: 2px solid #7c6aef; outline-offset: 4px; }
+  .gl-link:focus-visible { outline: 2px solid #4dabf7; outline-offset: 4px; }
   .gl-thumb { display: block; aspect-ratio: 1200 / 630; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); }
   .gl-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 200ms ease; }
   .gl-link:hover .gl-thumb img { transform: scale(1.02); }
@@ -183,7 +183,7 @@ export function galleryPage(input: GalleryPageInput): string {
 <header class="top"><div class="frame">
   <a class="logo" href="/" aria-label="aired home">${LOGO}aired</a>
   <nav aria-label="Main"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a><a href="/gallery" aria-current="page" class="on">Gallery</a></nav>
-  <div class="right"><a class="login" id="nav-auth" href="/auth/login?return=/dashboard">Log in</a><a class="start" href="/#publish">Start free</a></div>
+  <div class="right"><a class="login" id="nav-auth" href="/auth/login?return=/dashboard">Log in</a><a class="start" href="/#publish">Publish a page</a></div>
 </div></header>
 
 <main class="wrap">

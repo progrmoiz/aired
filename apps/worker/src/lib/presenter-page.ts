@@ -10,7 +10,7 @@ import type { DocSidecar } from "./page-content.ts";
  */
 
 const CSS = `
-:root{color-scheme:dark;--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--ring:#7c6aef;--ok:#34d399}
+:root{color-scheme:dark;--bg:#0a0a0b;--surface:#111113;--surface-2:#18181b;--border:#222225;--text-1:#ededef;--text-2:#a1a1a6;--text-3:#84848a;--ring:#4dabf7;--ok:#34d399}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text-1);font:14px/1.5 'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:16px;padding:14px 20px;border-bottom:1px solid var(--border)}

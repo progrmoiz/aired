@@ -244,7 +244,7 @@ export function renderEmbedBadge(origin: string): string {
     background: rgba(22, 22, 26, 0.72); color: rgba(237, 237, 239, 0.82); border: 1px solid rgba(255, 255, 255, 0.08);
     backdrop-filter: saturate(160%) blur(10px); -webkit-backdrop-filter: saturate(160%) blur(10px); opacity: 0.78; transition: opacity 160ms ease; }
   #__aired-embed:hover, #__aired-embed:focus-visible { opacity: 1; }
-  #__aired-embed:focus-visible { outline: 2px solid #7c6aef; outline-offset: 2px; }
+  #__aired-embed:focus-visible { outline: 2px solid #4dabf7; outline-offset: 2px; }
   #__aired-embed svg { width: 11px; height: 11px; flex: none; color: #9d8ff5; }
   #__aired-embed b { font-weight: 600; color: #ededef; }
   @media print { #__aired-embed { display: none; } }

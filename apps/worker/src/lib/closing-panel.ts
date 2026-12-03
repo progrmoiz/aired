@@ -53,9 +53,9 @@ const CSS = `
 :host{all:initial}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-.r{--surface:#111113;--surface-2:#18181b;--border-strong:#34343a;--text-1:#ededef;--text-2:#a1a1a6;--primary:#ededef;--on-primary:#0a0a0b;--ring:#7c6aef;--ok:#34d399;
+.r{--surface:#111113;--surface-2:#18181b;--border-strong:#34343a;--text-1:#ededef;--text-2:#a1a1a6;--primary:#ededef;--on-primary:#0a0a0b;--ring:#4dabf7;--ok:#34d399;
 font:400 14px/1.5 'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;color:var(--text-1);-webkit-font-smoothing:antialiased;color-scheme:dark}
-@media (prefers-color-scheme:light){.r{--surface:#fff;--surface-2:#f1f1f3;--border-strong:#d4d4d8;--text-1:#111113;--text-2:#52525b;--primary:#111113;--on-primary:#fff;--ring:#5b4bd0;--ok:#15803d;color-scheme:light}}
+@media (prefers-color-scheme:light){.r{--surface:#fff;--surface-2:#f1f1f3;--border-strong:#d4d4d8;--text-1:#111113;--text-2:#52525b;--primary:#111113;--on-primary:#fff;--ring:#1971c2;--ok:#15803d;color-scheme:light}}
 :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:2147483645;display:flex;align-items:center;gap:6px;max-width:calc(100vw - 24px);padding:5px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);box-shadow:0 1px 2px rgba(0,0,0,.2),0 8px 24px rgba(0,0,0,.2)}
 @media (max-width:640px){.bar{top:10px;bottom:auto}}
