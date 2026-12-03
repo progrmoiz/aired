@@ -1,6 +1,7 @@
 /* aired homepage. Self-contained: this page does not load site.css. Blues and greys
    are exact steps of Open Color; cream is #f8f5f0 and #f1ebe2. See DESIGN.md. */
 @import url("/foot.css");
+@import url("/head.css");
 /* Brand */
 :root{--primary:#1971c2;--main-action:#1971c2;--on-main-action:#ffffff;--main-action-hover:#1864ab;--ink:#212529;--muted:#343a40;--quiet:#495057;--background:#ffffff;--surface:#f6f6f8;--wash:#e7f5ff;--wash-line:#d0ebff;--warm:#f8f5ef;--warm-line:#ece6da;--footer:#faf9f7;--line:#e9ecef;--accent:#339af0;--ok:#15803d;--serif:Newsreader,Georgia,serif;--sans:Inter,-apple-system,sans-serif;--mono:'JetBrains Mono',monospace;--r-sm:8px;--r-md:14px;--r-lg:22px;--section:130px}
 
@@ -541,7 +542,7 @@ svg.ic{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-
 @keyframes rise3{from{opacity:0;transform:translateY(16px)}}@keyframes grow3{from{opacity:0;transform:scaleY(.05)}}
 .pn.live .psc.on .swap s{animation:so .5s 1.5s both}.pn.live .psc.on .swap em{animation:rise3 .5s 1.8s both;}@keyframes so{0%{opacity:1}60%{opacity:1}100%{opacity:0}}
 .pn.live .psc.on .pin5 i::after{animation:pop3 .3s var(--d) both}@keyframes pop3{from{scale:0}}.pn.live .psc.on .op0{animation:press3 .4s 2.3s both}@keyframes press3{50%{scale:.94;background:#1971c2}}.pn.live .psc.on .shp{animation:sheet3 .7s 2.700s cubic-bezier(.2,.9,.2,1) both}@keyframes sheet3{to{translate:0 0}}
-.js-motion .head h1,.js-motion .head p,.js-motion .head .cta{animation:open3 .8s cubic-bezier(.2,.7,.2,1) both}.js-motion .head p{animation-delay:.12s}.js-motion .head .cta{animation-delay:.24s}.js-motion .track{animation:fade3 .9s .34s both}.js-motion .top{animation:fade3 .6s both}@keyframes open3{from{opacity:0;transform:translateY(14px);filter:blur(5px)}}@keyframes fade3{from{opacity:0}}}
+.js-motion .head h1,.js-motion .head p,.js-motion .head .cta{animation:open3 .8s cubic-bezier(.2,.7,.2,1) both}.js-motion .head p{animation-delay:.12s}.js-motion .head .cta{animation-delay:.24s}.js-motion .track{animation:fade3 .9s .34s both}.js-motion .sh{animation:fade3 .6s both}@keyframes open3{from{opacity:0;transform:translateY(14px);filter:blur(5px)}}@keyframes fade3{from{opacity:0}}}
 @media(prefers-reduced-motion:reduce){.shp{translate:0 105%}}
 /* sliding arrows and mouse effects */
 .ar{width:17px;height:17px;margin-left:7px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;transition:translate .22s cubic-bezier(.2,.8,.2,1)}a:hover>.ar,button:hover>.ar{translate:5px 0}.sbtn .ar{width:16px;height:16px;margin-left:2px}.dk h3 svg,.qa svg{transition:translate .22s}.dk:hover h3 svg,.qa:hover svg{translate:3px -3px}.qa:hover svg{color:var(--primary)}.n-under a{color:var(--primary);text-decoration:none;font-weight:500;white-space:nowrap}.n-faq details{transition:background .2s}.n-faq details:hover{background:#f4efe7}.tr{transition:translate .3s}.tr:hover{translate:0 -4px}.btn .ic{transition:.2s}

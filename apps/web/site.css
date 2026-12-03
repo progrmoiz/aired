@@ -3,6 +3,7 @@
    served as /tokens.css); the short names below are aliases for them. */
 @import url("/tokens.css");
 @import url("/foot.css");
+@import url("/head.css");
 :root {
   --bg: var(--aired-bg); --surface: var(--aired-surface); --surface-2: var(--aired-surface-2);
   --border: var(--aired-border); --border-2: var(--aired-border-strong);
@@ -24,7 +25,7 @@ nav a:hover, .login:hover { color: var(--text-1); }
 .right { margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 14px; }
 .login { color: var(--text-2); }
 .start { background: var(--btn); color: var(--bg); border-radius: 8px; padding: 6px 12px; font-weight: 500; }
-@media (max-width: 560px) { header nav { display: none; } }
+
 
 /* Hero */
 .hero { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; padding: 64px 0 0; }
@@ -1206,7 +1207,6 @@ header.top { position: sticky; top: 0; z-index: 50; border-bottom: 1px solid var
 header.top .frame { display: flex; align-items: center; gap: 24px; height: 60px; padding: 0 20px; background: transparent; }
 .top .logo { color: var(--text-1); }
 .top .start { color: #fff; padding: 7px 14px; }
-@media (max-width: 680px) { header nav a:nth-child(n+4) { display: none; } }
 
 /* Blocks: a hairline on top, a "+" where it meets each rail, a mono label bar */
 .blk { position: relative; border-top: 1px solid var(--line); }
@@ -1315,3 +1315,6 @@ main h2 { font-weight: 400; }
 .g2-try-head h2 { font: 600 16px/1.4 var(--aired-font-sans); letter-spacing: 0; }
 @media (max-width: 680px) { main.wrap { padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); } }
 .billing small { color: #166534; }
+/* room for the sticky header */
+html { scroll-padding-top: 88px; }
+.toc, .side-vis { top: 96px; max-height: calc(100vh - 112px); overflow-y: auto; }

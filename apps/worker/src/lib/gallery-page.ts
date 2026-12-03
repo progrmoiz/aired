@@ -180,10 +180,10 @@ export function galleryPage(input: GalleryPageInput): string {
   ${STYLE}
 </head>
 <body>
-<header class="top"><div class="frame">
-  <a class="logo" href="/" aria-label="aired home">${LOGO}aired</a>
-  <nav aria-label="Main"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a><a href="/gallery" aria-current="page" class="on">Gallery</a></nav>
-  <div class="right"><a class="login" id="nav-auth" href="/auth/login?return=/dashboard">Log in</a><a class="start" href="/#publish">Publish a page</a></div>
+<header class="sh"><div class="sh-in">
+  <a class="sh-logo" href="/" aria-label="aired home">${LOGO}aired</a>
+  <nav class="sh-nav" aria-label="Main"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a></nav>
+  <div class="sh-right"><a class="sh-start" href="/#publish">Publish a page</a><a class="sh-login" id="nav-auth" href="/auth/login?return=/dashboard">Log in</a><details class="sh-menu"><summary aria-label="Menu"><svg class="m-o" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg><svg class="m-x" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></summary><nav aria-label="Menu"><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a><a data-nav-auth href="/auth/login?return=/dashboard">Log in</a></nav></details></div>
 </div></header>
 
 <main class="wrap">

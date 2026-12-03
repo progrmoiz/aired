@@ -1,0 +1,23 @@
+/* Header, every page (site.css and home.css import it): logo left, the same four
+   links in the middle, buttons right. Below 900px the links move into a menu. */
+.sh { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 50; background: rgba(255, 255, 255, .95); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); font: 500 16px/1.4 Inter, -apple-system, sans-serif; color: #212529; }
+.sh a { color: #212529; text-decoration: none; }
+.sh-in { position: relative; display: flex; align-items: center; justify-content: space-between; height: 72px; box-sizing: border-box; padding: 0 max(28px, env(safe-area-inset-right, 0px)) 0 max(28px, env(safe-area-inset-left, 0px)); }
+.sh .sh-logo { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; font-size: 19px; } .sh-logo svg { width: 20px; height: 20px; color: #1971c2; }
+.sh-nav { position: absolute; left: 50%; transform: translateX(-50%); display: flex; gap: 30px; margin: 0; font-size: 16px; color: inherit; }
+.sh-nav a { display: inline-flex; align-items: center; min-height: 44px; transition: color .15s; } .sh-nav a:hover, .sh a[aria-current="page"] { color: #1971c2; }
+.sh-right { display: flex; align-items: center; gap: 10px; }
+.sh .sh-start { display: inline-flex; align-items: center; height: 44px; padding: 0 20px; border-radius: 999px; background: #1971c2; color: #fff; white-space: nowrap; transition: background .2s, transform .15s; } .sh .sh-start:hover { background: #1864ab; } .sh .sh-start:active { transform: scale(.97); }
+.sh .sh-login { display: inline-flex; align-items: center; height: 44px; max-width: 11em; padding: 0 18px; border-radius: 999px; background: #f8f5f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .2s; } .sh .sh-login:hover { background: #f1ebe2; }
+.sh-menu { display: none; }
+.sh a:focus-visible, .sh summary:focus-visible { outline: 2px solid #1971c2; outline-offset: 3px; border-radius: 10px; }
+@media (max-width: 900px) {
+  .sh-in { height: 64px; padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(20px, env(safe-area-inset-left, 0px)); }
+  .sh-nav, .sh-right .sh-login { display: none; }
+  .sh-menu { display: block; } .sh-menu summary { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #f8f5f0; cursor: pointer; list-style: none; } .sh-menu summary::-webkit-details-marker { display: none; }
+  .sh-menu summary svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; } .sh-menu[open] .m-o, .sh-menu:not([open]) .m-x { display: none; }
+  .sh-menu nav { position: absolute; left: 0; right: 0; top: 100%; display: grid; gap: 0; padding: 8px 20px 20px; background: #fff; box-shadow: 0 30px 50px -24px rgba(24, 100, 171, .35); font-size: 19px; }
+  .sh-menu nav a { display: flex; align-items: center; min-height: 54px; border-bottom: 1px solid #f1ebe2; } .sh-menu nav a:last-child { justify-content: center; margin-top: 14px; min-height: 50px; border: 0; border-radius: 999px; background: #f8f5f0; font-size: 17px; }
+  .sh-menu[open] nav { animation: shm .22s cubic-bezier(.2, .8, .2, 1); } @keyframes shm { from { opacity: 0; transform: translateY(-8px); } }
+}
+@media (prefers-reduced-motion: reduce) { .sh-menu[open] nav { animation: none; } }

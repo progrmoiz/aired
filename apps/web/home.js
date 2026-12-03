@@ -113,7 +113,7 @@ const run=()=>{clearTimeout(tm);const go=on&&!own&&!calm&&innerWidth>760;p.class
 t.forEach((b,i)=>b.addEventListener('click',()=>{own=true;show(i);run()}));
 p.querySelector('.pl').addEventListener('focusin',()=>{own=true;run()});
 new IntersectionObserver(e=>{const v=e.at(-1).isIntersecting;if(v!=on){on=v;run()}},{threshold:.45}).observe(p)});
-const bar=document.querySelector('[data-bar]'),pns=q('[data-pn]'),ln=q('a',bar),top=document.querySelector('.top');
+const bar=document.querySelector('[data-bar]'),pns=q('[data-pn]'),ln=q('a',bar),top=document.querySelector('.sh');
 const tick=()=>{const a=pns[0].getBoundingClientRect(),z=pns.at(-1).getBoundingClientRect(),h=innerHeight*.5,P=Math.max(0,Math.min(1,(h-a.top)/(z.bottom-a.top)));bar.style.setProperty('--p',P);let k=0;pns.forEach((p,i)=>{if(p.getBoundingClientRect().top<h)k=i});ln.forEach((l,i)=>l.classList.toggle('on',i==k));
 const b=bar.getBoundingClientRect();top.style.visibility=b.top<64&&z.bottom>80?'hidden':'';bar.style.opacity=z.bottom<60?0:1;bar.style.pointerEvents=z.bottom<60?'none':''};
 addEventListener('scroll',()=>requestAnimationFrame(tick),{passive:true});addEventListener('resize',tick);tick();

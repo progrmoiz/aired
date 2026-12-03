@@ -458,9 +458,19 @@
           if (user && user.login) {
             navAuth.href = "/dashboard";
             navAuth.textContent = "@" + user.login;
+            document.querySelectorAll("[data-nav-auth]").forEach(function (el) { el.href = "/dashboard"; el.textContent = "@" + user.login; });
           }
         })
         .catch(function () { navAuth.classList.remove("hidden"); });
+    }
+
+    // ── Phone menu in the header: a tap outside, a link or Escape closes it ──
+    var menu = document.querySelector(".sh-menu");
+    if (menu) {
+      document.addEventListener("click", function (e) {
+        if (menu.open && (!menu.contains(e.target) || e.target.closest(".sh-menu nav a"))) menu.open = false;
+      });
+      document.addEventListener("keydown", function (e) { if (e.key === "Escape") menu.open = false; });
     }
 
     // ── "On this page" contents: mark the section being read ──
