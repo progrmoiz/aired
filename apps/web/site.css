@@ -2,6 +2,7 @@
    and shadows come from the shared tokens (packages/ui-tokens/tokens.css,
    served as /tokens.css); the short names below are aliases for them. */
 @import url("/tokens.css");
+@import url("/foot.css");
 :root {
   --bg: var(--aired-bg); --surface: var(--aired-surface); --surface-2: var(--aired-surface-2);
   --border: var(--aired-border); --border-2: var(--aired-border-strong);
@@ -1307,17 +1308,6 @@ main.wrap .plan.pro .amt, main.wrap .plan.pro .price { color: var(--mark); }
 .panel, .form { border-color: var(--cream-line); border-radius: 14px; }
 .words { border: 0; border-radius: 12px; overflow: hidden; background: var(--cream-line); }
 
-/* footer: the same sky as the homepage's ending */
-footer.foot { margin-top: 40px; border-top: 0; padding: 190px 0 0; color: #fff; background: linear-gradient(#fff 0, #fff4e6 50px, #ffe8cc 84px, #e7f5ff 118px, #a5d8ff 152px, #4dabf7 188px, #1c7ed6 226px, #1971c2 262px, #1864ab 100%); }
-.foot .frame { max-width: 1248px; margin: 0 auto; padding: 110px 28px 64px; }
-.foot .logo, .foot .logo svg, .foot nav, .foot nav p, .foot nav a, .foot-brand p, .foot nav a svg, .foot-brand .gh, .foot-brand .gh svg { color: #fff; }
-.foot-brand p { font: 400 21px/1.25 var(--serif); letter-spacing: -0.02em; max-width: 12em; }
-.foot nav { font-size: 15px; } .foot nav p { font: 400 18px/1.3 var(--serif); letter-spacing: 0; text-transform: none; }
-.foot nav > div { border-left: 1px solid rgba(255, 255, 255, .28); padding-left: 20px; }
-.foot nav a:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; } .foot nav a:hover svg { color: #fff; }
-.foot-brand .gh { border-color: rgba(255, 255, 255, .5); border-radius: 999px; padding: 9px 16px; } .foot-brand .gh:hover { color: #fff; border-color: #fff; }
-.foot a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
-@media (max-width: 860px) { .foot .frame { padding: 100px 20px 48px; } }
 /* details */
 .eyebrow { display: block; margin-bottom: 10px; }
 .btn, .go, .plan .go, .plan button, .start, .publish, .copy-btn, .again, .wait button, .tabs-pill a { border-radius: 999px !important; }

@@ -1,0 +1,22 @@
+/* Footer, every page (site.css and home.css import it). Colours: Open Color blue.
+   A soft sky dome, the logo's rings, four link groups, one legal row. */
+.sft { position: relative; overflow: hidden; margin-top: 60px; padding: 330px 0 0; border: 0; color: #fff; font: 400 15px/1.5 Inter, -apple-system, sans-serif; background: linear-gradient(#1971c2 340px, #1864ab 100%); }
+/* the sky: a fixed height, so the links always sit on solid blue */
+.sft::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 342px; background: radial-gradient(30% 130px at 2% 128px, rgba(255, 232, 204, .9), rgba(255, 232, 204, 0)), radial-gradient(28% 130px at 99% 122px, rgba(255, 243, 191, .8), rgba(255, 243, 191, 0)), radial-gradient(132% 332px at 50% 342px, #1971c2 0, #1971c2 40%, #228be6 51%, #4dabf7 61%, #a5d8ff 73%, #e7f5ff 86%, rgba(255, 255, 255, 0) 100%), #fff; }
+.sft a { color: #fff; text-decoration: none; }
+.ft-in, .ft-bot { position: relative; max-width: 1248px; margin: 0 auto; padding-left: max(28px, env(safe-area-inset-left, 0px)); padding-right: max(28px, env(safe-area-inset-right, 0px)); box-sizing: border-box; }
+.ft-in { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 72px; }
+.sft .logo { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; font-size: 20px; color: #fff; } .sft .logo svg { width: 21px; height: 21px; color: #fff; }
+.ft-brand p { margin: 16px 0 0; font: 400 30px/1.12 Newsreader, Georgia, serif; letter-spacing: -.03em; text-wrap: balance; }
+.sft .ft-btn { display: inline-flex; align-items: center; height: 46px; margin-top: 22px; padding: 0 22px; border-radius: 999px; background: #fff; color: #212529; font-weight: 500; font-size: 16px; transition: background .2s, transform .15s; } .sft .ft-btn:hover { background: #e7f5ff; } .sft .ft-btn:active { transform: scale(.97); }
+.ft-nav { position: static; transform: none; display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 32px 28px; font-size: 15px; color: #fff; }
+.ft-nav > div { display: flex; flex-direction: column; align-items: flex-start; }
+.ft-nav p { margin: 0 0 8px; font-weight: 500; color: #fff; }
+.ft-nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; white-space: nowrap; } .ft-nav a svg { flex: none; width: 15px; height: 15px; }
+.ft-nav a:hover, .ft-bot a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.sft a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 4px; }
+.ft-bot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; margin-top: 64px; padding-top: 22px; padding-bottom: 30px; font-size: 14.5px; }
+.ft-bot::before { content: ""; position: absolute; left: 28px; right: 28px; top: 0; height: 1px; background: rgba(255, 255, 255, .26); }
+.ft-bot span { margin-right: auto; } .ft-bot a { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; } .ft-bot svg { width: 17px; height: 17px; }
+@media (max-width: 1080px) { .ft-in { grid-template-columns: 1fr; gap: 48px; } }
+@media (max-width: 760px) { .sft { padding-top: 320px; } .ft-in, .ft-bot { padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); } .ft-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 14px; font-size: 14.5px; } .ft-nav a { min-height: 40px; gap: 7px; white-space: normal; line-height: 1.25; } .ft-nav a svg { width: 13px; height: 13px; } .ft-bot { margin-top: 44px; gap: 0 20px; } .ft-bot span { width: 100%; margin-bottom: 4px; } .ft-bot::before { left: 20px; right: 20px; } }
