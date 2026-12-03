@@ -2,8 +2,6 @@
    and shadows come from the shared tokens (packages/ui-tokens/tokens.css,
    served as /tokens.css); the short names below are aliases for them. */
 @import url("/tokens.css");
-@import url("/foot.css");
-@import url("/head.css");
 :root {
   --bg: var(--aired-bg); --surface: var(--aired-surface); --surface-2: var(--aired-surface-2);
   --border: var(--aired-border); --border-2: var(--aired-border-strong);

@@ -1,7 +1,5 @@
 /* aired homepage. Self-contained: this page does not load site.css. Blues and greys
    are exact steps of Open Color; cream is #f8f5f0 and #f1ebe2. See DESIGN.md. */
-@import url("/foot.css");
-@import url("/head.css");
 /* Brand */
 :root{--primary:#1971c2;--main-action:#1971c2;--on-main-action:#ffffff;--main-action-hover:#1864ab;--ink:#212529;--muted:#343a40;--quiet:#495057;--background:#ffffff;--surface:#f6f6f8;--wash:#e7f5ff;--wash-line:#d0ebff;--warm:#f8f5ef;--warm-line:#ece6da;--footer:#faf9f7;--line:#e9ecef;--accent:#339af0;--ok:#15803d;--serif:Newsreader,Georgia,serif;--sans:Inter,-apple-system,sans-serif;--mono:'JetBrains Mono',monospace;--r-sm:8px;--r-md:14px;--r-lg:22px;--section:130px}
 
@@ -607,3 +605,4 @@ svg.ic{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-
 .in-sky .ft-btn{display:none!important}
 .sft.in-sky{padding-top:150px}
 @media(max-width:760px){.sft.in-sky{padding-top:120px}}
+.cmp0{color:#6b6459}.f5{color:#495057}

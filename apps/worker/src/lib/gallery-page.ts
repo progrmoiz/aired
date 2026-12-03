@@ -7,6 +7,7 @@
  * (lib/gallery.ts). No imports, so tests load it directly.
  */
 
+import { SITE_FOOTER } from "./site-footer.ts";
 import type { Cursor, GalleryItem } from "./gallery.ts";
 
 export type GalleryView = "new" | "trending";
@@ -176,6 +177,8 @@ export function galleryPage(input: GalleryPageInput): string {
   <link rel="icon" href="/favicon.ico" sizes="any" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/fonts/fonts.css" />
+  <link rel="stylesheet" href="/head.css" />
+  <link rel="stylesheet" href="/foot.css" />
   <link rel="stylesheet" href="/site.css" />
   ${STYLE}
 </head>
@@ -198,17 +201,7 @@ export function galleryPage(input: GalleryPageInput): string {
   ${more}
 </main>
 ${DIALOG}
-<footer class="sft">
-  <div class="ft-in">
-    <div class="ft-brand"><a class="logo" href="/" aria-label="aired home">${LOGO}aired</a><p>Send what you made as a link.</p><a class="ft-btn" href="/#publish">Publish a page</a></div>
-    <nav class="ft-nav" aria-label="Footer">
-      <div><p>Product</p><a href="/pricing">Pricing</a><a href="/docs">Docs</a><a href="/guides">Guides</a><a href="/templates">Templates</a></div>
-      <div><p>Gallery</p><a href="/gallery">Gallery</a><a href="/trending">Trending</a></div>
-      <div><p>Compare</p><a href="/alternatives">Alternatives</a></div>
-    </nav>
-  </div>
-  <div class="ft-bot"><span>© 2026 aired</span><a href="/abuse">Report abuse</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a></div>
-</footer>
+${SITE_FOOTER}
 ${SCRIPT}
 <script src="/app.js"></script>
 </body>

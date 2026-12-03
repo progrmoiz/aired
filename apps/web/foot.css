@@ -10,8 +10,8 @@
 .ft-brand p { margin: 16px 0 0; font: 400 30px/1.12 Newsreader, Georgia, serif; letter-spacing: -.03em; text-wrap: balance; }
 .sft .ft-btn { display: inline-flex; align-items: center; height: 46px; margin-top: 22px; padding: 0 22px; border-radius: 999px; background: #fff; color: #212529; font-weight: 500; font-size: 16px; transition: background .2s, transform .15s; } .sft .ft-btn:hover { background: #e7f5ff; } .sft .ft-btn:active { transform: scale(.97); }
 .ft-nav { position: static; transform: none; display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 32px 28px; font-size: 15px; color: #fff; }
-.ft-nav > div { display: flex; flex-direction: column; align-items: flex-start; }
-.ft-nav p { margin: 0 0 8px; font-weight: 500; color: #fff; }
+.ft-g > div { display: flex; flex-direction: column; align-items: flex-start; }
+.ft-g summary { margin: 0 0 8px; font-weight: 500; list-style: none; cursor: default; pointer-events: none; } .ft-g summary::-webkit-details-marker { display: none; }
 .ft-nav a { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; white-space: nowrap; } .ft-nav a svg { flex: none; width: 15px; height: 15px; }
 .ft-nav a:hover, .ft-bot a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .sft a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 4px; }
@@ -19,4 +19,14 @@
 .ft-bot::before { content: ""; position: absolute; left: 28px; right: 28px; top: 0; height: 1px; background: rgba(255, 255, 255, .26); }
 .ft-bot span { margin-right: auto; } .ft-bot a { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; } .ft-bot svg { width: 17px; height: 17px; }
 @media (max-width: 1080px) { .ft-in { grid-template-columns: 1fr; gap: 48px; } }
-@media (max-width: 760px) { .sft { padding-top: 320px; } .ft-in, .ft-bot { padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); } .ft-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 14px; font-size: 14.5px; } .ft-nav a { min-height: 40px; gap: 7px; white-space: normal; line-height: 1.25; } .ft-nav a svg { width: 13px; height: 13px; } .ft-bot { margin-top: 44px; gap: 0 20px; } .ft-bot span { width: 100%; margin-bottom: 4px; } .ft-bot::before { left: 20px; right: 20px; } }
+@media (max-width: 760px) {
+  .sft { padding-top: 320px; }
+  .ft-in, .ft-bot { padding-left: max(20px, env(safe-area-inset-left, 0px)); padding-right: max(20px, env(safe-area-inset-right, 0px)); }
+  .ft-nav { grid-template-columns: minmax(0, 1fr); gap: 0; font-size: 16px; border-top: 1px solid rgba(255, 255, 255, .26); }
+  .ft-g { border-bottom: 1px solid rgba(255, 255, 255, .26); } .ft-g:last-child { border-bottom: 0; }
+  .ft-g summary { display: flex; align-items: center; justify-content: space-between; min-height: 56px; margin: 0; font-size: 17px; cursor: pointer; pointer-events: auto; }
+  .ft-g summary::after { content: ""; width: 9px; height: 9px; margin: -5px 6px 0 0; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; } .ft-g[open] summary::after { margin-top: 4px; transform: rotate(225deg); }
+  .ft-g summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .ft-g > div { padding-bottom: 12px; } .ft-nav a { min-height: 44px; }
+  .ft-bot { margin-top: 12px; gap: 0 20px; } .ft-bot span { width: 100%; margin-bottom: 4px; } .ft-bot::before { left: 20px; right: 20px; } .ft-bot a { min-height: 44px; }
+}

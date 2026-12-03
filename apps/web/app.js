@@ -473,6 +473,15 @@
       document.addEventListener("keydown", function (e) { if (e.key === "Escape") menu.open = false; });
     }
 
+    // ── Footer groups: closed on phones, always open on wider screens ──
+    var groups = document.querySelectorAll(".ft-g");
+    if (groups.length && window.matchMedia) {
+      var phone = window.matchMedia("(max-width: 760px)");
+      var setGroups = function () { groups.forEach(function (g) { g.open = !phone.matches; }); };
+      setGroups();
+      if (phone.addEventListener) phone.addEventListener("change", setGroups);
+    }
+
     // ── "On this page" contents: mark the section being read ──
     var tocLinks = Array.prototype.slice.call(document.querySelectorAll(".toc a[href^='#']"));
     if (tocLinks.length) {
