@@ -4,6 +4,7 @@ import { generateOpaqueId, isValidUUID } from '@aired/core';
 import type { AppBindings } from '../types.js';
 import type { AuthState } from './sign-in.js';
 import { isAllowedReturn } from './return-path.js';
+import { refTag } from './ref-tag.ts';
 
 /**
  * What a sign-in on aired's own page is for (a return path, or the CLI's
@@ -32,6 +33,8 @@ export function cleanIntent(raw: unknown): SignInIntent | null {
   } else {
     out.return = typeof r.return === 'string' && isAllowedReturn(r.return) ? r.return : '/dashboard';
   }
+  const ref = refTag(r.ref);
+  if (ref !== null) out.ref = ref;
   return out;
 }
 

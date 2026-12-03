@@ -1957,8 +1957,17 @@ const OPERATIONS: Record<string, Op> = {
     summary: "Your account",
     tags: ["Account"],
     auth: ["apiKey", "cliSession", "session"],
-    ok: { description: "Profile, plan and limits.", schema: looseObject("id, login, email, name, plan, limits, billing, onboarding.") },
+    ok: { description: "Profile, plan and limits.", schema: looseObject("id, login, email, name, plan, limits, billing, onboarding; showBadge on Pro.") },
     errors: [401],
+  },
+  "PUT /api/me/badge": {
+    summary: "Show or hide the aired badge on your pages",
+    description: "Pro only, off by default. Covers every page in your own account; team pages and PDFs stay as they are. The website's session only.",
+    tags: ["Account"],
+    auth: ["session"],
+    body: obj({ show: { type: "boolean" } }, ["show"]),
+    ok: { description: "Saved.", schema: obj({ showBadge: { type: "boolean" } }) },
+    errors: [400, 401, 402, 403, 503],
   },
   "PUT /api/me/onboarding": {
     summary: "Answer the dashboard's first-run question",

@@ -16,6 +16,7 @@ import { newNonce } from '../lib/access-page.ts';
 import { loadUserRecord } from '../lib/user-record.js';
 import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
 import { siteOrigin } from '../lib/origin.ts';
+import { refTag } from '../lib/ref-tag.ts';
 
 /**
  * Sign-in through WorkOS AuthKit's hosted page, when WORKOS_CLIENT_ID and
@@ -91,7 +92,8 @@ authWorkos.get('/login', (c, next) => (workosEnabled(c.env) ? loginRateLimit(c, 
   if (existing !== null) return renderSignIn(c, existing.intent, { intentId: existing.id, error });
   // Already signed in on this browser: no second sign-in.
   if (error === null && webUser(c) !== null) return c.redirect(returnPath, 302);
-  return renderSignIn(c, { return: returnPath }, { error });
+  const ref = refTag(c.req.query('ref'));
+  return renderSignIn(c, { return: returnPath, ...(ref !== null ? { ref } : {}) }, { error });
 });
 
 /** Back to the page with a note. The intent cookie keeps what the sign-in was for. */
@@ -129,7 +131,7 @@ export async function startWorkosSignIn(c: Context<AppBindings>, authState: Auth
 }
 
 /** The aired account behind a WorkOS sign-in. Throws NoExistingAccountError (GitHub id unreadable, no account) or on failure. */
-async function accountFor(c: Context<AppBindings>, result: WorkosAuthResult) {
+async function accountFor(c: Context<AppBindings>, result: WorkosAuthResult, signupRef: string | null) {
   // A GitHub sign-in tells us the GitHub id (through the provider token),
   // which is how GitHub-era accounts are keyed. Without it a GitHub-era
   // account could be missed and a new one made in its place, so when the id
@@ -161,6 +163,7 @@ async function accountFor(c: Context<AppBindings>, result: WorkosAuthResult) {
     lastName: result.lastName,
     githubId,
     requireExisting: githubUnreadable,
+    signupRef,
   });
 }
 
@@ -195,7 +198,7 @@ authWorkos.get('/workos/callback', rateLimit(TIERS.oauth_init), async (c) => {
 
   let user;
   try {
-    user = await accountFor(c, auth.result);
+    user = await accountFor(c, auth.result, refTag(authState.ref));
   } catch (err) {
     if (err instanceof NoExistingAccountError) return failed(c, 'github_unavailable');
     console.error('Failed to resolve WorkOS user:', err instanceof Error ? err.message : String(err));

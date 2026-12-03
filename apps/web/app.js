@@ -6,9 +6,36 @@
   // ── Elements ──
   const form = document.getElementById("air-form");
   if (form) initForm();
+  initRefTag();
   initShared();
   initAgentMenu();
   initMotion();
+
+  // ── Link tag: which post or page sent this visit (?ref=x-launch) ──
+  // Passed on through the links clicked here, so a new account knows it.
+  // No cookie or storage: a link opened any other way just loses it.
+  // Same rule as the Worker's lib/ref-tag.ts.
+  function currentRef() {
+    var ref = new URLSearchParams(location.search).get("ref") || "";
+    return /^(?:x|reddit|hn|linkedin|youtube|tiktok|instagram|producthunt|discord|github|email|badge|embed|remix)(?:-[A-Za-z0-9_-]{1,40})?$/.test(ref) ? ref : "";
+  }
+
+  function initRefTag() {
+    var ref = currentRef();
+    if (!ref) return;
+    document.addEventListener("click", function (e) {
+      var a = e.target.closest && e.target.closest("a[href]");
+      if (!a) return;
+      var url;
+      try { url = new URL(a.href, location.href); } catch (err) { return; }
+      // aired's own pages only: not a published page, and not a jump within this one.
+      if (url.origin !== location.origin || /^\/(p|api|go|embed)\//.test(url.pathname)) return;
+      if (url.pathname === location.pathname && url.hash) return;
+      if (url.searchParams.has("ref")) return;
+      url.searchParams.set("ref", ref);
+      a.href = url.pathname + url.search + url.hash;
+    }, true);
+  }
 
   function initForm() {
   const htmlInput = document.getElementById("html-input");
@@ -761,7 +788,7 @@
           .then(function (res) { return res.json().catch(function () { return {}; }).then(function (body) { return { status: res.status, body: body }; }); })
           .then(function (r) {
             if (r.status === 200 && typeof r.body.url === "string" && /^https:\/\//.test(r.body.url)) { location.assign(r.body.url); return; }
-            if (r.status === 401 || r.status === 403) { location.href = "/auth/login?return=" + encodeURIComponent("/pricing"); return; }
+            if (r.status === 401 || r.status === 403) { location.href = "/auth/login?return=" + encodeURIComponent("/pricing") + (currentRef() ? "&ref=" + currentRef() : ""); return; }
             var err = r.body && r.body.error;
             var code = (err && err.code) || r.body.code;
             if (code === "already_pro") { location.href = "/dashboard"; return; }

@@ -37,7 +37,7 @@
     <p class="eyebrow">Legal</p>
     <h1>Privacy policy</h1>
     <p class="lede">Your pages are yours, and so is your data. We collect as little as we can to run aired, we say exactly what it is below, and <strong>we never sell it.</strong></p>
-    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy" aria-current="page">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: December 1, 2026</span></div>
+    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy" aria-current="page">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: December 3, 2026</span></div>
   </section>
 
   <div class="doc-grid tight">
@@ -102,6 +102,7 @@
       <li>Your name (and GitHub username, if you use GitHub), to show in your dashboard.</li>
       <li>Your primary email, only if it's verified and not a GitHub "noreply" address. Otherwise we store nothing. We use it to recognize your account. <strong>We don't send marketing email.</strong> If we ever send product news, you'll have to opt in. Link sends your receipts and billing emails.</li>
       <li>Your projects and the list of pages you own.</li>
+      <li>If you reached aired through a tagged link before making your account: the tag, such as "x-launch" for a post on X or "badge-abc123" for the aired badge on a page. It names the post or page that sent you. The tag is only in the link: we don't set a cookie or store anything in your browser for it.</li>
       <li>Which sign-in you used (email code, Google or GitHub), with its verified email if it gave one (same rule as above), so a later sign-in reaches the same account.</li>
       <li>If you create API keys: a one-way hash of each key (never the key itself), its first few characters so you can tell keys apart, its name, when it was created and last used, and when you revoked it.</li>
       <li>If you connect an app to aired over MCP (for example a chat assistant): which app, where it receives access, and when you approved it. Its access is stored as hashes.</li>
@@ -124,6 +125,7 @@
     <ul>
       <li>Add one to that page's view count, which the publisher sees.</li>
       <li>Add one to a site-wide count of views per country. The country comes from Cloudflare, which works it out from your connection (for example "DE"). That count doesn't record which page you opened.</li>
+      <li>If the link you opened has one of our tags (for example <code>?ref=x-launch</code>), add one to that day's count for the tag and page. Nothing about you is kept with it.</li>
       <li>Record the view for the publisher's analytics: which page, the day, your country, and the website that sent you, as its name only (for example "slack.com", never the full link). If you typed the link or came from an app that doesn't say, there's no website. Publishers on Pro see totals per day, country and website, never single visits.</li>
     </ul>
     <p>To show publishers which site sent their visitors, aired may fetch the small icon (favicon) of a site that sent visitors and keep a copy, so your browser never has to ask that site for it.</p>
@@ -138,7 +140,7 @@
     </ul>
     <p>We never store your IP address, your browser's full user agent, or a cookie for this. If your browser sends Do Not Track or Global Privacy Control, we still count the open (as we count views), and if you came through a recipient link or confirmed your email, the publisher still sees that it was you who opened it and when. We keep no time on page, slides, country or device for it. The publisher sees these records in their dashboard and can get an email when a page is opened; that email goes only to the publisher's own account email and carries no tracking pixels. Open records are kept 90 days, then deleted automatically, and go sooner when the page or the publisher's account is deleted. That includes the email of someone who opened a page shared with named people: if you have an aired account and delete it, we remove your email from these records at once; if you don't have one, it goes with the record after 90 days.</p>
     <p id="reading-map"><strong>How far you read.</strong> If the publisher is on Pro, the same script also notes which parts of the page you reached and how long each was on your screen. The parts are the page's headings (or its sections, or screen-height slices) with their titles as your browser saw them, and the time is seconds per part. We keep this as one row of totals for that page load, tied to the open record above, not a scroll-by-scroll trail. It isn't recorded at all if your browser sends Do Not Track or Global Privacy Control. It's deleted with the open after 90 days, or sooner when the page or the publisher's account is deleted.</p>
-    <p>A publisher's page can contain its own scripts, including its own analytics. Those belong to the publisher, not us. We don't add ads or trackers. The only thing we add, on Free pages, is the aired badge.</p>
+    <p>A publisher's page can contain its own scripts, including its own analytics. Those belong to the publisher, not us. We don't add ads or trackers. The only thing we add is the aired badge, on Free pages and on Pro pages whose owner keeps it on.</p>
 
     <h3 id="closing">When a page asks for your name, offers Accept or a booking button</h3>
     <p>A publisher on aired can turn on three things on a page. What each keeps:</p>
@@ -244,6 +246,7 @@
       <li><strong>Backups</strong>: we keep a nightly backup of page and account records for 30 days, and a copy of each expired page's file for 14 days after we delete it, only to recover from an outage or mistake. So something you delete can stay in a backup for up to 30 days before it's gone for good.</li>
       <li><strong>IP hashes for publishing limits</strong>: deleted within an hour after the limit window ends, so about two hours at most. Network hashes for limiting saves on a page: an hour.</li>
       <li><strong>View counts</strong>: as long as the page exists. The site-wide country tally holds no personal data.</li>
+      <li><strong>The tag your account came with</strong>: until you delete your account. The daily counts per tag and page hold no personal data and stay.</li>
       <li><strong>View analytics</strong> (page, day, country, referring website): three months, then deleted automatically.</li>
       <li><strong>Open records</strong> (page, recipient link or confirmed email, when, time on screen, slides, country, device type): 90 days, then deleted automatically, or sooner with the page or the publisher's account.</li>
       <li><strong>Leads and acceptance records</strong> (name, email, page, when; for an acceptance also the typed signature, page version and a keyed network hash): until the publisher deletes them, the page is deleted or moves to another account, or the publisher's account is deleted. Receipt PDFs go with their record.</li>

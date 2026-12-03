@@ -8,6 +8,8 @@ export type User = {
   name: string | null
   createdAt: string | null
   plan: string
+  /** Paid accounts: whether they keep the aired badge on their pages. Left out on Free. */
+  showBadge?: boolean
   /** The first-run question's answer: null when never asked; left out when the server couldn't read it. */
   onboarding?: { choice: OnboardingChoice; at: number } | null
 }

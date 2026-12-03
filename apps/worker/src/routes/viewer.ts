@@ -4,6 +4,10 @@ import type { AppBindings } from "../types.js";
 import { extractTitle, parseMetadata, serializeMetadata } from "@aired/core";
 import { getPageRow, updatePagePin } from "../lib/pages-store.ts";
 import { applyPageHeaders } from "../middleware/security.js";
+import { badgeRef, refTag } from "../lib/ref-tag.ts";
+import { countRefVisit } from "../lib/ref-store.ts";
+import { readShowBadge } from "../lib/badge-pref.ts";
+import { isBotAgent } from "../lib/opens.ts";
 import { countCountryView, countPageView } from "../lib/view-counts.ts";
 import { viewEvent, viewerCountry } from "../lib/view-event.ts";
 import { SANDBOX_SHIM, injectEarlyScript } from "../lib/sandbox-shim.js";
@@ -286,6 +290,15 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   if (counted !== null && !counted.counted) {
     return viewLimitReached();
   }
+  // Opened through a link we tagged (lib/ref-tag.ts): one more for that tag,
+  // page and day, here so a multi-file site's redirect counts once too. Not
+  // link-preview bots. A D1 error just leaves it uncounted.
+  const visitRef = embed ? null : refTag(new URL(c.req.url).searchParams.get("ref"));
+  if (visitRef !== null && !skipCount && counted !== null && !isBotAgent(c.req.header("User-Agent"))) {
+    c.executionCtx.waitUntil(
+      countRefVisit(c.env.DB, visitRef, id, Date.now()).catch((err) => console.error("ref visit count failed", { id, err: String(err) })),
+    );
+  }
   // A multi-file site (lib/site-store.ts): the view is counted, now into the
   // site's folder, where its relative links work, signed when it's gated.
   // A site locked to rooms always goes under a grant that says how the visitor came in: the room
@@ -381,8 +394,10 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   // Extract title from HTML for OG tags (linear: a crafted page can't make this slow).
   const pageTitle = extractTitle(html) || metadata.title || "Shared page";
 
-  // Pro owners get no badge. Anonymous pages skip the lookup; if it fails,
-  // show the badge rather than break the page.
+  // Pro owners get no badge unless they turned it on (lib/badge-pref.ts).
+  // Anonymous pages skip the lookup; if the plan can't be read, show the
+  // badge rather than break the page. If the choice can't, a Pro page stays
+  // without one.
   let badge = true;
   let plan: "free" | "pro" = "free";
   if (metadata.ownerId !== null) {
@@ -390,6 +405,13 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
       const ent = await getEntitlements(c.env, metadata.ownerId);
       badge = ent.badge;
       plan = ent.paid ? "pro" : "free";
+      // Not for a team's pages (a negative owner): the choice is a person's.
+      if (!badge && metadata.ownerId > 0) {
+        badge = await readShowBadge(c.env.DB, metadata.ownerId).catch((err) => {
+          console.error("badge choice read failed", { id, err: String(err) });
+          return false;
+        });
+      }
     } catch {
       badge = true;
     }
@@ -573,6 +595,11 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
       title: pageTitle,
       readCount: newReadCount,
       badge,
+      badgeRef: badgeRef({
+        pageId: id,
+        isPublic: !restricted && metadata.pin === null && metadata.reads === null && roomVisit === null && !rules.roomOnly && !leadGated(metadata),
+        visit: visitRef,
+      }),
       // Changes with every update and every thumbnail change, so previews fetch the new picture.
       imageVersion: imageVersion(versionFromEtag(obj.etag), metadata.thumb),
       pdfHref,

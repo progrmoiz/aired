@@ -587,3 +587,65 @@ test("signing out with the old cookie during a renewal's grace ends the renewed 
   assert.equal(renewalSuccessor("1"), null);
   assert.equal(renewalSuccessor(`${Date.now()}.00000000-0000-4000-8000-000000000000`), "00000000-0000-4000-8000-000000000000");
 });
+
+// --- The link tag a new account came with (lib/ref-tag.ts) ---
+
+/** Its own address, so the sign-in limits the tests above used up don't apply. */
+let lastIp = 0;
+const setupAt = () => {
+  const s = setup();
+  const ip = `203.0.113.${100 + ++lastIp}`;
+  return { ...s, get: (path: string, headers: Record<string, string> = {}) => s.get(path, { "CF-Connecting-IP": ip, ...headers }) };
+};
+
+const sourceOf = (s: ReturnType<typeof setup>, email: string) =>
+  (s.d1.raw.prepare("SELECT signup_source FROM users WHERE email = ?").get(email) as { signup_source: string | null } | undefined)?.signup_source;
+
+test("a new account keeps the link tag it came with, and sets no cookie for it", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setupAt();
+    const page = await s.get("/auth/login?return=/dashboard&ref=x-launch");
+    assert.ok(page.headers.getSetCookie().every((c) => !c.includes("x-launch")), "the tag is never in a cookie");
+    await authkitSignIn(s);
+    assert.equal(sourceOf(s, "kim@example.com"), "x-launch");
+  } finally {
+    w.restore();
+  }
+});
+
+test("a later sign-in never changes the tag, and an account made without one stays without", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setupAt();
+    await s.get("/auth/login?return=/dashboard");
+    await authkitSignIn(s);
+    assert.equal(sourceOf(s, "kim@example.com"), null);
+    const other = s.browser();
+    const at = { "CF-Connecting-IP": "203.0.113.200" };
+    await other.get("/auth/login?return=/dashboard&ref=x-launch", at);
+    const start = await other.get("/auth/start", at);
+    await other.get(`/auth/workos/callback?code=good-code&state=${new URL(start.headers.get("Location")!).searchParams.get("state")}`, at);
+    assert.equal(sourceOf(s, "kim@example.com"), null);
+  } finally {
+    w.restore();
+  }
+});
+
+test("a tag that isn't one of ours is dropped, and a failed save doesn't stop the sign-in", async () => {
+  const w = fakeWorkos();
+  try {
+    const s = setupAt();
+    await s.get("/auth/login?return=/dashboard&ref=kim%40example.com");
+    await authkitSignIn(s);
+    assert.equal(sourceOf(s, "kim@example.com"), null);
+
+    const t = setupAt();
+    t.d1.raw.exec("ALTER TABLE users DROP COLUMN signup_source");
+    await t.get("/auth/login?return=/dashboard&ref=x-launch");
+    const done = await authkitSignIn(t);
+    assert.equal(done.headers.get("Location"), "/dashboard");
+  } finally {
+    w.restore();
+  }
+});

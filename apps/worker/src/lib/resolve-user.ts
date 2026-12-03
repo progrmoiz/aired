@@ -9,6 +9,7 @@ import {
   linkIdentity,
   userHasIdentities,
 } from './users.js';
+import { saveSignupSource } from './ref-store.ts';
 
 /**
  * Turn a sign-in into an aired account (blueprint Task 3.1). The decision is
@@ -66,6 +67,8 @@ export type WorkosProfile = {
    * account may be used (a new one could split a GitHub-era account).
    */
   requireExisting?: boolean;
+  /** The link tag this sign-in came with (lib/ref-tag.ts), saved only on a new account. */
+  signupRef?: string | null;
 };
 
 /** resolveWorkosUser found no existing account and wasn't allowed to make one. */
@@ -141,6 +144,7 @@ export async function resolveWorkosUser(env: Env, profile: WorkosProfile): Promi
     // An unverified address isn't stored as the account's email.
     const login = loginFor(verifiedEmail, name);
     user = { id: await createUser(env.DB, { login, email: verifiedEmail, name }, now), login, email: verifiedEmail, name };
+    if (profile.signupRef) await saveSignupSource(env.DB, user.id, profile.signupRef);
   }
 
   // The GitHub id signs in as this account the legacy GitHub way too. It goes

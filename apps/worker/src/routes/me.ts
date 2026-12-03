@@ -17,7 +17,7 @@ import { requireCsrfHeader } from '../middleware/csrf.js';
 import { rateLimit } from '../middleware/rate-limit.js';
 import { TIERS } from '../lib/rate-limit-tiers.js';
 import { clearSessionCookie, readSessionCookie, readWorkosSessionCookie, clearWorkosSessionCookie } from '../lib/cookies.js';
-import { billingEnabled, getEntitlements, isEntitled } from '../lib/entitlements.js';
+import { billingEnabled, getEntitlements, isEntitled, planLimitError } from '../lib/entitlements.js';
 import { getCustomerId, getSubscription } from '../lib/billing/store.js';
 import { blocksAccountDeletion, deleteAccountRows } from '../lib/billing/forget.js';
 import { forgetAccountReceipts } from '../lib/closing-receipt.ts';
@@ -67,6 +67,8 @@ import { loadPage, refreshCache, type LoadedPage } from '../lib/page-write.ts';
 import { pageViewCounts, viewCountOf } from '../lib/view-counts.ts';
 import { responseCounts } from '../lib/collect-store.ts';
 import { apiError } from '../lib/errors.ts';
+import { siteOrigin } from '../lib/origin.ts';
+import { readShowBadge, saveShowBadge } from '../lib/badge-pref.ts';
 import { isOnboardingChoice, readOnboarding, saveOnboarding, type Onboarding } from '../lib/onboarding.ts';
 import { formsFor, kindsFor, pinsFor } from '../lib/library-store.ts';
 import { pendingAccountRevokes, sendRevokes, type PendingRevoke } from '../lib/source-revoke.ts';
@@ -104,10 +106,11 @@ me.get('/', async (c) => {
   }
 
   // Plan from KV (getEntitlements); billing details from D1, read only when billing is on.
-  const [ent, sub, onboarding] = await Promise.all([
+  const [ent, sub, onboarding, showBadge] = await Promise.all([
     getEntitlements(c.env, user.id),
     billingEnabled(c.env) ? readSubscription(c.env.DB, user.id) : Promise.resolve(null),
     readOnboardingSafe(c.env.DB, user.id),
+    readShowBadgeSafe(c.env.DB, user.id),
   ]);
 
   return c.json({
@@ -129,6 +132,8 @@ me.get('/', async (c) => {
     // null: never asked, so the dashboard asks once. Left out when D1 can't
     // be read, so an outage never puts the question in front of everyone.
     ...(onboarding === undefined ? {} : { onboarding }),
+    // Paid accounts choose; a Free page always has the badge. Left out when D1 can't be read.
+    ...(ent.paid && showBadge !== undefined ? { showBadge } : {}),
   });
 });
 
@@ -140,6 +145,37 @@ async function readOnboardingSafe(db: D1Database, uid: number): Promise<Onboardi
     return undefined;
   }
 }
+
+async function readShowBadgeSafe(db: D1Database, uid: number): Promise<boolean | undefined> {
+  try {
+    return await readShowBadge(db, uid);
+  } catch (err) {
+    console.error({ event: 'me_show_badge_read_failed', uid, error: err instanceof Error ? err.message : String(err) });
+    return undefined;
+  }
+}
+
+// PUT /api/me/badge {show} — show the aired badge on a paid account's own
+// pages (lib/badge-pref.ts). The website only.
+me.put('/badge', requireWebSession, requireCsrfHeader, async (c) => {
+  const user = c.get('user')!;
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return apiError(c, 400, 'invalid_json', 'Invalid JSON body');
+  }
+  const show = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).show : undefined;
+  if (typeof show !== 'boolean') return apiError(c, 400, 'invalid_input', 'show must be true or false', { field: 'show' });
+  if (!(await getEntitlements(c.env, user.id)).paid) return c.json(planLimitError('badge', siteOrigin(c.env)), 402);
+  try {
+    await saveShowBadge(c.env.DB, user, show, Date.now());
+    return c.json({ showBadge: show });
+  } catch (err) {
+    console.error({ event: 'me_show_badge_save_failed', uid: user.id, error: err instanceof Error ? err.message : String(err) });
+    return apiError(c, 503, 'unavailable', 'Could not save that. Please try again.');
+  }
+});
 
 // PUT /api/me/onboarding {choice} — remember the answer to the dashboard's
 // "How do you make pages?" question, so it shows once. The website only.

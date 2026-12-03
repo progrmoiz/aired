@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { AppBindings } from '../types.js';
+import { refTag } from '../lib/ref-tag.ts';
 import { TEMPLATE_RETURN } from '../lib/return-path.ts';
 
 const dashboard = new Hono<AppBindings>();
@@ -11,7 +12,8 @@ dashboard.get('/dashboard', async (c) => {
   if (user === null || user === undefined) {
     // From aired.sh/templates: come back to the same template after signing in.
     const template = `/dashboard?template=${c.req.query('template') ?? ''}`;
-    return c.redirect(`/auth/login?return=${TEMPLATE_RETURN.test(template) ? encodeURIComponent(template) : '/dashboard'}`, 302);
+    const ref = refTag(c.req.query('ref'));
+    return c.redirect(`/auth/login?return=${TEMPLATE_RETURN.test(template) ? encodeURIComponent(template) : '/dashboard'}${ref !== null ? `&ref=${ref}` : ''}`, 302);
   }
 
   if (c.env.ASSETS) {

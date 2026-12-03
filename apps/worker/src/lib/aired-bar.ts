@@ -6,7 +6,8 @@
  * behind it and switches between a dark glass style (on dark pages, the
  * default) and a light one (on light pages), so it never looks pasted on.
  * Hover (or tap, on touch screens) reveals the view count and a report link.
- * Pages owned by a Pro account get the OG tags only (badge: false).
+ * Pages owned by a Pro account get the OG tags only (badge: false), unless
+ * the owner turned the badge on (lib/badge-pref.ts).
  *
  * When the owner lets viewers download (allow_pdf, lib/pdf-export.ts), the
  * badge gets a "Download" menu, always visible: PDF, PNG, PowerPoint for
@@ -29,7 +30,9 @@ export interface AiredBarOptions {
   id: string;
   title: string;
   readCount: number;
-  /** Show the badge. Defaults to true; false for pages owned by a Pro account. */
+  /** The badge link's ?ref= (lib/ref-tag.ts badgeRef). Defaults to "badge". */
+  badgeRef?: string;
+  /** Show the badge. Defaults to true; false for pages owned by a Pro account that hasn't turned it on. */
   badge?: boolean;
   /** Added to the og:image URL as ?v= (og-shot.ts versionFromEtag). */
   imageVersion?: string;
@@ -63,7 +66,7 @@ export interface AiredBarOptions {
   pagesOrigin?: string;
 }
 
-export const badgeHref = (origin: string): string => `${origin}/?ref=badge`;
+export const badgeHref = (origin: string, ref = "badge"): string => `${origin}/?ref=${encodeURIComponent(ref)}`;
 export const OG_DESCRIPTION = "Shared with aired. Turn HTML into a link anyone can open.";
 
 export function injectAiredBar(html: string, opts: AiredBarOptions): string {
@@ -295,7 +298,7 @@ export const COUNTDOWN_SCRIPT = `<script>
 })();
 </script>`;
 
-export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall, expiresAt, anonymous, nowMs, pagesOrigin }: AiredBarOptions): string {
+export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appInstall, expiresAt, anonymous, nowMs, pagesOrigin, badgeRef }: AiredBarOptions): string {
   const countdown = typeof expiresAt === "string" ? renderCountdown(origin, expiresAt, anonymous === true, nowMs ?? Date.now()) : "";
   const views = `${readCount.toLocaleString("en-US")} view${readCount !== 1 ? "s" : ""}`;
   return `
@@ -364,7 +367,7 @@ export function renderAiredBar({ origin, id, readCount, pdfHref, downloads, appI
   @media print { #__aired-bar { display: none; } }
 </style>
 <div id="__aired-bar" role="complementary" aria-label="Shared with aired">
-  <a href="${badgeHref(origin)}" target="_blank" rel="noopener" class="__aired-brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Shared with <b>aired</b></span></a>${countdown !== "" ? `
+  <a href="${badgeHref(origin, badgeRef)}" target="_blank" rel="noopener" class="__aired-brand"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="9" cy="23" r="3.5" fill="currentColor"/><path d="M9 13a10 10 0 0 1 10 10M9 6a17 17 0 0 1 17 17" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><span>Shared with <b>aired</b></span></a>${countdown !== "" ? `
   ${countdown}` : ""}${downloads !== undefined && downloads.length > 0 ? `
   ${renderDownloadMenu(downloads, false)}` : pdfHref ? `
   <a href="${escapeAttr(pdfHref)}" rel="nofollow" class="__aired-pdf" aria-label="Download this page as a PDF">${PDF_ICON}<span>PDF</span></a>` : ""}

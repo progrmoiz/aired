@@ -108,7 +108,7 @@ export function entitlementsFor(state: SubscriptionState | null, now: Date): Ent
 
 /** Body of the 402 a signed-in user gets when a free-plan limit blocks the request. */
 export function planLimitError(
-  limit: 'page_size' | 'publish_rate' | 'analytics' | 'slide_analytics' | 'responses' | 'live_data' | 'page_db' | 'access_people' | 'access_domains' | 'recipient_links' | 'open_alerts' | 'open_details' | 'design_systems' | 'live_pages' | 'protected_pages' | 'document_size' | 'document_pages' | 'rooms' | 'room_items' | 'room_people' | 'custom_domains' | 'accept' | 'lead_capture' | 'alert_channels' | 'reading_map',
+  limit: 'badge' | 'page_size' | 'publish_rate' | 'analytics' | 'slide_analytics' | 'responses' | 'live_data' | 'page_db' | 'access_people' | 'access_domains' | 'recipient_links' | 'open_alerts' | 'open_details' | 'design_systems' | 'live_pages' | 'protected_pages' | 'document_size' | 'document_pages' | 'rooms' | 'room_items' | 'room_people' | 'custom_domains' | 'accept' | 'lead_capture' | 'alert_channels' | 'reading_map',
   origin: string,
   ref?: string,
 ): { error: string; code: 'plan_limit'; limit: string; upgrade_url: string } {

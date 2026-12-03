@@ -24,9 +24,10 @@ export function constantTimeEqual(a: string, b: string): boolean {
 
 /**
  * What a sign-in was started for. `remember` false: a short session for a
- * shared computer (lib/session-lifetime.ts); missing means remembered.
+ * shared computer (lib/session-lifetime.ts); missing means remembered. `ref`:
+ * the link tag it came with (lib/ref-tag.ts), kept only if it makes an account.
  */
-export type AuthState = { port?: number; client_state?: string; return?: string; remember?: boolean };
+export type AuthState = { port?: number; client_state?: string; return?: string; remember?: boolean; ref?: string };
 
 export type SignedInAccount = { id: number; login: string; email: string | null; name: string | null };
 

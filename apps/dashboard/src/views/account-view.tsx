@@ -8,6 +8,7 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { UserBadge } from '@/components/account-menu'
+import { BadgeCard } from '@/components/badge-card'
 import { CustomDomainCard } from '@/components/custom-domain-card'
 import { ViewHeader } from '@/components/common'
 import { type Page, type User, SIGN_IN, afterSignOut, initialOf, mutate, readJson, signOut as signOutNow } from '@/lib/api'
@@ -43,6 +44,8 @@ export function AccountView({ user, pages = [] }: { user: User | null; pages?: P
       </Card>
 
       <CustomDomainCard pages={pages} />
+
+      {user?.showBadge !== undefined && <BadgeCard initial={user.showBadge} />}
 
       <Card className="gap-3 px-5 py-5">
         <div>
