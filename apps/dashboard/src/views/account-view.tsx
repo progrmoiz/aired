@@ -14,7 +14,7 @@ import { ViewHeader } from '@/components/common'
 import { type Page, type User, SIGN_IN, afterSignOut, initialOf, mutate, readJson, signOut as signOutNow } from '@/lib/api'
 import { formatDate } from '@/lib/format'
 
-export function AccountView({ user, pages = [] }: { user: User | null; pages?: Page[] }) {
+export function AccountView({ user, pages = [], onBadgeSaved }: { user: User | null; pages?: Page[]; onBadgeSaved: (show: boolean) => void }) {
   const [signingOut, setSigningOut] = useState(false)
   const signOut = async () => {
     setSigningOut(true)
@@ -45,7 +45,7 @@ export function AccountView({ user, pages = [] }: { user: User | null; pages?: P
 
       <CustomDomainCard pages={pages} />
 
-      {user?.showBadge !== undefined && <BadgeCard initial={user.showBadge} />}
+      {user?.showBadge !== undefined && <BadgeCard on={user.showBadge} onSaved={onBadgeSaved} />}
 
       <Card className="gap-3 px-5 py-5">
         <div>

@@ -1962,7 +1962,7 @@ const OPERATIONS: Record<string, Op> = {
   },
   "PUT /api/me/badge": {
     summary: "Show or hide the aired badge on your pages",
-    description: "Pro only, off by default. Covers every page in your own account; team pages and PDFs stay as they are. The website's session only.",
+    description: "Pro only, off by default. Covers every page in your own account; team pages and PDF exports stay as they are. The website's session only.",
     tags: ["Account"],
     auth: ["session"],
     body: obj({ show: { type: "boolean" } }, ["show"]),

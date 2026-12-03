@@ -232,7 +232,7 @@ export function oembedDiscoveryTags(origin: string, id: string, title: string): 
 
 /**
  * The small link in the corner of a Free owner's (or an anonymous) embed.
- * Pro embeds have none. Quieter than the page's badge: no view count, no
+ * Pro embeds have none unless the owner turned the badge on. Quieter than the page's badge: no view count, no
  * menu, and it fades back after a moment.
  */
 export function renderEmbedBadge(origin: string): string {

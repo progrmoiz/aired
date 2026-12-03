@@ -1,3 +1,4 @@
+import { refTag } from '../lib/ref-tag.ts';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { AppBindings } from '../types.js';
@@ -645,13 +646,14 @@ async function endProForRiskEvent(c: Context<AppBindings>, evt: WebhookEvent): P
 
 // GET /upgrade?interval=year|month — sign in if needed, then go to Stripe Checkout.
 upgrade.get('/upgrade', rateLimit(TIERS.billing), async (c) => {
-  if (!billingEnabled(c.env)) return c.redirect('/pricing', 302);
+  const ref = refTag(c.req.query('ref'));
+  if (!billingEnabled(c.env)) return c.redirect(ref !== null ? `/pricing?ref=${ref}` : '/pricing', 302);
   const interval = upgradeInterval(c.req.query('interval'));
 
   const user = c.get('user');
   if (!user) {
     const back = `/upgrade?interval=${interval}`;
-    return c.redirect(`/auth/login?return=${encodeURIComponent(back)}`, 302);
+    return c.redirect(`/auth/login?return=${encodeURIComponent(back)}${ref !== null ? `&ref=${ref}` : ''}`, 302);
   }
   // Billing is for a person on the website: not a CLI token, an API key or a connected app.
   if (c.get('via') !== 'cookie') {

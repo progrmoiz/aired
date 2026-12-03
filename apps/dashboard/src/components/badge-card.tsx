@@ -5,8 +5,7 @@ import { toast } from 'sonner'
 import { Card } from '@/components/ui/card'
 import { mutate, readJson } from '@/lib/api'
 
-export function BadgeCard({ initial }: { initial: boolean }) {
-  const [on, setOn] = useState(initial)
+export function BadgeCard({ on, onSaved }: { on: boolean; onSaved: (show: boolean) => void }) {
   const [saving, setSaving] = useState(false)
 
   async function toggle(show: boolean) {
@@ -19,7 +18,7 @@ export function BadgeCard({ initial }: { initial: boolean }) {
         toast.error(typeof err === 'string' ? err : err?.message ?? 'Could not save. Try again.')
         return
       }
-      setOn(show)
+      onSaved(show)
       toast.success(show ? 'The badge is on your pages' : 'The badge is off your pages')
     } catch {
       toast.error('Could not save. Check your connection and try again.')
@@ -40,7 +39,7 @@ export function BadgeCard({ initial }: { initial: boolean }) {
         <input type="checkbox" className="mt-0.5 size-4 accent-foreground" checked={on} disabled={saving} onChange={(e) => void toggle(e.target.checked)} />
         <span className="min-w-0">
           <span className="block text-sm">Show the aired badge on my pages</span>
-          <span className="block text-xs text-subtle">Covers every page in your own account, old and new. PDFs and team pages stay as they are.</span>
+          <span className="block text-xs text-subtle">Covers every page in your own account, old and new. PDF exports and team pages stay as they are.</span>
         </span>
       </label>
     </Card>

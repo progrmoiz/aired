@@ -36,15 +36,15 @@ async function setupViewer() {
   const app = new Hono();
   app.use("*", async (c, next) => { c.set("user" as never, null as never); c.set("via" as never, null as never); c.set("requestId" as never, "test" as never); await next(); });
   app.route("/", viewer);
-  const open = async (path: string, ua = CHROME) => {
+  const open = async (path: string, ua = CHROME, extra: Record<string, string> = {}) => {
     const pending: Promise<unknown>[] = [];
-    const res = await app.request(`https://aired.test${path}`, { headers: { "User-Agent": ua, "CF-Connecting-IP": "198.51.100.7" } }, env as never, { waitUntil(p: Promise<unknown>) { pending.push(p); }, passThroughOnException() {} } as never);
+    const res = await app.request(`https://aired.test${path}`, { headers: { "User-Agent": ua, "CF-Connecting-IP": "198.51.100.7", ...extra } }, env as never, { waitUntil(p: Promise<unknown>) { pending.push(p); }, passThroughOnException() {} } as never);
     const html = await res.text();
     await Promise.all(pending);
     return { status: res.status, html };
   };
   const badgeLink = (html: string) => /href="https:\/\/aired\.test\/\?ref=([^"]*)"/.exec(html)?.[1] ?? null;
-  return { db, raw, add, open, badgeLink, kv };
+  return { db, raw, env, add, open, badgeLink, kv };
 }
 
 test("a Pro page has no badge until its owner turns it on, and loses it again when they turn it off", async () => {
@@ -53,7 +53,7 @@ test("a Pro page has no badge until its owner turns it on, and loses it again wh
   const me = { id: 7, login: "u7", email: null, name: null };
   assert.equal(t.badgeLink((await t.open("/p/propage")).html), null);
   await saveShowBadge(t.db, me, true, Date.now());
-  assert.equal(t.badgeLink((await t.open("/p/propage")).html), "badge-propage");
+  assert.equal(t.badgeLink((await t.open("/p/propage")).html), "badge");
   await saveShowBadge(t.db, me, false, Date.now());
   assert.equal(t.badgeLink((await t.open("/p/propage")).html), null);
 });
@@ -65,7 +65,7 @@ test("one account's choice doesn't reach another's pages, and Free pages keep th
   await t.add("free", 9);
   await saveShowBadge(t.db, { id: 7, login: "u7", email: null, name: null }, true, Date.now());
   assert.equal(t.badgeLink((await t.open("/p/other")).html), null);
-  assert.equal(t.badgeLink((await t.open("/p/free")).html), "badge-free");
+  assert.equal(t.badgeLink((await t.open("/p/free")).html), "badge");
 });
 
 test("if the choice can't be read, the Pro page opens without a badge", async () => {
@@ -77,20 +77,25 @@ test("if the choice can't be read, the Pro page opens without a badge", async ()
   assert.equal(t.badgeLink(r.html), null);
 });
 
-test("a tagged visit counts once, hands its tag to the badge, and skips link previews and unknown tags", async () => {
+test("a tagged visit counts once and hands its tag to the badge; bots, prefetches, embeds and other tags don't", async () => {
   const t = await setupViewer();
   await t.add("free", 9);
-  const visits = () => t.raw.prepare("SELECT tag, page_id, visits FROM ref_visits").all().map((r) => ({ ...(r as object) }));
+  t.raw.exec("INSERT INTO ref_tags (tag, created_at) VALUES ('x-launch', '2026-12-03')");
   assert.equal(t.badgeLink((await t.open("/p/free?ref=x-launch")).html), "x-launch");
   await t.open("/p/free?ref=x-launch", "Twitterbot/1.0");
-  assert.equal(t.badgeLink((await t.open("/p/free?ref=%22%3E%3Cscript%3E")).html), "badge-free");
-  assert.deepEqual(visits(), [{ tag: "x-launch", page_id: "free", visits: 1 }]);
+  await t.open("/p/free?ref=x-launch", CHROME, { "Sec-Purpose": "prefetch" });
+  await t.open("/embed/free?ref=x-launch");
+  for (const other of ["x-notmade", "email-jane-doe", "%22%3E%3Cscript%3E"]) assert.equal(t.badgeLink((await t.open(`/p/free?ref=${other}`)).html), "badge");
+  assert.deepEqual(t.raw.prepare("SELECT tag, visits FROM ref_visits").all().map((r) => ({ ...(r as object) })), [{ tag: "x-launch", visits: 1 }]);
 });
 
-test("the badge never names a page with a view limit", async () => {
+test("a team's pages never follow a person's choice", async () => {
   const t = await setupViewer();
-  await t.add("limited", 9, { reads: 50 });
-  assert.equal(t.badgeLink((await t.open("/p/limited")).html), "badge");
+  t.raw.exec("INSERT INTO users (id, login, created_at, show_badge) VALUES (-5, 'x', '2026-12-03', 1)");
+  await t.add("teampage", -5);
+  (t.env as Record<string, unknown>).TEAM_PLAN_ENABLED = "1";
+  t.raw.exec("PRAGMA foreign_keys = OFF; INSERT INTO workspaces (id, slug, name, plan, primary_owner_id, created_at) VALUES (5, 'acme', 'Acme', 'team', 7, 0)");
+  assert.equal(t.badgeLink((await t.open("/p/teampage")).html), null);
 });
 
 test("PUT /api/me/badge saves a paid account's choice and /api/me shows it", async () => {
@@ -113,4 +118,17 @@ test("a Free account has no choice to make", async () => {
   Object.assign(s.env, { BILLING_ENABLED: "1" });
   assert.equal("showBadge" in ((await (await s.call("/api/me", { headers: web })).json()) as Json), false);
   assert.equal((await s.post("/api/me/badge", { show: false }, web, "PUT")).status, 402);
+});
+
+test("Get Pro keeps the link tag through sign-in", async () => {
+  const { upgrade } = await import("../src/routes/billing.ts");
+  const app = new Hono();
+  app.use("*", async (c, next) => { c.set("user" as never, null as never); c.set("requestId" as never, "test" as never); await next(); });
+  app.route("/", upgrade as never);
+  const go = async (path: string, env: Json) =>
+    (await app.request(`https://aired.test${path}`, { headers: { "CF-Connecting-IP": "203.0.113.77" } }, { PAGES_KV: { async get() { return null; }, async put() {} }, ...env } as never, { waitUntil() {}, passThroughOnException() {} } as never)).headers.get("Location");
+  const login = "/auth/login?return=%2Fupgrade%3Finterval%3Dyear";
+  assert.equal(await go("/upgrade?interval=year&ref=x-launch", { BILLING_ENABLED: "1" }), `${login}&ref=x-launch`);
+  assert.equal(await go("/upgrade?interval=year&ref=a%26b", { BILLING_ENABLED: "1" }), login);
+  assert.equal(await go("/upgrade?ref=x-launch", {}), "/pricing?ref=x-launch");
 });

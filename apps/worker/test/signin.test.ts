@@ -594,6 +594,7 @@ test("signing out with the old cookie during a renewal's grace ends the renewed 
 let lastIp = 0;
 const setupAt = () => {
   const s = setup();
+  s.d1.raw.exec("INSERT INTO ref_tags (tag, created_at) VALUES ('x-launch', '2026-12-03')");
   const ip = `203.0.113.${100 + ++lastIp}`;
   return { ...s, get: (path: string, headers: Record<string, string> = {}) => s.get(path, { "CF-Connecting-IP": ip, ...headers }) };
 };
@@ -632,11 +633,11 @@ test("a later sign-in never changes the tag, and an account made without one sta
   }
 });
 
-test("a tag that isn't one of ours is dropped, and a failed save doesn't stop the sign-in", async () => {
+test("a tag we didn't make is dropped, and a failed save doesn't stop the sign-in", async () => {
   const w = fakeWorkos();
   try {
     const s = setupAt();
-    await s.get("/auth/login?return=/dashboard&ref=kim%40example.com");
+    await s.get("/auth/login?return=/dashboard&ref=email-kim");
     await authkitSignIn(s);
     assert.equal(sourceOf(s, "kim@example.com"), null);
 

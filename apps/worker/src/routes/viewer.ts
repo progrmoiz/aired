@@ -4,10 +4,9 @@ import type { AppBindings } from "../types.js";
 import { extractTitle, parseMetadata, serializeMetadata } from "@aired/core";
 import { getPageRow, updatePagePin } from "../lib/pages-store.ts";
 import { applyPageHeaders } from "../middleware/security.js";
-import { badgeRef, refTag } from "../lib/ref-tag.ts";
-import { countRefVisit } from "../lib/ref-store.ts";
+import { countRefVisit, registeredTag } from "../lib/ref-store.ts";
 import { readShowBadge } from "../lib/badge-pref.ts";
-import { isBotAgent } from "../lib/opens.ts";
+import { isBotAgent, isPrefetch } from "../lib/opens.ts";
 import { countCountryView, countPageView } from "../lib/view-counts.ts";
 import { viewEvent, viewerCountry } from "../lib/view-event.ts";
 import { SANDBOX_SHIM, injectEarlyScript } from "../lib/sandbox-shim.js";
@@ -290,13 +289,13 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
   if (counted !== null && !counted.counted) {
     return viewLimitReached();
   }
-  // Opened through a link we tagged (lib/ref-tag.ts): one more for that tag,
-  // page and day, here so a multi-file site's redirect counts once too. Not
-  // link-preview bots. A D1 error just leaves it uncounted.
-  const visitRef = embed ? null : refTag(new URL(c.req.url).searchParams.get("ref"));
-  if (visitRef !== null && !skipCount && counted !== null && !isBotAgent(c.req.header("User-Agent"))) {
+  // Opened through a link we tagged (lib/ref-store.ts): one more for that tag
+  // today, here so a multi-file site's redirect counts once too. Not
+  // link-preview bots or prefetches. A D1 error just leaves it uncounted.
+  const visitRef = embed ? null : await registeredTag(c.env.DB, new URL(c.req.url).searchParams.get("ref"));
+  if (visitRef !== null && !skipCount && counted !== null && !isBotAgent(c.req.header("User-Agent")) && !isPrefetch(c.req.raw.headers)) {
     c.executionCtx.waitUntil(
-      countRefVisit(c.env.DB, visitRef, id, Date.now()).catch((err) => console.error("ref visit count failed", { id, err: String(err) })),
+      countRefVisit(c.env.DB, visitRef, Date.now()).catch((err) => console.error("ref visit count failed", { id, err: String(err) })),
     );
   }
   // A multi-file site (lib/site-store.ts): the view is counted, now into the
@@ -595,11 +594,7 @@ export async function servePage(c: Context<AppBindings>, embed: boolean, id: str
       title: pageTitle,
       readCount: newReadCount,
       badge,
-      badgeRef: badgeRef({
-        pageId: id,
-        isPublic: !restricted && metadata.pin === null && metadata.reads === null && roomVisit === null && !rules.roomOnly && !leadGated(metadata),
-        visit: visitRef,
-      }),
+      badgeRef: visitRef ?? undefined,
       // Changes with every update and every thumbnail change, so previews fetch the new picture.
       imageVersion: imageVersion(versionFromEtag(obj.etag), metadata.thumb),
       pdfHref,

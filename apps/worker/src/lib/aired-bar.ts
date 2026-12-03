@@ -16,7 +16,8 @@
  * its own in the same corner. Neither is printed or drawn in exports.
  *
  * At /embed/:id (lib/embed.ts) the page gets neither: a quieter
- * "Made with aired" link on Free and anonymous pages, nothing on Pro.
+ * "Made with aired" link on Free and anonymous pages, nothing on Pro unless the
+ * owner turned the badge on.
  */
 
 import { embedHeadTags, renderEmbedBadge } from "./embed.ts";
@@ -30,7 +31,7 @@ export interface AiredBarOptions {
   id: string;
   title: string;
   readCount: number;
-  /** The badge link's ?ref= (lib/ref-tag.ts badgeRef). Defaults to "badge". */
+  /** The badge link's ?ref= the tagged post that brought the visitor (lib/ref-store.ts). Defaults to "badge"; never names the page. */
   badgeRef?: string;
   /** Show the badge. Defaults to true; false for pages owned by a Pro account that hasn't turned it on. */
   badge?: boolean;

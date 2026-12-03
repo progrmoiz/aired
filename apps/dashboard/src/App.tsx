@@ -103,6 +103,10 @@ export default function App() {
     setUser((u) => (u ? { ...u, onboarding: { choice, at: Date.now() } } : u))
   }, [])
 
+  const badgeSaved = useCallback((show: boolean) => {
+    setUser((u) => (u ? { ...u, showBadge: show } : u))
+  }, [])
+
   const removePage = useCallback((id: string) => {
     setPages((p) => (p.status === 'ready' ? { ...p, pages: p.pages.filter((x) => x.id !== id) } : p))
   }, [])
@@ -191,7 +195,7 @@ export default function App() {
         {view === 'share' && <PageView sub={sub} section="access" pages={pages} reload={reloadPages} isPro={plan.loaded && plan.isPro} teamEnabled={teamEnabled} />}
         {view === 'connect' && <ConnectView onSetup={openSetup} sub={sub} />}
         {view === 'billing' && <BillingView {...planApi} />}
-        {view === 'account' && <AccountView user={user} pages={pages.status === 'ready' ? pages.pages : []} />}
+        {view === 'account' && <AccountView user={user} pages={pages.status === 'ready' ? pages.pages : []} onBadgeSaved={badgeSaved} />}
         {view === 'brand' && <DesignSystemsView sub={sub} />}
         {view === 'transfer' && <TransferView onAccepted={reloadPages} />}
         {view === 'rooms' && <RoomsView sub={sub} pages={pages} />}
