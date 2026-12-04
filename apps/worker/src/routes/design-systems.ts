@@ -54,6 +54,19 @@ import { getEntitlements, planLimitError, billingEnabled } from "../lib/entitlem
 import { loadUserRecord } from "../lib/user-record.ts";
 import { dohResolver } from "../lib/source-net.ts";
 import { ownHosts } from "../lib/source-runner.ts";
+// History, the lastChange stamp and "kept in code" (lib/ds-versions.ts, routes/ds-versions.ts).
+import {
+  changeMeta,
+  checkMessage,
+  checkVia,
+  codeModeRefusal,
+  getSystemVersion,
+  lastChangeOut,
+  recordSafely,
+  snapshotComponents,
+  snapshotTokens,
+  type ChangeMeta,
+} from "../lib/ds-versions.ts";
 
 /**
  * Design systems (lib/design-system.ts): several per account, one default.
@@ -132,6 +145,9 @@ export function systemSummary(origin: string, s: DesignSystem) {
     book_url: bookUrl(origin, s),
     share_url: shareUrl(origin, s),
     updated_at: new Date(s.updatedAt).toISOString(),
+    // History (lib/ds-versions.ts): who changed it last and where it's edited.
+    last_change: lastChangeOut(s.lastChange),
+    editing: s.editing,
   };
 }
 
@@ -231,6 +247,37 @@ async function writeLogos(c: C, o: KitOwner, id: string, logos: Array<[LogoVaria
   }
 }
 
+// --- History, the lastChange stamp and "kept in code" (lib/ds-versions.ts) ----------------
+
+/** Who is changing a system and how, from the request and the body's message and via; a 400 when they're malformed. */
+export async function changeOf(c: C, b: Record<string, unknown>, extra: { restoredFrom?: number | null; message?: string | null } = {}): Promise<ChangeMeta | Response> {
+  const m = checkMessage(b.message);
+  if (!m.ok) return apiError(c, 400, "invalid_input", m.error, { field: "message" });
+  const v = checkVia(b.via);
+  if (!v.ok) return apiError(c, 400, "invalid_input", v.error, { field: "via" });
+  return changeMeta(c.env.DB, {
+    user: c.get("user")!,
+    authVia: c.get("via"),
+    apiKeyId: c.get("apiKeyId"),
+    userAgent: c.req.header("User-Agent") ?? null,
+    message: m.message ?? extra.message ?? null,
+    via: v.via,
+    ...(extra.restoredFrom != null ? { restoredFrom: extra.restoredFrom } : {}),
+  });
+}
+
+/** The 409 a write gets while a system is kept in code (codeModeRefusal's words). */
+export const keptInCode = (c: C, why: string) => apiError(c, 409, "kept_in_code", why, { editing: "code" });
+
+/** Body keys that aren't the system's content: a PATCH of only these goes through while it's kept in code. */
+const CONTROL_KEYS = new Set(["editing", "share", "make_default", "message", "via", "sync"]);
+
+/** Message, via and sync for a logo upload: from the JSON body, else the query (?message=&via=&sync=1). */
+function logoChangeBody(c: C, b: Record<string, unknown> | null): Record<string, unknown> {
+  if (b !== null) return { message: b.message, via: b.via, sync: b.sync };
+  return { message: c.req.query("message"), via: c.req.query("via"), sync: c.req.query("sync") };
+}
+
 /**
  * Create a system for the owner: a free slug, within the plan's limit,
  * then logos and the default if asked. Shared by create, import and duplicate.
@@ -312,10 +359,13 @@ ds.post("/api/design-systems", rateLimit(TIERS.design), async (c) => {
   }
   try {
     if (!(await accountExists(c, o))) return signIn(c);
+    const change = await changeOf(c, b);
+    if (change instanceof Response) return change;
     const made = await create(c, o, { name: applied.tokens.name, slug: b.slug, tokens: applied.tokens, readme: applied.readme !== undefined ? applied.readme : starter ? DEFAULT_README : null, components });
     if (made instanceof Response) return made;
     await writeLogos(c, o, made.system.id, logos.logos);
     if (b.make_default === true) await setDefault(c.env.DB, o, made.system.id);
+    await recordSafely(c.env, o, made.system.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     const s = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
     return c.json({ system: systemFull(siteOrigin(c.env), s), warnings: applied.warnings, created: true }, 201);
@@ -409,12 +459,15 @@ ds.post("/api/design-systems/import", rateLimit(TIERS.design), rateLimit(TIERS.d
   const comps = checkComponents(DEFAULT_COMPONENTS);
   try {
     if (!(await accountExists(c, o))) return signIn(c);
+    const change = await changeOf(c, b);
+    if (change instanceof Response) return change;
     const made = await create(c, o, { name: tokens.name, slug: b.slug, tokens, readme: draft.readme ?? DEFAULT_README, components: comps.ok ? comps.components : [], source: draft.source });
     if (made instanceof Response) return made;
     if (draft.logo !== null) {
       await saveLogo(c.env, o, made.system.id, isDark(settingsFor(tokens).colors.background) ? "dark" : "light", draft.logo);
     }
     if (b.make_default === true) await setDefault(c.env.DB, o, made.system.id);
+    await recordSafely(c.env, o, made.system.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     const s = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
     const full = systemFull(siteOrigin(c.env), s);
@@ -457,10 +510,18 @@ ds.patch("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
   if (!logos.ok) return apiError(c, 400, "invalid_input", logos.error, { field: logos.field });
   if (b.new_slug !== undefined && !validSlug(b.new_slug)) return apiError(c, 400, "invalid_input", "new_slug must be 1 to 40 lowercase letters, digits and dashes, and not a reserved word.", { field: "new_slug" });
   if (b.share !== undefined && b.share !== "private" && b.share !== "link") return apiError(c, 400, "invalid_input", 'share is "private" (only you) or "link" (anyone with the link, read-only).', { field: "share" });
+  if (b.editing !== undefined && b.editing !== "page" && b.editing !== "code") return apiError(c, 400, "invalid_input", 'editing is "page" (edited here) or "code" (kept in a repository: read-only here).', { field: "editing" });
   try {
     if (!(await accountExists(c, o))) return signIn(c);
     const s = await mine(c, o);
     if (s instanceof Response) return s;
+    // Kept in code: content changes need sync: true, unless this turns the mode off.
+    if (b.editing !== "page" && Object.keys(b).some((k) => !CONTROL_KEYS.has(k))) {
+      const why = codeModeRefusal(s.editing, b.sync);
+      if (why !== null) return keptInCode(c, why);
+    }
+    const change = await changeOf(c, b);
+    if (change instanceof Response) return change;
     const applied = applyBody(s, b);
     if (!applied.ok) return apiError(c, 400, "invalid_input", applied.error, { field: applied.field });
     try {
@@ -472,6 +533,7 @@ ds.patch("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
         // Sharing while already shared keeps the same link. Making it private drops the token,
         // so sharing after that makes a new link and the old one never works again.
         ...(b.share === "link" ? { share: "link" as const, shareToken: s.shareToken ?? newShareToken() } : b.share === "private" ? { share: "private" as const } : {}),
+        ...(b.editing === "page" || b.editing === "code" ? { editing: b.editing } : {}),
       });
     } catch (err) {
       if (err instanceof Error && err.message === "slug_taken") return apiError(c, 409, "slug_taken", `You already have a design system called "${String(b.new_slug)}".`, { field: "new_slug" });
@@ -479,6 +541,7 @@ ds.patch("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
     }
     await writeLogos(c, o, s.id, logos.logos);
     if (b.make_default === true) await setDefault(c.env.DB, o, s.id);
+    await recordSafely(c.env, o, s.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     const after = await getSystem(c.env.DB, o, typeof b.new_slug === "string" ? b.new_slug : s.slug);
     return c.json({ system: systemFull(siteOrigin(c.env), after ?? s), warnings: applied.warnings });
@@ -512,12 +575,15 @@ ds.post("/api/design-systems/:slug/duplicate", rateLimit(TIERS.design), async (c
     if (!(await accountExists(c, o))) return signIn(c);
     const s = await mine(c, o);
     if (s instanceof Response) return s;
+    const change = await changeOf(c, b, { message: `Copied from ${s.slug}` });
+    if (change instanceof Response) return change;
     const name = typeof b.name === "string" && b.name.trim() !== "" ? b.name : `${s.tokens.name} copy`;
     const renamed = applyTokens(s.tokens, { name });
     if (!renamed.ok) return apiError(c, 400, "invalid_input", renamed.error, { field: renamed.field });
     const made = await create(c, o, { name: renamed.tokens.name, slug: b.slug, tokens: renamed.tokens, readme: s.readme, components: s.components, source: s.source });
     if (made instanceof Response) return made;
     await copyLogos(c.env, o, s, made.system.id);
+    await recordSafely(c.env, o, made.system.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     const after = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
     return c.json({ system: systemFull(siteOrigin(c.env), after), created: true }, 201);
@@ -538,9 +604,11 @@ ds.put("/api/design-systems/:slug/logo/:variant", rateLimit(TIERS.design), async
   const variant = variantOf(c);
   if (variant === null) return apiError(c, 404, "not_found", "The logo variant is light or dark.");
   let bytes: Uint8Array | null;
+  let jsonBody: Record<string, unknown> | null = null;
   if ((c.req.header("Content-Type") ?? "").toLowerCase().startsWith("application/json")) {
     const b = await readJson(c);
     if (b instanceof Response) return b;
+    jsonBody = b;
     bytes = typeof b.data === "string" ? logoFromBase64(b.data) : null;
     if (bytes === null) return apiError(c, 400, "invalid_input", 'Send the image as the raw body, or JSON {"data": "<base64 or data: URI>"}.', { field: "data" });
   } else bytes = new Uint8Array(await c.req.arrayBuffer());
@@ -550,9 +618,15 @@ ds.put("/api/design-systems/:slug/logo/:variant", rateLimit(TIERS.design), async
     if (!(await accountExists(c, o))) return signIn(c);
     const s = await mine(c, o);
     if (s instanceof Response) return s;
+    const cb = logoChangeBody(c, jsonBody);
+    const why = codeModeRefusal(s.editing, cb.sync);
+    if (why !== null) return keptInCode(c, why);
+    const change = await changeOf(c, cb);
+    if (change instanceof Response) return change;
     const after = await saveLogo(c.env, o, s.id, variant, checked);
+    await recordSafely(c.env, o, s.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
-    return c.json({ system: systemFull(siteOrigin(c.env), after ?? s) });
+    return c.json({ system: systemFull(siteOrigin(c.env), (await getSystem(c.env.DB, o, s.slug)) ?? after ?? s) });
   } catch (err) {
     console.error("design system logo save failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -567,7 +641,13 @@ ds.delete("/api/design-systems/:slug/logo/:variant", rateLimit(TIERS.design), as
   try {
     const s = await mine(c, o);
     if (s instanceof Response) return s;
+    const cb = logoChangeBody(c, null);
+    const why = codeModeRefusal(s.editing, cb.sync);
+    if (why !== null) return keptInCode(c, why);
+    const change = await changeOf(c, cb);
+    if (change instanceof Response) return change;
     const removed = await removeLogo(c.env, o, s.id, variant);
+    if (removed) await recordSafely(c.env, o, s.id, change);
     const after = await getSystem(c.env.DB, o, s.slug);
     return c.json({ ok: true, removed, system: systemFull(siteOrigin(c.env), after ?? s) });
   } catch (err) {
@@ -687,12 +767,25 @@ const BOOK_KEY = /^[A-Za-z0-9]{8,32}$/;
 const bookNotFound = () =>
   new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 
-async function book(c: C): Promise<{ system: DesignSystem; owner: boolean; key: string } | Response> {
+/** An earlier version a book shows (?v=<n>, the owner only). */
+type BookVersion = { n: number; at: number; by: string | null; via: string | null };
+
+async function book(c: C): Promise<{ system: DesignSystem; owner: boolean; key: string; version: BookVersion | null } | Response> {
   const key = c.req.param("key") ?? "";
   if (!BOOK_KEY.test(key)) return bookNotFound();
   try {
     const found = await systemForBook(c.env.DB, key, owner(c));
-    return found === null ? bookNotFound() : { ...found, key };
+    if (found === null) return bookNotFound();
+    // ?v=<n>: that version of the book, read-only, for the owner only (lib/ds-versions.ts).
+    const vq = c.req.query("v");
+    if (vq === undefined) return { ...found, key, version: null };
+    const viewer = owner(c);
+    if (!found.owner || viewer === null || !/^[1-9][0-9]{0,8}$/.test(vq)) return bookNotFound();
+    const got = await getSystemVersion(c.env, viewer, found.system.id, Number(vq));
+    if (got === null) return bookNotFound();
+    const snap = got.snapshot;
+    const system: DesignSystem = { ...found.system, slug: snap.slug, tokens: snapshotTokens(snap), readme: snap.readme, components: snapshotComponents(snap), logo: snap.logo, share: snap.share, editing: snap.editing };
+    return { system, owner: true, key, version: { n: got.version.n, at: got.version.createdAt, by: got.version.byName, via: got.version.via } };
   } catch (err) {
     console.error("brand book read failed", err);
     return new Response("Unavailable", { status: 503, headers: { "Cache-Control": "no-store" } });
@@ -721,6 +814,10 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
     share: s.share,
     theme: c.req.query("theme") ?? null,
     updatedAt: s.updatedAt,
+    // History (lib/ds-versions.ts): the stamp, "kept in code", and the version shown.
+    lastChange: s.lastChange,
+    editing: s.editing,
+    version: b.version,
   });
   return new Response(html, { headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": BOOK_CSP, "X-Frame-Options": "SAMEORIGIN" }) });
 });
@@ -766,6 +863,25 @@ ds.get("/ds/:key/components/:comp/preview", rateLimit(TIERS.design_book), async 
   if (comp === undefined) return bookNotFound();
   return new Response(componentPreviewHtml(b.system.tokens, comp, c.req.query("theme")), {
     headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": PREVIEW_CSP, "X-Frame-Options": "SAMEORIGIN", "Cross-Origin-Resource-Policy": "same-origin" }),
+  });
+});
+
+/**
+ * A logo as an earlier version kept it (?v=<n>, the owner only): the brand
+ * book's Assets section in version view. Served as an image only, like
+ * /brand/:kit/:variant: nosniff and a CSP that runs nothing.
+ */
+ds.get("/ds/:key/logo/:variant", rateLimit(TIERS.design_book), async (c) => {
+  const variant = variantOf(c);
+  if (variant === null || c.req.query("v") === undefined) return bookNotFound();
+  const b = await book(c);
+  if (b instanceof Response) return b;
+  const ref = b.system.logo[variant];
+  if (b.version === null || ref === null) return bookNotFound();
+  const obj = await c.env.PAGES_BUCKET.get(ref.key);
+  if (obj === null) return bookNotFound();
+  return new Response(obj.body as ReadableStream, {
+    headers: bookHeaders(ref.type, { "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox", "Cross-Origin-Resource-Policy": "same-origin" }),
   });
 });
 

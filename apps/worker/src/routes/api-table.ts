@@ -26,6 +26,7 @@ import { library } from "./library.ts";
 import { opensApi } from "./opens.ts";
 import { brand } from "./brand.ts";
 import { designSystems } from "./design-systems.ts";
+import { designSystemVersions } from "./ds-versions.ts";
 import { upgradePrompts } from "./upgrade-prompts.ts";
 import { thumbnail } from "./thumbnail.ts";
 import { transfers } from "./transfers.ts";
@@ -60,6 +61,8 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // Design systems (/api/design-systems...) and their brand books (/ds/:key...),
   // full paths in the router itself (routes/design-systems.ts).
   ["/", designSystems],
+  // A design system's history (/api/design-systems/:slug/versions...), routes/ds-versions.ts.
+  ["/", designSystemVersions],
   // Pins, projects and "Shared with you" (/api/me/...) and duplicate: before
   // /api/me, so its own sign-in check answers in the API's error shape.
   ["/api", library],

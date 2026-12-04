@@ -664,6 +664,8 @@ const DS_SUMMARY = obj(
     book_url: str("The brand book page, for you (signed in)."),
     share_url: nullable(str("The read-only brand book link anyone can open, while shared.")),
     updated_at: str(),
+    last_change: nullable(obj({ by: nullable(str("The account's name or email, or an API key's label.")), at: str(), via: str("dashboard, CLI, MCP · <client>, API, or a caller's own via starting with CI."), note: nullable(str("The change's label.")), pipeline: bool("Whether a pipeline (via starting with CI) made it.") }, ["at", "via"])),
+    editing: { type: "string", enum: ["page", "code"], description: "page: edited here. code: kept in a repository; read-only here, and writes need sync: true." },
   },
   ["id", "slug", "name", "is_default", "themes", "share", "book_url", "updated_at"],
 );
@@ -700,6 +702,10 @@ const DS_BODY = obj(
     make_default: bool(),
     logo_light: nullable(str("base64 or a data: URI")),
     logo_dark: nullable(str()),
+    message: str("A short label for this change (up to 60 characters), shown in the history."),
+    via: str("How the change was made, shown in the history. One starting with CI is shown as typed and marks the system as updated by a pipeline."),
+    editing: { type: "string", enum: ["page", "code"], description: "code: kept in a repository (read-only here; writes need sync: true). page: edited here." },
+    sync: bool("Sent by a code-sync tool: lets a write through while the system is kept in code."),
   },
   [],
   { description: "Families sent replace that family; the rest stay. The brand kit's flat fields work too (primary, heading_font, footer …)." },
@@ -803,6 +809,52 @@ const DS_OPERATIONS: Record<string, Op> = {
     auth: BRAND_AUTH,
     ok: { description: "The stylesheet.", type: "text/css", schema: { type: "string" } },
     errors: [401, 404, 429, 503],
+  },
+};
+
+// A design system's history (routes/ds-versions.ts, lib/ds-versions.ts).
+const DS_VERSION = obj(
+  {
+    n: int("The version number: 1, 2, 3 …"),
+    current: bool("Whether this is the live version."),
+    created_at: str(),
+    by: nullable(str("The account's name or email, or an API key's label.")),
+    via: nullable(str("dashboard, CLI, MCP · <client>, API, or the caller's own CI label.")),
+    pipeline: bool(),
+    message: nullable(str("The change's label.")),
+    summary: nullable(str("What changed from the version before, in plain words, like \"3 colours changed, 1 added; README edited\".")),
+    restored_from: nullable(int("For a restore: the version it copied.")),
+    kept_until: nullable(str("When housekeeping may remove it (Pro's days); null: only the count limit applies.")),
+    size: int(),
+    book_url: str("The brand book as it was at this version (you, signed in)."),
+  },
+  ["n", "current", "created_at"],
+);
+const DS_VERSION_OPERATIONS: Record<string, Op> = {
+  "GET /api/design-systems/:slug/versions": {
+    summary: "A design system's history",
+    description: "Every version, newest first: number, when, who, via, label and what changed. Free keeps the last 5 earlier versions, Pro the last 50 for 90 days.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "The versions.", schema: obj({ slug: str(), current: nullable(int()), versions: arr(DS_VERSION), keeps: str(), editing: str() }, ["versions"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/design-systems/:slug/versions/:n": {
+    summary: "One version of a design system",
+    description: "The system as it was (tokens, README, components, logos) and what changed: from the version before, or from=<m> (a number or current).",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "The version.", schema: obj({ version: DS_VERSION, system: looseObject("name, slug, tokens, readme, components, logo, share, editing, extras"), diff: obj({ from: nullable(int()), to: int(), summary: str(), changes: arr(looseObject("area, name, change (added, removed, changed), before, after")) }, ["summary", "changes"]) }, ["version", "system", "diff"]) },
+    errors: [400, 401, 404, 429, 503],
+  },
+  "POST /api/design-systems/:slug/versions/:n/restore": {
+    summary: "Restore a version",
+    description: "Puts back that version's name, tokens, README, components and logos as a new version (history only grows). The slug, sharing and editing mode stay as they are. Refused while the system is kept in code, unless sync: true.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    body: obj({ message: str("A label for the new version; \"Restored version <n>\" by default."), via: str(), sync: bool() }),
+    ok: { description: "Restored.", schema: obj({ system: DS_FULL, restored_from: int(), version: nullable(int()), changed: bool(), notes: arr(str()) }, ["system", "restored_from"]) },
+    errors: [400, 401, 404, 409, 429, 503],
   },
 };
 
@@ -1412,6 +1464,7 @@ const OPERATIONS: Record<string, Op> = {
   ...GALLERY_OPERATIONS,
   ...ALERT_OPERATIONS,
   ...DS_OPERATIONS,
+  ...DS_VERSION_OPERATIONS,
   ...DOMAIN_OPERATIONS,
   ...COMMENT_OPERATIONS,
   ...CLOSING_OPERATIONS,

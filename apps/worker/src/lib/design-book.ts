@@ -27,6 +27,7 @@ import {
   type Component,
   type SystemTokens,
 } from "./design-system.ts";
+import { isPipeline, type Editing, type LastChange } from "./ds-versions.ts";
 
 export type BookInput = {
   key: string;
@@ -41,7 +42,46 @@ export type BookInput = {
   share: "private" | "link";
   theme?: string | null;
   updatedAt: number;
+  /** History (lib/ds-versions.ts): who changed it last, how and why. */
+  lastChange?: LastChange | null;
+  /** "code": kept in a repository; the book says "Synced from code". */
+  editing?: Editing;
+  /** An earlier version shown read-only (?v=<n>, the owner only). */
+  version?: { n: number; at: number; by: string | null; via: string | null } | null;
 };
+
+/** "?v=<n>" for the links of a book that shows an earlier version, else "". */
+const vParam = (input: BookInput, sep: "?" | "&"): string => (input.version ? `${sep}v=${input.version.n}` : "");
+
+/** A time as the book shows it, the same for every viewer (the page runs no script): "4 Dec 2026, 14:05 UTC". */
+function when(ms: number): string {
+  const d = new Date(ms);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+}
+
+/**
+ * "Updated <when> by <who> via <via>": who only for the owner (it can be an
+ * email), and "Synced from code" when the system is kept in code.
+ */
+function changeLine(input: BookInput): string {
+  const l = input.lastChange ?? null;
+  if (l === null) return `updated ${e(new Date(input.updatedAt).toISOString().slice(0, 10))}`;
+  const by = input.owner && l.by !== null ? ` by ${e(l.by)}` : "";
+  return `Updated ${e(when(l.at))}${by} via ${e(l.via)}${l.note !== null ? ` · “${e(l.note)}”` : ""}`;
+}
+
+/** The banners over the book: an earlier version, a pipeline that updates it. */
+function banners(input: BookInput): string {
+  const out: string[] = [];
+  if (input.version) {
+    const v = input.version;
+    out.push(`<div class="banner ver" role="status"><b>Version ${v.n}</b> · ${e(when(v.at))}${v.by !== null ? ` · by ${e(v.by)}` : ""}${v.via !== null ? ` via ${e(v.via)}` : ""}. This is an earlier version, not the live system. <a href="/ds/${e(input.key)}">Back to the live version</a></div>`);
+  } else if (isPipeline(input.lastChange?.via)) {
+    out.push(`<div class="banner ci" role="status">A pipeline updates this system. Edits made here may be overwritten.</div>`);
+  }
+  return out.join("");
+}
 
 /** The brand book page's CSP: no script anywhere, styles inline, Google Fonts, images and frames from aired only. */
 export const BOOK_CSP =
@@ -133,7 +173,7 @@ function componentsSection(input: BookInput, themeId: string): string {
   const rows = input.components
     .map(
       (c) => `<div class="comp"><div class="comp-head"><div class="tok">${e(c.name)}</div>${c.group !== "" ? `<span class="chip">${e(c.group)}</span>` : ""}</div>
-<iframe class="comp-frame" sandbox="" loading="lazy" referrerpolicy="no-referrer" title="${e(c.name)} preview" style="height:${c.height}px" src="/ds/${e(input.key)}/components/${e(c.slug)}/preview?theme=${e(themeId)}"></iframe>
+<iframe class="comp-frame" sandbox="" loading="lazy" referrerpolicy="no-referrer" title="${e(c.name)} preview" style="height:${c.height}px" src="/ds/${e(input.key)}/components/${e(c.slug)}/preview?theme=${e(themeId)}${vParam(input, "&")}"></iframe>
 ${c.usage !== "" ? `<div class="notes"><b>Usage notes</b><p>${e(c.usage).replace(/\n/g, "<br>")}</p></div>` : ""}</div>`,
     )
     .join("");
@@ -144,7 +184,7 @@ function assetsSection(input: BookInput): string {
   const tile = (variant: "light" | "dark") => {
     const ref = input.logo[variant];
     const bg = variant === "light" ? "#ffffff" : "#0b0b0d";
-    return `<figure class="asset" style="background:${bg}">${ref !== null ? `<img src="/brand/${e(input.systemId)}/${variant}?v=${e(ref.hash)}" alt="${e(input.tokens.name)} logo for ${variant} backgrounds">` : `<span class="sub">No ${variant} logo</span>`}<figcaption>Logo · ${variant} backgrounds${ref !== null ? ` · ${e(ref.type.slice(6))}` : ""}</figcaption></figure>`;
+    return `<figure class="asset" style="background:${bg}">${ref !== null ? `<img src="${input.version ? `/ds/${e(input.key)}/logo/${variant}?v=${input.version.n}` : `/brand/${e(input.systemId)}/${variant}?v=${e(ref.hash)}`}" alt="${e(input.tokens.name)} logo for ${variant} backgrounds">` : `<span class="sub">No ${variant} logo</span>`}<figcaption>Logo · ${variant} backgrounds${ref !== null ? ` · ${e(ref.type.slice(6))}` : ""}</figcaption></figure>`;
   };
   return `<section id="assets"><h2>Assets</h2><div class="assets">${tile("light")}${tile("dark")}</div></section>`;
 }
@@ -157,7 +197,7 @@ function filesSection(input: BookInput): string {
     ["tokens.css", "Generated from tokens.json: CSS variables per theme"],
     ["export.zip", "Everything: README, tokens, logos, components"],
   ];
-  return `<section id="files"><h2>Files</h2><ul class="files">${files.map(([f, d]) => `<li><a href="${base}/${f}" download>${f}</a><span class="sub">${d}</span></li>`).join("")}</ul></section>`;
+  return `<section id="files"><h2>Files</h2><ul class="files">${files.map(([f, d]) => `<li><a href="${base}/${f}${vParam(input, "?")}" download>${f}</a><span class="sub">${d}</span></li>`).join("")}</ul></section>`;
 }
 
 /** The brand book page. */
@@ -166,8 +206,7 @@ export function bookHtml(input: BookInput): string {
   const theme = pickTheme(t, input.theme ?? null);
   const fonts = systemFontsHref(t);
   const readme = input.readme !== null && input.readme.trim() !== "" ? renderMarkdown(input.readme) : `<p class="lede">No README yet.${input.owner ? " Write one in the dashboard: agents read it before they make anything." : ""}</p>`;
-  const themes = t.themes.map((th) => `<a class="pill${th.id === theme.id ? " on" : ""}" href="?theme=${e(th.id)}">${e(th.name)}</a>`).join("");
-  const updated = new Date(input.updatedAt).toISOString().slice(0, 10);
+  const themes = t.themes.map((th) => `<a class="pill${th.id === theme.id ? " on" : ""}" href="?theme=${e(th.id)}${vParam(input, "&")}">${e(th.name)}</a>`).join("");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
@@ -176,11 +215,12 @@ ${fonts !== null ? `<link rel="stylesheet" href="${fonts}">` : ""}
 <style>${BOOK_CSS}</style></head>
 <body>
 <header class="top"><a class="home" href="/">aired</a><span class="crumb">Design systems</span><span class="crumb">${e(t.name)}</span>
-<span class="grow"></span>${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${input.share === "link" ? "Shared by link · read-only" : "Private"}</span>
-${input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip" download>Export ZIP</a></header>
+<span class="grow"></span>${input.editing === "code" ? `<span class="chip" title="Kept in a repository; edit it there">Synced from code</span>` : ""}${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${input.share === "link" ? "Shared by link · read-only" : "Private"}</span>
+${input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip${vParam(input, "?")}" download>Export ZIP</a></header>
+${banners(input)}
 <div class="wrap"><nav class="side"><div class="themes"><span class="sub">Theme</span>${themes}</div>${NAV.map(([id, label]) => `<a href="#${id}">${label}${id === "files" ? ` <span class="sub">4</span>` : ""}</a>`).join("")}</nav>
 <main>
-<section id="overview">${cover(t, theme.id)}<div class="meta"><code>${e(input.slug)}</code> · updated ${updated} · publish with <code>--brand ${e(input.slug)}</code></div><article class="readme">${readme}</article></section>
+<section id="overview">${cover(t, theme.id)}<div class="meta"><code>${e(input.slug)}</code> · ${changeLine(input)} · publish with <code>--brand ${e(input.slug)}</code></div><article class="readme">${readme}</article></section>
 ${colorsSection(t)}
 ${typeSection(t)}
 ${scaleSection("spacing", "Spacing", t.spacing, (v) => `<span class="bar" style="width:${Math.min(Number(v), 400)}px"></span>`)}
@@ -230,5 +270,7 @@ table.colors{border-collapse:collapse;width:100%}.colors th,.colors td{padding:1
 .assets{display:grid;grid-template-columns:1fr 1fr;gap:16px}.asset{margin:0;border:1px solid var(--line);border-radius:12px;min-height:160px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}
 .asset img{max-width:70%;max-height:90px}.asset figcaption{font-size:12px;color:#888}
 .files{list-style:none;padding:0;margin:0;background:var(--panel);border:1px solid var(--line);border-radius:12px}.files li{padding:12px 16px;border-bottom:1px solid var(--line)}.files li:last-child{border-bottom:0}
-@media (max-width:820px){.wrap{grid-template-columns:1fr}.side{position:static;flex-direction:row;flex-wrap:wrap}.cover{grid-template-columns:1fr}.type-row,.scale-row{grid-template-columns:1fr}}
+.banner{max-width:1180px;margin:12px auto 0;padding:10px 16px;border-radius:10px;font-size:13px}.banner.ci{background:#fff4e6;color:#a34700}.banner.ver{background:#e7f5ff;color:#1864ab}.banner a{font-weight:600}
+@media (prefers-color-scheme:dark){.banner.ci{background:#3b2410;color:#ffc078}.banner.ver{background:#0f2a40;color:#a5d8ff}}
+@media (max-width:820px){.banner{margin:12px 16px 0}.wrap{grid-template-columns:1fr}.side{position:static;flex-direction:row;flex-wrap:wrap}.cover{grid-template-columns:1fr}.type-row,.scale-row{grid-template-columns:1fr}}
 `;

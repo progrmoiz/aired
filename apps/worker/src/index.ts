@@ -2,6 +2,7 @@ import { Hono, type Context, type Next } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppBindings } from "./types.js";
 import { pruneVersions } from "./lib/page-versions.ts";
+import { pruneSystemVersions } from "./lib/ds-versions.ts";
 import { collect } from "./routes/collect.ts";
 import { dataPanel } from "./routes/data-panel.ts";
 import { sourceConnect } from "./routes/source-connect.ts";
@@ -468,7 +469,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
       log("error", "closing_prune_failed", { err: String(err) });
       return 0;
     });
-  log("info", "housekeeping", { alerts, closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
+  // Design system history: deleted systems and accounts, past the plan's days or count (lib/ds-versions.ts).
+  const dsVersions = await pruneSystemVersions(env, now).catch((err) => {
+    log("error", "ds_versions_prune_failed", { err: String(err) });
+    return null;
+  });
+  log("info", "housekeeping", { dsVersions, alerts, closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
 }
 
 /**

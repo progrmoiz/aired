@@ -40,7 +40,9 @@ import {
 } from "../lib/brand-store.ts";
 import { renderMarkdownPage } from "../lib/doc-render.ts";
 import { applyTokens, defaultTokens } from "../lib/design-system.ts";
-import { createDesignSystem } from "./design-systems.ts";
+import { changeOf, createDesignSystem, keptInCode } from "./design-systems.ts";
+// History and "kept in code" for the brand kit's writes too (lib/ds-versions.ts).
+import { codeModeRefusal, recordSafely } from "../lib/ds-versions.ts";
 
 /**
  * The brand kit API (lib/brand-kit.ts, lib/brand-store.ts), kept for the
@@ -196,6 +198,10 @@ brand.put("/api/brand", rateLimit(TIERS.brand), async (c) => {
     const target = before ?? (await defaultOrFirst(c, o, typeof b.name === "string" ? b.name : undefined));
     if (target instanceof Response) return target;
     if (target === "no_default") return noDefault(c, o);
+    const why = codeModeRefusal(target.editing, b.sync);
+    if (why !== null) return keptInCode(c, why);
+    const change = await changeOf(c, b);
+    if (change instanceof Response) return change;
     const merged = applyTokens(target.tokens, b);
     if (!merged.ok) return apiError(c, 400, "invalid_input", merged.error, { field: merged.field });
     await updateSystem(c.env.DB, o, target.id, { tokens: merged.tokens });
@@ -203,6 +209,7 @@ brand.put("/api/brand", rateLimit(TIERS.brand), async (c) => {
       if (logo === null) await removeLogo(c.env, o, target.id, variant);
       else if (logo.ok) await saveLogo(c.env, o, target.id, variant, logo);
     }
+    await recordSafely(c.env, o, target.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     const after = (await getDefaultSystem(c.env.DB, o)) ?? target;
     return c.json({ kit: kitOut(siteOrigin(c.env), after), warnings: merged.warnings, created: before === null });
@@ -328,7 +335,12 @@ brand.put("/api/brand/logo/:variant", rateLimit(TIERS.brand), async (c) => {
     const target = await defaultOrFirst(c, o);
     if (target instanceof Response) return target;
     if (target === "no_default") return noDefault(c, o);
+    const why = codeModeRefusal(target.editing, c.req.query("sync"));
+    if (why !== null) return keptInCode(c, why);
+    const change = await changeOf(c, {});
+    if (change instanceof Response) return change;
     const after = await saveLogo(c.env, o, target.id, variant, checked);
+    await recordSafely(c.env, o, target.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     return c.json({ kit: kitOut(siteOrigin(c.env), after ?? target) });
   } catch (err) {
@@ -344,7 +356,15 @@ brand.delete("/api/brand/logo/:variant", rateLimit(TIERS.brand), async (c) => {
   if (variant === null) return apiError(c, 404, "not_found", "The logo variant is light or dark.");
   try {
     const def = await getDefaultSystem(c.env.DB, o);
+    if (def !== null) {
+      const why = codeModeRefusal(def.editing, c.req.query("sync"));
+      if (why !== null) return keptInCode(c, why);
+    }
     const removed = def === null ? false : await removeLogo(c.env, o, def.id, variant);
+    if (def !== null && removed) {
+      const change = await changeOf(c, {});
+      if (!(change instanceof Response)) await recordSafely(c.env, o, def.id, change);
+    }
     const after = def === null ? null : await getDefaultSystem(c.env.DB, o);
     return c.json({ ok: true, removed, kit: after === null ? null : kitOut(siteOrigin(c.env), after) });
   } catch (err) {
