@@ -832,7 +832,7 @@ export function createAiredMcpServer(
   // Closing tools: Accept, the book-a-call button and the lead gate (lib/mcp-closing.ts).
   registerClosingTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Brand kits: get_brand_kit and set_brand_kit (lib/mcp-brand.ts).
-  registerBrandTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
+  registerBrandTools(server, { call: (method, path, body, headers) => callApi(method, path, body, headers), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   registerPrompts(server);
   registerCard(server, origin);
   registerResources(server, {

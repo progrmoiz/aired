@@ -186,8 +186,10 @@ export type SystemSummary = {
   themes: string[]
   counts?: { colors?: number; type_styles?: number; components?: number }
   book_url: string
-  share: 'private' | 'link'
+  share: 'private' | 'people' | 'link'
   share_url?: string | null
+  /** ds_<id>: names it for anyone with access, whoever owns it. */
+  ref?: string
   updated_at: string
 }
 
@@ -209,21 +211,66 @@ export type SystemFull = SystemSummary & {
   logo?: { light: BrandLogo; dark: BrandLogo }
 }
 
-export type SystemList = { systems: SystemSummary[]; default: string | null; default_mode: 'set' | 'unset' | 'none'; advice: string; limit: number }
+export type SystemList = {
+  systems: SystemSummary[]
+  default: string | null
+  default_mode: 'set' | 'unset' | 'none'
+  default_scope?: 'person' | 'workspace'
+  advice: string
+  limit: number
+  /** Systems other people shared with you by email. */
+  shared?: Array<SystemSummary & { role: 'viewer' | 'editor' }>
+}
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/
 
 /** Whether a word can be a design system's slug. */
 export const isSlug = (s: unknown): s is string => typeof s === 'string' && SLUG.test(s)
 
+/** A slug, or the ds_<id> ref of a system shared with you. */
+export const isSystemName = (s: unknown): s is string => isSlug(s) || (typeof s === 'string' && /^ds_[A-Za-z0-9]{8,32}$/.test(s))
+
+export type CommentThread = {
+  id: string
+  status: 'open' | 'resolved'
+  anchor: { section: string; name: string | null }
+  author: { name: string; email?: string | null }
+  body: string
+  created_at: string
+  replies: Array<{ id: string; author: { name: string }; body: string; created_at: string }>
+}
+export type CommentList = { slug: string; ref?: string; status: string; counts: { open: number; resolved: number }; threads: CommentThread[] }
+
+const SECTIONS: Record<string, string> = { overview: 'Overview', colors: 'Colors', typography: 'Typography', spacing: 'Spacing', radius: 'Corner radius', shadows: 'Shadows', components: 'Components', assets: 'Assets', files: 'Files' }
+
+/** Comments on a brand book for the terminal: where each points, who, when, and the words (cleaned of control codes). */
+export function commentLines(r: CommentList): string[] {
+  const lines = [pc.dim(`${r.counts.open} open · ${r.counts.resolved} resolved${r.status !== 'open' ? `  (showing ${r.status})` : ''}`), '']
+  if (r.threads.length === 0) return [...lines, r.status === 'open' ? 'No open comments.' : 'No comments.']
+  for (const t of r.threads) {
+    const where = `${SECTIONS[t.anchor.section] ?? clean(t.anchor.section)}${t.anchor.name !== null ? ` › ${clean(t.anchor.name)}` : ''}`
+    lines.push(`${t.status === 'open' ? pc.yellow('●') : pc.dim('○')} ${pc.bold(where)}  ${pc.dim(`${clean(t.author.name)}${t.author.email ? ` <${clean(t.author.email)}>` : ''} · ${t.created_at.slice(0, 10)} · ${t.id}`)}`)
+    for (const l of clean(t.body, true).split('\n')) lines.push(`  ${l}`)
+    for (const rep of t.replies) lines.push(pc.dim(`  ↳ ${clean(rep.author.name)}, ${rep.created_at.slice(0, 10)}: `) + clean(rep.body).replace(/\n/g, ' '))
+    lines.push('')
+  }
+  return lines
+}
+
+/** Systems other people shared with you: their ds_ ref (use it in place of a slug), name and what you can do. */
+function sharedLines(l: SystemList): string[] {
+  if (l.shared === undefined || l.shared.length === 0) return []
+  return ['', pc.bold('Shared with you'), ...l.shared.map((s) => `  ${(s.ref ?? `ds_${s.id}`).padEnd(22)}  ${clean(s.name)}  ${pc.dim(s.role === 'editor' ? 'can edit' : 'can view')}`)]
+}
+
 /** The systems for the terminal: one line each, the default marked, then what agents do. */
 export function listLines(l: SystemList): string[] {
-  if (l.systems.length === 0) return ['No design systems yet.', pc.dim('Make one:  aired brand create "Acme"   or   aired brand import ./tokens.css')]
+  if (l.systems.length === 0) return ['No design systems yet.', pc.dim('Make one:  aired brand create "Acme"   or   aired brand import ./tokens.css'), ...sharedLines(l)]
   const width = Math.max(...l.systems.map((s) => s.slug.length))
   const lines = l.systems.map((s) => `${s.is_default ? pc.green('●') : ' '} ${s.slug.padEnd(width)}  ${clean(s.name)}  ${pc.dim(`${s.themes.join('/')}${s.share === 'link' ? ' · shared' : ''}`)}`)
   lines.push('', pc.dim(l.default_mode === 'none' ? 'No default: nothing is applied unless you name one (--brand <slug>).' : l.default_mode === 'unset' ? 'No default: agents will ask which to use. Set one: aired brand use <slug>' : `Default: ${l.default}. Publish with --brand (default) or --brand <slug>.`))
   lines.push(pc.dim(`${l.systems.length} of ${l.limit} on your plan.`))
-  return lines
+  return [...lines, ...sharedLines(l)]
 }
 
 /** One system for the terminal: colours per theme, fonts, contrast, links. The owner's text is cleaned of control codes. */
