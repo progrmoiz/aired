@@ -335,7 +335,7 @@ table.colors{border-collapse:collapse;width:100%}.colors th,.colors td{padding:1
 .tile-media img{max-width:100%;max-height:100%;object-fit:contain}.t-l .tile-media img{max-height:480px}.tile-media video{width:100%;max-height:100%;border-radius:6px;background:#000}
 .checker{background:repeating-conic-gradient(rgba(127,127,127,.12) 0 25%,transparent 0 50%) 0 0/16px 16px}
 .tile figcaption{font-size:12px;padding:8px 10px;border-top:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-xs figcaption{display:none}
-.fonts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}.font-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel)}.specimen{font-size:32px;line-height:1.2;margin-bottom:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fonts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}.font-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel)}.specimen{font-size:26px;line-height:1.2;margin-bottom:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .files{list-style:none;padding:0;margin:0;background:var(--panel);border:1px solid var(--line);border-radius:12px}.files li{padding:12px 16px;border-bottom:1px solid var(--line)}.files li:last-child{border-bottom:0}
 .ftable{border-collapse:collapse;width:100%}.ftable th,.ftable td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.ftable th{font-size:12px;color:var(--muted);font-weight:600}.ftable .num{text-align:right;white-space:nowrap}
 .fname{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;overflow-wrap:anywhere}.sub.nomargin{margin-left:0}
