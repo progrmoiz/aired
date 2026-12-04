@@ -5,16 +5,17 @@
 // as opacity, z-index and motion). The grammar is Claude's tokens.json; the
 // server checks every value again on save.
 
-import { FolderPlusIcon, PlusIcon, Trash2Icon, XIcon } from 'lucide-react'
-import { useId } from 'react'
+import { ChevronDownIcon, Columns2Icon, FolderPlusIcon, PlusIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { useId, useState } from 'react'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/sources/fields'
-import { CheckedInput, ColorCell, FontInput, LengthInput, Section } from '@/components/design-system/fields'
+import { CheckedInput, ColorCell, FontInput, LengthInput, Section, UsageInput } from '@/components/design-system/fields'
 import {
   EXTRA_KEY_RE, LIMITS, MAX_THEMES, ROLE_KEYS, colorValue, extraTitle, extraValueOk, finalToken, flatten, fontStack, isTextColor, isThemedMap,
-  lengthCss, lengthPx, parseLength, resolveColor, stemOf, themeBackground, typedToken, valueIn,
+  fontLabel, lengthCss, lengthPx, parseLength, resolveColor, stemOf, themeBackground, typedToken, valueIn,
   type ColorToken, type ContrastCheck, type ExtraFamily, type FontFamily, type FontList, type Length, type RoleKey, type ScaleToken, type ShadowToken,
   type Theme, type Themed, type Tokens, type TypeStyle,
 } from '@/lib/design-systems'
@@ -185,12 +186,13 @@ export function ColorsTab({ tokens, setTokens, contrast }: { tokens: Tokens; set
         }>
         <datalist id={aliasList}>{names.map((n) => <option key={n} value={`{${n}}`} />)}</datalist>
         <div className="-mx-5 overflow-x-auto px-5">
-          <table className="w-full min-w-[720px] border-separate border-spacing-0 text-sm">
+          <table className="w-full min-w-[640px] border-separate border-spacing-0 text-sm">
             <thead>
               <tr className="text-left text-xs text-subtle">
-                <th className="pb-2 pr-2 font-medium">Name</th>
-                <th className="pb-2 pr-2 font-medium">Group</th>
-                {themes.map((th) => <th key={th.id} className="pb-2 pr-2 font-medium">{th.name}</th>)}
+                {/* Name, group and theme columns take what they need; Usage gets the rest. */}
+                <th className="w-px pb-2 pr-2 font-medium">Name</th>
+                <th className="w-px pb-2 pr-2 font-medium">Group</th>
+                {themes.map((th) => <th key={th.id} className="w-px pb-2 pr-2 font-medium">{th.name}</th>)}
                 <th className="pb-2 pr-2 font-medium">Usage</th>
                 <th className="w-8 pb-2" />
               </tr>
@@ -212,7 +214,7 @@ export function ColorsTab({ tokens, setTokens, contrast }: { tokens: Tokens; set
 
       {contrast.length > 0 && (
         <Section title="Contrast checks" description="From the saved colours, in every theme: text on the background, primary on the background, and each on- colour on its colour.">
-          <ul className="grid gap-1 sm:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
             {contrast.map((c, i) => (
               <li key={i} className="flex items-center justify-between gap-3 rounded-lg bg-tint/60 px-3 py-1.5 text-[13px]">
                 <span className="min-w-0 truncate"><code>{c.fg}</code> on <code>{c.bg}</code> <span className="text-subtle">· {c.theme}</span></span>
@@ -250,9 +252,9 @@ function ColorGroupRows({ row, themes, groups, aliasList, isBackground, resolved
       </tr>
       {row.items.map(({ c, i }) => (
         <tr key={i} className="align-top">
-          <td className="border-t border-border py-2 pr-2"><Input aria-label={`Colour ${i + 1} name`} value={c.name} spellCheck={false} aria-invalid={finalToken(c.name) === null} className="h-7 w-36 font-mono text-[12px] md:text-[12px]" onChange={(e) => renameColor(i, e.target.value)} /></td>
+          <td className="border-t border-border py-2 pr-2"><Input aria-label={`Colour ${i + 1} name`} value={c.name} spellCheck={false} aria-invalid={finalToken(c.name) === null} className="h-7 w-32 font-mono text-[12px] md:text-[12px]" onChange={(e) => renameColor(i, e.target.value)} /></td>
           <td className="border-t border-border py-2 pr-2">
-            <NativeSelect aria-label={`Move ${c.name} to a group`} value={c.group} onChange={(e) => setColor(i, { group: e.target.value })} className="w-32">
+            <NativeSelect aria-label={`Move ${c.name} to a group`} value={c.group} onChange={(e) => setColor(i, { group: e.target.value })} className="w-28">
               <option value="">No group</option>
               {groups.map((g) => <option key={g} value={g}>{g}</option>)}
             </NativeSelect>
@@ -263,7 +265,7 @@ function ColorGroupRows({ row, themes, groups, aliasList, isBackground, resolved
                 onChange={(v) => setColor(i, { value: { ...c.value, [th.id]: v } })} />
             </td>
           ))}
-          <td className="border-t border-border py-2 pr-2"><Input aria-label={`${c.name} usage`} value={c.usage} maxLength={1000} placeholder="When to use it" className="h-7 min-w-44" onChange={(e) => setColor(i, { usage: e.target.value })} /></td>
+          <td className="border-t border-border py-2 pr-2"><Input aria-label={`${c.name} usage`} value={c.usage} maxLength={1000} placeholder="When to use it" className="h-7 w-full min-w-32" onChange={(e) => setColor(i, { usage: e.target.value })} /></td>
           <td className="border-t border-border py-2"><Button variant="ghost" size="icon-sm" aria-label={`Remove ${c.name}`} onClick={() => removeColor(i)}><Trash2Icon /></Button></td>
         </tr>
       ))}
@@ -298,12 +300,23 @@ export function TypeTab({ tokens, setTokens, fonts }: { tokens: Tokens; setToken
   const uploaded = tokens.font_files.map((f) => f.family)
   const fams = tokens.families
   const groupList = useId()
+  // Which styles show their full form; each is a one-line row otherwise. New styles open.
+  const [open, setOpen] = useState<Set<number>>(() => new Set())
+  const toggle = (i: number) => setOpen((o) => { const n = new Set(o); if (n.has(i)) n.delete(i); else n.add(i); return n })
   const setStyle = (i: number, patch: Partial<TypeStyle>) => setTokens((t) => ({ ...t, type: t.type.map((s, j) => (j === i ? { ...s, ...patch } : s)) }))
-  const add = (group: string) => setTokens((t) => {
-    let n = t.type.length + 1
-    while (t.type.some((s) => s.name === `style-${n}`)) n++
-    return { ...t, type: [...t.type, { name: `style-${n}`, group, family: t.fonts.body, size: 16, weight: 400, lineHeight: 1.5, letterSpacing: '0', fontStyle: 'normal', opticalSize: null, sample: '', usage: '' }] }
-  })
+  const add = (group: string) => {
+    setOpen((o) => new Set(o).add(tokens.type.length))
+    setTokens((t) => {
+      let n = t.type.length + 1
+      while (t.type.some((s) => s.name === `style-${n}`)) n++
+      return { ...t, type: [...t.type, { name: `style-${n}`, group, family: t.fonts.body, size: 16, weight: 400, lineHeight: 1.5, letterSpacing: '0', fontStyle: 'normal', opticalSize: null, sample: '', usage: '' }] }
+    })
+  }
+  const remove = (i: number) => {
+    // The open ones after it move up one.
+    setOpen((o) => new Set([...o].filter((j) => j !== i).map((j) => (j > i ? j - 1 : j))))
+    setTokens((t) => ({ ...t, type: t.type.filter((_, j) => j !== i) }))
+  }
   const setFont = (k: 'heading' | 'body' | 'mono', v: string) => setTokens((t) => ({ ...t, fonts: { ...t.fonts, [k]: v } }))
   const setFamily = (i: number, patch: Partial<FontFamily>) => setTokens((t) => ({ ...t, families: t.families.map((f, j) => (j === i ? { ...f, ...patch } : f)) }))
   const addFamily = () => setTokens((t) => {
@@ -321,7 +334,7 @@ export function TypeTab({ tokens, setTokens, fonts }: { tokens: Tokens; setToken
             <div key={k} className="grid gap-1.5">
               <Label htmlFor={`font-${k}`} className="capitalize">{k}</Label>
               <FontInput id={`font-${k}`} value={tokens.fonts[k]} fonts={fonts} families={fams} uploaded={uploaded} onChange={(v) => setFont(k, v)} />
-              <p className="truncate text-[15px]" style={{ fontFamily: fontStack(tokens.fonts[k], fonts, fams) }}>Aa Bb 0123 — {tokens.fonts[k]}</p>
+              <p className="truncate text-[15px]" style={{ fontFamily: fontStack(tokens.fonts[k], fonts, fams) }}>Aa Bb 0123 — {fontLabel(tokens.fonts[k], fams)}</p>
             </div>
           ))}
         </div>
@@ -356,14 +369,14 @@ export function TypeTab({ tokens, setTokens, fonts }: { tokens: Tokens; setToken
         <datalist id={groupList}>{groups.filter((g) => g !== '').map((g) => <option key={g} value={g} />)}</datalist>
         <div className="grid gap-4">
           {groups.map((g) => (
-            <div key={g} className="grid gap-3">
+            <div key={g} className="grid gap-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-[13px] font-medium text-subtle">{g || 'No group'}</h3>
                 <Button variant="ghost" size="xs" onClick={() => add(g)} disabled={tokens.type.length >= LIMITS.typeStyles}><PlusIcon />Style</Button>
               </div>
               {tokens.type.map((s, i) => s.group !== g ? null : (
-                <TypeStyleCard key={i} s={s} fonts={fonts} families={fams} uploaded={uploaded} groupList={groupList}
-                  onChange={(patch) => setStyle(i, patch)} onRemove={() => setTokens((t) => ({ ...t, type: t.type.filter((_, j) => j !== i) }))} />
+                <TypeStyleCard key={i} s={s} fonts={fonts} families={fams} uploaded={uploaded} groupList={groupList} open={open.has(i)} onToggle={() => toggle(i)}
+                  onChange={(patch) => setStyle(i, patch)} onRemove={() => remove(i)} />
               ))}
             </div>
           ))}
@@ -374,14 +387,39 @@ export function TypeTab({ tokens, setTokens, fonts }: { tokens: Tokens; setToken
   )
 }
 
-function TypeStyleCard({ s, fonts, families, uploaded, groupList, onChange, onRemove }: {
-  s: TypeStyle; fonts: FontList | null; families: FontFamily[]; uploaded: string[]; groupList: string; onChange: (patch: Partial<TypeStyle>) => void; onRemove: () => void
+/** One line about a style: its font (a family key shows the font it names), size, weight, line height and letter spacing. */
+function typeSummary(s: TypeStyle, families: FontFamily[]): string {
+  const size = typeof s.size === 'number' ? `${s.size}px` : s.size
+  return [fontLabel(s.family, families), size, String(s.weight), String(s.lineHeight), s.letterSpacing === '0' || s.letterSpacing === 'normal' ? null : s.letterSpacing, s.fontStyle === 'italic' ? 'italic' : null]
+    .filter((x): x is string => x !== null && x !== '').join(' · ')
+}
+
+function TypeStyleCard({ s, fonts, families, uploaded, groupList, open, onToggle, onChange, onRemove }: {
+  s: TypeStyle; fonts: FontList | null; families: FontFamily[]; uploaded: string[]; groupList: string; open: boolean; onToggle: () => void
+  onChange: (patch: Partial<TypeStyle>) => void; onRemove: () => void
 }) {
   const weightList = useId()
+  const formId = useId()
   const sample = s.sample || (s.group.toLowerCase().includes('code') ? 'const visits = 28_530 // +18%' : 'The quick brown fox jumps over the lazy dog')
   const weight = typeof s.weight === 'number' ? s.weight : Number.parseFloat(s.weight) || 400
+  const look = {
+    fontFamily: fontStack(s.family, fonts, families), fontWeight: weight, lineHeight: s.lineHeight,
+    letterSpacing: s.letterSpacing, fontStyle: s.fontStyle, fontVariationSettings: s.opticalSize !== null ? `'opsz' ${s.opticalSize}` : undefined,
+  }
   return (
-    <div className="grid min-w-0 gap-3 rounded-lg border border-border p-3">
+    <div className={cn('grid min-w-0 rounded-lg border', open ? 'border-input' : 'border-border')}>
+      <button type="button" onClick={onToggle} aria-expanded={open} aria-controls={formId}
+        className="grid min-w-0 items-center gap-x-4 gap-y-1 rounded-lg px-3 py-2.5 text-left hover:bg-tint/60 sm:grid-cols-[13rem_minmax(0,1fr)_auto]">
+        <span className="grid min-w-0">
+          <span className="truncate font-mono text-[12px] font-medium">{s.name || 'Untitled'}</span>
+          <span className="truncate text-[12px] text-subtle tabular-nums">{typeSummary(s, families)}</span>
+        </span>
+        {/* The sample in the style itself, at its size up to 56px so a row stays a row. */}
+        <span className="min-w-0 truncate py-0.5" style={{ ...look, fontSize: Math.min(lengthPx(s.size) || 16, 56) }}>{sample}</span>
+        <span className="flex items-center gap-1 text-[12px] text-subtle">{open ? 'Close' : 'Edit'}<ChevronDownIcon className={cn('size-3.5', open && 'rotate-180')} aria-hidden="true" /></span>
+      </button>
+      {open && (
+    <div id={formId} className="grid min-w-0 gap-3 border-t border-border p-3">
       <div className="grid min-w-0 gap-2 sm:grid-cols-[8rem_7rem_minmax(9rem,1fr)_5.5rem_6rem_5.5rem_6rem_auto] sm:items-end">
         <MiniField label="Name"><Input value={s.name} spellCheck={false} aria-invalid={finalToken(s.name) === null} className="h-8 font-mono text-[12px] md:text-[12px]" onChange={(e) => onChange({ name: typedToken(e.target.value) })} /></MiniField>
         <MiniField label="Group"><Input value={s.group} maxLength={40} list={groupList} className="h-8" onChange={(e) => onChange({ group: e.target.value })} /></MiniField>
@@ -404,11 +442,9 @@ function TypeStyleCard({ s, fonts, families, uploaded, groupList, onChange, onRe
         <MiniField label="Optical size"><CheckedInput aria-label={`${s.name} optical size`} value={s.opticalSize === null ? '' : String(s.opticalSize)} placeholder="Auto" valid={(v) => v.trim() === '' || (/^\d{1,4}(\.\d+)?$/.test(v.trim()) && Number(v) > 0)} onChange={(v) => onChange({ opticalSize: v.trim() === '' ? null : Number(v) })} /></MiniField>
         <MiniField label="Sample text"><Input value={s.sample} maxLength={200} placeholder="What the brand book shows" className="h-8" onChange={(e) => onChange({ sample: e.target.value })} /></MiniField>
       </div>
-      <p className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap" style={{
-        fontFamily: fontStack(s.family, fonts, families), fontSize: Math.min(lengthPx(s.size) || 16, 120), fontWeight: weight, lineHeight: s.lineHeight,
-        letterSpacing: s.letterSpacing, fontStyle: s.fontStyle, fontVariationSettings: s.opticalSize !== null ? `'opsz' ${s.opticalSize}` : undefined,
-      }}>{sample}</p>
       <Input aria-label={`${s.name} usage`} value={s.usage} maxLength={1000} placeholder="When to use it" className="h-8" onChange={(e) => onChange({ usage: e.target.value })} />
+    </div>
+      )}
     </div>
   )
 }
@@ -430,36 +466,44 @@ export function SpacingTab({ tokens, setTokens }: { tokens: Tokens; setTokens: S
     <div className="grid min-w-0 gap-5">
       <ScaleList title="Spacing" description="Gaps and padding: a number (px) or a length like 1rem. Variables: --<name> and --space-<name>." prefix="space" items={tokens.spacing} themes={themes}
         onChange={(spacing) => setTokens((t) => ({ ...t, spacing }))}
-        sample={(v) => <span className="block h-3 rounded-sm bg-primary/70" style={{ width: Math.max(2, Math.min(lengthPx(v), 240)) }} />} />
+        sample={(v) => <span className="block h-3 rounded-sm bg-primary/70" style={{ width: Math.max(2, Math.min(lengthPx(v), 176)) }} />} />
       <ScaleList title="Corner radius" description="A number (px) or a length. Variables: --<name> and --radius-<name>." prefix="radius" items={tokens.radii} themes={themes}
         onChange={(radii) => setTokens((t) => ({ ...t, radii }))}
-        sample={(v) => <span className="block size-10 border-2 border-primary/70 bg-primary/10" style={{ borderRadius: lengthCss(v) }} />} />
+        sample={(v) => <span className="block size-8 border-2 border-primary/70 bg-primary/10" style={{ borderRadius: lengthCss(v) }} />} />
       <ShadowList items={tokens.shadows} themes={themes} backgrounds={Object.fromEntries(themes.map((th) => [th.id, themeBackground(tokens, th.id)]))} onChange={(shadows) => setTokens((t) => ({ ...t, shadows }))} />
       <ExtraFamilies items={tokens.extras} onChange={(extras) => setTokens((t) => ({ ...t, extras }))} />
     </div>
   )
 }
 
-/** One value for every theme, or (switched on) one per theme. */
+/**
+ * One value for every theme, or (switched on) one per theme. The switch is a
+ * small icon beside the value; with a mouse it shows on the row's hover or
+ * focus, on touch screens it's always there.
+ */
 function ThemedField<T>({ value, themes, onChange, input, label }: {
   value: Themed<T>; themes: Theme[]; onChange: (v: Themed<T>) => void; input: (v: T, set: (v: T) => void, label: string) => React.ReactNode; label: string
 }) {
   const first = themes[0]?.id ?? ''
   const per = isThemedMap(value)
+  const hint = per ? 'Use the same value in every theme' : 'Use a different value per theme'
   return (
-    <div className="grid min-w-0 gap-1.5">
-      {!per && input(value as T, (v) => onChange(v), label)}
-      {per && themes.map((th) => (
-        <div key={th.id} className="grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
-          <span className="truncate text-[11px] text-subtle">{th.name}</span>
-          {input(valueIn(value, th.id, first), (v) => onChange({ ...(value as Record<string, T>), [th.id]: v }), `${label} in ${th.name}`)}
-        </div>
-      ))}
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-1">
+      <div className="grid min-w-0 gap-1.5">
+        {!per && input(value as T, (v) => onChange(v), label)}
+        {per && themes.map((th) => (
+          <div key={th.id} className="grid min-w-0 grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2">
+            <span className="truncate text-[11px] text-subtle">{th.name}</span>
+            {input(valueIn(value, th.id, first), (v) => onChange({ ...(value as Record<string, T>), [th.id]: v }), `${label} in ${th.name}`)}
+          </div>
+        ))}
+      </div>
       {themes.length > 1 && (
-        <button type="button" aria-pressed={per} className="w-fit text-[11.5px] text-subtle underline-offset-2 hover:text-foreground hover:underline"
+        <Button type="button" variant="ghost" size="icon-sm" aria-pressed={per} aria-label={`${hint}: ${label}`} title={hint}
+          className={cn('text-subtle aria-pressed:bg-tint aria-pressed:text-foreground', !per && 'reveal-on-row')}
           onClick={() => onChange(per ? valueIn(value, first, first) : Object.fromEntries(themes.map((th) => [th.id, valueIn(value, th.id, first)])))}>
-          {per ? 'Same in every theme' : 'Different per theme'}
-        </button>
+          <Columns2Icon />
+        </Button>
       )}
     </div>
   )
@@ -480,13 +524,14 @@ function ScaleList({ title, description, prefix, items, themes, onChange, sample
     <Section title={title} description={description} action={<Button variant="outline" size="sm" onClick={add} disabled={items.length >= LIMITS.scale}><PlusIcon />Add</Button>}>
       <div className="grid gap-3">
         {items.map((s, i) => (
-          <div key={i} className="grid min-w-0 items-start gap-2 sm:grid-cols-[9rem_minmax(9rem,12rem)_minmax(0,1fr)_minmax(4rem,15rem)_auto]">
+          // On a phone: name, value and delete on one line, then the usage and the sample under them.
+          <div key={i} className="ds-row grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2 sm:grid-cols-[9rem_minmax(10rem,13rem)_minmax(0,1fr)_minmax(4rem,11rem)_auto]">
             <Input aria-label={`${title} ${i + 1} name`} value={s.name} spellCheck={false} aria-invalid={finalToken(s.name) === null} className="h-8 font-mono text-[12px] md:text-[12px]" onChange={(e) => set(i, { name: typedToken(e.target.value) })} />
             <ThemedField value={s.value} themes={themes} label={s.name} onChange={(value) => set(i, { value })}
               input={(v, setV, label) => <LengthInput aria-label={label} value={v} onChange={setV} />} />
-            <Input aria-label={`${s.name} usage`} value={s.usage} maxLength={1000} placeholder="When to use it" className="h-8" onChange={(e) => set(i, { usage: e.target.value })} />
-            <div className="flex min-h-10 flex-wrap items-center gap-3">{isThemedMap(s.value) ? themes.map((th) => <span key={th.id} title={th.name}>{sample(valueIn(s.value, th.id, first))}</span>) : sample(s.value)}</div>
-            <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s.name}`} onClick={() => onChange(items.filter((_, j) => j !== i))}><Trash2Icon /></Button>
+            <UsageInput label={`${s.name} usage`} value={s.usage} onChange={(usage) => set(i, { usage })} className="max-sm:order-4 max-sm:col-span-3" />
+            <div className="flex min-h-8 flex-wrap items-center gap-3 max-sm:order-5 max-sm:col-span-3">{isThemedMap(s.value) ? themes.map((th) => <span key={th.id} title={th.name}>{sample(valueIn(s.value, th.id, first))}</span>) : sample(s.value)}</div>
+            <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s.name}`} className="max-sm:order-3" onClick={() => onChange(items.filter((_, j) => j !== i))}><Trash2Icon /></Button>
           </div>
         ))}
         {items.length === 0 && <p className="text-sm text-muted-foreground">None yet.</p>}
@@ -537,12 +582,12 @@ function ShadowList({ items, themes, backgrounds, onChange }: { items: ShadowTok
       action={<Button variant="outline" size="sm" onClick={add} disabled={items.length >= LIMITS.scale}><PlusIcon />Add</Button>}>
       <div className="grid gap-3">
         {items.map((s, i) => (
-          <div key={i} className="grid min-w-0 items-start gap-2 sm:grid-cols-[9rem_minmax(14rem,1.4fr)_minmax(0,1fr)_auto_auto]">
+          <div key={i} className="ds-row grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-start gap-2 sm:grid-cols-[9rem_minmax(14rem,1.2fr)_minmax(0,1fr)_auto_auto]">
             <Input aria-label={`Shadow ${i + 1} name`} value={s.name} spellCheck={false} aria-invalid={finalToken(s.name) === null} className="h-8 font-mono text-[12px] md:text-[12px]" onChange={(e) => set(i, { name: typedToken(e.target.value) })} />
             <ThemedField value={s.value} themes={themes} label={s.name} onChange={(value) => set(i, { value })}
               input={(v, setV, label) => <CheckedInput aria-label={label} value={v} valid={shadowLooksOk} maxLength={400} onChange={setV} />} />
-            <Input aria-label={`${s.name} usage`} value={s.usage} maxLength={1000} placeholder="When to use it" className="h-8" onChange={(e) => set(i, { usage: e.target.value })} />
-            <div className="flex gap-2">
+            <UsageInput label={`${s.name} usage`} value={s.usage} onChange={(usage) => set(i, { usage })} className="max-sm:order-4 max-sm:col-span-3" />
+            <div className="flex gap-2 max-sm:order-5 max-sm:col-span-3">
               {(isThemedMap(s.value) ? themes : themes.slice(0, 1)).map((th) => {
                 const v = valueIn(s.value, th.id, first)
                 return (
@@ -552,7 +597,7 @@ function ShadowList({ items, themes, backgrounds, onChange }: { items: ShadowTok
                 )
               })}
             </div>
-            <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s.name}`} onClick={() => onChange(items.filter((_, j) => j !== i))}><Trash2Icon /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={`Remove ${s.name}`} className="max-sm:order-3" onClick={() => onChange(items.filter((_, j) => j !== i))}><Trash2Icon /></Button>
           </div>
         ))}
         {items.length === 0 && <p className="text-sm text-muted-foreground">None yet.</p>}
@@ -600,15 +645,15 @@ function ExtraFamilies({ items, onChange }: { items: ExtraFamily[]; onChange: (v
             </div>
             <Input aria-label={`${f.key} note`} value={f.note} maxLength={400} placeholder="A note shown at the top of the section" className="h-8" onChange={(e) => setFam(i, { note: e.target.value })} />
             {f.tokens.map((t, k) => (
-              <div key={k} className="grid min-w-0 items-center gap-2 sm:grid-cols-[9rem_minmax(9rem,14rem)_minmax(0,1fr)_3rem_auto]">
+              <div key={k} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-2 sm:grid-cols-[9rem_minmax(9rem,14rem)_minmax(0,1fr)_3rem_auto]">
                 <Input aria-label={`${f.key} token ${k + 1} name`} value={t.name} spellCheck={false} aria-invalid={finalToken(t.name) === null} className="h-8 font-mono text-[12px] md:text-[12px]"
                   onChange={(e) => setFam(i, { tokens: f.tokens.map((x, j) => (j === k ? { ...x, name: typedToken(e.target.value) } : x)) })} />
                 <CheckedInput aria-label={`${t.name} value`} value={String(t.value)} valid={extraValueOk} maxLength={200}
                   onChange={(v) => setFam(i, { tokens: f.tokens.map((x, j) => (j === k ? { ...x, value: /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v } : x)) })} />
-                <Input aria-label={`${t.name} usage`} value={t.usage} maxLength={1000} placeholder="When to use it" className="h-8"
-                  onChange={(e) => setFam(i, { tokens: f.tokens.map((x, j) => (j === k ? { ...x, usage: e.target.value } : x)) })} />
-                <span className="flex justify-center">{/opacity|alpha/i.test(f.key) && Number(t.value) >= 0 && Number(t.value) <= 1 ? <span className="block h-6 w-8 rounded bg-primary" style={{ opacity: Number(t.value) }} /> : null}</span>
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${t.name}`} onClick={() => setFam(i, { tokens: f.tokens.filter((_, j) => j !== k) })}><Trash2Icon /></Button>
+                <UsageInput label={`${t.name} usage`} value={t.usage} className="max-sm:order-4 max-sm:col-span-3"
+                  onChange={(usage) => setFam(i, { tokens: f.tokens.map((x, j) => (j === k ? { ...x, usage } : x)) })} />
+                <span className="flex min-h-8 items-center justify-center max-sm:hidden">{/opacity|alpha/i.test(f.key) && Number(t.value) >= 0 && Number(t.value) <= 1 ? <span className="block h-6 w-8 rounded bg-primary" style={{ opacity: Number(t.value) }} /> : null}</span>
+                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${t.name}`} className="max-sm:order-3" onClick={() => setFam(i, { tokens: f.tokens.filter((_, j) => j !== k) })}><Trash2Icon /></Button>
               </div>
             ))}
             {f.tokens.length === 0 && <p className="text-sm text-muted-foreground">No tokens yet.</p>}
