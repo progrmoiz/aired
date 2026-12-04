@@ -21,6 +21,7 @@ import {
   type SystemFull,
   type SystemList,
 } from '../lib/brand-format.js'
+import { diffLines, historyLines, type VersionList, type VersionRead } from '../lib/brand-history.js'
 
 /**
  * Your design systems (routes/design-systems.ts), signed in. Several per
@@ -41,6 +42,9 @@ import {
  *   aired brand book [slug]                 the brand book's link
  *   aired brand share <slug> on|off         share the brand book read-only by link
  *   aired brand fonts                       the fonts a system can use
+ *   aired brand history <slug>              every version: when, who, via, label, what changed
+ *   aired brand diff <slug> <n> [m]         what changed in version n (from m; the one before by default)
+ *   aired brand restore <slug> <n>          put version n back as a new version
  *   aired brand clear --yes                 delete the default (the brand kit's old command)
  */
 
@@ -70,13 +74,28 @@ function fail(err: unknown, opts: GlobalOpts): never {
 
 const json = (data: unknown): void => void process.stdout.write(JSON.stringify(data, null, 2) + '\n')
 
-type Opts = BrandFlags & { yes?: boolean; slug?: string; default?: boolean; theme?: string; readme?: string; output?: string; kind?: string }
+type Opts = BrandFlags & { yes?: boolean; slug?: string; default?: boolean; theme?: string; readme?: string; output?: string; kind?: string; editing?: string; message?: string; via?: string; sync?: boolean }
 
-const ACTIONS = ['list', 'show', 'get', 'create', 'new', 'set', 'use', 'default', 'rename', 'duplicate', 'delete', 'rm', 'clear', 'import', 'export', 'css', 'book', 'share', 'fonts']
+const ACTIONS = ['list', 'show', 'get', 'create', 'new', 'set', 'use', 'default', 'rename', 'duplicate', 'delete', 'rm', 'clear', 'import', 'export', 'css', 'book', 'share', 'fonts', 'history', 'diff', 'restore']
+
+/** --message, --via and --sync as body fields (history and "kept in code", routes/ds-versions.ts). */
+function changeFields(o: Opts, opts: GlobalOpts): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  if (o.message !== undefined) {
+    if ([...o.message].length > 60) bad('--message is at most 60 characters.', opts)
+    out.message = o.message
+  }
+  if (o.via !== undefined) {
+    if ([...o.via].length > 40) bad('--via is at most 40 characters.', opts)
+    out.via = o.via
+  }
+  if (o.sync === true) out.sync = true
+  return out
+}
 
 export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
   return new Command('brand')
-    .description('Your design systems: brand books (colours per theme, type, logo, README, components) that decks, docs and reports published with --brand use. list, show, create, set, use, default, import, export, book, delete')
+    .description('Your design systems: brand books (colours per theme, type, logo, README, components) that decks, docs and reports published with --brand use. list, show, create, set, use, default, import, export, book, history, diff, restore, delete')
     .argument('[action]', `${ACTIONS.filter((a) => !['get', 'new', 'rm'].includes(a)).join(', ')}`)
     .argument('[args...]', 'A slug, a name, a file or a URL, by action')
     .option('--slug <slug>', 'create/import: the slug to use (else one is made from the name)')
@@ -102,6 +121,10 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
     .option('--no-logo', 'set: remove the light logo')
     .option('--logo-dark <file>', 'set: logo for dark backgrounds')
     .option('--no-logo-dark', 'set: remove the dark logo')
+    .option('--editing <where>', 'set: code (kept in a repository: read-only in the dashboard) or page (edited here)')
+    .option('-m, --message <text>', 'set/restore: a short label for this change, shown in the history (60 characters)')
+    .option('--via <text>', 'set/restore: how the change was made, shown in the history (like "CI · GitHub Actions")')
+    .option('--sync', 'set/restore: a code-sync push: lets the change through while the system is kept in code')
     .option('-y, --yes', 'delete/clear: don\'t ask')
     .addHelpText('after', [
       '',
@@ -114,6 +137,10 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
       '  aired deck.md --brand            (the default)',
       '  aired deck.md --brand acme       (a named system)',
       '  aired brand export acme -o acme.zip',
+      '  aired brand history acme',
+      '  aired brand diff acme 4             (what changed in version 4)',
+      '  aired brand restore acme 3 --message "Back to the spring colours"',
+      '  aired brand set acme --editing code (kept in code: the dashboard turns read-only)',
       '',
       'Agents: call list_design_systems first; use the default without asking; with several and no default, ask once.',
     ].join('\n'))
@@ -233,7 +260,14 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
               }
             }
             if (cmdOpts.theme !== undefined) body.theme = cmdOpts.theme
-            if (Object.keys(body).filter((k) => k !== 'theme').length === 0) bad('Nothing to set. Pass flags like --primary "#4f46e5" --font Inter, --readme BRAND.md, or a JSON file.', opts)
+            if (cmdOpts.editing !== undefined) {
+              if (cmdOpts.editing !== 'code' && cmdOpts.editing !== 'page') bad('--editing is code (kept in a repository) or page (edited here).', opts)
+              body.editing = cmdOpts.editing
+            }
+            delete body.message
+            delete body.via
+            Object.assign(body, changeFields(cmdOpts, opts))
+            if (Object.keys(body).filter((k) => !['theme', 'message', 'via', 'sync'].includes(k)).length === 0) bad('Nothing to set. Pass flags like --primary "#4f46e5" --font Inter, --readme BRAND.md, --editing code, or a JSON file.', opts)
             const r = await withSpinner('Saving...', () => call<{ system: SystemFull; warnings: string[] }>('PATCH', path(slug), body), opts)
             if (shouldOutputJson(opts)) return json(r)
             showSystem(r.system, `Updated ${clean(r.system.name)}`)
@@ -327,6 +361,33 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
             if (shouldOutputJson(opts)) return json({ book_url: r.system.book_url, share_url: r.system.share_url ?? null })
             process.stdout.write(`${r.system.book_url}\n`)
             if (r.system.share_url) process.stdout.write(pc.dim(`Shared (read-only): ${r.system.share_url}\n`))
+            return
+          }
+          if (act === 'history') {
+            const slug = await slugOr(x)
+            const r = await withSpinner('Fetching...', () => call<VersionList>('GET', path(slug, '/versions')), opts)
+            if (shouldOutputJson(opts)) return json(r)
+            process.stdout.write(historyLines(r).join('\n') + '\n')
+            return
+          }
+          if (act === 'diff') {
+            if (x === undefined || y === undefined) bad('aired brand diff <slug> <n> [m]: what changed in version n, from version m (the one before n by default).', opts)
+            if (!isSlug(x)) bad(`'${clean(x)}' isn't a slug.`, opts)
+            const m = args[2]
+            if (!/^[1-9][0-9]{0,8}$/.test(y) || (m !== undefined && !/^([1-9][0-9]{0,8}|current)$/.test(m))) bad('Versions are numbers, like 3 (aired brand history shows them).', opts)
+            const r = await withSpinner('Fetching...', () => call<VersionRead>('GET', path(x, `/versions/${y}${m !== undefined ? `?from=${m}` : ''}`)), opts)
+            if (shouldOutputJson(opts)) return json(r)
+            process.stdout.write(diffLines(r, x).join('\n') + '\n')
+            return
+          }
+          if (act === 'restore') {
+            if (x === undefined || y === undefined) bad('aired brand restore <slug> <n>', opts)
+            if (!isSlug(x)) bad(`'${clean(x)}' isn't a slug.`, opts)
+            if (!/^[1-9][0-9]{0,8}$/.test(y)) bad('The version is a number, like 3 (aired brand history shows them).', opts)
+            const r = await withSpinner('Restoring...', () => call<{ system: SystemFull; restored_from: number; version: number | null; changed: boolean; notes: string[] }>('POST', path(x, `/versions/${y}/restore`), changeFields(cmdOpts, opts)), opts)
+            if (shouldOutputJson(opts)) return json(r)
+            process.stdout.write(r.changed ? `${pc.green('✓')} Restored version ${y} of ${x} as version ${r.version}. Nothing was lost: aired brand history ${x}\n` : `${pc.green('✓')} Version ${y} is what ${x} has now; nothing changed.\n`)
+            for (const n of r.notes) process.stderr.write(pc.yellow(`Note: ${clean(n)}`) + '\n')
             return
           }
           if (act === 'share') {

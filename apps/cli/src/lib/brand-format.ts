@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from 'node:fs'
 import pc from 'picocolors'
 import { clean } from './terminal-text.js'
+import { lastChangeLine, type LastChange } from './brand-history.js'
 
 /**
  * `aired brand` (commands/brand.ts): the body PUT /api/brand gets from
@@ -189,6 +190,9 @@ export type SystemSummary = {
   share: 'private' | 'link'
   share_url?: string | null
   updated_at: string
+  /** Who changed it last, how and why (lib/brand-history.ts). */
+  last_change?: LastChange | null
+  editing?: 'page' | 'code'
 }
 
 export type SystemFull = SystemSummary & {
@@ -242,6 +246,7 @@ export function systemLines(s: SystemFull): string[] {
   const failing = s.contrast.filter((c) => !c.pass)
   lines.push(`${pc.dim('Contrast    ')}${failing.length === 0 ? pc.green('every text pair passes') : pc.yellow(failing.slice(0, 3).map((c) => `${c.fg} on ${c.bg} (${c.theme}) ${c.ratio}:1`).join('; '))}`)
   lines.push(`${pc.dim('Brand book  ')}${s.book_url}${s.share_url ? pc.dim(`  shared: ${s.share_url}`) : ''}`)
+  lines.push(...lastChangeLine(s.last_change, s.editing))
   lines.push('', pc.dim(`Use it:  aired deck.md --brand ${s.slug}`))
   return lines
 }
