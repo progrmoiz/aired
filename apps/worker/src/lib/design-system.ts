@@ -490,6 +490,9 @@ export function lengthValue(input: unknown, range: LengthRange): Length | null {
 /** A length as CSS (a number is px). */
 export const lengthCss = (v: Length): string => (typeof v === "number" ? (v === 0 ? "0" : `${v}px`) : v);
 
+/** A line height as CSS: a number stays unitless (a multiple of the font size), a length as it is. */
+export const lineHeightCss = (v: Length): string => (typeof v === "number" ? String(v) : v);
+
 /** About how many px a length is, for drawing a sample (rem and em at 16px). */
 export function lengthPx(v: Length): number {
   if (typeof v === "number") return v;
@@ -1539,7 +1542,7 @@ function sharedVars(t: SystemTokens): string {
       `--text-${n}-family:${familyStackOf(t, s.family)}`,
       `--text-${n}-size:${lengthCss(s.size)}`,
       `--text-${n}-weight:${weightCss(s.weight)}`,
-      `--text-${n}-line-height:${lengthCss(s.lineHeight)}`,
+      `--text-${n}-line-height:${lineHeightCss(s.lineHeight)}`,
       `--text-${n}-letter-spacing:${s.letterSpacing}`,
     );
   }
@@ -1605,7 +1608,7 @@ export function typeCss(t: SystemTokens, kind: "doc" | "deck"): string {
   const rule = (sel: string, s: TypeStyle | undefined, withSize: boolean) =>
     s === undefined
       ? ""
-      : `${sel}{font-family:${familyStackOf(t, s.family)};font-weight:${weightCss(s.weight)};line-height:${lengthCss(s.lineHeight)};letter-spacing:${s.letterSpacing}${s.fontStyle === "italic" ? ";font-style:italic" : ""}${withSize ? `;font-size:${lengthCss(s.size)}` : ""}}`;
+      : `${sel}{font-family:${familyStackOf(t, s.family)};font-weight:${weightCss(s.weight)};line-height:${lineHeightCss(s.lineHeight)};letter-spacing:${s.letterSpacing}${s.fontStyle === "italic" ? ";font-style:italic" : ""}${withSize ? `;font-size:${lengthCss(s.size)}` : ""}}`;
   if (kind === "doc") {
     return [rule("h1", by.get("h1"), true), rule("h2", by.get("h2"), true), rule("h3", by.get("h3"), true), rule("body", by.get("body"), true), rule("code,pre.code", by.get("code"), false)].join("");
   }

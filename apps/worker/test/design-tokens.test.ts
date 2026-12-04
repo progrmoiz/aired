@@ -198,6 +198,10 @@ test("type styles in Claude's grammar: lengths, weights (normal/bold, ranges), l
   assert.match(css, /--font-sans:"Brand Sans", system-ui, sans-serif/);
   assert.match(css, /--font-heading:"Fraunces", Georgia, serif/);
   assert.match(css, /\.Display,\.ds-text-Display\{[^}]*font-style:italic;font-variation-settings:'opsz' 48\}/);
+  // A plain line height stays a multiple of the font size; a length stays a length.
+  assert.match(css, /--text-Display-line-height:1\.05;/);
+  assert.match(css, /--text-body-line-height:24px;/);
+  assert.match(D.typeCss(t, "doc"), /body\{[^}]*line-height:24px/);
   // Google Fonts: the uploaded family is never asked for; a family off aired's list gets its own link.
   const hrefs = D.systemFontsHrefs(t);
   assert.ok(!hrefs.some((h) => h.includes("Brand")), hrefs.join(" "));

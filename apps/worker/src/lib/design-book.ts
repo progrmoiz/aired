@@ -27,6 +27,7 @@ import {
   isThemedMap,
   lengthCss,
   lengthPx,
+  lineHeightCss,
   pickTheme,
   swatchContrast,
   systemFontsHrefs,
@@ -153,8 +154,8 @@ function typeSection(t: SystemTokens): string {
     rows += list
       .map((s) => {
         const stack = familyStackOf(t, s.family);
-        const style = `font-family:${e(stack)};font-size:${e(lengthCss(s.size))};font-weight:${weightCss(s.weight)};line-height:${e(lengthCss(s.lineHeight))};letter-spacing:${e(s.letterSpacing)}${s.fontStyle === "italic" ? ";font-style:italic" : ""}${s.opticalSize !== null ? `;font-variation-settings:'opsz' ${s.opticalSize}` : ""}`;
-        const meta = [`line ${e(lengthCss(s.lineHeight))}`, `tracking ${e(s.letterSpacing)}`, ...(s.fontStyle === "italic" ? ["italic"] : []), ...(s.opticalSize !== null ? [`opsz ${s.opticalSize}`] : [])].join(" · ");
+        const style = `font-family:${e(stack)};font-size:${e(lengthCss(s.size))};font-weight:${weightCss(s.weight)};line-height:${e(lineHeightCss(s.lineHeight))};letter-spacing:${e(s.letterSpacing)}${s.fontStyle === "italic" ? ";font-style:italic" : ""}${s.opticalSize !== null ? `;font-variation-settings:'opsz' ${s.opticalSize}` : ""}`;
+        const meta = [`line ${e(lineHeightCss(s.lineHeight))}`, `tracking ${e(s.letterSpacing)}`, ...(s.fontStyle === "italic" ? ["italic"] : []), ...(s.opticalSize !== null ? [`opsz ${s.opticalSize}`] : [])].join(" · ");
         return `<div class="type-row"><div class="type-meta"><div class="tok">${e(s.name)}</div><span class="chip">${e(s.family)} · ${e(lengthCss(s.size))} · ${e(String(s.weight))}</span><div class="sub">${meta}</div>${s.usage !== "" ? `<div class="use">${e(s.usage)}</div>` : ""}</div>
 <div class="type-sample" style="${style}">${e(s.sample || SAMPLE_TEXT)}</div></div>`;
       })
