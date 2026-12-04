@@ -210,7 +210,7 @@ ${links}
 /** The left menu's Comments entry, with the open count. */
 export function navComments(p: BookPeople): string {
   const open = p.threads.filter((t) => t.status === "open").length;
-  return `<a href="#comments">Comments${open > 0 ? ` <span class="sub">${open}</span>` : ""}</a>`;
+  return `<a href="#comments">${icon("message")}<span>Comments</span>${open > 0 ? `<span class="n">${open}</span>` : ""}</a>`;
 }
 
 const LABELS: Record<string, string> = {

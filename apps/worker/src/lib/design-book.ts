@@ -24,9 +24,9 @@
 
 import { escapeHtml, renderMarkdown } from "./doc-render.ts";
 import { categoryOf, encodePath, groupsInOrder, labelOf, sectionLabel, uploadedFamilies, type AssetGroup, type DsFile } from "./ds-files.ts";
-import { isDark, onColor, type LogoRef } from "./brand-kit.ts";
+import { contrast as contrastHex, isDark, onColor, type LogoRef } from "./brand-kit.ts";
 import { autoCoverHtml, COVER_CSS } from "./design-cover.ts";
-import { icon, iconTemplate } from "./book-icons.ts";
+import { icon, iconTemplate, type IconName } from "./book-icons.ts";
 import {
   backgroundOf,
   colorGroups,
@@ -201,19 +201,72 @@ export function bookAutoCover(input: Pick<BookInput, "tokens" | "readme" | "logo
 }
 
 /** One theme's half of a colour card's swatch: the colour over that theme's ground, the theme's name, and a contrast badge where that matters. */
+/** The surfaces text is read on: the page background and the other surface/background colours, not the ones made for another look (inverse, stage, overlay …). */
+function readingSurfaces(t: SystemTokens): string[] {
+  const out = t.roles.background !== null ? [t.roles.background] : [];
+  for (const c of t.colors) {
+    if (out.includes(c.name) || !/^(surface|bg|background|canvas|paper|base)([-_.]|$)/i.test(c.name)) continue;
+    if (/(inverse|stage|overlay|scrim|nav|sunken|disabled|hover|pressed|active|alpha)/i.test(c.name)) continue;
+    out.push(c.name);
+  }
+  return out;
+}
+
+/** A text colour's lowest contrast in one theme across the reading surfaces, and the surface where it's lowest. */
+function worstContrast(t: SystemTokens, name: string, themeId: string): { ratio: number; on: string | null } {
+  const page = backgroundOf(t, themeId);
+  let worst = { ratio: swatchContrast(t, name, themeId), on: t.roles.background };
+  const fg = colorIn(t, name, themeId);
+  if (fg === null) return worst;
+  for (const sname of readingSurfaces(t)) {
+    const sv = colorIn(t, sname, themeId);
+    if (sv === null) continue;
+    const under = flatten(sv, page);
+    const r = Math.round(contrastHex(flatten(fg, under), under) * 100) / 100;
+    if (r < worst.ratio) worst = { ratio: r, on: sname };
+  }
+  return worst;
+}
+
+/** A colour value as people read it: a see-through one as its hex and opacity ("#ffffff 80%"), else as written. */
+function readableValue(t: SystemTokens, name: string, raw: string, themeId: string): string {
+  if (raw.startsWith("{")) return `<code>${e(raw)}</code> <span class="sub">→ ${e((colorIn(t, name, themeId) ?? "").slice(0, 7))}</span>`;
+  const v = colorIn(t, name, themeId) ?? raw;
+  if (/^#[0-9a-f]{8}$/i.test(v) && !raw.startsWith("#")) {
+    const a = Math.round((parseInt(v.slice(7, 9), 16) / 255) * 100);
+    return `<code title="${e(raw)}">${e(v.slice(0, 7))}</code> <span class="pct">${a}%</span>`;
+  }
+  return `<code>${e(raw)}</code>`;
+}
+
 function swatchHalf(t: SystemTokens, name: string, themeId: string, themeName: string, badgeFor: string | null, single: boolean): string {
   const ground = backgroundOf(t, themeId);
   const raw = colorIn(t, name, themeId) ?? "#000000";
   const flat = flatten(raw, ground).slice(0, 7);
   const ink = onColor(flat);
-  const ratio = badgeFor === null ? null : badgeFor === "bg" ? swatchContrast(t, name, themeId) : onContrast(t, name, badgeFor, themeId);
+  const ratio = badgeFor === null ? null : badgeFor === "bg" ? worstContrast(t, name, themeId).ratio : onContrast(t, name, badgeFor, themeId);
   return `<div class="cs-half" style="background:linear-gradient(${e(raw)},${e(raw)}),${ground};color:${ink}">${single ? "" : `<span class="cs-theme">${e(themeName)}</span>`}${ratio !== null ? `<span class="cs-cr ${ratio >= 4.5 ? "ok" : ratio >= 3 ? "mid" : "low"}" title="Contrast on this theme's background">${ratio >= 4.5 ? "✓ " : ""}${ratio.toFixed(1)}</span>` : ""}</div>`;
 }
 
 /** Contrast of an on-<x> colour on its <x>, in one theme. */
 function onContrast(t: SystemTokens, name: string, under: string, themeId: string): number {
-  const c = contrastReport({ ...t, themes: t.themes.filter((th) => th.id === themeId) }).find((x) => x.fg === name && x.bg === under);
-  return c?.ratio ?? 1;
+  const page = backgroundOf(t, themeId);
+  const u = colorIn(t, under, themeId);
+  const fg = colorIn(t, name, themeId);
+  if (u === null || fg === null) return 1;
+  const base = flatten(u, page);
+  return Math.round(contrastHex(flatten(fg, base), base) * 100) / 100;
+}
+
+/** What an on-colour sits on: "on-primary" → primary, "ink-on-action" → action (or action-primary, surface-stage for "stage" …), else null. */
+function underOf(name: string, names: Set<string>): string | null {
+  const at = name.toLowerCase().indexOf("on-");
+  if (at === -1 || (at > 0 && !/[-_.]/.test(name[at - 1]!))) return null;
+  const x = name.slice(at + 3);
+  if (x === "") return null;
+  if (names.has(x)) return x;
+  const list = [...names];
+  return list.find((n) => n.startsWith(`${x}-`) && !/(hover|pressed|active|disabled)/i.test(n)) ?? list.find((n) => n.endsWith(`-${x}`)) ?? null;
 }
 
 /** A section's heading with how many things it holds. */
@@ -227,19 +280,26 @@ function colorsSection(t: SystemTokens): string {
     const cards = g.colors
       .map((c) => {
         const roles = (Object.entries(t.roles) as Array<[string, string | null]>).filter(([, v]) => v === c.name).map(([k]) => `<span class="role">${e(k)}</span>`).join("");
-        // Text colours and primary: contrast on the background; on-<x>: contrast on <x>.
-        const under = /^on-/i.test(c.name) && names.has(c.name.slice(3)) ? c.name.slice(3) : null;
-        const badgeFor = under !== null ? under : isTextToken(t, c.name) || c.name === t.roles.primary ? "bg" : null;
+        // Text colours and primary: contrast on the reading surfaces; on-<x> (or ink-on-<x>): contrast on <x>
+        // (or the colour that starts with it: ink-on-action on action-primary); inverse text: no badge here.
+        const under = underOf(c.name, names);
+        const badgeFor = under !== null ? under : /(^|[-_.])inverse([-_.]|$)/i.test(c.name) ? null : isTextToken(t, c.name) || c.name === t.roles.primary ? "bg" : null;
         const halves = t.themes.map((th) => swatchHalf(t, c.name, th.id, th.name, badgeFor, single)).join("");
         const values = t.themes
           .map((th) => {
             const raw = c.value[th.id] ?? "";
-            const hex = colorIn(t, c.name, th.id) ?? "";
-            const extra = raw.startsWith("{") ? ` <span class="sub">→ ${e(hex)}</span>` : "";
-            return `<li>${single ? "" : `<span class="cv-t">${e(th.name)}</span>`}<code>${e(raw)}</code>${extra}</li>`;
+            return `<li>${single ? "" : `<span class="cv-t">${e(th.name)}</span>`}${readableValue(t, c.name, raw, th.id)}</li>`;
           })
           .join("");
-        return `<article class="ccard" data-anchor="${e(c.name)}"><div class="cs">${halves}</div><div class="cbody"><div class="tok">${e(c.name)}${roles}</div><ul class="cvals">${values}</ul>${c.usage !== "" ? `<p class="use" title="${e(c.usage)}">${e(c.usage)}</p>` : ""}</div></article>`;
+        // Text that's hard to read somewhere says where, in each theme (like "hard to read on surface-alt").
+        const warns = badgeFor === "bg" && !/(^|[-_.])inverse([-_.]|$)/i.test(c.name)
+          ? t.themes
+              .map((th) => ({ th, w: worstContrast(t, c.name, th.id) }))
+              .filter(({ w }) => w.ratio < 4.5 && w.on !== null)
+              .map(({ th, w }) => `<li>${icon("alert-triangle")}<span>${single ? "" : `${e(th.name)}: `}hard to read on <code>${e(w.on!)}</code> (${w.ratio.toFixed(1)}:1)</span></li>`)
+              .join("")
+          : "";
+        return `<article class="ccard" data-anchor="${e(c.name)}"><div class="cs">${halves}</div><div class="cbody"><div class="tok">${e(c.name)}${roles}</div><ul class="cvals">${values}</ul>${warns !== "" ? `<ul class="cwarn">${warns}</ul>` : ""}${c.usage !== "" ? `<p class="use">${e(c.usage)}</p>` : ""}</div></article>`;
       })
       .join("");
     groups += `<div class="cgroup"><h3 class="ghead">${e(g.name)}${g.fromStem ? ` <span class="sub">grouped by name</span>` : ""} <span class="sub">${g.colors.length}</span></h3><div class="cgrid">${cards}</div></div>`;
@@ -312,7 +372,31 @@ function spacingSection(t: SystemTokens): string {
 }
 
 /** Corner radius or shadows: a tile per token with its sample, one half per theme when any value changes with the theme. */
-function tileSection<T>(t: SystemTokens, id: string, title: string, note: string | undefined, list: Array<{ name: string; value: Themed<T>; usage: string }>, show: (v: T) => string, draw: (v: T) => string): string {
+/** A shadow in short, like Claude's viewer: "0, 2 · 8px · 6%" (offsets, blur and the colour's opacity), or "2 layers". */
+export function shadowSummary(v: string): string {
+  const layers: string[] = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < v.length; i++) {
+    const ch = v[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    else if (ch === "," && depth === 0) { layers.push(v.slice(start, i)); start = i + 1; }
+  }
+  layers.push(v.slice(start));
+  if (layers.length > 1) return `${layers.length} layers`;
+  const one = layers[0]!.trim();
+  const colorAt = Math.max(one.indexOf("rgb"), one.indexOf("#"), one.indexOf("hsl"), one.indexOf("oklch"));
+  const lengths = (colorAt > 0 ? one.slice(0, colorAt) : one).replace("inset", "").trim().split(/\s+/).filter((x) => x !== "").map((x) => x.replace(/px$/, ""));
+  const color = colorAt >= 0 ? one.slice(colorAt) : "";
+  let alpha = "";
+  const m = /,\s*([0-9.]+)\s*\)$/.exec(color);
+  if (m !== null) alpha = ` · ${Math.round(Number.parseFloat(m[1]!) * 100)}%`;
+  else if (/^#[0-9a-f]{8}$/i.test(color.trim())) alpha = ` · ${Math.round((parseInt(color.trim().slice(7, 9), 16) / 255) * 100)}%`;
+  if (lengths.length < 2) return one;
+  return `${lengths[0]}, ${lengths[1]}${lengths[2] !== undefined ? ` · ${lengths[2]}px` : ""}${alpha}${one.startsWith("inset") ? " · inset" : ""}`;
+}
+
+function tileSection<T>(t: SystemTokens, id: string, title: string, note: string | undefined, list: Array<{ name: string; value: Themed<T>; usage: string }>, show: (v: T) => string, draw: (v: T) => string, brief?: (v: T) => string): string {
   if (list.length === 0) return `<section id="${id}">${heading(title, 0)}<p class="lede">None yet.</p></section>`;
   const perTheme = list.some((s) => isThemedMap(s.value)) && t.themes.length > 1;
   const first = t.themes[0]?.id ?? "";
@@ -320,9 +404,10 @@ function tileSection<T>(t: SystemTokens, id: string, title: string, note: string
   const tiles = list
     .map((s) => {
       const halves = themes
-        .map((th) => `<div class="tt-half" style="background:${backgroundOf(t, th.id)};color:${onColor(backgroundOf(t, th.id).slice(0, 7))}">${draw(valueIn(s.value, th.id, first))}${perTheme ? `<span class="cs-theme">${e(th.name)}</span>` : ""}</div>`)
+        .map((th) => `<div class="tt-half" style="--g:${backgroundOf(t, th.id).slice(0, 7)};background:color-mix(in srgb,${backgroundOf(t, th.id).slice(0, 7)} 93%,${onColor(backgroundOf(t, th.id).slice(0, 7))});color:${onColor(backgroundOf(t, th.id).slice(0, 7))}">${draw(valueIn(s.value, th.id, first))}${perTheme ? `<span class="cs-theme">${e(th.name)}</span>` : ""}</div>`)
         .join("");
-      return `<article class="ttile" data-anchor="${e(s.name)}"><div class="tt-view">${halves}</div><div class="cbody"><div class="tok">${e(s.name)}</div><code class="tt-val">${valueText(t, s.value, show)}</code>${s.usage !== "" ? `<p class="use" title="${e(s.usage)}">${e(s.usage)}</p>` : ""}</div></article>`;
+      const val = brief !== undefined ? `<code class="tt-val" title="${valueText(t, s.value, show)}">${valueText(t, s.value, brief)}</code>` : `<code class="tt-val">${valueText(t, s.value, show)}</code>`;
+      return `<article class="ttile" data-anchor="${e(s.name)}"><div class="tt-view">${halves}</div><div class="cbody"><div class="tok">${e(s.name)}</div>${val}${s.usage !== "" ? `<p class="use">${e(s.usage)}</p>` : ""}</div></article>`;
     })
     .join("");
   return `<section id="${id}">${heading(title, list.length)}${note !== undefined ? `<p class="lede">${e(note)}</p>` : ""}${perTheme ? `<p class="lede">These change with the theme.</p>` : ""}<div class="tgrid">${tiles}</div></section>`;
@@ -355,7 +440,7 @@ function scaleSections(t: SystemTokens): string {
   return [
     spacingSection(t),
     tileSection<Length>(t, "radius", "Corner radius", t.notes.radius, t.radii, lengthCss, (v) => `<span class="rad" style="border-radius:${e(lengthCss(v))}"></span>`),
-    tileSection<string>(t, "shadows", "Shadows", t.notes.shadow, t.shadows, (v) => v, (v) => `<span class="shd" style="box-shadow:${e(v)}"></span>`),
+    tileSection<string>(t, "shadows", "Shadows", t.notes.shadow, t.shadows, (v) => v, (v) => `<span class="shd" style="box-shadow:${e(v)}"></span>`, shadowSummary),
     ...t.extras.map(extraSection),
   ].join("\n");
 }
@@ -514,10 +599,32 @@ function fileRows(input: BookInput, store: BookStore): Array<{ path: string; typ
   return rows;
 }
 
+/** Which shelf a file sits on in the Files list: documents, stylesheets, data, the download, logos, fonts, the cover, or its asset group. */
+function fileShelf(r: { path: string; type: string; note: string }): string {
+  if (r.type === "application/zip") return "Download";
+  if (r.type === "text/css") return "Stylesheets";
+  if (r.type === "application/json" && !r.path.startsWith("assets/")) return "Data";
+  if (r.type === "text/markdown" && !r.path.startsWith("assets/")) return "Documents";
+  if (r.note.startsWith("Logo for")) return "Logos";
+  if (r.note.startsWith("Font")) return "Fonts";
+  if (r.note.startsWith("Cover")) return "Cover";
+  const g = r.note.startsWith("Asset · ") ? r.note.slice(8) : "";
+  return g !== "" ? `Assets · ${g}` : "Assets";
+}
+
 function filesSection(input: BookInput, store: BookStore): string {
   const rows = fileRows(input, store);
-  const body = rows
-    .map((r) => `<tr><td><span class="fname">${e(r.path)}</span><div class="sub nomargin">${e(r.note)}</div></td><td>${e(r.type === "application/zip" ? "ZIP" : r.type === "text/css" ? "CSS" : labelOf(r.type))}</td><td class="num">${size(r.size)}</td><td><a class="dl" href="${e(r.href)}" download>${icon("download")}<span>Download</span></a></td></tr>`)
+  const shelves = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const k = fileShelf(r);
+    shelves.set(k, [...(shelves.get(k) ?? []), r]);
+  }
+  const order = ["Documents", "Stylesheets", "Data", "Download", "Logos", "Cover", "Fonts"];
+  const keys = [...shelves.keys()].sort((a, b) => (order.indexOf(a) === -1 ? 99 : order.indexOf(a)) - (order.indexOf(b) === -1 ? 99 : order.indexOf(b)) || a.localeCompare(b));
+  const body = keys
+    .map((k) => `<tr class="fgrp"><td colspan="4">${e(k)} <span class="sub">${shelves.get(k)!.length}</span></td></tr>` + shelves.get(k)!
+      .map((r) => `<tr><td><div class="frow">${icon(r.type.startsWith("image/") ? "image" : r.type === "text/css" || r.type === "application/json" ? "hash" : r.type === "application/zip" ? "download" : "file", "ico fico")}<div><span class="fname">${e(r.path)}</span><div class="sub nomargin">${e(r.note)}</div></div></div></td><td>${e(r.type === "application/zip" ? "ZIP" : r.type === "text/css" ? "CSS" : labelOf(r.type))}</td><td class="num">${size(r.size)}</td><td><a class="dl" href="${e(r.href)}" download>${icon("download")}<span>Download</span></a></td></tr>`)
+      .join(""))
     .join("");
   return `<section id="files"><div class="sec-head"><h2>Files</h2>${manage(input, "Manage in dashboard")}</div><p class="lede">${rows.length} files. README.md, tokens.json, tokens.css and export.zip are made from the system each time.</p>
 <div class="tbl"><table class="ftable"><thead><tr><th>Name</th><th>Type</th><th class="num">Size</th><th></th></tr></thead><tbody>${body}</tbody></table></div></section>`;
@@ -532,10 +639,22 @@ function menuItems(input: BookInput, store: BookStore): Array<[string, string, s
   return items;
 }
 
+/** Each menu entry's icon (Lucide), by section. */
+function navIcon(id: string): IconName {
+  const fixed: Record<string, IconName> = { overview: "book", colors: "palette", typography: "type", spacing: "move-h", radius: "square-dashed", shadows: "layers", components: "component", assets: "image", files: "folder" };
+  if (fixed[id] !== undefined) return fixed[id];
+  if (id.startsWith("doc-")) return "file";
+  const k = id.replace(/^tokens-/, "").toLowerCase();
+  if (k.includes("opacity") || k.includes("alpha")) return "contrast";
+  if (k.includes("motion") || k.includes("duration") || k.includes("easing") || k.includes("animation")) return "zap";
+  if (k.includes("layout") || k.includes("grid") || k.includes("breakpoint")) return "layout";
+  return "hash";
+}
+
 function nav(input: BookInput, store: BookStore): string {
   const items = menuItems(input, store);
   const count = fileRows(input, store).length;
-  return items.map(([id, label, cls]) => `<a class="${cls.trim()}" href="#${e(id)}">${e(label)}${id === "files" ? ` <span class="sub">${count}</span>` : ""}</a>`).join("");
+  return items.map(([id, label, cls]) => `<a class="${cls.trim()}" href="#${e(id)}">${cls.trim() === "sub-item" ? "" : icon(navIcon(id))}<span>${e(label)}</span>${id === "files" ? `<span class="n">${count}</span>` : ""}</a>`).join("");
 }
 
 /** A section's text without its first line when that line is a "# " heading (the section's <h2> shows the title). */
@@ -679,7 +798,11 @@ section>.lede{max-width:72ch;font-size:14.5px;line-height:1.6;margin:0 0 24px}
 .cbody{display:grid;gap:6px;align-content:start;padding:12px 14px 14px;min-width:0}
 .cbody .tok{line-height:22px;overflow-wrap:anywhere}.cbody .role{display:inline-block;margin-left:6px;line-height:16px;vertical-align:1px}
 .cvals{list-style:none;margin:0;padding:0;display:grid;gap:2px}.cvals li{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px}.cvals code{font-size:12px;overflow-wrap:anywhere}.cv-t{flex:none;width:42px;font-size:11.5px;color:var(--muted)}
-.ccard .use,.ttile .use{max-width:none;margin:2px 0 0;font-size:12.5px;line-height:1.45;color:var(--muted);white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ccard .use,.ttile .use{max-width:none;margin:2px 0 0;font-size:12.5px;line-height:1.5;color:var(--muted);white-space:normal}
+.pct{font-size:11.5px;color:var(--muted)}
+.cwarn{list-style:none;margin:2px 0 0;padding:0;display:grid;gap:3px}.cwarn li{display:flex;align-items:flex-start;gap:6px;font-size:12px;color:#b45309}.cwarn .ico{width:13px;height:13px;margin-top:2px;flex:none}.cwarn code{font-size:11.5px;color:inherit}
+.links a{display:flex;align-items:center;gap:9px}.links a .ico{width:16px;height:16px;color:var(--muted);flex:none}.links a.on .ico{color:var(--text)}.links a .n{margin-left:auto;font-size:12px;color:var(--muted)}.links a.sub-item{padding-left:35px}
+.ftable tr.fgrp td{padding:14px 14px 6px;background:transparent;font-size:12px;font-weight:600;color:var(--text);border-bottom:1px solid var(--line)}.ftable tr.fgrp td .sub{margin-left:4px}.frow{display:flex;align-items:flex-start;gap:10px}.fico{width:16px;height:16px;margin-top:2px;color:var(--muted)}
 .checks-box{margin-top:24px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
 .checks-box>summary{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;list-style:none;user-select:none;font-size:13.5px}.checks-box>summary::-webkit-details-marker{display:none}
 .checks-box .chev{width:14px;height:14px;color:var(--muted);transition:transform 200ms var(--ease)}.checks-box[open] .chev{transform:rotate(90deg)}
@@ -692,7 +815,7 @@ section>.lede{max-width:72ch;font-size:14.5px;line-height:1.6;margin:0 0 24px}
 .tlist .bar{display:block;height:10px;min-width:2px;border-radius:999px;background:var(--mark)}
 .tt-view{display:flex;height:132px;border-bottom:1px solid var(--line)}.tt-half{display:flex;align-items:center;justify-content:center}
 .ttile .rad{width:64px;height:64px;background:color-mix(in srgb,var(--mark) 14%,transparent);border:2px solid var(--mark)}
-.ttile .shd{width:104px;height:68px;margin:0;border-radius:12px;background:inherit}
+.ttile .shd{width:104px;height:68px;margin:0;border-radius:12px;background:var(--g,#fff)}
 .tt-val{font-size:12px;color:var(--muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .tlist .op{display:block;width:120px;height:28px;border-radius:7px;overflow:hidden;background:repeating-conic-gradient(rgba(127,127,127,.16) 0 25%,transparent 0 50%) 0 0/10px 10px}.tlist .op span{display:block;height:100%;background:var(--mark)}
 .tlist .mv{width:100%;max-width:280px}

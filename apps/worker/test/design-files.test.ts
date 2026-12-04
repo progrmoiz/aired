@@ -388,8 +388,8 @@ test("cover, sections and asset groups: one cover, sections in the menu in order
   assert.ok(!/<h1[^>]*>Our voice<\/h1>/.test(html));
   assert.match(html, /class="tiles t-l"/);
   assert.match(html, /Manage in dashboard/);
-  assert.match(html, /<td><span class="fname">sections\/voice\.md<\/span>/);
-  assert.match(html, /href="#files">Files <span class="sub">\d+<\/span>/);
+  assert.match(html, /<span class="fname">sections\/voice\.md<\/span>/);
+  assert.match(html, /href="#files"><svg[^>]*>[^]*?<\/svg><span>Files<\/span><span class="n">\d+<\/span>/);
 });
 
 test("caps: files, bytes and sections per system are held in one statement", async () => {
@@ -498,7 +498,7 @@ test("MCP: get_design_system lists files, fonts and fenced sections; upload and 
 test("the book draws a system with no store the way it did; timing: path checks and section titles are linear", () => {
   const html = bookHtml({ key: "k".repeat(16), slug: "acme", tokens: defaultTokens("Acme"), readme: "# Hi", components: [], logo: { light: null, dark: null }, systemId: "s".repeat(16), isDefault: true, owner: false, share: "link", updatedAt: 0 });
   assert.match(html, /class="cover[ "]/);
-  assert.match(html, /href="#files">Files <span class="sub">0<\/span>/);
+  assert.match(html, /href="#files"><svg[^>]*>[^]*?<\/svg><span>Files<\/span><span class="n">0<\/span>/);
   fastEnough(500, () => F.sectionTitle("#".repeat(60_000) + "\n" + " ".repeat(60_000) + "\n# " + "#".repeat(60_000)));
   fastEnough(500, () => F.checkPath("assets/" + "a ".repeat(100_000)));
   fastEnough(500, () => F.cleanFamily("a\"".repeat(100_000)));

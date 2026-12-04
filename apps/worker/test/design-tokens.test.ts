@@ -433,7 +433,7 @@ test("the brand book draws every family per theme: group dividers, aliases resol
   assert.match(html, /class="type-sample" style="font-family:&quot;Larkspur Sans&quot;, system-ui, sans-serif;font-size:44px;[^"]*">Brand books for agents</);
   assert.match(html, /<h2>Opacity <span class="h-n">\d+<\/span><\/h2><p class="lede">Fades\.<\/p>/);
   assert.match(html, /<h2>Z index <span class="h-n">\d+<\/span><\/h2>/);
-  assert.match(html, /href="#tokens-zIndex">Z index</);
+  assert.match(html, /href="#tokens-zIndex"><svg[^>]*>[^]*?<\/svg><span>Z index</);
   assert.match(html, /<span class="op"><span style="opacity:0\.6">/);
   assert.match(html, /<section id="radius"><h2>Corner radius <span class="h-n">\d+<\/span><\/h2><p class="lede">These change with the theme\.<\/p>/);
   assert.match(html, /<span class="cs-theme">Midnight<\/span>[^]*?<span class="cs-theme">Daylight/);
