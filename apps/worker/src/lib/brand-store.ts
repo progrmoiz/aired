@@ -19,6 +19,8 @@ import {
   type Component,
   type SystemTokens,
 } from "./design-system.ts";
+// History, the lastChange stamp and "kept in code" (lib/ds-versions.ts).
+import { deleteOwnerVersions, deleteSystemVersions, parseEditing, parseLastChange, type Editing, type LastChange } from "./ds-versions.ts";
 
 /**
  * Design systems in storage: rows in D1 `brand_kits` (migrations 0032 and
@@ -55,6 +57,10 @@ export type DesignSystem = {
   source: Record<string, unknown> | null;
   createdAt: number;
   updatedAt: number;
+  /** Who changed it last, how and why (set by lib/ds-versions.ts recordSystemVersion). */
+  lastChange: LastChange | null;
+  /** "page": edited here; "code": kept in a repository, read-only here (lib/ds-versions.ts). */
+  editing: Editing;
 };
 
 type Row = {
@@ -73,11 +79,13 @@ type Row = {
   source: string | null;
   created_at: number;
   updated_at: number;
+  last_change: string | null;
+  editing: string | null;
 };
 
 type Env = { DB: D1Database; PAGES_BUCKET: R2Bucket };
 
-const COLS = "id, owner_id, slug, name, is_default, tokens, readme, components, logo_light, logo_dark, share, share_token, source, created_at, updated_at";
+const COLS = "id, owner_id, slug, name, is_default, tokens, readme, components, logo_light, logo_dark, share, share_token, source, created_at, updated_at, last_change, editing";
 
 function parseLogo(json: string | null): LogoRef | null {
   if (json === null) return null;
@@ -115,6 +123,8 @@ function systemFromRow(r: Row): DesignSystem {
     source: parseSource(r.source),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
+    lastChange: parseLastChange(r.last_change),
+    editing: parseEditing(r.editing),
   };
 }
 
@@ -247,6 +257,8 @@ export type SystemPatch = {
   slug?: string;
   share?: Share;
   shareToken?: string | null;
+  /** "kept in code" on or off (lib/ds-versions.ts). */
+  editing?: Editing;
 };
 
 /** Change a system the owner has. False when it isn't theirs (or is gone). A taken slug throws "slug_taken". */
@@ -258,6 +270,7 @@ export async function updateSystem(db: D1Database, owner: KitOwner, id: string, 
   if (patch.components !== undefined) { sets.push("components = ?"); args.push(JSON.stringify(patch.components)); }
   if (patch.slug !== undefined) { sets.push("slug = ?"); args.push(patch.slug); }
   if (patch.share !== undefined) { sets.push("share = ?", "share_token = ?"); args.push(patch.share, patch.share === "link" ? (patch.shareToken ?? null) : null); }
+  if (patch.editing !== undefined) { sets.push("editing = ?"); args.push(patch.editing); }
   sets.push("updated_at = ?");
   args.push(now, id, owner.id);
   try {
@@ -305,6 +318,8 @@ export async function deleteSystem(env: Env, owner: KitOwner, id: string): Promi
   await env.DB.prepare("DELETE FROM brand_kits WHERE id = ? AND owner_id = ?").bind(id, owner.id).run();
   const keys = [s.logo.light?.key, s.logo.dark?.key].filter((k): k is string => typeof k === "string");
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys).catch(() => {});
+  // Its history goes too; housekeeping retries a failure (lib/ds-versions.ts).
+  await deleteSystemVersions(env, owner, id).catch((err) => console.error({ event: "ds_versions_delete_failed", system: id, error: String(err) }));
   if (s.isDefault && !(await noDefaultChosen(env.DB, owner))) {
     await env.DB.prepare(
       "UPDATE brand_kits SET is_default = 1 WHERE owner_id = ? AND (SELECT count(*) FROM brand_kits WHERE owner_id = ?) = 1 AND NOT EXISTS (SELECT 1 FROM brand_kits WHERE owner_id = ? AND is_default = 1)",
@@ -400,6 +415,8 @@ export async function deleteOwnerKits(env: Env, owner: KitOwner): Promise<void> 
     env.DB.prepare("DELETE FROM design_system_prefs WHERE owner_id = ?").bind(owner.id),
   ]);
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys);
+  // Their history, rows and files (lib/ds-versions.ts).
+  await deleteOwnerVersions(env, owner);
 }
 
 /** A served logo: the R2 object of a system's current logo, by system id and variant. Public (it's on published pages). */
