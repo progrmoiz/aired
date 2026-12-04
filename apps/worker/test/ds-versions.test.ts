@@ -94,7 +94,7 @@ test("every change makes a numbered version with who, via, label and a plain-wor
   h = await s.versions();
   assert.equal(h.current, 2);
   assert.equal(h.versions[0].message, "Spring colours");
-  assert.equal(h.versions[0].summary, "1 colour changed, 1 added");
+  assert.equal(h.versions[0].summary, "1 colour changed, 1 added; 1 colour role added", "a new colour called accent fills the empty accent role");
   assert.equal(h.versions[1].current, false);
 
   // Only make_default: the snapshot is the same, so no version.

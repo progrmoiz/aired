@@ -51,6 +51,7 @@ import {
 import { isPipeline, type Editing, type LastChange } from "./ds-versions.ts";
 import { commentsSection, headerExtras, navComments, PEOPLE_CSS, scriptTags, searchBox, searchIndex, type BookPeople } from "./design-book-people.ts";
 
+
 export type BookInput = {
   key: string;
   slug: string;
@@ -155,6 +156,8 @@ export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline' https:
 export const previewCsp = (origin: string): string => PREVIEW_CSP.replace("font-src https://fonts.gstatic.com", `font-src https://fonts.gstatic.com ${origin}/brand/`);
 
 const e = escapeHtml;
+/** A theme's column title: its name, and its id under it only when that says something more ("Light", not "Light light"). */
+const themeHead = (th: { id: string; name: string }) => `${e(th.name)}${th.id.toLowerCase() === th.name.toLowerCase() ? "" : `<span class="sub">${e(th.id)}</span>`}`;
 
 const NAV = [
   ["overview", "Overview"],
@@ -209,7 +212,7 @@ function onContrast(t: SystemTokens, name: string, under: string, themeId: strin
 }
 
 function colorsSection(t: SystemTokens): string {
-  const head = t.themes.map((th) => `<th>${e(th.name)}<span class="sub">${e(th.id)}</span></th>`).join("");
+  const head = t.themes.map((th) => `<th>${themeHead(th)}</th>`).join("");
   const names = new Set(t.colors.map((c) => c.name));
   let rows = "";
   for (const g of colorGroups(t)) {
@@ -273,7 +276,7 @@ function scaleSection<T>(t: SystemTokens, id: string, title: string, note: strin
   const perTheme = list.some((s) => isThemedMap(s.value)) && t.themes.length > 1;
   const first = t.themes[0]?.id ?? "";
   const themes = perTheme ? t.themes : [t.themes[0]!];
-  const head = perTheme ? `<tr><th>Name</th>${themes.map((th) => `<th>${e(th.name)}<span class="sub">${e(th.id)}</span></th>`).join("")}</tr>` : "";
+  const head = perTheme ? `<tr><th>Name</th>${themes.map((th) => `<th>${themeHead(th)}</th>`).join("")}</tr>` : "";
   const rows = list
     .map((s) => {
       const cells = themes.map((th) => {

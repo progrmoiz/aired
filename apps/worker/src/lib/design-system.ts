@@ -952,7 +952,7 @@ function checkShadows(input: unknown, themes: Theme[], ctx: Ctx): ShadowToken[] 
 const NOT_EXTRA = new Set([
   "v", "meta", "aired", "name", "footer", "density", "radius", "radii", "fonts", "themes", "color", "colors", "roles", "type", "typography", "type_styles",
   "families", "font_files", "fontfiles", "spacing", "shadow", "shadows", "extras", "notes", "readme", "components", "theme", "slug", "new_slug", "make_default",
-  "share", "logo", "logo_light", "logo_dark", "chart", "primary", "accent", "background", "text", "heading_font", "body_font", "font", "mono_font", "source",
+  "share", "logo", "logo_light", "logo_dark", "chart", "tokens_json", "message", "sync", "via", "editing", "link_comments", "primary", "accent", "background", "text", "heading_font", "body_font", "font", "mono_font", "source",
 ]);
 
 /** A family key for another token family: a letter, then letters, digits, `_` and `-` (opacity, zIndex, motion). */
@@ -1352,12 +1352,37 @@ export function applyTokens(
     const r = out.roles[k];
     if (r !== null && !out.colors.some((c) => c.name === r)) out.roles[k] = out.colors.some((c) => c.name === k) ? k : null;
   }
+  // A role left empty when the colours change is guessed from the names (surface-page, ink-primary, action-primary, link-default …), unless this change set it to null.
+  if (changed.has("colors")) {
+    for (const k of ROLE_KEYS) {
+      if (out.roles[k] !== null || (isObj(b.roles) && b.roles[k] === null)) continue;
+      out.roles[k] = guessRole(out.colors.map((c) => c.name), k);
+    }
+  }
   // A font that names a family key that's gone falls back to the body font, else Inter.
   const goneKey = (f: string) => base.families.some((x) => x.key === f) && !out.families.some((x) => x.key === f);
   const famOk = (f: string) => out.families.some((x) => x.key === f) || (!goneKey(f) && fontName(f, [...ctx.uploaded, ...out.fontFiles.map((x) => x.family)]) !== null);
   for (const k of ["heading", "body", "mono"] as const) if (!famOk(out.fonts[k])) out.fonts[k] = k === "mono" ? "system-mono" : "Inter";
   for (const s of out.type) if (!famOk(s.family)) s.family = out.fonts.body;
   return { ok: true, tokens: out, warnings: [...ctx.notes, ...contrastWarnings(out)] };
+}
+
+/** Name patterns for each role, best first: exact names, then a stem with a "main" ending, then any name with that stem. Names for hover, pressed, disabled, inverse and on-… states never count. */
+const ROLE_GUESS: Record<(typeof ROLE_KEYS)[number], { exact: string[]; stem: RegExp }> = {
+  background: { exact: ["background", "bg", "surface-page", "page", "canvas", "surface", "base", "bg-page", "background-page", "surface-default", "bg-default", "background-default"], stem: /^(background|bg|surface|canvas|page)([-_.]|$)/ },
+  text: { exact: ["text", "foreground", "fg", "ink", "text-primary", "ink-primary", "fg-primary", "foreground-primary", "text-default", "fg-default", "body"], stem: /^(text|ink|fg|foreground|copy)([-_.]|$)/ },
+  primary: { exact: ["primary", "brand", "action-primary", "brand-primary", "action", "primary-500", "brand-500", "brand-600", "cta", "interactive"], stem: /^(primary|brand|action|cta|interactive)([-_.]|$)/ },
+  accent: { exact: ["accent", "link", "link-default", "secondary", "accent-primary", "highlight", "accent-500", "action-secondary"], stem: /^(accent|link|highlight|secondary)([-_.]|$)/ },
+};
+const STATE_NAME = /(^|[-_.])(hover|pressed|active|focus|disabled|inverse|on|alpha|subtle|muted|tertiary|overlay)([-_.]|$)/i;
+
+/** The colour a role most likely means, from the colours' names; null when none fits. */
+export function guessRole(names: string[], role: (typeof ROLE_KEYS)[number]): string | null {
+  const g = ROLE_GUESS[role];
+  const lower = names.map((n) => n.toLowerCase());
+  for (const e of g.exact) { const i = lower.indexOf(e); if (i >= 0) return names[i]!; }
+  const i = lower.findIndex((n) => g.stem.test(n) && !STATE_NAME.test(n));
+  return i >= 0 ? names[i]! : null;
 }
 
 /** Set the colour a role names, in one theme; a missing token is added with that value in every theme. */

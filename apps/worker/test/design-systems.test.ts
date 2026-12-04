@@ -903,3 +903,44 @@ test("the API, MCP and export carry the new families: aliases, per-theme radius,
   assert.match(got.content[0]!.text, /opacity: "muted" 0\.6/);
   assert.deepEqual(got.structuredContent!.system.tokens.themes, [{ id: "light", name: "Light" }]);
 });
+
+// --- Roles guessed from names, and tokens_json on the web API -------------------------
+
+test("a tokens.json whose colours use other names gets its roles guessed, so branded pages and contrast use them", async () => {
+  const D = await import("../src/lib/design-system.ts");
+  const names = ["surface-page", "surface-alt", "ink-primary", "ink-inverse", "ink-on-action", "action-primary-hover", "action-primary", "link-default", "accent-new"];
+  assert.equal(D.guessRole(names, "background"), "surface-page");
+  assert.equal(D.guessRole(names, "text"), "ink-primary");
+  assert.equal(D.guessRole(names, "primary"), "action-primary");
+  assert.equal(D.guessRole(names, "accent"), "link-default");
+  assert.equal(D.guessRole(["ink-inverse", "action-hover"], "text"), null, "inverse and hover colours never stand for a role");
+  assert.equal(D.guessRole(["ink-inverse", "action-hover"], "primary"), null);
+
+  const r = D.applyTokens(D.defaultTokens("H"), {
+    color: { themes: [{ id: "light", name: "Light" }, { id: "dark", name: "Dark" }], tokens: [
+      { name: "surface-page", value: { light: "#ffffff", dark: "#000000" } },
+      { name: "ink-primary", value: { light: "#1d1d1f", dark: "#f5f5f7" } },
+      { name: "action-primary", value: { light: "#0071e3", dark: "#0071e3" } },
+    ] },
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  if (!r.ok) return;
+  assert.deepEqual(r.tokens.roles, { primary: "action-primary", accent: null, background: "surface-page", text: "ink-primary" });
+  assert.equal(D.backgroundOf(r.tokens, "dark"), "#000000", "dark contrast is measured on the dark page");
+  assert.ok(D.contrastReport(r.tokens).every((c) => c.pass), JSON.stringify(D.contrastReport(r.tokens)));
+  // A role set to null on purpose stays empty.
+  const kept = D.applyTokens(r.tokens, { roles: { accent: null }, colors: [...r.tokens.colors, { name: "link", value: { light: "#0066cc", dark: "#2997ff" } }] });
+  assert.ok(kept.ok && kept.tokens.roles.accent === null);
+});
+
+test("PATCH takes tokens_json like the agent tool does, instead of ignoring it", async () => {
+  const s = setup({ pro: [OWNER] });
+  assert.equal((await s.req(OWNER, "POST", "/api/design-systems", { name: "Halden", slug: "halden" })).status, 201);
+  const r = await s.req(OWNER, "PATCH", "/api/design-systems/halden", { message: "Import", tokens_json: { name: "Halden", version: 1, color: { themes: [{ id: "light", name: "Light" }], tokens: [{ name: "surface-page", value: "#ffffff" }, { name: "ink-primary", value: "#1d1d1f" }] }, opacity: { tokens: [{ name: "muted", value: 0.6 }] } } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const t = r.body.system.tokens;
+  assert.deepEqual(t.colors.map((c: { name: string }) => c.name), ["surface-page", "ink-primary"]);
+  assert.equal(t.roles.background, "surface-page");
+  assert.ok(!t.extras.some((e: { key: string }) => e.key === "tokens_json" || e.key === "message"), "no family named after a request field");
+  assert.equal(r.body.system.name, "Halden");
+});

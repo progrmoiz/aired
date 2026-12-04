@@ -261,7 +261,12 @@ const limitError = (c: C, limit: number) =>
     : apiError(c, 409, "limit_reached", `You have the most design systems your plan keeps (${limit}). Delete one first.`);
 
 /** The parts of a body that change a system, checked: tokens, README, components. */
-function applyBody(base: { tokens: SystemTokens; readme: string | null }, b: Record<string, unknown>, uploadedFonts: string[] = []) {
+function applyBody(base: { tokens: SystemTokens; readme: string | null }, body: Record<string, unknown>, uploadedFonts: string[] = []) {
+  // tokens_json: a whole tokens.json in Claude's grammar, read as its families (as the agent tool does). Its name and version stay out.
+  const tj = body.tokens_json;
+  const b: Record<string, unknown> = { ...body };
+  delete b.tokens_json;
+  if (typeof tj === "object" && tj !== null && !Array.isArray(tj)) for (const [k, v] of Object.entries(tj)) if (k !== "name" && k !== "version" && b[k] === undefined) b[k] = v;
   const theme = typeof b.theme === "string" ? b.theme : undefined;
   // uploadedFonts: the system's uploaded font families (routes/design-files.ts), accepted as font names.
   const opts: NonNullable<Parameters<typeof applyTokens>[2]> & { uploadedFonts?: string[] } = { ...(theme !== undefined ? { theme } : {}), ...(uploadedFonts.length > 0 ? { uploadedFonts } : {}) };

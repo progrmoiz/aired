@@ -436,7 +436,7 @@ test("the brand book draws every family per theme: group dividers, aliases resol
   assert.match(html, /href="#tokens-zIndex">Z index</);
   assert.match(html, /<span class="op" style="opacity:0\.6">/);
   assert.match(html, /<section id="radius"><h2>Corner radius<\/h2><p class="lede">These change with the theme\.<\/p>/);
-  assert.match(html, /<th>Midnight<span class="sub">midnight<\/span><\/th><th>Daylight/);
+  assert.match(html, /<th>Midnight<\/th><th>Daylight/);
   // A contrast badge on text colours in every theme.
   const textRow = html.slice(html.indexOf('<div class="tok">text-1'), html.indexOf("</tr>", html.indexOf('<div class="tok">text-1')));
   assert.equal(textRow.split('class="cr ').length - 1, 2);
