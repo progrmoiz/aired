@@ -286,7 +286,7 @@ test("the brand book page runs no script; the README is rendered with raw HTML o
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(html, /<iframe class="comp-frame" sandbox="" [^>]*src="\/ds\/abcdefgh12345678\/components\/button\/preview\?theme=dark"/);
   for (const section of ["overview", "colors", "typography", "spacing", "radius", "shadows", "components", "assets", "files"]) assert.match(html, new RegExp(`id="${section}"`));
-  assert.match(html, /✓ \d+\.\d:1/);
+  assert.match(html, /class="cs-cr ok"[^>]*>✓ \d+\.\d</);
 });
 
 // --- Storage, defaults, ownership ------------------------------------------------

@@ -369,10 +369,10 @@ test("one brand book: the menu in order, pins on every named thing, one CSP with
   assert.deepEqual(order.filter((x) => x !== "comments"), ["overview", "doc-voice", "colors", "typography", "spacing", "radius", "shadows", "tokens-opacity", "components", "assets", "files"]);
   // Pins: each section has its own <h2>; named things carry data-anchor.
   assert.match(html, /<section id="doc-voice"><h2>Voice<\/h2>/);
-  assert.match(html, /<tr data-anchor="opacity-50">/);
+  assert.match(html, /<div class="trow" data-anchor="opacity-50">/);
   assert.match(html, /<div class="comp live" id="component-Button" data-anchor="Button">/);
   assert.match(html, /<figure class="tile" data-anchor="close\.png">/);
-  assert.match(html, /<tr data-anchor="[^"]+"><td><div class="tok">/, "colour rows");
+  assert.match(html, /<article class="ccard" data-anchor="[^"]+"><div class="cs">/, "colour cards");
   // One CSP: one script-src with one nonce for both of aired's scripts; fonts and video from aired.
   const csp = page.headers.get("Content-Security-Policy")!;
   assert.equal(csp.match(/script-src/g)!.length, 1);

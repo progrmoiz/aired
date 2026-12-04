@@ -428,18 +428,18 @@ test("the brand book draws every family per theme: group dividers, aliases resol
   const t = ok(D.applyTokens(D.defaultTokens("x"), change));
   const html = bookHtml({ key: "k", slug: "larkspur", tokens: t, readme: "# Hi", components: [], logo: { light: null, dark: null }, systemId: "s1", isDefault: false, owner: true, share: "private", updatedAt: Date.now() });
   assert.ok(!/<script/i.test(html));
-  assert.match(html, /<tr class="grp"><td colspan="3">bg <span class="sub">· grouped by name<\/span>/);
-  assert.match(html, /<code>\{brand-500\}<\/code><span class="sub">→ #[0-9a-f]{6}<\/span>/);
+  assert.match(html, /<h3 class="ghead">bg <span class="sub">grouped by name<\/span>/);
+  assert.match(html, /<code>\{brand-500\}<\/code> <span class="sub">→ #[0-9a-f]{6}<\/span>/);
   assert.match(html, /class="type-sample" style="font-family:&quot;Larkspur Sans&quot;, system-ui, sans-serif;font-size:44px;[^"]*">Brand books for agents</);
-  assert.match(html, /<h2>Opacity<\/h2><p class="lede">Fades\.<\/p>/);
-  assert.match(html, /<h2>Z index<\/h2>/);
+  assert.match(html, /<h2>Opacity <span class="h-n">\d+<\/span><\/h2><p class="lede">Fades\.<\/p>/);
+  assert.match(html, /<h2>Z index <span class="h-n">\d+<\/span><\/h2>/);
   assert.match(html, /href="#tokens-zIndex">Z index</);
-  assert.match(html, /<span class="op" style="opacity:0\.6">/);
-  assert.match(html, /<section id="radius"><h2>Corner radius<\/h2><p class="lede">These change with the theme\.<\/p>/);
-  assert.match(html, /<th>Midnight<\/th><th>Daylight/);
+  assert.match(html, /<span class="op"><span style="opacity:0\.6">/);
+  assert.match(html, /<section id="radius"><h2>Corner radius <span class="h-n">\d+<\/span><\/h2><p class="lede">These change with the theme\.<\/p>/);
+  assert.match(html, /<span class="cs-theme">Midnight<\/span>[^]*?<span class="cs-theme">Daylight/);
   // A contrast badge on text colours in every theme.
-  const textRow = html.slice(html.indexOf('<div class="tok">text-1'), html.indexOf("</tr>", html.indexOf('<div class="tok">text-1')));
-  assert.equal(textRow.split('class="cr ').length - 1, 2);
+  const textRow = html.slice(html.indexOf('data-anchor="text-1"'), html.indexOf("</article>", html.indexOf('data-anchor="text-1"')));
+  assert.equal(textRow.split('class="cs-cr ').length - 1, 2);
 });
 
 // --- Limits and timing --------------------------------------------------------------

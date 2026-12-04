@@ -24,7 +24,7 @@
 
 import { escapeHtml, renderMarkdown } from "./doc-render.ts";
 import { categoryOf, encodePath, groupsInOrder, labelOf, sectionLabel, uploadedFamilies, type AssetGroup, type DsFile } from "./ds-files.ts";
-import { isDark, type LogoRef } from "./brand-kit.ts";
+import { isDark, onColor, type LogoRef } from "./brand-kit.ts";
 import { autoCoverHtml, COVER_CSS } from "./design-cover.ts";
 import { icon, iconTemplate } from "./book-icons.ts";
 import {
@@ -34,6 +34,7 @@ import {
   contrastReport,
   extraTitle,
   familyStackOf,
+  flatten,
   isTextToken,
   isThemedMap,
   lengthCss,
@@ -199,12 +200,14 @@ export function bookAutoCover(input: Pick<BookInput, "tokens" | "readme" | "logo
   return autoCoverHtml({ tokens: input.tokens, themeId, readme: input.readme, logoSrc: ref !== null ? logoHref(input as BookInput, variant, ref) : null });
 }
 
-/** A colour's cell in one theme: its swatch (sRGB, aliases followed) on the theme's background, its value as written, and a contrast badge where that matters. */
-function colorCell(t: SystemTokens, name: string, raw: string, themeId: string, badgeFor: string | null): string {
-  const bg = backgroundOf(t, themeId);
-  const hex = colorIn(t, name, themeId) ?? "#000000";
-  const alias = raw.startsWith("{") ? `<span class="sub">→ ${e(hex)}</span>` : raw.startsWith("#") ? "" : `<span class="sub">≈ ${e(hex)}</span>`;
-  return `<td><span class="sw-wrap" style="background:${bg}"><span class="sw" style="background:${hex}"></span></span><code>${e(raw)}</code>${alias}${badgeFor !== null ? badge(badgeFor === "bg" ? swatchContrast(t, name, themeId) : onContrast(t, name, badgeFor, themeId)) : ""}</td>`;
+/** One theme's half of a colour card's swatch: the colour over that theme's ground, the theme's name, and a contrast badge where that matters. */
+function swatchHalf(t: SystemTokens, name: string, themeId: string, themeName: string, badgeFor: string | null, single: boolean): string {
+  const ground = backgroundOf(t, themeId);
+  const raw = colorIn(t, name, themeId) ?? "#000000";
+  const flat = flatten(raw, ground).slice(0, 7);
+  const ink = onColor(flat);
+  const ratio = badgeFor === null ? null : badgeFor === "bg" ? swatchContrast(t, name, themeId) : onContrast(t, name, badgeFor, themeId);
+  return `<div class="cs-half" style="background:linear-gradient(${e(raw)},${e(raw)}),${ground};color:${ink}">${single ? "" : `<span class="cs-theme">${e(themeName)}</span>`}${ratio !== null ? `<span class="cs-cr ${ratio >= 4.5 ? "ok" : ratio >= 3 ? "mid" : "low"}" title="Contrast on this theme's background">${ratio >= 4.5 ? "✓ " : ""}${ratio.toFixed(1)}</span>` : ""}</div>`;
 }
 
 /** Contrast of an on-<x> colour on its <x>, in one theme. */
@@ -213,27 +216,42 @@ function onContrast(t: SystemTokens, name: string, under: string, themeId: strin
   return c?.ratio ?? 1;
 }
 
+/** A section's heading with how many things it holds. */
+const heading = (title: string, count: number | null) => `<h2>${e(title)}${count !== null ? ` <span class="h-n">${count}</span>` : ""}</h2>`;
+
 function colorsSection(t: SystemTokens): string {
-  const head = t.themes.map((th) => `<th>${themeHead(th)}</th>`).join("");
   const names = new Set(t.colors.map((c) => c.name));
-  let rows = "";
+  const single = t.themes.length === 1;
+  let groups = "";
   for (const g of colorGroups(t)) {
-    rows += `<tr class="grp"><td colspan="${t.themes.length + 1}">${e(g.name)}${g.fromStem ? ` <span class="sub">· grouped by name</span>` : ""}</td></tr>`;
-    for (const c of g.colors) {
-      const roles = (Object.entries(t.roles) as Array<[string, string | null]>).filter(([, v]) => v === c.name).map(([k]) => `<span class="role">${e(k)}</span>`).join("");
-      // Text colours and primary: contrast on the background; on-<x>: contrast on <x>.
-      const under = /^on-/i.test(c.name) && names.has(c.name.slice(3)) ? c.name.slice(3) : null;
-      const badgeFor = under !== null ? under : isTextToken(t, c.name) || c.name === t.roles.primary ? "bg" : null;
-      const cells = t.themes.map((th) => colorCell(t, c.name, c.value[th.id] ?? "", th.id, badgeFor)).join("");
-      rows += `<tr data-anchor="${e(c.name)}"><td><div class="tok">${e(c.name)}${roles}</div>${c.usage !== "" ? `<div class="use">${e(c.usage)}</div>` : ""}</td>${cells}</tr>`;
-    }
+    const cards = g.colors
+      .map((c) => {
+        const roles = (Object.entries(t.roles) as Array<[string, string | null]>).filter(([, v]) => v === c.name).map(([k]) => `<span class="role">${e(k)}</span>`).join("");
+        // Text colours and primary: contrast on the background; on-<x>: contrast on <x>.
+        const under = /^on-/i.test(c.name) && names.has(c.name.slice(3)) ? c.name.slice(3) : null;
+        const badgeFor = under !== null ? under : isTextToken(t, c.name) || c.name === t.roles.primary ? "bg" : null;
+        const halves = t.themes.map((th) => swatchHalf(t, c.name, th.id, th.name, badgeFor, single)).join("");
+        const values = t.themes
+          .map((th) => {
+            const raw = c.value[th.id] ?? "";
+            const hex = colorIn(t, c.name, th.id) ?? "";
+            const extra = raw.startsWith("{") ? ` <span class="sub">→ ${e(hex)}</span>` : "";
+            return `<li>${single ? "" : `<span class="cv-t">${e(th.name)}</span>`}<code>${e(raw)}</code>${extra}</li>`;
+          })
+          .join("");
+        return `<article class="ccard" data-anchor="${e(c.name)}"><div class="cs">${halves}</div><div class="cbody"><div class="tok">${e(c.name)}${roles}</div><ul class="cvals">${values}</ul>${c.usage !== "" ? `<p class="use" title="${e(c.usage)}">${e(c.usage)}</p>` : ""}</div></article>`;
+      })
+      .join("");
+    groups += `<div class="cgroup"><h3 class="ghead">${e(g.name)}${g.fromStem ? ` <span class="sub">grouped by name</span>` : ""} <span class="sub">${g.colors.length}</span></h3><div class="cgrid">${cards}</div></div>`;
   }
-  const checks = contrastReport(t)
+  const report = contrastReport(t);
+  const fails = report.filter((c) => !c.pass);
+  const checks = [...fails, ...report.filter((c) => c.pass)]
     .map((c) => `<li class="${c.pass ? "pass" : "fail"}"><span>${c.pass ? "✓" : "✕"}</span> <code>${e(c.fg)}</code> on <code>${e(c.bg)}</code> · ${e(c.theme)} · <b>${c.ratio.toFixed(2)}:1</b> <span class="sub">needs ${c.min}:1</span></li>`)
     .join("");
-  return `<section id="colors"><h2>Colors</h2><p class="lede">${t.colors.length} colours in ${t.themes.length} theme${t.themes.length === 1 ? "" : "s"}.${t.notes.color !== undefined ? ` ${e(t.notes.color)}` : ""} Text colours, the primary colour and every on-colour show their contrast in every theme (4.5:1 or more reads well).</p>
-<div class="tbl"><table class="colors"><thead><tr><th>Name</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
-<h3>Contrast checks</h3><ul class="checks">${checks || "<li>No text colours to check.</li>"}</ul></section>`;
+  const summary = report.length === 0 ? "" : `<details class="checks-box"${fails.length > 0 ? "" : ""}><summary>${icon("chevron-right", "ico chev")}<b>Contrast checks</b><span class="ck-pass">${report.length - fails.length} pass</span>${fails.length > 0 ? `<span class="ck-fail">${fails.length} below the line</span>` : ""}</summary><ul class="checks">${checks}</ul></details>`;
+  return `<section id="colors">${heading("Colors", t.colors.length)}<p class="lede">${t.themes.length > 1 ? `Each colour in ${t.themes.map((th) => e(th.name)).join(" and ")}.` : ""}${t.notes.color !== undefined ? ` ${e(t.notes.color)}` : ""} Text colours, the primary colour and every on-colour show their contrast: 4.5 or more reads well.</p>
+${groups}${summary}</section>`;
 }
 
 const SAMPLE_TEXT = "The quick brown fox jumps over the lazy dog";
@@ -242,12 +260,12 @@ function typeSection(t: SystemTokens): string {
   const fontsLine = `Headings in <b>${e(fontLabel(t, t.fonts.heading))}</b>, body in <b>${e(fontLabel(t, t.fonts.body))}</b>, code in <b>${e(fontLabel(t, t.fonts.mono))}</b>.`;
   const families = t.families.length === 0 ? "" : `<h3>Font families</h3><div class="tbl"><table class="colors"><tbody>${t.families.map((f) => `<tr data-anchor="${e(f.key)}"><td><div class="tok">${e(f.key)}</div><code class="sub">--font-${e(f.key)}</code></td><td><span class="fam" style="font-family:${e(f.stack)}">Aa Bb Cc 0123</span><div class="use"><code>${e(f.stack)}</code></div></td></tr>`).join("")}</tbody></table></div>`;
   const files = t.fontFiles.length === 0 ? "" : `<h3>Font files</h3><ul class="checks">${t.fontFiles.map((f) => `<li><b>${e(f.family)}</b> · ${e(f.weight)} · ${e(f.style)} <code class="sub">${e(f.file)}</code></li>`).join("")}</ul>`;
-  if (t.type.length === 0) return `<section id="typography"><h2>Typography</h2><p class="lede">${fontsLine} No type styles yet.</p>${families}${files}</section>`;
+  if (t.type.length === 0) return `<section id="typography">${heading("Typography", 0)}<p class="lede">${fontsLine} No type styles yet.</p>${families}${files}</section>`;
   const groups = new Map<string, typeof t.type>();
   for (const s of t.type) groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
   let rows = "";
   for (const [group, list] of groups) {
-    if (group !== "" || groups.size > 1) rows += `<h3 class="tgrp">${e(group || "Other")}</h3>`;
+    rows += `<div class="tgroup">${group !== "" || groups.size > 1 ? `<h3 class="ghead">${e(group || "Other")} <span class="sub">${list.length}</span></h3>` : ""}<div class="panel">`;
     rows += list
       .map((s) => {
         const stack = familyStackOf(t, s.family);
@@ -257,8 +275,9 @@ function typeSection(t: SystemTokens): string {
 <div class="type-sample" style="${style}">${e(s.sample || SAMPLE_TEXT)}</div></div>`;
       })
       .join("");
+    rows += `</div></div>`;
   }
-  return `<section id="typography"><h2>Typography</h2><p class="lede">${fontsLine} Each style at its real size.</p>${rows}${families}${files}</section>`;
+  return `<section id="typography">${heading("Typography", t.type.length)}<p class="lede">${fontsLine} Each style at its real size.</p>${rows}${families}${files}</section>`;
 }
 
 /** A themed value written out: one value, or "Light 8px · Dark 12px". */
@@ -268,27 +287,45 @@ function themedText<T>(t: SystemTokens, v: Themed<T>, show: (x: T) => string): s
   return t.themes.map((th) => `${e(th.name)} ${e(show(valueIn(v, th.id, first)))}`).join(" · ");
 }
 
-/**
- * Spacing, corner radius or shadows: a row per token with its value and a
- * sample. A family where any token differs by theme gets a column per
- * theme, each sample on that theme's background.
- */
-function scaleSection<T>(t: SystemTokens, id: string, title: string, note: string | undefined, list: Array<{ name: string; value: Themed<T>; usage: string }>, show: (v: T) => string, draw: (v: T) => string): string {
-  if (list.length === 0) return `<section id="${id}"><h2>${title}</h2><p class="lede">None yet.</p></section>`;
+/** The values of a token that may differ by theme, written out ("8px", or "Light 8px · Dark 12px"). */
+function valueText<T>(t: SystemTokens, v: Themed<T>, show: (x: T) => string): string {
+  return isThemedMap(v) && t.themes.length > 1 ? themedText(t, v, show) : e(show(valueIn(v, t.themes[0]?.id ?? "", t.themes[0]?.id ?? "")));
+}
+
+/** A row of a token list: name and usage, the value, and a sample. */
+const tokenRow = (name: string, value: string, usage: string, sample: string) =>
+  `<div class="trow" data-anchor="${e(name)}"><div class="tmeta"><div class="tok">${e(name)}</div>${usage !== "" ? `<div class="use">${e(usage)}</div>` : ""}</div><code class="tval">${value}</code><div class="tviz">${sample}</div></div>`;
+
+/** Spacing: a list with a bar per step, drawn to scale (the first theme's value). */
+function spacingSection(t: SystemTokens): string {
+  const list = t.spacing;
+  if (list.length === 0) return `<section id="spacing">${heading("Spacing", 0)}<p class="lede">None yet.</p></section>`;
+  const first = t.themes[0]?.id ?? "";
+  const max = Math.max(1, ...list.map((s) => px(valueIn(s.value, first, first))));
+  const rows = list
+    .map((s) => {
+      const v = px(valueIn(s.value, first, first));
+      return tokenRow(s.name, valueText(t, s.value, lengthCss), s.usage, `<span class="bar" style="width:${Math.max(2, Math.round((v / max) * 100))}%"></span>`);
+    })
+    .join("");
+  return `<section id="spacing">${heading("Spacing", list.length)}${t.notes.spacing !== undefined ? `<p class="lede">${e(t.notes.spacing)}</p>` : ""}<div class="panel tlist">${rows}</div></section>`;
+}
+
+/** Corner radius or shadows: a tile per token with its sample, one half per theme when any value changes with the theme. */
+function tileSection<T>(t: SystemTokens, id: string, title: string, note: string | undefined, list: Array<{ name: string; value: Themed<T>; usage: string }>, show: (v: T) => string, draw: (v: T) => string): string {
+  if (list.length === 0) return `<section id="${id}">${heading(title, 0)}<p class="lede">None yet.</p></section>`;
   const perTheme = list.some((s) => isThemedMap(s.value)) && t.themes.length > 1;
   const first = t.themes[0]?.id ?? "";
   const themes = perTheme ? t.themes : [t.themes[0]!];
-  const head = perTheme ? `<tr><th>Name</th>${themes.map((th) => `<th>${themeHead(th)}</th>`).join("")}</tr>` : "";
-  const rows = list
+  const tiles = list
     .map((s) => {
-      const cells = themes.map((th) => {
-        const v = valueIn(s.value, th.id, first);
-        return `<td><div class="scale-cell" style="background:${backgroundOf(t, th.id)}">${draw(v)}</div><code>${e(show(v))}</code></td>`;
-      }).join("");
-      return `<tr data-anchor="${e(s.name)}"><td><div class="tok">${e(s.name)}</div>${!perTheme ? "" : `<div class="sub">${themedText(t, s.value, show)}</div>`}${s.usage !== "" ? `<div class="use">${e(s.usage)}</div>` : ""}</td>${cells}</tr>`;
+      const halves = themes
+        .map((th) => `<div class="tt-half" style="background:${backgroundOf(t, th.id)};color:${onColor(backgroundOf(t, th.id).slice(0, 7))}">${draw(valueIn(s.value, th.id, first))}${perTheme ? `<span class="cs-theme">${e(th.name)}</span>` : ""}</div>`)
+        .join("");
+      return `<article class="ttile" data-anchor="${e(s.name)}"><div class="tt-view">${halves}</div><div class="cbody"><div class="tok">${e(s.name)}</div><code class="tt-val">${valueText(t, s.value, show)}</code>${s.usage !== "" ? `<p class="use" title="${e(s.usage)}">${e(s.usage)}</p>` : ""}</div></article>`;
     })
     .join("");
-  return `<section id="${id}"><h2>${title}</h2>${note !== undefined ? `<p class="lede">${e(note)}</p>` : ""}${perTheme ? `<p class="lede">These change with the theme.</p>` : ""}<div class="tbl"><table class="colors scale"><thead>${head}</thead><tbody>${rows}</tbody></table></div></section>`;
+  return `<section id="${id}">${heading(title, list.length)}${note !== undefined ? `<p class="lede">${e(note)}</p>` : ""}${perTheme ? `<p class="lede">These change with the theme.</p>` : ""}<div class="tgrid">${tiles}</div></section>`;
 }
 
 /** A sample for another family's value: opacity as a faded swatch, a duration or easing as a moving dot (still when the reader asks for less motion), else nothing. */
@@ -297,7 +334,7 @@ function extraSample(f: ExtraFamily, value: number | string): string {
   const v = String(value);
   if (key.includes("opacity") || key.includes("alpha")) {
     const n = typeof value === "number" ? value : v.endsWith("%") ? Number.parseFloat(v) / 100 : Number.parseFloat(v);
-    if (Number.isFinite(n) && n >= 0 && n <= 1) return `<span class="op" style="opacity:${n}"></span>`;
+    if (Number.isFinite(n) && n >= 0 && n <= 1) return `<span class="op"><span style="opacity:${n}"></span></span>`;
   }
   if (key.includes("motion") || key.includes("duration") || key.includes("easing") || key.includes("transition") || key.includes("animation")) {
     if (/^\d+(\.\d+)?m?s$/.test(v)) return `<span class="mv"><span class="dot" style="animation-duration:${e(v)}"></span></span>`;
@@ -307,10 +344,8 @@ function extraSample(f: ExtraFamily, value: number | string): string {
 }
 
 function extraSection(f: ExtraFamily): string {
-  const rows = f.tokens
-    .map((x) => `<tr data-anchor="${e(x.name)}"><td><div class="tok">${e(x.name)}</div>${x.usage !== "" ? `<div class="use">${e(x.usage)}</div>` : ""}</td><td><code>${e(String(x.value))}</code></td><td>${extraSample(f, x.value)}</td></tr>`)
-    .join("");
-  return `<section id="tokens-${e(f.key)}"><h2>${e(extraTitle(f.key))}</h2>${f.note !== "" ? `<p class="lede">${e(f.note)}</p>` : ""}${rows === "" ? `<p class="lede">None yet.</p>` : `<div class="tbl"><table class="colors"><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`}</section>`;
+  const rows = f.tokens.map((x) => tokenRow(x.name, e(String(x.value)), x.usage, extraSample(f, x.value))).join("");
+  return `<section id="tokens-${e(f.key)}">${heading(extraTitle(f.key), f.tokens.length)}${f.note !== "" ? `<p class="lede">${e(f.note)}</p>` : ""}${rows === "" ? `<p class="lede">None yet.</p>` : `<div class="panel tlist">${rows}</div>`}</section>`;
 }
 
 const px = (v: Length) => lengthPx(v);
@@ -318,9 +353,9 @@ const px = (v: Length) => lengthPx(v);
 /** The token sections after Typography: spacing, corner radius, shadows, then each other family. */
 function scaleSections(t: SystemTokens): string {
   return [
-    scaleSection<Length>(t, "spacing", "Spacing", t.notes.spacing, t.spacing, lengthCss, (v) => `<span class="bar" style="width:${Math.max(0, Math.min(px(v), 400))}px"></span>`),
-    scaleSection<Length>(t, "radius", "Corner radius", t.notes.radius, t.radii, lengthCss, (v) => `<span class="rad" style="border-radius:${e(lengthCss(v))}"></span>`),
-    scaleSection<string>(t, "shadows", "Shadows", t.notes.shadow, t.shadows, (v) => v, (v) => `<span class="shd" style="box-shadow:${e(v)}"></span>`),
+    spacingSection(t),
+    tileSection<Length>(t, "radius", "Corner radius", t.notes.radius, t.radii, lengthCss, (v) => `<span class="rad" style="border-radius:${e(lengthCss(v))}"></span>`),
+    tileSection<string>(t, "shadows", "Shadows", t.notes.shadow, t.shadows, (v) => v, (v) => `<span class="shd" style="box-shadow:${e(v)}"></span>`),
     ...t.extras.map(extraSection),
   ].join("\n");
 }
@@ -628,5 +663,40 @@ details.use-it{margin-top:10px}details.use-it summary{display:inline-flex;align-
 .fname{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;overflow-wrap:anywhere}.sub.nomargin{margin-left:0}
 .banner{max-width:1180px;margin:12px auto 0;padding:10px 16px;border-radius:10px;font-size:13px}.banner.ci{background:#fff4e6;color:#a34700}.banner.ver{background:#e7f5ff;color:#1864ab}.banner a{font-weight:600}
 @media (prefers-color-scheme:dark){.banner.ci{background:#3b2410;color:#ffc078}.banner.ver{background:#0f2a40;color:#a5d8ff}}
+.wrap{grid-template-columns:224px minmax(0,1fr);max-width:1320px}
+main{padding:28px 40px 120px}section{margin-bottom:96px}
+section>h2{display:flex;align-items:center;gap:10px;font-size:26px;font-weight:650;letter-spacing:-.02em;line-height:1.2;margin:0 0 8px}
+.h-n{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:12px;font-weight:600;letter-spacing:0}
+section>.lede{max-width:72ch;font-size:14.5px;line-height:1.6;margin:0 0 24px}
+.ghead{display:flex;align-items:baseline;gap:8px;margin:30px 0 12px;font-size:13px;font-weight:600;color:var(--text);text-transform:none;letter-spacing:0}.ghead .sub{margin-left:0}
+.cgroup:first-of-type .ghead,.tgroup:first-of-type .ghead{margin-top:6px}
+.cgrid,.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:14px}
+.ccard,.ttile{display:flex;flex-direction:column;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;transition:border-color 150ms ease,box-shadow 200ms ease}
+.cs{display:flex;height:96px;border-bottom:1px solid var(--line)}
+.cs-half,.tt-half{position:relative;flex:1;min-width:0}.cs-half+.cs-half,.tt-half+.tt-half{box-shadow:inset 1px 0 0 rgba(127,127,127,.2)}
+.cs-theme{position:absolute;left:10px;bottom:8px;font:600 10px/1 system-ui;letter-spacing:.06em;text-transform:uppercase;opacity:.72}
+.cs-cr{position:absolute;right:8px;bottom:7px;padding:2px 6px;border-radius:5px;font:600 10.5px/1.3 system-ui;background:rgba(255,255,255,.9);color:#166534}.cs-cr.mid{color:#92400e}.cs-cr.low{color:#b91c1c}
+.cbody{display:grid;gap:6px;align-content:start;padding:12px 14px 14px;min-width:0}
+.cbody .tok{line-height:22px;overflow-wrap:anywhere}.cbody .role{display:inline-block;margin-left:6px;line-height:16px;vertical-align:1px}
+.cvals{list-style:none;margin:0;padding:0;display:grid;gap:2px}.cvals li{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:12px}.cvals code{font-size:12px;overflow-wrap:anywhere}.cv-t{flex:none;width:42px;font-size:11.5px;color:var(--muted)}
+.ccard .use,.ttile .use{max-width:none;margin:2px 0 0;font-size:12.5px;line-height:1.45;color:var(--muted);white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.checks-box{margin-top:24px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.checks-box>summary{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;list-style:none;user-select:none;font-size:13.5px}.checks-box>summary::-webkit-details-marker{display:none}
+.checks-box .chev{width:14px;height:14px;color:var(--muted);transition:transform 200ms var(--ease)}.checks-box[open] .chev{transform:rotate(90deg)}
+.ck-pass,.ck-fail{padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600}.ck-pass{background:#dcfce7;color:#166534}.ck-fail{background:#fee2e2;color:#991b1b}
+.checks-box .checks{padding:0 14px 14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.tgroup+.tgroup{margin-top:8px}.panel .type-row{padding:22px 24px;border-bottom:1px solid var(--line)}.panel .type-row:last-child{border-bottom:0}
+.tlist .trow{display:grid;grid-template-columns:minmax(200px,1.3fr) minmax(96px,.55fr) minmax(0,2fr);gap:20px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line)}.tlist .trow:last-child{border-bottom:0}
+.tmeta{min-width:0}.tmeta .use{max-width:none;margin-top:3px}.tval{font-size:12.5px;color:var(--text);overflow-wrap:anywhere}.tviz{min-width:0}
+.tlist .bar{display:block;height:10px;min-width:2px;border-radius:999px;background:var(--mark)}
+.tt-view{display:flex;height:132px;border-bottom:1px solid var(--line)}.tt-half{display:flex;align-items:center;justify-content:center}
+.ttile .rad{width:64px;height:64px;background:color-mix(in srgb,var(--mark) 14%,transparent);border:2px solid var(--mark)}
+.ttile .shd{width:104px;height:68px;margin:0;border-radius:12px;background:inherit}
+.tt-val{font-size:12px;color:var(--muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.tlist .op{display:block;width:120px;height:28px;border-radius:7px;overflow:hidden;background:repeating-conic-gradient(rgba(127,127,127,.16) 0 25%,transparent 0 50%) 0 0/10px 10px}.tlist .op span{display:block;height:100%;background:var(--mark)}
+.tlist .mv{width:100%;max-width:280px}
+@media (hover:hover) and (pointer:fine){.ccard:hover,.ttile:hover{border-color:color-mix(in srgb,var(--text) 18%,var(--line));box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px -12px rgba(0,0,0,.18)}.checks-box>summary:hover .chev{color:var(--text)}}
 @media (max-width:820px){.banner{margin:12px 16px 0}.wrap{grid-template-columns:1fr}.side{position:static;padding:14px 16px 4px;min-width:0}.links{flex-direction:row;overflow-x:auto;margin:0 -16px;padding:0 16px 6px;scrollbar-width:none;white-space:nowrap}.links::-webkit-scrollbar{display:none}.side a.sub-item{display:none}main{padding:16px 16px 96px}.top{position:static;padding:10px 16px;gap:8px}.crumb{display:none}.type-row,.scale-row{grid-template-columns:1fr}}
+@media (max-width:820px){main{padding:16px 16px 96px}section{margin-bottom:64px}section>h2{font-size:22px}.cgrid,.tgrid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}.cs{height:72px}.tlist .trow{grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;padding:12px 14px}.tlist .tviz{grid-column:1 / -1}.panel .type-row{padding:16px}}
 `;
