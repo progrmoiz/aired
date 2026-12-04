@@ -193,7 +193,8 @@ export function fontStack(name: string, fonts: FontList | null): string {
  * samples draw in them. Only names on aired's own list are asked for.
  */
 export function googleFontsHref(names: string[], fonts: FontList | null): string | null {
-  const allowed = new Set(fonts?.fonts.map((f) => f.name) ?? [])
+  // Uploaded families (category "uploaded") load from the system's own @font-face, never from Google.
+  const allowed = new Set(fonts?.fonts.filter((f) => f.category !== 'uploaded').map((f) => f.name) ?? [])
   const fams = [...new Set(names)].filter((n) => allowed.has(n)).sort()
   const key = fams.join('|')
   return key === '' ? null : `https://fonts.googleapis.com/css2?${fams.map((f) => 'family=' + encodeURIComponent(f).replace(/%20/g, '+') + ':wght@400;700').join('&')}&display=swap`
