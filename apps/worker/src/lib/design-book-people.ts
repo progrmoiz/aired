@@ -212,7 +212,12 @@ export function navComments(p: BookPeople): string {
 const LABELS: Record<string, string> = {
   overview: "Overview", colors: "Colors", typography: "Typography", spacing: "Spacing", radius: "Corner radius", shadows: "Shadows", components: "Components", assets: "Assets", files: "Files",
 };
-const sectionLabel = (s: string): string => LABELS[s] ?? s.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
+/** A section's name in words: the fixed ones, then a token family (tokens-zIndex → "Z index") or an extra section (doc-voice → "Voice"). */
+const sectionLabel = (s: string): string => {
+  if (LABELS[s] !== undefined) return LABELS[s];
+  const bare = s.replace(/^(tokens|doc)-/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_.]+/g, " ").toLowerCase();
+  return bare.replace(/^./, (c) => c.toUpperCase());
+};
 const day = (iso: string): string => iso.slice(0, 10);
 
 function threadHtml(t: DsThreadOut): string {

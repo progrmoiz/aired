@@ -50,7 +50,12 @@ export const BOOK_JS = String.raw`(function () {
     return svg;
   }
   var LABELS = { overview: "Overview", colors: "Colors", typography: "Typography", spacing: "Spacing", radius: "Corner radius", shadows: "Shadows", components: "Components", assets: "Assets", files: "Files" };
-  function label(s) { return LABELS[s] || String(s).replace(/-/g, " ").replace(/^./, function (c) { return c.toUpperCase(); }); }
+  function label(s) {
+    if (LABELS[s]) return LABELS[s];
+    var h = document.querySelector("section[id='" + String(s).replace(/[^A-Za-z0-9_.-]/g, "") + "'] > h2");
+    if (h && h.textContent) return h.textContent;
+    return String(s).replace(/^(tokens|doc)-/, "").replace(/[-_.]+/g, " ").replace(/^./, function (c) { return c.toUpperCase(); });
+  }
 
   // --- Anchors: every section and named thing the book shows -------------------------
   var anchors = [];

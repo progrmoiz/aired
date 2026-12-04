@@ -36,7 +36,8 @@ export const DS_ANCHOR_NAME_MAX = 80;
 export type DsAnchor = { section: string; name: string | null };
 export type DsAuthor = { userId: number; name: string | null } | { userId: null; name: string; email: string };
 
-const SECTION = /^[a-z][a-z0-9-]{0,31}$/;
+/** A book section id: the fixed ones, tokens-<family> (case kept, as Claude names families) and doc-<section>. */
+const SECTION = /^[a-z][A-Za-z0-9_.-]{0,63}$/;
 
 type Fail = { ok: false; error: string; field: string };
 

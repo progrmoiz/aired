@@ -220,7 +220,7 @@ function colorsSection(t: SystemTokens): string {
       const under = /^on-/i.test(c.name) && names.has(c.name.slice(3)) ? c.name.slice(3) : null;
       const badgeFor = under !== null ? under : isTextToken(t, c.name) || c.name === t.roles.primary ? "bg" : null;
       const cells = t.themes.map((th) => colorCell(t, c.name, c.value[th.id] ?? "", th.id, badgeFor)).join("");
-      rows += `<tr><td><div class="tok">${e(c.name)}${roles}</div>${c.usage !== "" ? `<div class="use">${e(c.usage)}</div>` : ""}</td>${cells}</tr>`;
+      rows += `<tr data-anchor="${e(c.name)}"><td><div class="tok">${e(c.name)}${roles}</div>${c.usage !== "" ? `<div class="use">${e(c.usage)}</div>` : ""}</td>${cells}</tr>`;
     }
   }
   const checks = contrastReport(t)
@@ -235,7 +235,7 @@ const SAMPLE_TEXT = "The quick brown fox jumps over the lazy dog";
 
 function typeSection(t: SystemTokens): string {
   const fontsLine = `Headings in <b>${e(t.fonts.heading)}</b>, body in <b>${e(t.fonts.body)}</b>, code in <b>${e(t.fonts.mono)}</b>.`;
-  const families = t.families.length === 0 ? "" : `<h3>Font families</h3><div class="tbl"><table class="colors"><tbody>${t.families.map((f) => `<tr><td><div class="tok">${e(f.key)}</div><code class="sub">--font-${e(f.key)}</code></td><td><span class="fam" style="font-family:${e(f.stack)}">Aa Bb Cc 0123</span><div class="use"><code>${e(f.stack)}</code></div></td></tr>`).join("")}</tbody></table></div>`;
+  const families = t.families.length === 0 ? "" : `<h3>Font families</h3><div class="tbl"><table class="colors"><tbody>${t.families.map((f) => `<tr data-anchor="${e(f.key)}"><td><div class="tok">${e(f.key)}</div><code class="sub">--font-${e(f.key)}</code></td><td><span class="fam" style="font-family:${e(f.stack)}">Aa Bb Cc 0123</span><div class="use"><code>${e(f.stack)}</code></div></td></tr>`).join("")}</tbody></table></div>`;
   const files = t.fontFiles.length === 0 ? "" : `<h3>Font files</h3><ul class="checks">${t.fontFiles.map((f) => `<li><b>${e(f.family)}</b> · ${e(f.weight)} · ${e(f.style)} <code class="sub">${e(f.file)}</code></li>`).join("")}</ul>`;
   if (t.type.length === 0) return `<section id="typography"><h2>Typography</h2><p class="lede">${fontsLine} No type styles yet.</p>${families}${files}</section>`;
   const groups = new Map<string, typeof t.type>();
@@ -248,7 +248,7 @@ function typeSection(t: SystemTokens): string {
         const stack = familyStackOf(t, s.family);
         const style = `font-family:${e(stack)};font-size:${e(lengthCss(s.size))};font-weight:${weightCss(s.weight)};line-height:${e(lineHeightCss(s.lineHeight))};letter-spacing:${e(s.letterSpacing)}${s.fontStyle === "italic" ? ";font-style:italic" : ""}${s.opticalSize !== null ? `;font-variation-settings:'opsz' ${s.opticalSize}` : ""}`;
         const meta = [`line ${e(lineHeightCss(s.lineHeight))}`, `tracking ${e(s.letterSpacing)}`, ...(s.fontStyle === "italic" ? ["italic"] : []), ...(s.opticalSize !== null ? [`opsz ${s.opticalSize}`] : [])].join(" · ");
-        return `<div class="type-row"><div class="type-meta"><div class="tok">${e(s.name)}</div><span class="chip">${e(s.family)} · ${e(lengthCss(s.size))} · ${e(String(s.weight))}</span><div class="sub">${meta}</div>${s.usage !== "" ? `<div class="use">${e(s.usage)}</div>` : ""}</div>
+        return `<div class="type-row" data-anchor="${e(s.name)}"><div class="type-meta"><div class="tok">${e(s.name)}</div><span class="chip">${e(s.family)} · ${e(lengthCss(s.size))} · ${e(String(s.weight))}</span><div class="sub">${meta}</div>${s.usage !== "" ? `<div class="use">${e(s.usage)}</div>` : ""}</div>
 <div class="type-sample" style="${style}">${e(s.sample || SAMPLE_TEXT)}</div></div>`;
       })
       .join("");
@@ -280,7 +280,7 @@ function scaleSection<T>(t: SystemTokens, id: string, title: string, note: strin
         const v = valueIn(s.value, th.id, first);
         return `<td><div class="scale-cell" style="background:${backgroundOf(t, th.id)}">${draw(v)}</div><code>${e(show(v))}</code></td>`;
       }).join("");
-      return `<tr><td><div class="tok">${e(s.name)}</div>${!perTheme ? "" : `<div class="sub">${themedText(t, s.value, show)}</div>`}${s.usage !== "" ? `<div class="use">${e(s.usage)}</div>` : ""}</td>${cells}</tr>`;
+      return `<tr data-anchor="${e(s.name)}"><td><div class="tok">${e(s.name)}</div>${!perTheme ? "" : `<div class="sub">${themedText(t, s.value, show)}</div>`}${s.usage !== "" ? `<div class="use">${e(s.usage)}</div>` : ""}</td>${cells}</tr>`;
     })
     .join("");
   return `<section id="${id}"><h2>${title}</h2>${note !== undefined ? `<p class="lede">${e(note)}</p>` : ""}${perTheme ? `<p class="lede">These change with the theme.</p>` : ""}<div class="tbl"><table class="colors scale"><thead>${head}</thead><tbody>${rows}</tbody></table></div></section>`;
@@ -303,7 +303,7 @@ function extraSample(f: ExtraFamily, value: number | string): string {
 
 function extraSection(f: ExtraFamily): string {
   const rows = f.tokens
-    .map((x) => `<tr><td><div class="tok">${e(x.name)}</div>${x.usage !== "" ? `<div class="use">${e(x.usage)}</div>` : ""}</td><td><code>${e(String(x.value))}</code></td><td>${extraSample(f, x.value)}</td></tr>`)
+    .map((x) => `<tr data-anchor="${e(x.name)}"><td><div class="tok">${e(x.name)}</div>${x.usage !== "" ? `<div class="use">${e(x.usage)}</div>` : ""}</td><td><code>${e(String(x.value))}</code></td><td>${extraSample(f, x.value)}</td></tr>`)
     .join("");
   return `<section id="tokens-${e(f.key)}"><h2>${e(extraTitle(f.key))}</h2>${f.note !== "" ? `<p class="lede">${e(f.note)}</p>` : ""}${rows === "" ? `<p class="lede">None yet.</p>` : `<div class="tbl"><table class="colors"><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`}</section>`;
 }
@@ -346,7 +346,7 @@ function liveSection(input: BookInput, live: BookLive, themeId: string): string 
             .map((p) => `<tr><td><code>${e(p.name)}${p.optional ? "?" : ""}</code></td><td><code>${e(p.type)}</code></td><td>${e(p.doc)}</td></tr>`)
             .join("")}</tbody></table></div>`
         : "";
-    return `<div class="comp live" id="component-${e(c.name)}"><div class="comp-head"><div class="tok">${e(c.name)}</div>${c.subtitle !== "" ? `<span class="sub">${e(c.subtitle)}</span>` : ""}<span class="grow"></span><span class="chip">React</span></div>
+    return `<div class="comp live" id="component-${e(c.name)}" data-anchor="${e(c.name)}"><div class="comp-head"><div class="tok">${e(c.name)}</div>${c.subtitle !== "" ? `<span class="sub">${e(c.subtitle)}</span>` : ""}<span class="grow"></span><span class="chip">React</span></div>
 ${frame}
 ${componentReadme(c.name, c.readme)}${props}
 <details class="use"><summary>Use it</summary>${copyBlock("React", c.usage.react)}${copyBlock("Any HTML page, no build", c.usage.element)}</details></div>`;
@@ -375,7 +375,7 @@ function componentsSection(input: BookInput, themeId: string): string {
   if (input.components.length === 0 && live !== null) return `<section id="components"><h2>Components</h2>${liveSection(input, live, themeId)}</section>`;
   const rows = input.components
     .map(
-      (c) => `<div class="comp"><div class="comp-head"><div class="tok">${e(c.name)}</div>${c.group !== "" ? `<span class="chip">${e(c.group)}</span>` : ""}</div>
+      (c) => `<div class="comp" data-anchor="${e(c.name)}"><div class="comp-head"><div class="tok">${e(c.name)}</div>${c.group !== "" ? `<span class="chip">${e(c.group)}</span>` : ""}</div>
 <iframe class="comp-frame" sandbox="" loading="lazy" referrerpolicy="no-referrer" title="${e(c.name)} preview" style="height:${c.height}px" src="/ds/${e(input.key)}/components/${e(c.slug)}/preview?theme=${e(themeId)}${vParam(input, "&")}"></iframe>
 ${c.usage !== "" ? `<div class="notes"><b>Usage notes</b><p>${e(c.usage).replace(/\n/g, "<br>")}</p></div>` : ""}</div>`,
     )
@@ -409,15 +409,15 @@ function logoTile(input: BookInput, variant: "light" | "dark"): string {
   const ref = input.logo[variant];
   if (ref === null) return "";
   const bg = variant === "light" ? "#ffffff" : "#0b0b0d";
-  return `<figure class="tile" style="background:${bg}"><div class="tile-media"><img src="${logoHref(input, variant, ref)}" alt="${e(input.tokens.name)} logo for ${variant} backgrounds"></div><figcaption>Logo · ${variant} backgrounds <span class="sub">${e(ref.type.slice(6))}</span></figcaption></figure>`;
+  return `<figure class="tile" style="background:${bg}" data-anchor="Logo for ${variant} backgrounds"><div class="tile-media"><img src="${logoHref(input, variant, ref)}" alt="${e(input.tokens.name)} logo for ${variant} backgrounds"></div><figcaption>Logo · ${variant} backgrounds <span class="sub">${e(ref.type.slice(6))}</span></figcaption></figure>`;
 }
 
 function assetTile(input: BookInput, f: DsFile): string {
   const cat = categoryOf(f.type);
   const name = e(baseName(f.path));
   const cap = `<figcaption>${name} <span class="sub">${e(labelOf(f.type))} · ${size(f.size)}</span></figcaption>`;
-  if (cat === "image") return `<figure class="tile"><div class="tile-media checker"><img src="${fileHref(input, f)}" alt="${name}" loading="lazy"></div>${cap}</figure>`;
-  if (cat === "video") return `<figure class="tile"><div class="tile-media"><video controls preload="metadata" src="${fileHref(input, f)}"></video></div>${cap}</figure>`;
+  if (cat === "image") return `<figure class="tile" data-anchor="${name}"><div class="tile-media checker"><img src="${fileHref(input, f)}" alt="${name}" loading="lazy"></div>${cap}</figure>`;
+  if (cat === "video") return `<figure class="tile" data-anchor="${name}"><div class="tile-media"><video controls preload="metadata" src="${fileHref(input, f)}"></video></div>${cap}</figure>`;
   return "";
 }
 
@@ -445,7 +445,7 @@ ${rows.length > 0 ? `<ul class="files dl">${rows.map((f) => `<li><a href="${file
       .map((f) => {
         const fam = f.meta.family ?? "Brand font";
         const style = `font-family:&quot;${e(fam)}&quot;,system-ui,sans-serif;font-weight:${e((f.meta.weight ?? "400").split(" ")[0]!)};font-style:${f.meta.style === "italic" ? "italic" : "normal"}`;
-        return `<div class="font-card"><div class="specimen" style="${style}">Aa Bb Cc 0123</div><div class="tok">${e(fam)}</div><span class="sub">${e(f.meta.weight ?? "400")} · ${f.meta.style === "italic" ? "italic" : "normal"} · ${e(labelOf(f.type))} · <a href="${fileHref(input, f)}" download>${e(baseName(f.path))}</a></span></div>`;
+        return `<div class="font-card" data-anchor="${e(fam)}"><div class="specimen" style="${style}">Aa Bb Cc 0123</div><div class="tok">${e(fam)}</div><span class="sub">${e(f.meta.weight ?? "400")} · ${f.meta.style === "italic" ? "italic" : "normal"} · ${e(labelOf(f.type))} · <a href="${fileHref(input, f)}" download>${e(baseName(f.path))}</a></span></div>`;
       })
       .join("")}</div></div>`);
   }
@@ -491,8 +491,24 @@ function nav(input: BookInput, store: BookStore): string {
   return items.map(([id, label, cls]) => `<a class="${cls.trim()}" href="#${e(id)}">${e(label)}${id === "files" ? ` <span class="sub">${count}</span>` : ""}</a>`).join("");
 }
 
+/** A section's text without its first line when that line is a "# " heading (the section's <h2> shows the title). */
+function withoutTitle(text: string): string {
+  let i = 0;
+  while (i < text.length && (text[i] === "\n" || text[i] === "\r" || text[i] === " " || text[i] === "\t")) i++;
+  if (text[i] !== "#" || (text[i + 1] !== " " && text[i + 1] !== "\t")) return text;
+  const nl = text.indexOf("\n", i);
+  return nl === -1 ? "" : text.slice(nl + 1);
+}
+
+/** Each extra section with its own <h2> (its title; a leading "# " heading in the text isn't repeated), so it can take comments. */
 function sectionsHtml(store: BookStore): string {
-  return store.sections.map(({ file, text }) => `<section id="${e(sectionId(file))}"><article class="readme">${renderMarkdown(text)}</article></section>`).join("\n");
+  return store.sections
+    .map(({ file, text }) => {
+      const title = sectionLabel(file.path, file.meta.title);
+      const body = withoutTitle(text);
+      return `<section id="${e(sectionId(file))}"><h2>${e(title)}</h2><article class="readme">${renderMarkdown(body)}</article></section>`;
+    })
+    .join("\n");
 }
 
 function overviewCover(input: BookInput, store: BookStore, themeId: string): string {

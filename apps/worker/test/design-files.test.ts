@@ -383,7 +383,9 @@ test("cover, sections and asset groups: one cover, sections in the menu in order
   assert.match(html, /class="cover cover-img"><img src="\/ds\/[A-Za-z0-9]+\/files\/cover\.svg\?v=/);
   const menu = html.slice(html.indexOf('<nav class="side">'), html.indexOf("</nav>"));
   assert.ok(menu.indexOf("Overview") < menu.indexOf("Using the logo") && menu.indexOf("Using the logo") < menu.indexOf("Our voice") && menu.indexOf("Our voice") < menu.indexOf("Colors"), menu);
-  assert.match(html, /<section id="doc-voice"><article class="readme"><h1[^>]*>Our voice<\/h1>/);
+  // Each extra section has its own heading (so it takes comments), not repeated inside its text.
+  assert.match(html, /<section id="doc-voice"><h2>Our voice<\/h2><article class="readme">/);
+  assert.ok(!/<h1[^>]*>Our voice<\/h1>/.test(html));
   assert.match(html, /class="tiles t-l"/);
   assert.match(html, /Manage in dashboard/);
   assert.match(html, /<td><span class="fname">sections\/voice\.md<\/span>/);

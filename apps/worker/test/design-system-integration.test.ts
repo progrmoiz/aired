@@ -346,3 +346,46 @@ test("an invited editor publishes with the system by its ds_ reference; a viewer
   const stranger = await s.req(as(STRANGER), "POST", "/api/publish", { html, brand: ref });
   assert.equal(stranger.body.brand.applied, false);
 });
+
+test("one brand book: the menu in order, pins on every named thing, one CSP with one nonce, and search over all of it", async () => {
+  const s = setup();
+  const made = await s.req(as(OWNER), "POST", "/api/design-systems", { name: "Acme", slug: "acme" });
+  const id = made.body.system.id as string;
+  const ex = await s.req(as(OWNER), "PATCH", "/api/design-systems/acme", { extras: [{ key: "opacity", tokens: [{ name: "opacity-50", value: 0.5 }] }] });
+  assert.equal(ex.status, 200, JSON.stringify(ex.body));
+  assert.equal((await s.req(as(OWNER), "PUT", "/api/design-systems/acme/files/sections/voice.md", new TextEncoder().encode("# Voice\n\nPlain words."))).status, 201);
+  assert.equal((await s.req(as(OWNER), "PUT", "/api/design-systems/acme/files/assets/Icons/close.png", PNG())).status, 201);
+  assert.equal((await s.req(as(OWNER), "PUT", "/api/design-systems/acme/components/bundle", { namespace: "Acme", js: BUNDLE })).status, 200);
+  assert.equal((await s.req(as(OWNER), "PUT", "/api/design-systems/acme/components/Button", { preview_html: PREVIEW, readme: "# Button" })).status, 201);
+  const page = await s.req(as(OWNER), "GET", `/ds/${id}`);
+  assert.equal(page.status, 200);
+  const html = page.body as string;
+  // The menu: Overview, sections, the token views, other families, Components, Assets, Files.
+  const nav = html.slice(html.indexOf('<nav class="side">'), html.indexOf("</nav>"));
+  const order = [...nav.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(order.filter((x) => x !== "comments"), ["overview", "doc-voice", "colors", "typography", "spacing", "radius", "shadows", "tokens-opacity", "components", "assets", "files"]);
+  // Pins: each section has its own <h2>; named things carry data-anchor.
+  assert.match(html, /<section id="doc-voice"><h2>Voice<\/h2>/);
+  assert.match(html, /<tr data-anchor="opacity-50">/);
+  assert.match(html, /<div class="comp live" id="component-Button" data-anchor="Button">/);
+  assert.match(html, /<figure class="tile" data-anchor="close\.png">/);
+  assert.match(html, /<tr data-anchor="[^"]+"><td><div class="tok">/, "colour rows");
+  // One CSP: one script-src with one nonce for both of aired's scripts; fonts and video from aired.
+  const csp = page.headers.get("Content-Security-Policy")!;
+  assert.equal(csp.match(/script-src/g)!.length, 1);
+  const nonce = /script-src 'nonce-([^']+)'/.exec(csp)![1]!;
+  assert.match(csp, /font-src 'self' https:\/\/fonts\.gstatic\.com/);
+  assert.match(csp, /media-src 'self'/);
+  assert.match(csp, new RegExp(`connect-src https?://[^ ;]+/ds/${id}/comments/`));
+  const scripts = [...html.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]).filter((t) => !t.includes("application/json"));
+  assert.equal(scripts.length, 2);
+  assert.ok(scripts.every((t) => t.includes(`nonce="${nonce}"`)));
+  // Search covers the other family, the section, the asset and the live component.
+  const index = JSON.parse(/<script type="application\/json" id="ds-index">([^<]*)<\/script>/.exec(html)![1]!) as Array<{ s: string; n: string }>;
+  for (const [sec, name] of [["tokens-opacity", "opacity-50"], ["doc-voice", "Voice"], ["assets", "close.png"], ["components", "Button"]]) {
+    assert.ok(index.some((x) => x.s === sec && x.n === name), `${sec} ${name}`);
+  }
+  // A comment can point at the other family's section.
+  const cm = await s.req(as(OWNER), "POST", "/api/design-systems/acme/comments", { body: "Too faint", anchor: { section: "tokens-opacity", name: "opacity-50" } });
+  assert.equal(cm.status, 201, JSON.stringify(cm.body));
+});
