@@ -6,7 +6,7 @@
 import { workspaceHeader } from '@/lib/api'
 import { useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
-import { ArrowDownIcon, ArrowUpIcon, FileIcon, FileTextIcon, FilmIcon, ImageUpIcon, PlusIcon, Trash2Icon, TypeIcon, UploadIcon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, FileIcon, FileTextIcon, FilmIcon, ImageUpIcon, MoonIcon, PlusIcon, SunIcon, Trash2Icon, TypeIcon, UploadIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -23,6 +23,23 @@ import {
 } from '@/lib/design-files'
 
 const FONT_RE = /\.(woff2|woff|ttf|otf)$/i
+/** Files made for dark backgrounds (white ink), by name: logo-dark.svg, mark_white.png, wordmark.inverse.svg … */
+const DARK_FILE_RE = /(^|[-_.])(dark|white|inverse|on-dark|reversed)([-_.]|$)/i
+type Ground = 'light' | 'dark'
+const GROUNDS: Record<Ground | 'auto', string> = {
+  // The usual tile: a faint check in the dashboard's own ink.
+  auto: 'bg-[repeating-conic-gradient(color-mix(in_srgb,currentColor_8%,transparent)_0_25%,transparent_0_50%)]',
+  light: 'bg-[repeating-conic-gradient(#e9e9ec_0_25%,#ffffff_0_50%)]',
+  dark: 'bg-[repeating-conic-gradient(#26262a_0_25%,#18181b_0_50%)]',
+}
+/** The ground a group's tiles were last flipped to, kept in this browser only. */
+const groundKey = (slug: string, group: string) => `aired-ds-ground:${slug}:${group}`
+function readGround(slug: string, group: string): Ground | null {
+  try { const v = localStorage.getItem(groundKey(slug, group)); return v === 'light' || v === 'dark' ? v : null } catch { return null }
+}
+function writeGround(slug: string, group: string, g: Ground | null) {
+  try { if (g === null) localStorage.removeItem(groundKey(slug, group)); else localStorage.setItem(groundKey(slug, group), g) } catch { /* private window: it just isn't remembered */ }
+}
 const ASSET_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,.svg,video/mp4,video/webm,application/pdf,.md,.json,.csv,.txt'
 
 /** `path`: the system's slug, or a shared one's ds_ reference (what the API takes). */
@@ -192,6 +209,10 @@ function GroupCard({ slug, group, files, busy, first, last, limits, reload, onMo
   const [title, setTitle] = useState(group.name)
   const [readme, setReadme] = useState(group.readme ?? '')
   const [uploading, setUploading] = useState(false)
+  // null: each tile picks its own ground from its file name (white-ink files get a dark one).
+  const [ground, setGround] = useState<Ground | null>(() => readGround(slug, group.name))
+  const flip = (g: Ground | null) => { setGround(g); writeGround(slug, group.name, g) }
+  const hasImages = files.some((f) => f.type.startsWith('image/'))
   const put = async (list: File[]) => { setUploading(true); await uploadAll(slug, group.name, list, limits); setUploading(false); await reload() }
   const remove = async (f: StoredFile) => {
     const r = await deleteFile(slug, f.path)
@@ -207,6 +228,14 @@ function GroupCard({ slug, group, files, busy, first, last, limits, reload, onMo
         <Input aria-label="Group name" value={title} maxLength={40} className="h-8 w-48 font-medium" onChange={(e) => setTitle(cleanGroup(e.target.value))} onBlur={rename} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
         <span className="text-xs text-subtle">{files.length} file{files.length === 1 ? '' : 's'}</span>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {hasImages && (
+            <ToggleGroup aria-label={`Tile background for ${group.name}`} variant="segment" spacing={1} value={ground ? [ground] : []}
+              onValueChange={(v: unknown[]) => { const k = v[0]; flip(k === 'light' || k === 'dark' ? k : null) }} className="rounded-lg bg-tint p-0.5"
+              title="The background behind the pictures. Pick neither and files named dark or white get a dark one.">
+              <ToggleGroupItem value="light" className="h-7 px-2" aria-label="Light background"><SunIcon /></ToggleGroupItem>
+              <ToggleGroupItem value="dark" className="h-7 px-2" aria-label="Dark background"><MoonIcon /></ToggleGroupItem>
+            </ToggleGroup>
+          )}
           <ToggleGroup aria-label={`Tile size for ${group.name}`} variant="segment" spacing={1} value={[group.tile]} disabled={busy}
             onValueChange={(v: unknown[]) => { const k = v[0]; if (typeof k === 'string' && k !== group.tile) void onChange({ tile: k as Tile }) }} className="rounded-lg bg-tint p-0.5">
             {TILES.map((t) => <ToggleGroupItem key={t.value} value={t.value} className="h-7 px-2.5 text-xs" aria-label={`Tile size ${t.label}`}>{t.label}</ToggleGroupItem>)}
@@ -220,7 +249,7 @@ function GroupCard({ slug, group, files, busy, first, last, limits, reload, onMo
         <ul className={cn('mt-3 grid gap-2', size)}>
           {files.map((f) => (
             <li key={f.path} className="group/tile relative grid min-w-0 gap-1 rounded-lg border border-border bg-card p-1.5">
-              <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-md bg-[repeating-conic-gradient(color-mix(in_srgb,currentColor_8%,transparent)_0_25%,transparent_0_50%)] bg-[length:14px_14px]">
+              <div className={cn('flex aspect-[4/3] items-center justify-center overflow-hidden rounded-md bg-[length:14px_14px]', GROUNDS[ground ?? (DARK_FILE_RE.test(f.path.slice(f.path.lastIndexOf('/') + 1)) ? 'dark' : 'auto')])}>
                 {f.type.startsWith('image/') ? <img src={f.url} alt="" loading="lazy" className="max-h-full max-w-full object-contain" /> : fileIcon(f)}
               </div>
               {group.tile !== 'xs' && <p className="truncate px-0.5 text-[11px] text-muted-foreground" title={f.path}>{f.path.slice(f.path.lastIndexOf('/') + 1)} · {sizeText(f.size)}</p>}
