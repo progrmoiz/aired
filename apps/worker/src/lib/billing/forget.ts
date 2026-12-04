@@ -105,6 +105,9 @@ export async function deleteAccountRows(
     db.prepare('DELETE FROM brand_kits WHERE owner_id = ?').bind(uid),
     // Its "no default" choice for design systems.
     db.prepare('DELETE FROM design_system_prefs WHERE owner_id = ?').bind(uid),
+    // Its live components and bundles (their files go from R2 in routes/me.ts).
+    db.prepare('DELETE FROM design_system_components WHERE owner_id = ?').bind(uid),
+    db.prepare('DELETE FROM design_system_bundles WHERE owner_id = ?').bind(uid),
     // Its pages leave the public gallery, with their hearts and reports (lib/gallery.ts).
     db.prepare('DELETE FROM page_reactions WHERE page_id IN (SELECT page_id FROM gallery_pages WHERE owner_id = ?)').bind(uid),
     db.prepare('DELETE FROM gallery_reports WHERE page_id IN (SELECT page_id FROM gallery_pages WHERE owner_id = ?)').bind(uid),

@@ -288,7 +288,7 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
 
         <TabsContent value="components" className="grid min-w-0 gap-5">
           <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
-          <ComponentsTab items={draft.components} setItems={(fn) => setDraft((d) => (d ? { ...d, components: fn(d.components) } : d))}
+          <ComponentsTab slug={saved.slug} items={draft.components} setItems={(fn) => setDraft((d) => (d ? { ...d, components: fn(d.components) } : d))}
             tokensCss={saved.tokens_css} fontsHref={saved.fonts_href} themes={saved.tokens.themes} />
           {bar('components')}
           </fieldset>

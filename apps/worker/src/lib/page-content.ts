@@ -54,6 +54,8 @@ export type ContentBrand = RenderBrand & {
   /** The design system's token variables for HTML pages (lib/design-system.ts tokenVarsFor), and its slug. */
   vars?: string;
   system?: string;
+  /** The system's live components for HTML pages (lib/design-components.ts componentTags): components.js and components.css by its components key. */
+  components?: { js: string; css: string };
 };
 
 export const sidecarKey = (id: string): string => `pages/${id}/doc.json`;
@@ -126,7 +128,7 @@ export function buildContent(input: ContentInput, brand: ContentBrand | null = n
       sidecar: { v: 1, kind: r.kind, format: "markdown", source: input.markdown, slides: r.kind === "deck" ? r.notes.length : 0, notes: r.notes, titles: r.titles },
     };
   }
-  const html = brand === null ? (input.html ?? "") : injectBrandHtml(input.html ?? "", brand.settings, brand.logoUrls, { vars: brand.vars, fonts: brand.fonts, system: brand.system });
+  const html = brand === null ? (input.html ?? "") : injectBrandHtml(input.html ?? "", brand.settings, brand.logoUrls, { vars: brand.vars, fonts: brand.fonts, system: brand.system, ...(brand.components !== undefined ? { components: brand.components } : {}) });
   if (input.deck === true || htmlIsDeck(html)) {
     const deck = parseHtmlDeck(html);
     if (deck.notes.length > 0) {

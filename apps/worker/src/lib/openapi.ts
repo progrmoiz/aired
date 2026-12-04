@@ -64,6 +64,7 @@ export const INTERNAL_ROUTES: Record<string, string> = {
 
   "POST /api/brand/preview": "The dashboard's brand kit preview: a sample deck or doc drawn in draft settings, for the Brand kit page only.",
   "POST /api/design-systems/:slug/preview": "The dashboard's design system preview: a sample deck or doc drawn with unsaved changes, for the editor only.",
+  "POST /api/design-systems/:slug/components/render": "The dashboard's live component preview: the preview document for an unsaved preview.html, drawn in a sandboxed frame, for the editor only.",
   "POST /api/admin/pages-backfill": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/feedback": "Operator only (ADMIN_TOKEN); off unless set.",
   "GET /api/admin/site-events": "Operator only (ADMIN_TOKEN); off unless set.",
@@ -681,6 +682,7 @@ const DS_FULL = {
     fonts_href: nullable(str("The Google Fonts stylesheet to <link>.")),
     contrast: arr(looseObject("theme, fg, bg, ratio, pass, min")),
     settings: looseObject("The first theme in the brand kit's shape."),
+    live: looseObject("On GET only: the system's live React components (GET /api/design-systems/:slug/components has the same, with whole READMEs)."),
   },
 };
 const DS_BODY = obj(
@@ -941,6 +943,85 @@ const DS_VERSION_OPERATIONS: Record<string, Op> = {
     body: obj({ message: str("A label for the new version; \"Restored version <n>\" by default."), via: str(), sync: bool() }),
     ok: { description: "Restored.", schema: obj({ system: DS_FULL, restored_from: int(), version: nullable(int()), changed: bool(), notes: arr(str()) }, ["system", "restored_from"]) },
     errors: [400, 401, 404, 409, 429, 503],
+  },
+};
+
+// Live components (routes/design-components.ts): a design system's React components.
+const DS_LIVE_COMPONENT = looseObject("name, kind (live), group, height, subtitle, summary (the README's first sentence), readme, props ([{name, type, optional, doc}] from <Name>Props in index.d.ts), usage ({react, element}), has_preview, preview_url, updated_at");
+const DS_LIVE = obj(
+  {
+    namespace: nullable(str("What bundle.js assigns: window.<namespace>.")),
+    bundle: nullable(looseObject("js, css, dts: each {hash (SHA-256), bytes} or null; updated_at")),
+    loader: nullable(looseObject("js and css: the components.js and components.css a page loads (by the system's components key, no cookie needed); element (aired-component); head_html; note")),
+    components: arr(DS_LIVE_COMPONENT),
+  },
+  ["namespace", "bundle", "loader", "components"],
+);
+const DS_COMPONENT_BODY = obj(
+  {
+    kind: { type: "string", enum: ["live", "snippet"], description: "live (default): a React component from the bundle. snippet: HTML + CSS (html, css, usage)." },
+    group: str("The section it's listed under."),
+    height: int("The preview row's height in px, 40 to 4000; it grows to fit."),
+    subtitle: str(),
+    preview_html: nullable(str("A small full HTML document that renders this one component from window.<namespace>; up to 256 KB; no iframe, frame, object, embed, portal, noscript, base or meta http-equiv. Its first line may be <!-- @dsCard group=\"…\" height=N subtitle=\"…\" -->, which fills group, height and subtitle when they aren't sent.")),
+    readme: nullable(str("Usage notes, Markdown, up to 64 KB; the first sentence is the summary.")),
+    html: str("snippet: the HTML (sanitised)."),
+    css: str("snippet: the CSS (can load nothing)."),
+    usage: str("snippet: when to use it."),
+  },
+  [],
+  { description: "Fields sent replace; fields left out stay." },
+);
+const DS_COMPONENT_OPERATIONS: Record<string, Op> = {
+  "GET /api/design-systems/:slug/components": {
+    summary: "A design system's components",
+    description: "The components bundle, each live component (summary, props from index.d.ts, usage for React and <aired-component>), how a page loads them, the HTML snippets and the limits.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "The components.", schema: { ...DS_LIVE, properties: { ...(DS_LIVE.properties as Record<string, Schema>), slug: str(), snippets: arr(looseObject("name, slug, kind (snippet), group, html, css, usage, height")), limits: looseObject("components, js_bytes, css_bytes, dts_bytes, preview_bytes, readme_bytes") } } },
+    errors: [401, 404, 429, 503],
+  },
+  "PUT /api/design-systems/:slug/components/bundle": {
+    summary: "Set the components bundle",
+    description: "bundle.js is ONE classic script that assigns window.<namespace> = {Button, …} and reads window.React / window.ReactDOM (React 18): no import, no literal </script or <!--, up to 6 MB. bundle.css up to 2 MB (no </style). index.d.ts up to 1.5 MB: props are read from <Name>Props. A line-1 /* @ds-bundle: {…} */ header gives the namespace when none is sent. A file sent replaces that file; null removes it; one left out stays. The first save makes the system's components key.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    body: obj({ namespace: str("A JavaScript name like Acme."), js: nullable(str()), css: nullable(str()), dts: nullable(str()) }),
+    ok: { description: "The components after the change.", schema: { ...DS_LIVE, properties: { ...(DS_LIVE.properties as Record<string, Schema>), warnings: arr(str()) } } },
+    errors: [400, 401, 404, 413, 429, 503],
+  },
+  "DELETE /api/design-systems/:slug/components/bundle": {
+    summary: "Remove the components bundle",
+    description: "Deletes bundle.js, bundle.css and index.d.ts. Components stay, but have nothing to draw until a new bundle comes.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "Done.", schema: obj({ ok: bool(), removed: bool() }, ["ok", "removed"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/design-systems/:slug/components/:name": {
+    summary: "One component",
+    description: "A live component with its preview.html (without the @dsCard line: group, height and subtitle are their own fields), or an HTML snippet by name or slug.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "The component.", schema: { ...DS_LIVE_COMPONENT, description: "A live component's fields (as in GET .../components) plus preview_html; or a snippet's name, slug, kind, group, html, css, usage, height." } },
+    errors: [401, 404, 429, 503],
+  },
+  "PUT /api/design-systems/:slug/components/:name": {
+    summary: "Make or change a component",
+    description: "A live component by its JavaScript name (window.<namespace>.<name>; unique ignoring case; at most 200), or with kind \"snippet\" an HTML snippet. Previews run only in sandboxed frames (allow-scripts, never same-origin) under a strict CSP.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    body: DS_COMPONENT_BODY,
+    ok: { description: "The component (201 when it's new).", schema: obj({ component: DS_LIVE_COMPONENT, created: bool(), warnings: arr(str()) }, ["component", "created"]) },
+    errors: [400, 401, 404, 409, 413, 429, 503],
+  },
+  "DELETE /api/design-systems/:slug/components/:name": {
+    summary: "Remove a component",
+    description: "A live component (and its preview file) by name, else the HTML snippet by name or slug.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "Done.", schema: obj({ ok: bool(), removed: str(), kind: { type: "string", enum: ["live", "snippet"] } }, ["ok", "removed", "kind"]) },
+    errors: [401, 404, 429, 503],
   },
 };
 
@@ -1551,6 +1632,7 @@ const OPERATIONS: Record<string, Op> = {
   ...ALERT_OPERATIONS,
   ...DS_OPERATIONS,
   ...DS_VERSION_OPERATIONS,
+  ...DS_COMPONENT_OPERATIONS,
   ...DOMAIN_OPERATIONS,
   ...COMMENT_OPERATIONS,
   ...CLOSING_OPERATIONS,

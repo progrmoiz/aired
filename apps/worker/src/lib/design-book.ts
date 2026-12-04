@@ -5,12 +5,17 @@
  * Typography, Spacing, Corner radius, Shadows, Components (live previews),
  * Assets and Files.
  *
- * The page runs no script at all (its CSP says so). Everything the owner
- * wrote is escaped; the README goes through aired's Markdown renderer with
- * raw HTML off; colours, sizes and fonts come from checked tokens. Component
- * previews are separate documents in `<iframe sandbox="">` frames (no script,
- * no same-origin, no forms, no popups), each served with its own sandboxing
- * CSP. Editing happens in the dashboard; this page is read-only, for the
+ * The page runs no script of its own unless it has live previews (its CSP
+ * says so). Everything the owner wrote is escaped; the README goes through
+ * aired's Markdown renderer with raw HTML off; colours, sizes and fonts come
+ * from checked tokens. Snippet previews are separate documents in
+ * `<iframe sandbox="">` frames (no script, no same-origin, no forms, no
+ * popups), each served with its own sandboxing CSP. Live component previews
+ * run React in `<iframe sandbox="allow-scripts">` frames (still no
+ * same-origin, forms or popups) under their own strict CSP
+ * (routes/design-components.ts); only then does this page run one small
+ * script by nonce, to size those frames and copy usage snippets. Editing
+ * happens in the dashboard; this page is read-only, for the
  * owner (by the system's id, signed in) or anyone with the share link.
  */
 
@@ -63,6 +68,27 @@ export type BookInput = {
   version?: { n: number; at: number; by: string | null; via: string | null; note?: string | null } | null;
   /** The system's file store (lib/ds-files.ts): cover, extra sections, asset groups, fonts, and the Files list. */
   store?: BookStore;
+  /** Live components (routes/design-components.ts bookLive), or null/absent for none. */
+  live?: BookLive | null;
+  /** The nonce of the one small script the page runs when it has live previews (frame heights, copy buttons). */
+  scriptNonce?: string | null;
+};
+
+/** What the Components section shows of a system's live components. */
+export type BookLive = {
+  namespace: string | null;
+  /** How a page loads them: components.js and components.css. Null without a bundle.js. */
+  loader: { js: string; css: string } | null;
+  items: Array<{
+    name: string;
+    group: string;
+    height: number;
+    subtitle: string;
+    readme: string;
+    props: Array<{ name: string; type: string; optional: boolean; doc: string }>;
+    usage: { react: string; element: string };
+    hasPreview: boolean;
+  }>;
 };
 
 export type BookStore = {
@@ -112,6 +138,14 @@ function banners(input: BookInput): string {
 /** The brand book page's CSP: no script anywhere, styles inline, Google Fonts, images and frames from aired only. */
 export const BOOK_CSP =
   "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+
+/**
+ * The book's CSP when it frames live previews: the same, plus one script by
+ * nonce (bookScript) that sizes each preview frame to what it reports and
+ * runs the Copy buttons. The previews run their own scripts in frames with
+ * sandbox="allow-scripts" and no same-origin (routes/design-components.ts).
+ */
+export const bookCspWithScript = (nonce: string): string => `${BOOK_CSP}; script-src 'nonce-${nonce}'`;
 
 /** A component preview's CSP: a sandboxed document that loads only fonts and draws only styles. */
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'; sandbox";
@@ -282,8 +316,59 @@ function scaleSections(t: SystemTokens): string {
   ].join("\n");
 }
 
+/** A component README for its card: a leading "# <Name>" isn't repeated; raw HTML is off. */
+function componentReadme(name: string, readme: string): string {
+  const text = readme.replace(/^\s*#\s+(.{1,80})\n/, (m, title: string) => (title.trim().toLowerCase() === name.toLowerCase() ? "" : m));
+  return text.trim() === "" ? "" : `<div class="readme comp-readme">${renderMarkdown(text)}</div>`;
+}
+
+function copyBlock(label: string, text: string): string {
+  return `<div class="usage"><div class="usage-head"><span class="sub">${e(label)}</span><button type="button" class="copy" data-copy>Copy</button></div><pre><code>${e(text)}</code></pre></div>`;
+}
+
+/** Live components, by group: a running preview, the README, props from index.d.ts, and copy-ready usage. */
+function liveSection(input: BookInput, live: BookLive, themeId: string): string {
+  const groups = new Map<string, BookLive["items"]>();
+  for (const c of live.items) groups.set(c.group, [...(groups.get(c.group) ?? []), c]);
+  const ordered = [...groups.entries()].sort((a, b) => (a[0] === "" ? 1 : 0) - (b[0] === "" ? 1 : 0));
+  const card = (c: BookLive["items"][number]) => {
+    const h = Math.max(40, Math.min(4000, c.height));
+    const frame = c.hasPreview
+      ? `<div class="frame-wrap"><iframe class="comp-frame" data-live sandbox="allow-scripts" loading="lazy" referrerpolicy="no-referrer" title="${e(c.name)} preview" style="height:${h}px" src="/ds/${e(input.key)}/live/${e(c.name)}?theme=${e(themeId)}"></iframe><div class="frame-failed" style="display:none">Preview failed to load</div></div>`
+      : `<div class="frame-failed">No preview yet</div>`;
+    const props =
+      c.props.length > 0
+        ? `<div class="tbl props-tbl"><table class="props"><thead><tr><th>Prop</th><th>Type</th><th>Notes</th></tr></thead><tbody>${c.props
+            .map((p) => `<tr><td><code>${e(p.name)}${p.optional ? "?" : ""}</code></td><td><code>${e(p.type)}</code></td><td>${e(p.doc)}</td></tr>`)
+            .join("")}</tbody></table></div>`
+        : "";
+    return `<div class="comp live" id="component-${e(c.name)}"><div class="comp-head"><div class="tok">${e(c.name)}</div>${c.subtitle !== "" ? `<span class="sub">${e(c.subtitle)}</span>` : ""}<span class="grow"></span><span class="chip">React</span></div>
+${frame}
+${componentReadme(c.name, c.readme)}${props}
+<details class="use"><summary>Use it</summary>${copyBlock("React", c.usage.react)}${copyBlock("Any HTML page, no build", c.usage.element)}</details></div>`;
+  };
+  const body = ordered.map(([g, list]) => `${g !== "" ? `<h3>${e(g)}</h3>` : ordered.length > 1 ? "<h3>Other</h3>" : ""}${list.map(card).join("")}`).join("");
+  const loader =
+    live.loader !== null && live.namespace !== null
+      ? `<div class="loader"><p><b>Use these on a page.</b> Load the two files below, then use <code>window.${e(live.namespace)}.&lt;Name&gt;</code> with React, or write <code>&lt;aired-component name="Button"&gt;</code> anywhere in the HTML. Pages published with <code>--brand ${e(input.slug)}</code> get them by themselves.</p>${copyBlock("In <head>", `<link rel="stylesheet" href="${live.loader.css}">\n<script src="${live.loader.js}"></script>`)}</div>`
+      : `<p class="lede">No components bundle yet, so the previews have nothing to draw.${input.owner ? " Upload bundle.js in the dashboard, or with aired brand bundle." : ""}</p>`;
+  return `<p class="lede">${live.items.length} live React component${live.items.length === 1 ? "" : "s"}${live.namespace !== null ? ` in <code>window.${e(live.namespace)}</code>` : ""}, drawn in the ${e(themeId)} theme. Each preview runs in a sandboxed frame.</p>${loader}${body}`;
+}
+
+/** The book's one script, when it has live previews: grow each frame to the height it reports (40 to 4000 px), show "Preview failed to load" when one says so, and copy usage snippets. */
+const BOOK_SCRIPT = `(function(){
+var frames=document.querySelectorAll("iframe[data-live]");
+addEventListener("message",function(e){var d=e.data;if(!d||d.airedPreview!==1)return;for(var i=0;i<frames.length;i++){var f=frames[i];if(f.contentWindow!==e.source)continue;
+if(d.failed===true){f.style.display="none";var m=f.nextElementSibling;if(m)m.style.display="flex"}
+else if(typeof d.h==="number"&&isFinite(d.h)){f.style.height=Math.max(40,Math.min(4000,Math.ceil(d.h)))+"px"}}});
+document.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest("button[data-copy]"):null;if(!b)return;var pre=b.parentElement&&b.parentElement.parentElement?b.parentElement.parentElement.querySelector("pre"):null;
+if(!pre||!navigator.clipboard)return;navigator.clipboard.writeText(pre.textContent||"").then(function(){b.textContent="Copied";setTimeout(function(){b.textContent="Copy"},1500)},function(){})});
+})();`;
+
 function componentsSection(input: BookInput, themeId: string): string {
-  if (input.components.length === 0) return `<section id="components"><h2>Components</h2><p class="lede">No components yet.</p></section>`;
+  const live = input.live !== undefined && input.live !== null && input.live.items.length > 0 ? input.live : null;
+  if (input.components.length === 0 && live === null) return `<section id="components"><h2>Components</h2><p class="lede">No components yet.</p></section>`;
+  if (input.components.length === 0 && live !== null) return `<section id="components"><h2>Components</h2>${liveSection(input, live, themeId)}</section>`;
   const rows = input.components
     .map(
       (c) => `<div class="comp"><div class="comp-head"><div class="tok">${e(c.name)}</div>${c.group !== "" ? `<span class="chip">${e(c.group)}</span>` : ""}</div>
@@ -291,7 +376,8 @@ function componentsSection(input: BookInput, themeId: string): string {
 ${c.usage !== "" ? `<div class="notes"><b>Usage notes</b><p>${e(c.usage).replace(/\n/g, "<br>")}</p></div>` : ""}</div>`,
     )
     .join("");
-  return `<section id="components"><h2>Components</h2><p class="lede">Live previews in the ${e(themeId)} theme. Each runs in a sandboxed frame.</p>${rows}</section>`;
+  const snippets = `<p class="lede">${live !== null ? "HTML snippets" : "Live previews"} in the ${e(themeId)} theme. Each runs in a sandboxed frame.</p>${rows}`;
+  return `<section id="components"><h2>Components</h2>${live !== null ? `${liveSection(input, live, themeId)}<h3>HTML snippets</h3>${snippets}` : snippets}</section>`;
 }
 
 const EMPTY_STORE: BookStore = { files: [], groups: [], sections: [], faces: "", generated: [] };
@@ -433,7 +519,7 @@ ${scaleSections(t)}
 ${componentsSection(input, theme.id)}
 ${assetsSection(input, store)}
 ${filesSection(input, store)}
-</main></div></body></html>`;
+</main></div>${input.scriptNonce && input.live && input.live.items.length > 0 ? `<script nonce="${e(input.scriptNonce)}">${BOOK_SCRIPT}</script>` : ""}</body></html>`;
 }
 
 const BOOK_CSS = `
@@ -486,6 +572,13 @@ table.colors{border-collapse:collapse;width:100%}.colors th,.colors td{padding:1
 .checker{background:repeating-conic-gradient(rgba(127,127,127,.12) 0 25%,transparent 0 50%) 0 0/16px 16px}
 .tile figcaption{font-size:12px;padding:8px 10px;border-top:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-xs figcaption{display:none}
 .fonts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}.font-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel)}.specimen{font-size:26px;line-height:1.2;margin-bottom:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.comp.live .comp-head .grow{flex:1}.frame-wrap{position:relative}.frame-failed{display:flex;align-items:center;justify-content:center;min-height:72px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:13px}
+.comp-readme{border:0;padding:4px 2px 0;background:none;max-width:none}.comp-readme h2{font-size:16px}.props-tbl{margin-top:10px}
+table.props{border-collapse:collapse;width:100%;font-size:13px}.props th,.props td{padding:7px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.props th{font-size:12px;color:var(--muted);font-weight:600}
+details.use{margin-top:10px}details.use summary{cursor:pointer;font-weight:600;font-size:13px}.usage{margin-top:8px}.usage-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.usage pre{margin:0;overflow:auto;background:var(--soft);padding:10px 12px;border-radius:8px;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.copy{font:12px system-ui;padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);cursor:pointer}
+.loader{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 14px 14px;margin-bottom:18px}.loader p{margin:8px 0}
 .files{list-style:none;padding:0;margin:0;background:var(--panel);border:1px solid var(--line);border-radius:12px}.files li{padding:12px 16px;border-bottom:1px solid var(--line)}.files li:last-child{border-bottom:0}
 .ftable{border-collapse:collapse;width:100%}.ftable th,.ftable td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.ftable th{font-size:12px;color:var(--muted);font-weight:600}.ftable .num{text-align:right;white-space:nowrap}
 .fname{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;overflow-wrap:anywhere}.sub.nomargin{margin-left:0}

@@ -50,7 +50,10 @@ import { importCss, importMarkdown, importUrl, SourceFetchError, tokensJsonChang
 import { exportEntries, memEntry, storeBinaries, zipStream, type StreamEntry } from "../lib/design-zip.ts";
 import { copyFiles, fontFaceCss, tokensCssWithFonts } from "../lib/ds-files.ts";
 import { EMPTY_STORE, generatedFiles, loadStore, storeOut, tokensCssFor, uploadedFontNames } from "./design-files.ts";
-import { bookHtml, PREVIEW_CSP, BOOK_CSP } from "../lib/design-book.ts";
+import { bookHtml, bookCspWithScript, PREVIEW_CSP, BOOK_CSP } from "../lib/design-book.ts";
+import { bookLive, liveSummary } from "./design-components.ts";
+import { copyLive, liveExport } from "../lib/design-components-store.ts";
+import { makeNonce } from "../lib/design-components.ts";
 import { getEntitlements, planLimitError, billingEnabled } from "../lib/entitlements.js";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { dohResolver } from "../lib/source-net.ts";
@@ -502,7 +505,12 @@ ds.get("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
     const origin = siteOrigin(c.env);
     // The file store (routes/design-files.ts): files with links, fonts with their @font-face links, sections' text.
     const store = await loadStore(c.env, s, origin).catch((err) => { console.error("design system files read failed", err); return EMPTY_STORE; });
-    return c.json({ system: { ...systemFull(origin, s), tokens_css: tokensCssWithFonts(s.tokens, store.faces), ...storeOut(origin, s, store) } });
+    // Live components (routes/design-components.ts): the bundle, each component's summary, props and usage.
+    const live = await liveSummary(c.env, origin, s).catch((err) => {
+      console.error("design system live components read failed", err);
+      return null;
+    });
+    return c.json({ system: { ...systemFull(origin, s), tokens_css: tokensCssWithFonts(s.tokens, store.faces), ...storeOut(origin, s, store), ...(live !== null ? { live } : {}) } });
   } catch (err) {
     console.error("design system read failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -592,6 +600,7 @@ ds.post("/api/design-systems/:slug/duplicate", rateLimit(TIERS.design), async (c
     if (made instanceof Response) return made;
     await copyLogos(c.env, o, s, made.system.id);
     await copyFiles(c.env, o.id, s.id, made.system.id);
+    await copyLive(c.env, o, s.id, made.system.id, newShareToken);
     await recordSafely(c.env, o, made.system.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     const after = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
@@ -676,8 +685,9 @@ async function exportZip(c: C, s: DesignSystem): Promise<Response> {
   }
   // The file store's index and sections go in as text; its binaries stream from R2 (lib/design-zip.ts zipStream).
   const store = await loadStore(c.env, s, "").catch(() => EMPTY_STORE);
+  const live = await liveExport(c.env, s.id);
   const mem = exportEntries({
-    slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt,
+    slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt, live,
     store: { files: store.files, groups: store.groups, sections: store.sections, faces: fontFaceCss(s.id, store.files, "", "relative") },
   });
   const entries: StreamEntry[] = [
@@ -823,6 +833,12 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
   const s = b.system;
   // The file store (routes/design-files.ts): cover, sections, assets, fonts and the Files list.
   const store = await loadStore(c.env, s, "").catch((err) => { console.error("brand book files read failed", err); return EMPTY_STORE; });
+  // Live components (routes/design-components.ts): their previews run in frames that report their height to a small script here.
+  const live = await bookLive(c.env, siteOrigin(c.env), s, b.key).catch((err) => {
+    console.error("brand book live components read failed", err);
+    return null;
+  });
+  const nonce = live !== null && live.items.length > 0 ? makeNonce() : null;
   const html = bookHtml({
     key: b.key,
     slug: s.slug,
@@ -841,8 +857,10 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
     editing: s.editing,
     version: b.version,
     store: { files: store.files, groups: store.groups, sections: store.sections, faces: store.faces, generated: generatedFiles("", b.key, s, store.faces) },
+    live,
+    scriptNonce: nonce,
   });
-  return new Response(html, { headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": BOOK_CSP, "X-Frame-Options": "SAMEORIGIN" }) });
+  return new Response(html, { headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": nonce !== null ? bookCspWithScript(nonce) : BOOK_CSP, "X-Frame-Options": "SAMEORIGIN" }) });
 });
 
 ds.get("/ds/:key/README.md", rateLimit(TIERS.design_book), async (c) => {

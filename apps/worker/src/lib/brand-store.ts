@@ -22,6 +22,7 @@ import {
 // History, the lastChange stamp and "kept in code" (lib/ds-versions.ts).
 import { deleteOwnerVersions, deleteSystemVersions, parseEditing, parseLastChange, type Editing, type LastChange } from "./ds-versions.ts";
 import { deleteOwnerFiles, deleteSystemFiles } from "./ds-files.ts";
+import { deleteLive, deleteOwnerLive } from "./design-components-store.ts";
 
 /**
  * Design systems in storage: rows in D1 `brand_kits` (migrations 0032 and
@@ -323,6 +324,8 @@ export async function deleteSystem(env: Env, owner: KitOwner, id: string): Promi
   await deleteSystemVersions(env, owner, id).catch((err) => console.error({ event: "ds_versions_delete_failed", system: id, error: String(err) }));
   // The system's file store (lib/ds-files.ts): assets, fonts, cover, sections.
   await deleteSystemFiles(env, owner.id, id);
+  // Its live components, bundle and their files (lib/design-components-store.ts).
+  await deleteLive(env, owner, id).catch((err) => console.error({ event: "design_components_delete_failed", system: id, error: String(err) }));
   if (s.isDefault && !(await noDefaultChosen(env.DB, owner))) {
     await env.DB.prepare(
       "UPDATE brand_kits SET is_default = 1 WHERE owner_id = ? AND (SELECT count(*) FROM brand_kits WHERE owner_id = ?) = 1 AND NOT EXISTS (SELECT 1 FROM brand_kits WHERE owner_id = ? AND is_default = 1)",
@@ -421,6 +424,8 @@ export async function deleteOwnerKits(env: Env, owner: KitOwner): Promise<void> 
   // Their history, rows and files (lib/ds-versions.ts).
   await deleteOwnerVersions(env, owner);
   await deleteOwnerFiles(env, owner.id);
+  // Live components, bundles and their files (lib/design-components-store.ts).
+  await deleteOwnerLive(env, owner);
 }
 
 /** A served logo: the R2 object of a system's current logo, by system id and variant. Public (it's on published pages). */

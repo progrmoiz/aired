@@ -367,3 +367,24 @@ test('the local MCP server reads no local files when it runs in the home folder,
   assert.equal(doc!.result.isError, true)
   assert.match(doc!.result.content[0].text, /won't read local files there/)
 })
+
+test('aired brand components: the bundle, live components by group and how a page loads them, owner text cleaned', async () => {
+  const { liveLines } = await import('../src/lib/brand-format.ts')
+  const lines = liveLines('acme', {
+    namespace: 'Acme',
+    bundle: { js: { bytes: 2048 }, css: { bytes: 512 }, dts: null },
+    loader: { js: 'https://aired.sh/ds/k/components.js', css: 'https://aired.sh/ds/k/components.css', head_html: '<link rel="stylesheet" href="https://aired.sh/ds/k/components.css">\n<script src="https://aired.sh/ds/k/components.js"></script>' },
+    components: [
+      { name: 'Button', group: 'Actions', subtitle: '', summary: 'The main action.\u001b[2J', has_preview: true, props: [{ name: 'variant' }], usage: { react: '', element: '' }, preview_url: '' },
+      { name: 'Badge', group: '', subtitle: '', summary: '', has_preview: false, props: [], usage: { react: '', element: '' }, preview_url: '' },
+    ],
+  }).join('\n')
+  assert.match(lines, /window\.Acme {2}bundle\.js 2 KB, bundle\.css 1 KB/)
+  assert.match(lines, /Actions/)
+  assert.match(lines, /Button +The main action\./)
+  assert.ok(!lines.includes('\u001b[2J'), 'control codes in owner text are cleaned')
+  assert.match(lines, /Badge .*no preview/)
+  assert.match(lines, /components\.js/)
+  const empty = liveLines('acme', { namespace: null, bundle: null, loader: null, components: [] }).join('\n')
+  assert.match(empty, /aired brand bundle acme --js dist\/bundle\.js/)
+})

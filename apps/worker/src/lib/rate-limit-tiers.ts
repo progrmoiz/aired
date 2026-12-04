@@ -130,6 +130,11 @@ export const TIERS = {
   // The files a brand book page draws (/ds/:key/files/...), per network: one
   // page can show a few hundred images, each a request that reads D1 and R2.
   design_file_view: { bucketPrefix: 'rl:dsfview', limit: 6000, windowSeconds: 3600, network: true },
+  // Live component previews and files (/ds/:key/live/..., components.js,
+  // bundle.js …; routes/design-components.ts), per network: a brand book
+  // frames one preview per component, and published pages load
+  // components.js on every view. Each reads D1, and R2 for a file.
+  design_assets: { bucketPrefix: 'rl:dsasset', limit: 6000, windowSeconds: 3600, network: true },
   // Custom thumbnails (routes/thumbnail.ts): an upload writes R2, a moment
   // runs the screenshotter (inside the shared browser budget). Per caller.
   thumbnail:     { bucketPrefix: 'rl:thumb',  limit: 30, windowSeconds: 3600 },

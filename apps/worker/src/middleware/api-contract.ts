@@ -8,6 +8,7 @@ import { BODY_LIMIT_BYTES, PAGE_BODY_LIMIT_BYTES } from "../lib/input-limits.ts"
 import { THUMB_LIMITS } from "../lib/thumbnail.ts";
 import { SITE_BODY_LIMIT_BYTES } from "../lib/site-limits.ts";
 import { DOC_MAX_BYTES } from "../lib/doc-limits.ts";
+import { LIVE_LIMITS } from "../lib/design-components.ts";
 
 /** Paths whose bodies carry page HTML. */
 const PAGE_BODY = /^\/(api\/publish|api\/pages\/[^/]+(?:\/data)?|mcp(\/account)?)$/;
@@ -26,6 +27,10 @@ const DOC_BODY_LIMIT_BYTES = DOC_MAX_BYTES + 1024 * 1024;
 const DS_FILE_BODY = /^\/api\/design-systems\/[^/]+\/files\/.+$/;
 const DS_FILE_BODY_LIMIT_BYTES = Math.ceil((15 * 1024 * 1024 * 4) / 3) + 64 * 1024;
 
+/** A design system's components bundle (routes/design-components.ts): bundle.js, bundle.css and index.d.ts as JSON strings, with room for escapes. */
+const DS_BUNDLE_BODY = /^\/api\/design-systems\/[^/]+\/components\/bundle$/;
+const DS_BUNDLE_LIMIT_BYTES = Math.ceil((LIVE_LIMITS.jsBytes + LIVE_LIMITS.cssBytes + LIVE_LIMITS.dtsBytes) * 1.25) + 64 * 1024;
+
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const tooLarge = (max: number) => (c: Context) =>
@@ -36,6 +41,7 @@ const docBodyLimit = bodyLimit({ maxSize: DOC_BODY_LIMIT_BYTES, onError: tooLarg
 const thumbBodyLimit = bodyLimit({ maxSize: THUMB_BODY_LIMIT_BYTES, onError: tooLarge(THUMB_BODY_LIMIT_BYTES) });
 const siteBodyLimit = bodyLimit({ maxSize: SITE_BODY_LIMIT_BYTES, onError: tooLarge(SITE_BODY_LIMIT_BYTES) });
 const dsFileBodyLimit = bodyLimit({ maxSize: DS_FILE_BODY_LIMIT_BYTES, onError: tooLarge(DS_FILE_BODY_LIMIT_BYTES) });
+const bundleBodyLimit = bodyLimit({ maxSize: DS_BUNDLE_LIMIT_BYTES, onError: tooLarge(DS_BUNDLE_LIMIT_BYTES) });
 
 /**
  * The rules every API request follows, whatever route answers it, with the
@@ -71,6 +77,7 @@ export function applyApiContract(app: Hono<AppBindings>, auth: MiddlewareHandler
     if (SITE_BODY.test(path)) return siteBodyLimit(c, next);
     if (DOC_BODY.test(path)) return docBodyLimit(c, next);
     if (DS_FILE_BODY.test(path)) return dsFileBodyLimit(c, next);
+    if (DS_BUNDLE_BODY.test(path)) return bundleBodyLimit(c, next);
     if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/oauth/") || !READS.has(c.req.method)) {
       return smallBodyLimit(c, next);
     }

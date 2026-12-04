@@ -521,7 +521,7 @@ function withoutOldBlock(html: string): string {
   const head = html.slice(0, HEAD_SCAN_MAX);
   const cuts: Array<[number, number]> = [];
   // A font link per family (up to 12, fontsHrefs), so up to 14 links; two of each other block.
-  for (const [open, close, max] of [['<style id="aired-brand">', "</style>", 2], ['<style id="aired-brand" ', "</style>", 2], ['<link id="aired-brand-fonts', ">", 14]] as const) {
+  for (const [open, close, max] of [['<style id="aired-brand">', "</style>", 2], ['<style id="aired-brand" ', "</style>", 2], ['<link id="aired-brand-fonts', ">", 14], ['<link id="aired-brand-components"', ">", 2], ['<script id="aired-brand-components"', "</script>", 2]] as const) {
     let from = 0;
     for (let n = 0; n < max; n++) {
       const i = head.indexOf(open, from);
@@ -547,6 +547,9 @@ function withoutOldBlock(html: string): string {
   return parts.join("");
 }
 
+/** A components URL as aired makes it: http(s), a host, then /ds/<key>/components.(js|css), nothing that could leave an attribute. */
+const safeAiredUrl = (u: string): boolean => /^https?:\/\/[A-Za-z0-9.-]{1,253}(:\d{1,5})?\/ds\/[A-Za-z0-9]{8,32}\/components\.(js|css)$/.test(u);
+
 /** Where a tag like <head …> opens and ends in the first HEAD_SCAN_MAX characters, by indexOf; null if absent. */
 function findTag(html: string, name: string): { start: number; end: number } | null {
   const lower = html.slice(0, HEAD_SCAN_MAX).toLowerCase();
@@ -571,7 +574,7 @@ export function injectBrandHtml(
   html: string,
   s: BrandSettings,
   logo?: { light: string | null; dark: string | null },
-  extra: { vars?: string; fonts?: string[]; system?: string; /** Families that load from uploaded files, not Google. */ uploadedFonts?: string[] } = {},
+  extra: { vars?: string; fonts?: string[]; system?: string; /** Families that load from uploaded files, not Google. */ uploadedFonts?: string[]; components?: { js: string; css: string } } = {},
 ): string {
   const clean = withoutOldBlock(html);
   const fonts = asksForBrandFonts(clean)
@@ -583,9 +586,13 @@ export function injectBrandHtml(
   // A design system's variables already hold --brand-*; only the logo's are added.
   const lv = brandLogoVars(s, logo);
   const vars = extra.vars !== undefined ? extra.vars + (lv !== "" ? `:root{${lv}}` : "") : `:root{${brandVars(s, logo)}}`;
+  // A design system's live components (lib/design-components.ts componentTags): aired-made https URLs on the
+  // site's origin with a random key, checked again here so nothing else can be written into the tag.
+  const comps = extra.components !== undefined && safeAiredUrl(extra.components.css) && safeAiredUrl(extra.components.js) ? extra.components : null;
   const block =
     hrefs.map((href, i) => `<link id="aired-brand-fonts${i === 0 ? "" : `-${i + 1}`}" rel="stylesheet" href="${href}">`).join("") +
-    `<style id="aired-brand">${vars}${fonts}</style>`;
+    `<style id="aired-brand">${vars}${fonts}</style>` +
+    (comps !== null ? `<link id="aired-brand-components" rel="stylesheet" href="${comps.css}"><script id="aired-brand-components" src="${comps.js}"></script>` : "");
   const head = findTag(clean, "head");
   if (head !== null) return clean.slice(0, head.end) + block + clean.slice(head.end);
   const root = findTag(clean, "html");
