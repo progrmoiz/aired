@@ -299,7 +299,7 @@ export const designOutputShapes = {
     advice: z.string(),
     shared: z.array(systemSummaryShape.extend({ role: z.enum(["viewer", "editor"]) })).describe("Systems other people shared with you by email; name them by ref (ds_…)"),
   },
-  get_design_system: { system: systemFullShape },
+  get_design_system: { system: systemFullShape, access: z.object({ level: z.string(), can_edit: z.boolean(), can_admin: z.boolean() }).optional() },
   set_design_system: { system: systemFullShape, warnings: z.array(z.string()), created: z.boolean() },
   import_design_system: { system: systemFullShape, notes: z.array(z.string()) },
 } as const;
@@ -315,7 +315,7 @@ function historyLines(s: SystemFull): string[] {
 }
 
 /** What an agent reads about a system: how to use it, the tokens, the README and components, fenced. */
-export function systemText(s: SystemFull): string {
+export function systemText(s: SystemFull, ref: string = s.slug): string {
   const t = s.tokens as Record<string, unknown>;
   const colors = Array.isArray(t.colors) ? (t.colors as Array<Record<string, unknown>>) : [];
   const type = Array.isArray(t.type) ? (t.type as Array<Record<string, unknown>>) : [];
@@ -328,8 +328,8 @@ export function systemText(s: SystemFull): string {
     `Design system ${q(s.name)} (slug ${q(s.slug)})${s.is_default ? ", the default" : ""}. Themes: ${s.themes.join(", ")}.`,
     "",
     "How to use it:",
-    `- Markdown docs and decks: publish_html with markdown and brand: ${JSON.stringify(s.slug)}${s.is_default ? " (or brand: true)" : ""}. aired draws them in its theme colours, type styles, logo (once) and footer; write no CSS. Front matter theme: <id> picks a theme.`,
-    `- HTML pages, reports and dashboards: publish with brand: ${JSON.stringify(s.slug)} and style with the variables in tokens.css below (aired adds the first theme's variables to <head>). Every token is --<name> (Claude's names: colours, spacing, radius, shadows and other families share them; a "." is written \\.), also --color-<name>, --space-<name>, --radius-<name>, --shadow-<name>; type styles are --text-<style>-size/-weight/-family/-line-height/-letter-spacing; fonts --font-heading, --font-body, --font-mono and --font-<family>; and the brand kit's --brand-primary ….${hrefs.length > 0 ? ` Fonts: ${hrefs.map((h) => `<link rel="stylesheet" href="${h}">`).join("")}.` : ""}`,
+    `- Markdown docs and decks: publish_html with markdown and brand: ${JSON.stringify(ref)}${s.is_default && ref === s.slug ? " (or brand: true)" : ""}. aired draws them in its theme colours, type styles, logo (once) and footer; write no CSS. Front matter theme: <id> picks a theme.`,
+    `- HTML pages, reports and dashboards: publish with brand: ${JSON.stringify(ref)} and style with the variables in tokens.css below (aired adds the first theme's variables to <head>). Every token is --<name> (Claude's names: colours, spacing, radius, shadows and other families share them; a "." is written \\.), also --color-<name>, --space-<name>, --radius-<name>, --shadow-<name>; type styles are --text-<style>-size/-weight/-family/-line-height/-letter-spacing; fonts --font-heading, --font-body, --font-mono and --font-<family>; and the brand kit's --brand-primary ….${hrefs.length > 0 ? ` Fonts: ${hrefs.map((h) => `<link rel="stylesheet" href="${h}">`).join("")}.` : ""}`,
     "- Follow the README for voice, colour rules and what not to do. Keep text colours that pass 4.5:1 (contrast below).",
     ...historyLines(s),
     "",
@@ -523,7 +523,11 @@ export function registerDesignTools(server: McpServer, deps: BrandToolDeps): voi
       if (res.status !== 200) return apiFail(res.status, res.body);
       const system = parseFull(isObj(res.body) ? res.body.system : null);
       if (system === null) return fail("The design system's answer couldn't be read.");
-      return { content: [{ type: "text" as const, text: systemText(system) + storeText(system) }], structuredContent: { system } };
+      // A system shared with the caller is named by its ds_ reference (its slug is its owner's), and says what the caller may do.
+      const access = isObj(res.body) && isObj(res.body.access) ? res.body.access : null;
+      const canEdit = access === null || access.can_edit === true;
+      const intro = canEdit ? "" : "You can read this design system but not change it (it was shared with you to view).\n\n";
+      return { content: [{ type: "text" as const, text: intro + systemText(system, target.startsWith("ds_") ? target : system.slug) + storeText(system) }], structuredContent: { system, ...(access !== null ? { access } : {}) } };
     },
   );
 
@@ -709,11 +713,11 @@ export const DELETE_DESIGN_SYSTEM_FILE_DESCRIPTION =
 
 const encodeFilePath = (p: string): string => p.split("/").map(encodeURIComponent).join("/");
 
-/** The slug given, or the default's; a ToolResult when there's neither. */
-async function slugOrDefault(deps: BrandToolDeps, slug: unknown): Promise<string | ToolResult> {
-  const given = typeof slug === "string" && slug.trim() !== "" ? slug.trim().toLowerCase() : null;
-  if (given !== null) return /^[a-z0-9][a-z0-9-]{0,39}$/.test(given) ? given : fail("slug is lowercase letters, digits and dashes, as list_design_systems shows it.");
-  const list = await deps.call("GET", "/api/design-systems");
+/** The slug (or ds_ reference) given, or the acting owner's default; a ToolResult when there's neither. */
+async function slugOrDefault(deps: BrandToolDeps, slug: unknown, workspace?: string): Promise<string | ToolResult> {
+  const given = typeof slug === "string" && slug.trim() !== "" ? systemName(slug) : null;
+  if (given !== null) return SYSTEM_NAME.test(given) ? given : fail("slug is lowercase letters, digits and dashes (or a ds_… ref), as list_design_systems shows it.");
+  const list = await deps.call("GET", "/api/design-systems", undefined, workspaceHeaders(workspace));
   if (list.status !== 200) return apiFail(list.status, list.body);
   const b = isObj(list.body) ? list.body : {};
   return typeof b.default === "string" ? b.default : fail(`There's no default design system: send slug. ${typeof b.advice === "string" ? b.advice : ""}`);
@@ -736,6 +740,8 @@ export function registerDesignFileTools(server: McpServer, deps: BrandToolDeps):
         weight: z.string().optional().describe('A font\'s weight, "400", or a range for a variable font, "100 900"'),
         style: z.enum(["normal", "italic"]).optional().describe("A font's style"),
         rights: z.boolean().optional().describe("Fonts: true only when the person confirmed they have the right to use this font on the web"),
+        message: z.string().max(60).optional().describe("A short label for this change, shown in the history"),
+        ...WORKSPACE_INPUT,
       },
       outputSchema: { file: z.record(z.unknown()) },
       annotations: { title: "Add a file to a design system", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -756,12 +762,13 @@ export function registerDesignFileTools(server: McpServer, deps: BrandToolDeps):
       }
       if (data === undefined || data === "") return fail("Send the file: content_base64 (or file_path on the local aired MCP).");
       if (name === undefined || name.trim() === "") return fail("Send path: a file name like logo.svg, or a whole path like assets/Logos/logo.svg.");
-      const slug = await slugOrDefault(deps, args.slug);
+      const slug = await slugOrDefault(deps, args.slug, args.workspace);
       if (typeof slug !== "string") return slug;
-      const body: Obj = { data };
-      for (const k of ["kind", "group", "family", "weight", "style"] as const) if (args[k] !== undefined) body[k] = args[k];
+      const client = mcpClientName(server);
+      const body: Obj = { data, ...(client !== null ? { via: client } : {}) };
+      for (const k of ["kind", "group", "family", "weight", "style", "message"] as const) if (args[k] !== undefined) body[k] = args[k];
       if (args.rights === true) body.rights = "yes";
-      const res = await deps.call("PUT", `/api/design-systems/${encodeURIComponent(slug)}/files/${encodeFilePath(name.trim().replace(/^\/+/, ""))}`, body);
+      const res = await deps.call("PUT", `/api/design-systems/${encodeURIComponent(slug)}/files/${encodeFilePath(name.trim().replace(/^\/+/, ""))}`, body, workspaceHeaders(args.workspace));
       if (res.status !== 200 && res.status !== 201) return apiFail(res.status, res.body);
       const file = isObj(res.body) ? res.body : {};
       const text = `${res.status === 201 ? "Added" : "Replaced"} ${q(file.path)} (${String(file.type)}, ${String(file.size)} bytes) in ${q(slug)}.${typeof file.url === "string" ? ` ${file.url}` : ""}`;
@@ -777,15 +784,16 @@ export function registerDesignFileTools(server: McpServer, deps: BrandToolDeps):
       inputSchema: {
         slug: z.string().optional().describe("The system's slug; omitted: the default"),
         path: z.string().describe("The file's path, like assets/Logos/logo.svg"),
+        ...WORKSPACE_INPUT,
       },
       outputSchema: { ok: z.boolean(), deleted: z.string() },
       annotations: { title: "Delete a design system file", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (args) => {
       if (!deps.signedIn()) return fail(deps.signInText);
-      const slug = await slugOrDefault(deps, args.slug);
+      const slug = await slugOrDefault(deps, args.slug, args.workspace);
       if (typeof slug !== "string") return slug;
-      const res = await deps.call("DELETE", `/api/design-systems/${encodeURIComponent(slug)}/files/${encodeFilePath(args.path.trim().replace(/^\/+/, ""))}`);
+      const res = await deps.call("DELETE", `/api/design-systems/${encodeURIComponent(slug)}/files/${encodeFilePath(args.path.trim().replace(/^\/+/, ""))}`, undefined, workspaceHeaders(args.workspace));
       if (res.status !== 200) return apiFail(res.status, res.body);
       return { content: [{ type: "text" as const, text: `Deleted ${q(args.path)} from ${q(slug)}.` }], structuredContent: { ok: true, deleted: args.path } };
     },
@@ -840,6 +848,7 @@ function registerComponentTools(server: McpServer, deps: BrandToolDeps): void {
           .optional(),
         components: z.array(componentInput).max(200).optional(),
         remove: z.array(z.string()).max(200).optional().describe("Names of components to delete"),
+        ...WORKSPACE_INPUT,
       },
       outputSchema: componentOutputShapes.set_design_system_components,
       annotations: { title: "Set a design system's components", readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
@@ -847,15 +856,12 @@ function registerComponentTools(server: McpServer, deps: BrandToolDeps): void {
     async (args) => {
       if (!deps.signedIn()) return fail(deps.signInText);
       if (args.bundle === undefined && args.components === undefined && args.remove === undefined) return fail("Nothing to change: send bundle, components or remove.");
-      let target = typeof args.slug === "string" && args.slug.trim() !== "" ? args.slug.trim().toLowerCase() : null;
-      if (target === null) {
-        const list = await deps.call("GET", "/api/design-systems");
-        if (list.status !== 200) return apiFail(list.status, list.body);
-        const b = isObj(list.body) ? list.body : {};
-        if (typeof b.default !== "string") return fail("There's no default design system: send slug (list_design_systems names them).");
-        target = b.default;
-      }
-      if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(target)) return fail("slug is lowercase letters, digits and dashes.");
+      const found = await slugOrDefault(deps, args.slug, args.workspace);
+      if (typeof found !== "string") return found;
+      const target = found;
+      const wh = workspaceHeaders(args.workspace);
+      const client = mcpClientName(server);
+      const via: Obj = client !== null ? { via: client } : {};
       const base = `/api/design-systems/${encodeURIComponent(target)}/components`;
       const warnings: string[] = [];
       const errors: string[] = [];
@@ -865,7 +871,7 @@ function registerComponentTools(server: McpServer, deps: BrandToolDeps): void {
       };
       try {
         if (args.bundle !== undefined) {
-          const body: Obj = {};
+          const body: Obj = { ...via };
           if (args.bundle.namespace !== undefined) body.namespace = args.bundle.namespace;
           const js = await textArg(deps, args.bundle.js, [".js", ".cjs"]);
           const css = await textArg(deps, args.bundle.css, [".css"]);
@@ -873,29 +879,29 @@ function registerComponentTools(server: McpServer, deps: BrandToolDeps): void {
           if (js !== undefined) body.js = js;
           if (css !== undefined) body.css = css;
           if (dts !== undefined) body.dts = dts;
-          const r = await deps.call("PUT", `${base}/bundle`, body);
+          const r = await deps.call("PUT", `${base}/bundle`, body, wh);
           if (r.status !== 200) return apiFail(r.status, r.body);
           if (isObj(r.body) && Array.isArray(r.body.warnings)) warnings.push(...r.body.warnings.filter((w): w is string => typeof w === "string"));
         }
         for (const c of args.components ?? []) {
-          const body: Obj = {};
+          const body: Obj = { ...via };
           for (const k of ["kind", "group", "height", "subtitle", "html", "css", "usage"] as const) if (c[k] !== undefined) body[k] = c[k];
           const preview = await textArg(deps, c.preview_html, [".html", ".htm"]);
           const readme = await textArg(deps, c.readme, [".md", ".markdown"]);
           if (preview !== undefined) body.preview_html = preview;
           if (readme !== undefined) body.readme = readme;
-          const r = await deps.call("PUT", `${base}/${encodeURIComponent(c.name)}`, body);
+          const r = await deps.call("PUT", `${base}/${encodeURIComponent(c.name)}`, body, wh);
           if (r.status !== 200 && r.status !== 201) errors.push(`${q(c.name)}: ${errorOf(r.status, r.body)}`);
           else if (isObj(r.body) && Array.isArray(r.body.warnings)) for (const w of r.body.warnings) if (typeof w === "string" && !warnings.includes(w)) warnings.push(w);
         }
         for (const name of args.remove ?? []) {
-          const r = await deps.call("DELETE", `${base}/${encodeURIComponent(name)}`);
+          const r = await deps.call("DELETE", `${base}/${encodeURIComponent(name)}`, undefined, wh);
           if (r.status !== 200) errors.push(`${q(name)}: ${errorOf(r.status, r.body)}`);
         }
       } catch (err) {
         return fail(err instanceof Error ? err.message : String(err));
       }
-      const got = await deps.call("GET", base);
+      const got = await deps.call("GET", base, undefined, wh);
       if (got.status !== 200) return apiFail(got.status, got.body);
       const b = isObj(got.body) ? got.body : {};
       const components = Array.isArray(b.components) ? (b.components as Obj[]) : [];

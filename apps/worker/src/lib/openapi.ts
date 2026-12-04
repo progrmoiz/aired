@@ -821,7 +821,7 @@ const DS_OPERATIONS: Record<string, Op> = {
   },
   "GET /api/design-systems/:slug/export": {
     summary: "Export a design system",
-    description: "A ZIP: README.md, tokens.json, tokens.css, design-system.json, assets/logo-*.svg|png, components/<slug>/preview.html and README.md.",
+    description: "A ZIP in Claude's design-system layout: README.md, tokens.json (uploaded fonts in type.fonts), tokens.css, manifest.json (version 3, with lastChange), assets/, fonts/, extra sections as .md files, components/<Comp>/preview.html and README.md, and for live components components/bundle.js, bundle.css, index.d.ts and React in components/lib/.",
     tags: ["Design systems"],
     auth: BRAND_AUTH,
     ok: { description: "The archive.", type: "application/zip", schema: { type: "string", format: "binary" } },

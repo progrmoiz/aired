@@ -64,7 +64,7 @@ Run it with `npx aired` (no install) or install it with `npm install -g aired`.
 | `--reads <n>` | Stop opening after this many views |
 | `--project <name>` / `--no-project` | Group it on the dashboard (taken from the git repo or folder by default) |
 | `--deck` | Show as slides (Markdown split on `---`, or HTML `<section>` slides) |
-| `--brand [slug]` | Apply your default design system, or the one named (`aired brand list`): Markdown in its theme colours, type styles, logo and footer; HTML gets its tokens.css variables. Signed in |
+| `--brand [slug]` | Apply your default design system, or the one named (`aired brand list`; a system shared with you as an editor by its `ds_<id>` ref): Markdown in its theme colours, type styles, logo and footer; HTML gets its tokens.css variables. Signed in |
 | `--markdown` | Treat the input as Markdown (automatic for `.md` files; use it for stdin) |
 | `--build` / `--no-build` | Project folder: build and publish the output without asking / never build (publish the last build, or the folder as it is) |
 

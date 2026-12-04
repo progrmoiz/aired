@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 const { resetRateLimitsForTests } = await import("../src/middleware/rate-limit.ts");
 const V = await import("../src/lib/ds-versions.ts");
 const { searchIndex } = await import("../src/lib/design-book-people.ts");
+const { createAiredMcpServer } = await import("../src/routes/mcp.ts");
+const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
 
 /**
  * The design system slices working together, through the real routes on
@@ -388,4 +391,41 @@ test("one brand book: the menu in order, pins on every named thing, one CSP with
   // A comment can point at the other family's section.
   const cm = await s.req(as(OWNER), "POST", "/api/design-systems/acme/comments", { body: "Too faint", anchor: { section: "tokens-opacity", name: "opacity-50" } });
   assert.equal(cm.status, 201, JSON.stringify(cm.body));
+});
+
+async function mcpAs(s: S, headers: Record<string, string>) {
+  const callApi = async (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) => {
+    const h: Record<string, string> = { "User-Agent": "aired-mcp", ...headers, ...extra };
+    if (body !== undefined) h["Content-Type"] = "application/json";
+    const res = await s.call(path, { method, headers: h, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  const server = createAiredMcpServer(s.env as never, { login: "u", origin: "https://aired.sh" }, callApi as never);
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test-agent", version: "1" }, { capabilities: {} });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  return async (name: string, args: Record<string, unknown>) => (await client.callTool({ name, arguments: args })) as { isError?: boolean; structuredContent?: Json; content: Array<{ text: string }> };
+}
+
+test("agents: an invited editor's tools work by the ds_ reference; a viewer reads a read-only system named by its reference", async () => {
+  const s = setup();
+  const { ref } = await shared(s);
+  const ed = await mcpAs(s, as(EDITOR));
+  const up = await ed("upload_design_system_file", { slug: ref, path: "assets/Logos/mark.png", content_base64: Buffer.from(PNG()).toString("base64"), message: "Logo" });
+  assert.ok(!up.isError, up.content[0]!.text);
+  const comps = await ed("set_design_system_components", { slug: ref, bundle: { namespace: "Acme", js: BUNDLE }, components: [{ name: "Button", preview_html: PREVIEW, readme: "# Button" }] });
+  assert.ok(!comps.isError, comps.content[0]!.text);
+  const versions = await ed("list_design_system_versions", { slug: ref });
+  assert.ok(!versions.isError, versions.content[0]!.text);
+  const files = (versions.structuredContent!.versions as Json[]).find((v) => v.message === "Logo")!;
+  assert.match(String(files.via), /MCP · test-agent/);
+  const got = await ed("get_design_system", { slug: ref });
+  assert.match(got.content[0]!.text, new RegExp(`brand: "${ref}"`), "named by the reference the agent can publish with");
+  assert.match(got.content[0]!.text, /assets\/Logos\/mark\.png/);
+  assert.match(got.content[0]!.text, /Button/);
+  const viewer = await mcpAs(s, as(FRIEND));
+  const read = await viewer("get_design_system", { slug: ref });
+  assert.match(read.content[0]!.text, /^You can read this design system but not change it/);
+  const refused = await viewer("upload_design_system_file", { slug: ref, path: "assets/Logos/x.png", content_base64: Buffer.from(PNG()).toString("base64") });
+  assert.equal(refused.isError, true);
 });
