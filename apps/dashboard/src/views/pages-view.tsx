@@ -1,11 +1,11 @@
-import { useContext, useMemo, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import {
   type ColumnDef, type SortingState, flexRender, getCoreRowModel, getSortedRowModel, useReactTable,
 } from '@tanstack/react-table'
 import { toast } from 'sonner'
 import { ArrowRightLeftIcon, DatabaseIcon,
   ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, ChartColumnIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, DownloadIcon, EllipsisIcon,
-  ExternalLinkIcon, EyeIcon, FileDownIcon, FileTextIcon, FileUpIcon, PinIcon, QrCodeIcon, SlidersHorizontalIcon, FlagIcon, FolderIcon, GlobeIcon, HistoryIcon, InboxIcon, LayoutGridIcon, ListIcon, LockIcon, SearchIcon, Share2Icon, Trash2Icon, UsersIcon,
+  ExternalLinkIcon, EyeIcon, FileDownIcon, FileTextIcon, FileUpIcon, PinIcon, QrCodeIcon, SlidersHorizontalIcon, FlagIcon, FolderIcon, FolderInputIcon, GlobeIcon, HistoryIcon, InboxIcon, LayoutGridIcon, ListIcon, LockIcon, SearchIcon, Share2Icon, Trash2Icon, UsersIcon,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { TransferContext, TransferDialog } from '@/components/transfer-dialog'
@@ -27,13 +27,14 @@ import { ChatGPTMark, ClaudeMark } from '@/components/brand'
 import { CONNECTOR } from '@/views/connect-view'
 import { CopyLinkAction } from '@/components/icon-action'
 import { forgetPreview } from '@/components/live-preview'
+import { useHashSub } from '@/hooks/use-hash-view'
 import { PageThumb, forgetTile } from '@/components/page-thumb'
 import { PageCover } from '@/components/page-cover'
 import { PageTile } from '@/components/page-tile'
 import { PublishZone } from '@/components/publish-zone'
 import { TemplateGallery } from '@/components/template-gallery'
 import {
-  DATES, FilterMenu, LibraryMenuItems, LibraryProvider, ProjectChipMenu, SharedPages, TYPES, byName, byUpdated, usePinKey, useShared,
+  AddPagesDialog, DATES, FilterMenu, LibraryMenuItems, LibraryProvider, NewProjectButton, ProjectChipMenu, SharedPages, TYPES, byName, byUpdated, usePinKey, useShared,
   type DateFilter, type TypeFilter,
 } from '@/components/library'
 import { ViewsSummary } from '@/components/views-summary'
@@ -69,11 +70,22 @@ const LAYOUT_KEY = 'aired-pages-layout'
 const host = typeof window !== 'undefined' ? window.location.host : 'aired.sh'
 const origin = typeof window !== 'undefined' ? window.location.origin : 'https://aired.sh'
 
-export function PagesView({ pages, reload, removePage, patchPage, email = null, isPro = false }: {
+/** The project in the address (`#pages/<name>`, or `#pages/__unsorted__`), so a project view can be bookmarked or reloaded. */
+function folderFromHash(): string | null {
+  const m = /^#pages\/(.+)$/.exec(typeof window !== 'undefined' ? window.location.hash : '')
+  if (!m) return null
+  try { return decodeURIComponent(m[1]!) } catch { return null }
+}
+
+export function PagesView({ pages, reload, removePage, patchPage, email = null, isPro = false, canManageProjects = true, canCreateProjects = true }: {
   pages: PagesState; reload: () => void; removePage: (id: string) => void; patchPage: (id: string, patch: Partial<Page>) => void
   /** The signed-in person's email, for the "Shared with you" empty state. */
   email?: string | null
   isPro?: boolean
+  /** Rename and delete projects: always in your own pages; in a team, Owners and Admins. */
+  canManageProjects?: boolean
+  /** Make projects and add pages to them: not team Viewers. */
+  canCreateProjects?: boolean
 }) {
   const claim = useClaim(reload)
   const [tab, setTab] = useState<'mine' | 'shared'>('mine')
@@ -81,7 +93,17 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
   const [filter, setFilter] = useState<Filter>('all')
   const [type, setType] = useState<TypeFilter>('any')
   const [date, setDate] = useState<DateFilter>('any')
-  const [folder, setFolder] = useState<string | null>(null)
+  const [folder, setFolderState] = useState<string | null>(folderFromHash)
+  const setFolder = useCallback((f: string | null) => {
+    setFolderState(f)
+    // replaceState, not a hash change: the view stays put and focus doesn't jump.
+    try { window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#pages${f === null ? '' : `/${encodeURIComponent(f)}`}`) } catch { /* ignore */ }
+  }, [])
+  // The address changing by itself (the Pages link, back and forward) picks the project too.
+  const hashSub = useHashSub()
+  useEffect(() => { setFolderState(hashSub === '' ? null : hashSub) }, [hashSub])
+  /** The project the Add pages picker is open for (null: Not in a project); undefined when it's closed. */
+  const [addingTo, setAddingTo] = useState<string | null | undefined>(undefined)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<Sort>('newest')
   const [layout, setLayoutState] = useState<'grid' | 'list'>(() => { try { return localStorage.getItem(LAYOUT_KEY) === 'list' ? 'list' : 'grid' } catch { return 'grid' } })
@@ -92,6 +114,11 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
   const ready = pages.status === 'ready' ? pages : null
   const all = ready?.pages ?? []
   const totalViews = all.reduce((n, p) => n + viewsOf(p), 0)
+  // A project in the address that isn't there any more (renamed, deleted): show everything.
+  useEffect(() => {
+    if (ready && folder !== null && folder !== UNSORTED && !ready.projects.includes(folder)) setFolder(null)
+  }, [ready, folder, setFolder])
+  const named = folder !== null && folder !== UNSORTED ? folder : null
 
   const inFolder = useMemo(() => (folder === null ? all : all.filter((p) => p.group === folder)), [all, folder])
   const shown = useMemo(() => {
@@ -148,7 +175,7 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
 
       {ready && tab === 'mine' && all.length > 0 && (
         <>
-          <PublishZone title="Drop a file or paste HTML" description="You get a link anyone can open, on any phone or laptop." onPublished={reload} />
+          <PublishZone title="Drop a file or paste HTML" description={named ? `It goes into ${named}. You get a link anyone can open, on any phone or laptop.` : 'You get a link anyone can open, on any phone or laptop.'} project={named} onPublished={reload} />
           <TemplateGallery />
           {isPro && <ViewsSummary />}
 
@@ -180,27 +207,39 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
               </div>
             </div>
 
-            {ready.projects.length > 0 && (
+            {(ready.projects.length > 0 || (canCreateProjects && all.length >= 3)) && (
               <nav aria-label="Projects" className="-mx-6 flex gap-2 overflow-x-auto px-6 sm:mx-0 sm:flex-wrap sm:px-0 [scrollbar-width:none]">
-                {[null, ...ready.projects, UNSORTED].map((key) => {
+                {(ready.projects.length > 0 ? [null, ...ready.projects, UNSORTED] : []).map((key) => {
                   const n = key === null ? all.length : all.filter((p) => p.group === key).length
-                  if (n === 0) return null
+                  const isNamed = key !== null && key !== UNSORTED
+                  // A project made before it has pages still shows, with 0.
+                  if (n === 0 && !isNamed) return null
                   const label = key === null ? 'All projects' : key === UNSORTED ? 'Not in a project' : key
-                  const named = key !== null && key !== UNSORTED
                   return (
-                    <div key={key ?? 'all'} className={cn('flex h-9 shrink-0 items-center rounded-xl border border-hairline text-sm text-muted-foreground transition-colors hover:border-hairline-strong hover:text-foreground', folder === key && 'border-hairline-strong bg-tint text-foreground', named ? 'pr-2.5' : '')}>
+                    <div key={key ?? 'all'} className={cn('flex h-9 shrink-0 items-center rounded-xl border border-hairline text-sm text-muted-foreground transition-colors hover:border-hairline-strong hover:text-foreground', folder === key && 'border-hairline-strong bg-tint text-foreground', isNamed && canCreateProjects ? 'pr-2.5' : '')}>
                       <button type="button" aria-pressed={folder === key} onClick={() => setFolder(key)} className="flex h-full items-center gap-2 rounded-xl pl-3 pr-3 outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
                         {key === null ? <LayoutGridIcon className="size-4" /> : key === UNSORTED ? <FileTextIcon className="size-4" /> : <FolderIcon className="size-4" />}
                         <span className="max-w-48 truncate">{label}</span><span className="tabular-nums text-subtle">{n}</span>
                       </button>
-                      {named && <ProjectChipMenu name={key} count={n} projects={ready.projects} onChanged={(to) => { if (folder === key) setFolder(to); reload() }} />}
+                      {isNamed && canCreateProjects && (
+                        <ProjectChipMenu name={key} count={n} projects={ready.projects} canManage={canManageProjects} onAddPages={() => setAddingTo(key)}
+                          onChanged={(to) => { if (folder === key) setFolder(to); reload() }} />
+                      )}
                     </div>
                   )
                 })}
+                {canCreateProjects && <NewProjectButton projects={ready.projects} onCreated={(name) => { setFolder(name); reload(); if (all.some((p) => p.project !== name)) setAddingTo(name) }} />}
               </nav>
             )}
 
-            {shown.length === 0 ? (
+            {named && all.filter((p) => p.group === named).length === 0 && (
+              <Card className="flex-row flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <p className="text-sm text-muted-foreground">{named} has no pages yet. Add some, drop a file above, or ask your AI app to publish into “{named}”.</p>
+                {canCreateProjects && <Button variant="outline" onClick={() => setAddingTo(named)}><FolderInputIcon />Add pages</Button>}
+              </Card>
+            )}
+
+            {shown.length === 0 ? (named && inFolder.length === 0 ? null :
               <Card className="flex-row flex-wrap items-center justify-between gap-3 px-5 py-4">
                 <p className="text-sm text-muted-foreground">{query.trim() ? `No pages match “${query.trim()}”. Check the spelling, or search for a word from the link.` : 'No pages match this filter.'}</p>
                 <Button variant="outline" onClick={reset}>Show all pages</Button>
@@ -233,6 +272,7 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
         </>
       )}
 
+      <AddPagesDialog project={addingTo ?? null} pages={all} open={addingTo !== undefined} onClose={() => setAddingTo(undefined)} />
       <TransferDialog open={transfer !== null} onOpenChange={(o) => { if (!o) setTransfer(null) }} pages={all} initial={transfer?.ids ?? []} />
       <DeleteDialog page={deleting} onClose={() => setDeleting(null)} onDeleted={(p) => { forgetPreview(p.id); forgetTile(p.id); removePage(p.id); setDeleting(null) }} />
     </div>

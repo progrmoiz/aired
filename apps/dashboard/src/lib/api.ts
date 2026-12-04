@@ -68,7 +68,7 @@ export const SIGN_IN = '/auth/login?return=/dashboard'
 
 /** POSTs and DELETEs carry the CSRF header the Worker requires. */
 /** The team you're working in (lib/workspaces.ts), as the header every call carries. Personal sends nothing. */
-function workspaceHeader(): Record<string, string> {
+export function workspaceHeader(): Record<string, string> {
   try {
     const ws = localStorage.getItem('aired.workspace')
     return ws && ws !== 'personal' ? { 'X-Aired-Workspace': ws } : {}
@@ -121,8 +121,10 @@ export async function loadAllPages(): Promise<{ pages: Page[]; projects: string[
   const { projects = [] } = await getJson<{ projects: { name: string; count: number }[] }>('/api/me/projects')
   const names = projects.map((p) => p.name)
   let truncated = false
+  // A project made before it has pages has nothing to fetch.
+  const filled = projects.filter((p) => p.count > 0).map((p) => p.name)
   const groups = await Promise.all(
-    [...names, UNSORTED].map(async (key) => {
+    [...filled, UNSORTED].map(async (key) => {
       const rows: Page[] = []
       let cursor: string | null = null
       for (let depth = 0; depth < 60; depth++) {

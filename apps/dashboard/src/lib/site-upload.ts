@@ -3,6 +3,7 @@
 // PUT /api/pages/:id/site. A folder is zipped here in the browser, leaving
 // out hidden files and node_modules; the server checks everything else
 // (types, sizes, index.html) and says what it left out.
+import { workspaceHeader } from '@/lib/api'
 
 export type SiteUpload = {
   /** The folder's or zip's name, for the dialog. */
@@ -231,7 +232,7 @@ export function sendSite(site: SiteUpload, options: Record<string, unknown>, id?
   return fetch(id === undefined ? '/api/sites' : `/api/pages/${encodeURIComponent(id)}/site`, {
     method: id === undefined ? 'POST' : 'PUT',
     credentials: 'same-origin',
-    headers: { 'X-Aired-Request': '1', 'Content-Type': 'application/zip', 'X-Aired-Options': optionsHeader(options) },
+    headers: { 'X-Aired-Request': '1', 'Content-Type': 'application/zip', 'X-Aired-Options': optionsHeader(options), ...workspaceHeader() },
     body: site.zip,
   })
 }
