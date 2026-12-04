@@ -22,6 +22,7 @@ import { getCustomerId, getSubscription } from '../lib/billing/store.js';
 import { blocksAccountDeletion, deleteAccountRows } from '../lib/billing/forget.js';
 import { forgetAccountReceipts } from '../lib/closing-receipt.ts';
 import { deleteOwnerKits, ownerLogoKeys } from '../lib/brand-store.ts';
+import { deleteSystemsFiles, ownerLiveSystemIds } from '../lib/design-components-store.ts';
 import { deleteRemovedVersions, removeOwnerVersionsStatement } from '../lib/page-versions.ts';
 import { identityEmails, workosUserIds } from '../lib/users.js';
 import { revokeMcpGrants } from './mcp-oauth.js';
@@ -743,6 +744,13 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
   } catch (err) {
     console.error('Failed to read brand kit logos during account deletion:', err);
   }
+  // Its design systems' live component files, found by the rows that go in the batch below.
+  let liveSystemIds: string[] = [];
+  try {
+    liveSystemIds = await ownerLiveSystemIds(c.env.DB, { kind: 'user', id: userId });
+  } catch (err) {
+    console.error('Failed to read design system components during account deletion:', err);
+  }
   // Pages locked to data rooms are deleted, not released: their rooms go with
   // the account, and an anonymous page has none to be locked to (lib/room-lock.ts).
   try {
@@ -804,6 +812,13 @@ me.delete('/', requireWebSession, requireCsrfHeader, async (c) => {
       await c.env.PAGES_BUCKET.delete(brandLogoKeys);
     } catch (err) {
       console.error('Failed to delete brand kit logos during account deletion:', err);
+    }
+  }
+  if (liveSystemIds.length > 0) {
+    try {
+      await deleteSystemsFiles(c.env.PAGES_BUCKET, liveSystemIds);
+    } catch (err) {
+      console.error('Failed to delete design system component files during account deletion:', err);
     }
   }
 

@@ -19,6 +19,7 @@ import {
   type Component,
   type SystemTokens,
 } from "./design-system.ts";
+import { deleteLive, deleteOwnerLive } from "./design-components-store.ts";
 
 /**
  * Design systems in storage: rows in D1 `brand_kits` (migrations 0032 and
@@ -305,6 +306,8 @@ export async function deleteSystem(env: Env, owner: KitOwner, id: string): Promi
   await env.DB.prepare("DELETE FROM brand_kits WHERE id = ? AND owner_id = ?").bind(id, owner.id).run();
   const keys = [s.logo.light?.key, s.logo.dark?.key].filter((k): k is string => typeof k === "string");
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys).catch(() => {});
+  // Its live components, bundle and their files (lib/design-components-store.ts).
+  await deleteLive(env, owner, id).catch((err) => console.error({ event: "design_components_delete_failed", system: id, error: String(err) }));
   if (s.isDefault && !(await noDefaultChosen(env.DB, owner))) {
     await env.DB.prepare(
       "UPDATE brand_kits SET is_default = 1 WHERE owner_id = ? AND (SELECT count(*) FROM brand_kits WHERE owner_id = ?) = 1 AND NOT EXISTS (SELECT 1 FROM brand_kits WHERE owner_id = ? AND is_default = 1)",
@@ -400,6 +403,8 @@ export async function deleteOwnerKits(env: Env, owner: KitOwner): Promise<void> 
     env.DB.prepare("DELETE FROM design_system_prefs WHERE owner_id = ?").bind(owner.id),
   ]);
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys);
+  // Live components, bundles and their files (lib/design-components-store.ts).
+  await deleteOwnerLive(env, owner);
 }
 
 /** A served logo: the R2 object of a system's current logo, by system id and variant. Public (it's on published pages). */

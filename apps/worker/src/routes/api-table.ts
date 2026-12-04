@@ -26,6 +26,7 @@ import { library } from "./library.ts";
 import { opensApi } from "./opens.ts";
 import { brand } from "./brand.ts";
 import { designSystems } from "./design-systems.ts";
+import { designComponents } from "./design-components.ts";
 import { upgradePrompts } from "./upgrade-prompts.ts";
 import { thumbnail } from "./thumbnail.ts";
 import { transfers } from "./transfers.ts";
@@ -57,6 +58,10 @@ const API_MOUNTS: ReadonlyArray<readonly [string, Router]> = [
   // The brand kit (/api/brand...) and its public logos (/brand/:kit/:variant),
   // full paths in the router itself (routes/brand.ts).
   ["/", brand],
+  // Live components (/api/design-systems/:slug/components..., their previews and
+  // files under /ds/:key/..., and React at /vendor/react/...), before the design
+  // systems router (routes/design-components.ts).
+  ["/", designComponents],
   // Design systems (/api/design-systems...) and their brand books (/ds/:key...),
   // full paths in the router itself (routes/design-systems.ts).
   ["/", designSystems],

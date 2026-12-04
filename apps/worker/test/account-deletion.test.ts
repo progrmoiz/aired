@@ -34,6 +34,7 @@ function d1() {
   db.exec(migration("0041_custom_domains.sql"));
   db.exec(migration("0046_closing_tools.sql"));
   db.exec(migration("0047_alerts_reading_map.sql"));
+  db.exec(migration("0050_design_system_components.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {

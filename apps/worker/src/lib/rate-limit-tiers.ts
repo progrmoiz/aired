@@ -123,6 +123,11 @@ export const TIERS = {
   // Brand book pages and their files (/ds/:key...), per network: each reads
   // D1 (and R2 for an export). Public when shared by link.
   design_book:   { bucketPrefix: 'rl:dsbook', limit: 600, windowSeconds: 3600, network: true },
+  // Live component previews and files (/ds/:key/live/..., components.js,
+  // bundle.js …; routes/design-components.ts), per network: a brand book
+  // frames one preview per component, and published pages load
+  // components.js on every view. Each reads D1, and R2 for a file.
+  design_assets: { bucketPrefix: 'rl:dsasset', limit: 6000, windowSeconds: 3600, network: true },
   // Custom thumbnails (routes/thumbnail.ts): an upload writes R2, a moment
   // runs the screenshotter (inside the shared browser budget). Per caller.
   thumbnail:     { bucketPrefix: 'rl:thumb',  limit: 30, windowSeconds: 3600 },
