@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type ColumnDef, type SortingState, flexRender, getCoreRowModel, getSortedRowModel, useReactTable,
 } from '@tanstack/react-table'
@@ -27,7 +27,6 @@ import { ChatGPTMark, ClaudeMark } from '@/components/brand'
 import { CONNECTOR } from '@/views/connect-view'
 import { CopyLinkAction } from '@/components/icon-action'
 import { forgetPreview } from '@/components/live-preview'
-import { useHashSub } from '@/hooks/use-hash-view'
 import { PageThumb, forgetTile } from '@/components/page-thumb'
 import { PageCover } from '@/components/page-cover'
 import { PageTile } from '@/components/page-tile'
@@ -100,8 +99,14 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
     try { window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#pages${f === null ? '' : `/${encodeURIComponent(f)}`}`) } catch { /* ignore */ }
   }, [])
   // The address changing by itself (the Pages link, back and forward) picks the project too.
-  const hashSub = useHashSub()
-  useEffect(() => { setFolderState(hashSub === '' ? null : hashSub) }, [hashSub])
+  useEffect(() => {
+    const on = () => { if (/^#pages(\/|$)/.test(window.location.hash)) setFolderState(folderFromHash()) }
+    window.addEventListener('hashchange', on)
+    return () => window.removeEventListener('hashchange', on)
+  }, [])
+  /** A project just made or renamed here: kept open while the list reloads, before it knows the name. */
+  const arriving = useRef<string | null>(null)
+  const openNew = useCallback((name: string | null) => { arriving.current = name; setFolder(name) }, [setFolder])
   /** The project the Add pages picker is open for (null: Not in a project); undefined when it's closed. */
   const [addingTo, setAddingTo] = useState<string | null | undefined>(undefined)
   const [query, setQuery] = useState('')
@@ -116,7 +121,9 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
   const totalViews = all.reduce((n, p) => n + viewsOf(p), 0)
   // A project in the address that isn't there any more (renamed, deleted): show everything.
   useEffect(() => {
-    if (ready && folder !== null && folder !== UNSORTED && !ready.projects.includes(folder)) setFolder(null)
+    if (!ready || folder === null || folder === UNSORTED) return
+    if (ready.projects.includes(folder)) { if (arriving.current === folder) arriving.current = null; return }
+    if (arriving.current !== folder) setFolder(null)
   }, [ready, folder, setFolder])
   const named = folder !== null && folder !== UNSORTED ? folder : null
 
@@ -223,12 +230,12 @@ export function PagesView({ pages, reload, removePage, patchPage, email = null, 
                       </button>
                       {isNamed && canCreateProjects && (
                         <ProjectChipMenu name={key} count={n} projects={ready.projects} canManage={canManageProjects} onAddPages={() => setAddingTo(key)}
-                          onChanged={(to) => { if (folder === key) setFolder(to); reload() }} />
+                          onChanged={(to) => { if (folder === key) openNew(to); reload() }} />
                       )}
                     </div>
                   )
                 })}
-                {canCreateProjects && <NewProjectButton projects={ready.projects} onCreated={(name) => { setFolder(name); reload(); if (all.some((p) => p.project !== name)) setAddingTo(name) }} />}
+                {canCreateProjects && <NewProjectButton projects={ready.projects} onCreated={(name) => { openNew(name); reload(); if (all.some((p) => p.project !== name)) setAddingTo(name) }} />}
               </nav>
             )}
 

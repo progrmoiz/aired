@@ -288,7 +288,9 @@ export function NameDialog({ open, title, description, action, initial = '', tak
   const [busy, setBusy] = useState(false)
   useEffect(() => { if (open) { setName(initial); setBusy(false) } }, [open, initial])
   const trimmed = name.trim()
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  // A–Z only, as the server matches names (SQLite NOCASE).
+  const fold = (x: string) => x.replace(/[A-Z]/g, (c) => c.toLowerCase())
+  const same = (a: string, b: string) => fold(a) === fold(b)
   const merges = !same(trimmed, initial) && taken.some((t) => same(t, trimmed))
   const existing = taken.find((t) => same(t, trimmed))
   const error = trimmed.length > 64 ? 'Up to 64 characters.' : trimmed === '__unsorted__' ? 'Pick another name.' : ''
@@ -337,9 +339,11 @@ export function ProjectChipMenu({ name, count, projects, canManage = true, onAdd
   const rename = async (to: string) => {
     const res = await mutate('PATCH', path, { name: to })
     if (!res.ok) { toast.error((await failure(res, 'That didn’t rename. Try again.')).message); return }
-    toast.success(`Renamed to ${to}`)
+    // The server's spelling: renaming onto a project you have in another case merges into it.
+    const named = ((await res.json().catch(() => ({}))) as { name?: string }).name ?? to
+    toast.success(`Renamed to ${named}`)
     setRenaming(false)
-    onChanged(to)
+    onChanged(named)
   }
   const remove = async () => {
     setBusy(true)

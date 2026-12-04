@@ -137,32 +137,46 @@ export async function madeProjects(db: D1Database, ownerId: number): Promise<str
  * one project.
  */
 export function withMadeProjects(counted: Array<{ name: string; count: number }>, made: string[]): Array<{ name: string; count: number }> {
-  const seen = new Set(counted.map((p) => p.name.toLowerCase()));
-  const empty = made.filter((n) => !seen.has(n.toLowerCase())).sort((a, b) => a.localeCompare(b)).map((name) => ({ name, count: 0 }));
+  const seen = new Set(counted.map((p) => asciiLower(p.name)));
+  const empty = made.filter((n) => !seen.has(asciiLower(n))).sort((a, b) => a.localeCompare(b)).map((name) => ({ name, count: 0 }));
   return [...counted, ...empty];
 }
 
 /**
- * Rename a project, or delete it (`to` null). Every live page of this owner
- * in project `from` moves to `to` (null: no project), and a project made on
- * purpose follows. Renaming onto a project that exists merges the two;
- * changing only the case keeps one project with the new spelling. Answers
- * the ids of pages that moved, and whether there was a project at all (an
- * empty one made on purpose counts). Only the owner's own pages: the
- * owner_id is in the WHERE.
+ * Rename a project, or delete it (`to` null). `from` matches whatever its
+ * case, and so do pages: every live page of this owner in the project
+ * (old labels differing only by case included) moves to `to` (null: no
+ * project), and a project made on purpose follows. Renaming onto a project
+ * that exists merges the two; changing only the case keeps one project with
+ * the new spelling. Answers the ids of pages that moved, and whether there
+ * was a project at all (an empty one made on purpose counts). Only the
+ * owner's own pages: the owner_id is in the WHERE.
  */
 export async function moveProject(db: D1Database, ownerId: number, from: string, to: string | null, now: number): Promise<{ moved: string[]; found: boolean }> {
-  const target = to === null || to.toLowerCase() === from.toLowerCase() ? to : await canonicalProject(db, ownerId, to, now);
-  const [pages, removed] = await db.batch([
-    db.prepare(`UPDATE pages SET project = ?, updated_at = ? WHERE owner_id = ? AND project = ? AND ${LIVE} RETURNING id`).bind(target, now, ownerId, from, now),
-    db.prepare("DELETE FROM projects WHERE owner_id = ? AND name = ? RETURNING created_at").bind(ownerId, from),
+  const stored = await findProject(db, ownerId, from, now);
+  if (stored === null) return { moved: [], found: false };
+  const sameName = to !== null && asciiLower(to) === asciiLower(stored);
+  const target = to === null || sameName ? to : await canonicalProject(db, ownerId, to, now);
+  const made =
+    target === null
+      ? [db.prepare("DELETE FROM projects WHERE owner_id = ? AND name = ?").bind(ownerId, stored)]
+      : sameName
+        ? [db.prepare("UPDATE projects SET name = ? WHERE owner_id = ? AND name = ?").bind(target, ownerId, stored)]
+        : [
+            // Copy first, in the same batch, so a made project is never lost on the way.
+            db.prepare("INSERT OR IGNORE INTO projects (owner_id, name, created_at) SELECT owner_id, ?, created_at FROM projects WHERE owner_id = ? AND name = ?").bind(target, ownerId, stored),
+            db.prepare("DELETE FROM projects WHERE owner_id = ? AND name = ?").bind(ownerId, stored),
+          ];
+  const [pages] = await db.batch([
+    db.prepare(`UPDATE pages SET project = ?, updated_at = ? WHERE owner_id = ? AND project = ? COLLATE NOCASE AND ${LIVE} RETURNING id`).bind(target, now, ownerId, stored, now),
+    ...made,
   ]);
-  const made = (removed?.results ?? []) as Array<{ created_at: number }>;
-  if (target !== null && made.length > 0) {
-    await db.prepare("INSERT OR IGNORE INTO projects (owner_id, name, created_at) VALUES (?, ?, ?)").bind(ownerId, target, made[0]!.created_at).run();
-  }
-  const moved = ((pages?.results ?? []) as Array<{ id: string }>).map((r) => r.id);
-  return { moved, found: moved.length > 0 || made.length > 0 };
+  return { moved: ((pages?.results ?? []) as Array<{ id: string }>).map((r) => r.id), found: true };
+}
+
+/** Lower case for A–Z only: the same folding SQLite's NOCASE does, so JS and SQL agree on what's one name. */
+export function asciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
 /** Most pages one bulk move takes. */

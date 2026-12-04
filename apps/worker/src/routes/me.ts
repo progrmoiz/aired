@@ -70,7 +70,7 @@ import { apiError } from '../lib/errors.ts';
 import { siteOrigin } from '../lib/origin.ts';
 import { readShowBadge, saveShowBadge } from '../lib/badge-pref.ts';
 import { isOnboardingChoice, readOnboarding, saveOnboarding, type Onboarding } from '../lib/onboarding.ts';
-import { formsFor, kindsFor, madeProjects, pinsFor, withMadeProjects } from '../lib/library-store.ts';
+import { asciiLower, formsFor, kindsFor, madeProjects, pinsFor, withMadeProjects } from '../lib/library-store.ts';
 import { pendingAccountRevokes, sendRevokes, type PendingRevoke } from '../lib/source-revoke.ts';
 import { deleteRoomLockedPages } from '../lib/room-lock.ts';
 import { actingWorkspace } from '../lib/workspace-access.ts';
@@ -505,8 +505,8 @@ me.get('/projects', async (c) => {
       const counted = [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
       // Empty projects someone made on purpose show too: they hold no pages, only a name to publish into.
       // One with live pages this person can't open stays hidden, like those pages.
-      const used = new Set(results.map((r) => r.project.toLowerCase()));
-      const made = (await madeProjects(c.env.DB, -acting.workspace.id)).filter((n) => !used.has(n.toLowerCase()));
+      const used = new Set(results.map((r) => asciiLower(r.project)));
+      const made = (await madeProjects(c.env.DB, -acting.workspace.id)).filter((n) => !used.has(asciiLower(n)));
       return c.json({ projects: withMadeProjects(counted, made) });
     }
     const owner = acting.kind === 'team' ? -acting.workspace.id : user.id;

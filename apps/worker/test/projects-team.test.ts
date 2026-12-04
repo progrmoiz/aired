@@ -282,3 +282,37 @@ test("an owner can make up to 500 projects on purpose", async () => {
   assert.equal(r.status, 400);
   assert.equal((await create(s, as(OWNER), "P7")).status, 200, "an existing name still answers");
 });
+
+test("rename and delete find the project whatever case the name is typed in", async () => {
+  const s = setup();
+  assert.equal((await create(s, as(OWNER), "Acme")).status, 201);
+  const a = await publish(s, as(OWNER), "Acme");
+  // An old label that differs only by case, from before names matched.
+  const b = await publish(s, as(OWNER), "");
+  s.raw.prepare("UPDATE pages SET project = 'acme' WHERE id = ?").run(b);
+
+  const renamed = await send(s, as(OWNER), "PATCH", "/api/me/projects/ACME", { name: "Foo" });
+  assert.equal(renamed.status, 200, await renamed.clone().text());
+  assert.equal((await renamed.json()).moved, 2, "both spellings move");
+  assert.equal(projectOf(s, a), "Foo");
+  assert.equal(projectOf(s, b), "Foo");
+  assert.deepEqual(await projects(s, as(OWNER)), [{ name: "Foo", count: 2 }], "one project, the made row followed");
+
+  const deleted = await send(s, as(OWNER), "DELETE", "/api/me/projects/foo");
+  assert.equal(deleted.status, 200);
+  assert.equal(projectOf(s, a), null);
+  assert.deepEqual(await projects(s, as(OWNER)), []);
+
+  // A page-only project deletes in any case too.
+  const c = await publish(s, as(OWNER), "Ops");
+  assert.equal((await send(s, as(OWNER), "DELETE", "/api/me/projects/OPS")).status, 200);
+  assert.equal(projectOf(s, c), null);
+});
+
+test("made projects: accented names match the way SQLite does (A–Z only), so nothing hides", async () => {
+  const s = setup();
+  await publish(s, as(OWNER), "Église");
+  const made = await (await create(s, as(OWNER), "église")).json();
+  const names = (await projects(s, as(OWNER))).map((p) => p.name);
+  assert.ok(names.includes(made.name), JSON.stringify({ made, names }));
+});

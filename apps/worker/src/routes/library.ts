@@ -17,7 +17,7 @@ import { TITLE_MAX, parseProject } from "../lib/page-options.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { getAccessEntries, listAccessEntries, replaceAccessList } from "../lib/access-store.ts";
 import { hashPin, isPinHash } from "../lib/pin-hash.js";
-import { MOVE_MAX, PROJECTS_MAX, canonicalProject, createProject, kindsFor, movePages, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
+import { MOVE_MAX, PROJECTS_MAX, asciiLower, canonicalProject, createProject, kindsFor, movePages, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
 import { actingWorkspace } from "../lib/workspace-access.ts";
 import { can } from "../lib/workspace-roles.ts";
 
@@ -292,8 +292,9 @@ library.patch("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIERS
   let result: { moved: string[]; found: boolean };
   let name: string | null;
   try {
-    name = parsed.project.toLowerCase() === from.toLowerCase() ? parsed.project : await canonicalProject(c.env.DB, owner, parsed.project);
-    result = await moveProject(c.env.DB, owner, from, name, Date.now());
+    result = await moveProject(c.env.DB, owner, from, parsed.project, Date.now());
+    // The name it ended up with: a project you have in another case keeps its spelling.
+    name = asciiLower(parsed.project) === asciiLower(from) ? parsed.project : await canonicalProject(c.env.DB, owner, parsed.project);
   } catch (err) {
     console.error("project rename failed", { err });
     return apiError(c, 503, "unavailable", "Could not rename this project. Please try again.");

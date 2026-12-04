@@ -200,7 +200,7 @@ export function createAiredMcpServer(
         .string()
         .max(64)
         .optional()
-        .describe("File the page in this project on the person's dashboard (signed in). Pass it when the person names a project, client or topic, or the page clearly belongs with pages already in one (list_projects gives the names; any case matches). A new name makes a new project. Leave it out otherwise, and the page goes under Not in a project. When updating a page by id, passing it moves the page; leaving it out keeps the page where it is"),
+        .describe("File the page in this project on the person's dashboard (signed in). Pass it when the person names a project, client or topic, or the page clearly belongs with pages already in one (list_projects gives the names; any case matches). A new name makes a new project. Leave it out otherwise, and the page goes under Not in a project. When updating a page (by id, or with its update_token), passing it moves the page; leaving it out keeps the page where it is"),
       ...MESSAGE_INPUT,
       ...WORKSPACE_INPUT,
       },
@@ -247,6 +247,11 @@ export function createAiredMcpServer(
         ...(typeof project === "string" && !isTokenUpdate ? { project } : {}),
       }, workspaceHeaders(workspace));
       if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+      // A token update keeps the page's project; passing one moves it, with the same token.
+      if (isTokenUpdate && typeof project === "string") {
+        const moved = await callApi("PATCH", `/api/pages/${encodeURIComponent(String(existingId))}`, { project, update_token });
+        if (moved.status !== 200) return apiErrorResult(moved.status, moved.body, origin);
+      }
       // A token update may be of a page the caller doesn't own: don't claim it's theirs.
       if (isTokenUpdate) return signedIn !== null ? publishUpdateResult(res.body, null) : anonymousUpdateResult(res.body);
       return signedIn !== null ? publishResult(res.body, signedIn.login) : anonymousPublishResult(res.body, origin);
