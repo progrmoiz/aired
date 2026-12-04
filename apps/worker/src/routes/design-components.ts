@@ -51,6 +51,7 @@ import {
  * components, run in sandboxed previews and mountable on published pages.
  *
  *   GET    /api/design-systems/:slug/components          the bundle, live components (props, usage) and snippets
+ *   GET    /api/design-systems/:slug/components/:name    one component, with its preview.html
  *   PUT    /api/design-systems/:slug/components/bundle   {namespace, js, css, dts}: a field sent replaces that file, null removes it
  *   DELETE /api/design-systems/:slug/components/bundle
  *   POST   /api/design-systems/:slug/components/render   {preview_html, theme}: the preview document for unsaved edits (dashboard)
@@ -262,6 +263,34 @@ dc.post("/api/design-systems/:slug/components/render", rateLimit(TIERS.design), 
     return c.json({ html });
   } catch (err) {
     console.error("design system component render failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+/** One live component with its preview.html (the editor opens it), or a snippet by name. */
+dc.get("/api/design-systems/:slug/components/:name", rateLimit(TIERS.design), async (c) => {
+  const o = owner(c);
+  if (o === null) return signIn(c);
+  c.header("Cache-Control", "private, no-store");
+  const raw = decodeURIComponent(c.req.param("name") ?? "");
+  try {
+    const s = await mine(c, o);
+    if (s instanceof Response) return s;
+    const name = componentName(raw);
+    if (name !== null) {
+      const live = await loadLive(c.env.DB, s.id);
+      const comp = live.components.find((x) => x.name === name);
+      if (comp !== undefined) {
+        const b = live.bundle;
+        const [doc, dts] = await Promise.all([readFile(c.env, s.id, "html", comp.preview), b !== null && b.dts !== null ? readFile(c.env, s.id, "dts", b.dts).catch(() => null) : null]);
+        return c.json({ ...liveComponentOut(siteOrigin(c.env), s.id, b?.namespace ?? null, comp, propsFromDts(dts).get(name) ?? []), preview_html: doc ?? "" });
+      }
+    }
+    const snip = s.components.find((x) => x.name === raw || x.slug === raw.toLowerCase());
+    if (snip !== undefined) return c.json({ ...snip, kind: "snippet" as const });
+    return apiError(c, 404, "not_found", `There's no component called "${raw.slice(0, 64)}" in ${s.slug}.`);
+  } catch (err) {
+    console.error("design system component read failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
   }
 });

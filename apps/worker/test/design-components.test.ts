@@ -329,6 +329,14 @@ test("bundle and components: saved by the owner only, files in R2 by content has
   assert.ok(!snip.body.component.html.includes("onclick"));
   assert.equal((await s.req(OWNER, "DELETE", "/api/design-systems/acme/components/pill")).body.kind, "snippet");
 
+  // One component, with its preview.html (without the marker: group, height and subtitle are fields).
+  const one = await s.req(OWNER, "GET", "/api/design-systems/acme/components/Button");
+  assert.equal(one.status, 200);
+  assert.ok(one.body.preview_html.startsWith("<!doctype html>"), one.body.preview_html.slice(0, 40));
+  assert.equal(one.body.group, "Actions");
+  assert.equal((await s.req(OTHER, "GET", "/api/design-systems/acme/components/Button")).status, 404);
+  assert.equal((await s.req(OWNER, "GET", "/api/design-systems/acme/components/Nope")).status, 404);
+
   // Removing a component removes its preview file.
   assert.equal((await s.req(OWNER, "DELETE", "/api/design-systems/acme/components/Button")).body.kind, "live");
   assert.equal([...s.r2.m.keys()].filter((k) => k.endsWith(".html")).length, 0);

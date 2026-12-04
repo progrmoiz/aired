@@ -860,6 +860,14 @@ const DS_COMPONENT_OPERATIONS: Record<string, Op> = {
     ok: { description: "Done.", schema: obj({ ok: bool(), removed: bool() }, ["ok", "removed"]) },
     errors: [401, 404, 429, 503],
   },
+  "GET /api/design-systems/:slug/components/:name": {
+    summary: "One component",
+    description: "A live component with its preview.html (without the @dsCard line: group, height and subtitle are their own fields), or an HTML snippet by name or slug.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "The component.", schema: { ...DS_LIVE_COMPONENT, description: "A live component's fields (as in GET .../components) plus preview_html; or a snippet's name, slug, kind, group, html, css, usage, height." } },
+    errors: [401, 404, 429, 503],
+  },
   "PUT /api/design-systems/:slug/components/:name": {
     summary: "Make or change a component",
     description: "A live component by its JavaScript name (window.<namespace>.<name>; unique ignoring case; at most 200), or with kind \"snippet\" an HTML snippet. Previews run only in sandboxed frames (allow-scripts, never same-origin) under a strict CSP.",
