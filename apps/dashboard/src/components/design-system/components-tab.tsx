@@ -264,7 +264,7 @@ function BundleCard({ slug, live, onSaved }: { slug: string; live: LiveState; on
               {paste === k && (
                 <Textarea aria-label={`Paste ${label}`} spellCheck={false} value={picked?.text ?? ''} placeholder={`Paste ${label} here`}
                   onChange={(e) => { const text = e.target.value; setFiles((f) => { const n = { ...f }; if (text === '') delete n[k]; else n[k] = { text, name: label }; return n }) }}
-                  className="max-h-60 min-h-28 font-mono text-[12px] md:text-[12px] [field-sizing:fixed]" />
+                  className="max-h-60 min-h-28 font-mono text-[12px] md:text-[12px] field-sizing-fixed" />
               )}
             </div>
           )
@@ -334,32 +334,16 @@ function ComponentEditor({ slug, item, namespace, themes, hasBundle, onSaved, on
     onRemoved()
   }
 
+  // What it looks like first, then its props and how to use it, then what you can change.
   return (
     <div className="grid min-w-0 content-start gap-5">
-      <Section title={item.name} description={item.summary || undefined}
-        action={<Button variant="ghost" size="sm" onClick={remove}><Trash2Icon />{isNew ? 'Cancel' : 'Delete'}</Button>}>
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem]">
-          <Field id="live-group" label="Group"><Input id="live-group" value={group} maxLength={40} placeholder="Actions" onChange={(e) => setGroup(e.target.value)} /></Field>
-          <Field id="live-subtitle" label="Subtitle" optional><Input id="live-subtitle" value={subtitle} maxLength={200} onChange={(e) => setSubtitle(e.target.value)} /></Field>
-          <Field id="live-height" label="Height px"><NumInput id="live-height" value={height} min={40} max={4000} onChange={(v) => setHeight(Math.round(v))} /></Field>
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="truncate font-mono text-[17px] font-medium">{item.name}</h3>
+          {(item.summary || subtitle) && <p className="mt-0.5 text-[13px] text-subtle">{item.summary || subtitle}</p>}
         </div>
-        <Field id="live-preview" label="preview.html" hint="A small HTML page that renders this one component from the bundle. React, the tokens and the bundle are already loaded. No iframes.">
-          <div className="flex flex-wrap gap-2"><FilePick label="Load a file" accept=".html,.htm,text/html" max={LIMITS.preview} onText={(t) => setPreview(t)} /></div>
-          {preview === null
-            ? <div className="h-40 animate-pulse rounded-lg bg-tint" />
-            : <Textarea id="live-preview" value={preview} spellCheck={false} onChange={(e) => setPreview(e.target.value)} className="max-h-96 min-h-48 font-mono text-[12px] md:text-[12px] [field-sizing:fixed]" />}
-        </Field>
-        <Field id="live-readme" label="README" hint="How and when to use it, in Markdown. The first sentence is the summary agents and the brand book show.">
-          <div className="flex flex-wrap gap-2"><FilePick label="Load a file" accept=".md,.markdown,text/markdown" max={LIMITS.readme} onText={(t) => setReadme(t)} /></div>
-          <Textarea id="live-readme" value={readme} spellCheck onChange={(e) => setReadme(e.target.value)} className="max-h-80 min-h-28 font-mono text-[13px] md:text-[13px] [field-sizing:fixed]" />
-        </Field>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={save} disabled={!dirty || busy}>{busy ? 'Saving…' : 'Save'}</Button>
-          {!dirty && !busy && <span className="text-sm text-subtle">Saved</span>}
-        </div>
-        {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-        {warnings.length > 0 && <ul className="grid gap-1 rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
-      </Section>
+        <Button variant="ghost" size="sm" onClick={remove}><Trash2Icon />{isNew ? 'Cancel' : 'Delete'}</Button>
+      </div>
 
       <LivePreview slug={slug} doc={preview} themes={themes} height={height} hasBundle={hasBundle} name={item.name} />
 
@@ -380,6 +364,30 @@ function ComponentEditor({ slug, item, namespace, themes, hasBundle, onSaved, on
           <div><CopyButton text={item.usage.react} label="Copy for React" /></div>
         </Section>
       )}
+
+      <Section title="Edit" description="Its group, preview page and README.">
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem]">
+          <Field id="live-group" label="Group"><Input id="live-group" value={group} maxLength={40} placeholder="Actions" onChange={(e) => setGroup(e.target.value)} /></Field>
+          <Field id="live-subtitle" label="Subtitle" optional><Input id="live-subtitle" value={subtitle} maxLength={200} onChange={(e) => setSubtitle(e.target.value)} /></Field>
+          <Field id="live-height" label="Height px"><NumInput id="live-height" value={height} min={40} max={4000} onChange={(v) => setHeight(Math.round(v))} /></Field>
+        </div>
+        <Field id="live-preview" label="preview.html" hint="A small HTML page that renders this one component from the bundle. React, the tokens and the bundle are already loaded. No iframes.">
+          <div className="flex flex-wrap gap-2"><FilePick label="Load a file" accept=".html,.htm,text/html" max={LIMITS.preview} onText={(t) => setPreview(t)} /></div>
+          {preview === null
+            ? <div className="h-40 animate-pulse rounded-lg bg-tint" />
+            : <Textarea id="live-preview" value={preview} spellCheck={false} onChange={(e) => setPreview(e.target.value)} className="max-h-96 min-h-48 font-mono text-[12px] md:text-[12px] field-sizing-fixed" />}
+        </Field>
+        <Field id="live-readme" label="README" hint="How and when to use it, in Markdown. The first sentence is the summary agents and the brand book show.">
+          <div className="flex flex-wrap gap-2"><FilePick label="Load a file" accept=".md,.markdown,text/markdown" max={LIMITS.readme} onText={(t) => setReadme(t)} /></div>
+          <Textarea id="live-readme" value={readme} spellCheck onChange={(e) => setReadme(e.target.value)} className="max-h-80 min-h-28 font-mono text-[13px] md:text-[13px] field-sizing-fixed" />
+        </Field>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={save} disabled={!dirty || busy}>{busy ? 'Saving…' : 'Save'}</Button>
+          {!dirty && !busy && <span className="text-sm text-subtle">Saved</span>}
+        </div>
+        {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+        {warnings.length > 0 && <ul className="grid gap-1 rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+      </Section>
     </div>
   )
 }
