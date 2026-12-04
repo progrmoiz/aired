@@ -197,7 +197,7 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
   const viewOnly = access !== null && !access.can_edit
   const readOnly = saved.editing === 'code' || viewOnly
   const bar = (f: Family) => readOnly ? null : (
-    <SaveBar dirty={!!dirty[f]} saving={saving === f} onSave={() => save(f)} onReset={() => reset(f)} state={saveState[f] ?? null}
+    <SaveBar sticky={f !== 'components'} dirty={!!dirty[f]} saving={saving === f} onSave={() => save(f)} onReset={() => reset(f)} state={saveState[f] ?? null}
       extra={dirty[f] && !saving ? <Input aria-label="Describe this change" placeholder="Describe this change (optional)" maxLength={60} value={notes[f] ?? ''}
         onChange={(e) => setNotes((n) => ({ ...n, [f]: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') void save(f) }} className="h-9 w-full sm:w-72" /> : undefined} />
   )
@@ -264,7 +264,7 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
                 <Field id="ds-footer" label="Footer" optional><Input id="ds-footer" value={draft.footer} maxLength={120} placeholder="© Acme 2026 · Confidential" onChange={(e) => setDraft({ ...draft, footer: e.target.value })} /></Field>
               </div>
               <Textarea aria-label="README" value={draft.readme} spellCheck onChange={(e) => setDraft({ ...draft, readme: e.target.value })}
-                placeholder="# Brand book" className="min-h-[28rem] font-mono text-[13px] leading-relaxed md:text-[13px] [field-sizing:fixed]" />
+                placeholder="# Brand book" className="h-[60vh] min-h-80 resize-y field-sizing-fixed font-mono text-[13px] leading-relaxed md:text-[13px]" />
               <p className="text-xs text-subtle">{new TextEncoder().encode(draft.readme).length.toLocaleString()} of 65,536 bytes</p>
             </Section>
             {bar('overview')}
@@ -273,7 +273,8 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
           <div className="grid min-w-0 content-start gap-5">
             {(access?.can_admin ?? true) && <EditingCard system={saved} onEditing={(editing) => patchNow({ editing }, editing === 'code' ? 'Kept in code: read-only here' : 'You can edit it here now')} />}
             <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
-              <CoverCard slug={slug} files={store.data} reload={store.reload} />
+              <CoverCard slug={slug} files={store.data} reload={store.reload}
+                autoSrc={`${saved.book_url}/cover?theme=${encodeURIComponent(saved.tokens.themes[0]?.id ?? 'light')}`} autoStamp={saved.updated_at} />
             </fieldset>
             {stats !== null && (
               <Section title="Brand book" description="Views from people who can’t edit it, like clients and link visitors.">

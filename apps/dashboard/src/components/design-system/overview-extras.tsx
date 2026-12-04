@@ -13,7 +13,46 @@ import { Textarea } from '@/components/ui/textarea'
 import { Section } from '@/components/design-system/fields'
 import { changeFile, deleteFile, filePath, orderSections, sectionPath, sizeText, uploadFile, type FilesResponse, type StoredFile } from '@/lib/design-files'
 
-export function CoverCard({ slug, files, reload }: { slug: string; files: FilesResponse | null; reload: () => Promise<void> }) {
+/**
+ * The automatic cover: the Worker's 1200×630 cover page (<book_url>/cover),
+ * drawn at full size in a script-less frame and scaled down to the card. The
+ * page is fetched with your session and drawn from srcdoc: a sandboxed frame
+ * loading it by src would arrive without the (SameSite=Lax) session cookie,
+ * and a private system's book answers "Not found" to that. If the fetch fails
+ * the frame tries src, which works while the book is shared.
+ */
+function AutoCover({ src, stamp }: { src: string; stamp: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [scale, setScale] = useState(0)
+  const [doc, setDoc] = useState<string | null>(null)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setScale(el.clientWidth / 1200))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  useEffect(() => {
+    let live = true
+    setDoc(null)
+    fetch(src, { credentials: 'same-origin', headers: workspaceHeader() })
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+      .then((text) => { if (live) setDoc(text) })
+      .catch(() => { if (live) setDoc('') })
+    return () => { live = false }
+    // stamp: the system's last save, so a new name or colours draw a new cover (the page is sent no-store).
+  }, [src, stamp])
+  return (
+    <div ref={box} className="pointer-events-none relative aspect-[1200/630] overflow-hidden rounded-xl border border-border bg-tint">
+      {scale > 0 && doc !== null && (
+        <iframe {...(doc !== '' ? { srcDoc: doc } : { src })} title="Automatic cover" sandbox="" loading="lazy" tabIndex={-1} aria-hidden="true" referrerPolicy="no-referrer"
+          className="absolute top-0 left-0 h-[630px] w-[1200px] origin-top-left border-0" style={{ transform: `scale(${scale})` }} />
+      )}
+    </div>
+  )
+}
+
+export function CoverCard({ slug, files, reload, autoSrc, autoStamp }: { slug: string; files: FilesResponse | null; reload: () => Promise<void>; autoSrc: string; autoStamp: string }) {
   const input = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const cover = files?.cover ?? null
@@ -36,10 +75,15 @@ export function CoverCard({ slug, files, reload }: { slug: string; files: FilesR
     await reload()
   }
   return (
-    <Section title="Cover" description="The picture above the brand book. Without one, aired draws a cover from your name and colours.">
-      <div className="flex aspect-[16/9] items-center justify-center overflow-hidden rounded-xl border border-border bg-tint">
-        {cover ? <img src={cover.url} alt="" className="h-full w-full object-cover" /> : <span className="px-4 text-center text-xs text-subtle">Made from your colours</span>}
-      </div>
+    <Section title="Cover" description="The picture above the brand book. Without one, aired draws a cover from your name, colours and type.">
+      {cover
+        ? <div className="aspect-[1200/630] overflow-hidden rounded-xl border border-border bg-tint"><img src={cover.url} alt="" className="h-full w-full object-cover" /></div>
+        : (
+          <figure className="m-0 grid gap-1.5">
+            <AutoCover src={autoSrc} stamp={autoStamp} />
+            <figcaption className="text-xs text-subtle">Made from your name, colours and type</figcaption>
+          </figure>
+        )}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" size="sm" disabled={busy || files === null} onClick={() => input.current?.click()}><ImageUpIcon />{cover ? 'Replace' : 'Upload a cover'}</Button>
         {cover && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void remove()}><Trash2Icon />Use the drawn one</Button>}
@@ -164,7 +208,7 @@ function SectionEditor({ slug, file, taken, limit, onSaved }: { slug: string; fi
     <div className="grid gap-2 border-t border-border p-3">
       <Input aria-label="Section title" value={title} maxLength={120} placeholder="Title" onChange={(e) => setTitle(e.target.value)} className="font-medium" />
       <Textarea aria-label="Section text" value={body} spellCheck onChange={(e) => setBody(e.target.value)} placeholder="Write in Markdown. Raw HTML isn't drawn."
-        className="min-h-[14rem] font-mono text-[13px] leading-relaxed md:text-[13px] [field-sizing:fixed]" />
+        className="h-[40vh] min-h-56 resize-y field-sizing-fixed font-mono text-[13px] leading-relaxed md:text-[13px]" />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" disabled={busy || !dirty || bytes > limit} onClick={() => void save()}>{busy ? 'Saving…' : 'Save section'}</Button>
         {dirty && !busy && <Button type="button" size="sm" variant="ghost" onClick={() => { setTitle(base.title); setBody(base.body) }}>Discard changes</Button>}

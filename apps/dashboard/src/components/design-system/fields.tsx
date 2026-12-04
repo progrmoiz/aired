@@ -6,6 +6,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { colorValue, contrastRatio, fontOk, parseLength, type FontFamily, type FontList, type Length } from '@/lib/design-systems'
 
@@ -63,7 +64,7 @@ export function ColorCell({ value, resolved, onChange, label, isBackground, cont
       <div className="grid min-w-0">
         <Input aria-label={`${label} value`} value={text} spellCheck={false} maxLength={120} aria-invalid={!valid} list={aliasList}
           title="Hex, rgb(), hsl(), oklch(), oklab(), lab(), lch(), color(), or {another-colour}"
-          className="h-7 w-[11.5rem] px-2 font-mono text-[12px] md:text-[12px]"
+          className="h-7 w-[10rem] px-2 font-mono text-[12px] md:text-[12px]"
           onChange={(e) => { setText(e.target.value); const n = colorValue(e.target.value); if (n) onChange(n) }}
           onFocus={() => { typing.current = true }}
           onBlur={() => { typing.current = false; setText(value) }} />
@@ -134,25 +135,47 @@ export function CheckedInput({ value, onChange, valid, className, ...rest }: {
 
 export type SaveState = { error: string; field: string | null; warnings: string[] } | null
 
-/** A tab's save button, with what came back: the error (and its field) or the contrast warnings. */
-export function SaveBar({ dirty, saving, onSave, onReset, state, extra }: {
+/**
+ * A tab's save bar, with what came back: the error (and its field) or the
+ * contrast warnings. It sticks to the bottom of the window (above the phone's
+ * home bar) so Save is always in reach, and stays quiet while nothing has changed.
+ */
+export function SaveBar({ dirty, saving, onSave, onReset, state, extra, sticky = true }: {
   dirty: boolean; saving: boolean; onSave: () => void; onReset: () => void; state: SaveState; extra?: ReactNode
+  /** false: sits where it is in the page. */
+  sticky?: boolean
 }) {
+  const busy = dirty || saving
   return (
-    <div className="grid gap-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <Button size="lg" onClick={onSave} disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save'}</Button>
-        {dirty && !saving && <Button variant="ghost" onClick={onReset}>Discard changes</Button>}
-        {!dirty && !saving && <span className="text-sm text-subtle">Saved</span>}
+    <div role="region" aria-label="Save changes"
+      className={cn('z-20 grid gap-2 rounded-xl border px-4 py-2.5',
+        sticky && 'sticky bottom-[max(0.75rem,env(safe-area-inset-bottom))]',
+        busy ? 'border-input bg-card/95 backdrop-blur-sm' : 'border-hairline bg-background/85 backdrop-blur-sm')}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {busy
+          ? <span className="flex items-center gap-2 text-[13px] font-medium"><span className="size-1.5 rounded-full bg-warn" aria-hidden="true" />{saving ? 'Saving…' : 'Unsaved changes'}</span>
+          : <span className="text-[13px] text-subtle">Saved</span>}
+        <span className="grow" />
         {extra}
+        {dirty && !saving && <Button variant="ghost" onClick={onReset}>Discard changes</Button>}
+        <Button size={busy ? 'lg' : 'default'} variant={busy ? 'default' : 'outline'} onClick={onSave} disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save'}</Button>
       </div>
       {state?.error && <p className="text-sm text-destructive" role="alert">{state.error}{state.field && <span className="text-subtle"> ({state.field})</span>}</p>}
       {state && state.warnings.length > 0 && (
-        <ul className="grid gap-1 rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn">
+        <ul className="grid max-h-32 gap-1 overflow-y-auto rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn">
           {state.warnings.map((w) => <li key={w}>{w}</li>)}
         </ul>
       )}
     </div>
+  )
+}
+
+/** A token's usage note: one line that grows to show all of what's written. */
+export function UsageInput({ value, onChange, label, className }: { value: string; onChange: (v: string) => void; label: string; className?: string }) {
+  return (
+    <Textarea aria-label={label} value={value} rows={1} maxLength={1000} placeholder="When to use it"
+      className={cn('min-h-8 resize-none py-1.5 text-[13px] leading-5 md:text-[13px]', className)}
+      onChange={(e) => onChange(e.target.value.replace(/\n/g, ' '))} />
   )
 }
 
