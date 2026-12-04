@@ -275,7 +275,10 @@ test("CRUD and ownership: each account sees and changes only its own systems", a
   assert.equal((await s.req(OTHER, "POST", "/api/design-systems/default", { slug: "pitch" })).status, 404);
   assert.equal((await s.req(undefined, "GET", "/api/design-systems")).status, 401);
   assert.equal((await s.req(OTHER, "GET", `/ds/${a.body.system.id}`)).status, 404, "another account can't open a private book by id");
-  assert.equal((await s.req(undefined, "GET", `/ds/${a.body.system.id}`)).status, 404);
+  // Signed out, a book by id asks to sign in (the same page for any key, so it doesn't tell whether one exists).
+  const signedOut = await s.req(undefined, "GET", `/ds/${a.body.system.id}`);
+  assert.equal(signedOut.status, 401);
+  assert.ok(!signedOut.body.includes("Pitch"), "the sign-in page names nothing");
 
   // Rename, change tokens, duplicate (logos copied to their own files), delete.
   const p = await s.req(OWNER, "PATCH", "/api/design-systems/pitch", { new_slug: "decks", name: "Decks", readme: "# Decks", colors: [{ name: "background", value: { light: "#fff", dark: "#000" } }, { name: "text", value: { light: "#111", dark: "#eee" } }], logo_light: b64(LOGO_SVG) });
@@ -566,9 +569,14 @@ test("the brand book: private to the owner by id, shared read-only by a token li
   const id = made.body.system.id;
   const page = await s.req(OWNER, "GET", `/ds/${id}`);
   assert.equal(page.status, 200);
-  assert.match(page.headers.get("Content-Security-Policy")!, /default-src 'none'/);
-  assert.ok(!page.headers.get("Content-Security-Policy")!.includes("script-src"));
-  assert.ok(!/<script/i.test(page.body));
+  const csp = page.headers.get("Content-Security-Policy")!;
+  assert.match(csp, /default-src 'none'/);
+  // One first-party script, by this response's nonce; never inline script or eval.
+  assert.match(csp, /script-src 'nonce-[A-Za-z0-9+/=]{20,}'(;|$)/);
+  assert.ok(!/unsafe-inline'[^;]*;?\s*$/.test(csp.split("script-src")[1]!.split(";")[0]!) && !csp.includes("unsafe-eval"));
+  assert.ok(!/<script>alert/i.test(page.body), "the README's script is escaped");
+  const scripts = [...page.body.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]);
+  assert.ok(scripts.every((t) => /type="application\/json"/.test(t) || /src="\/ds\/assets\/book\.js"/.test(t)), scripts.join(" "));
   assert.match(page.body, /Edit in dashboard/);
   assert.equal(made.body.system.share_url, null);
 
@@ -584,7 +592,8 @@ test("the brand book: private to the owner by id, shared read-only by a token li
   assert.equal((await s.req(undefined, "GET", `/ds/${token}/export.zip`)).status, 200);
   const css = await s.req(undefined, "GET", `/ds/${token}/tokens.css`);
   assert.match(css.headers.get("Content-Type")!, /text\/css/);
-  assert.equal((await s.req(undefined, "GET", `/ds/${id}`)).status, 404, "the id link stays the owner's");
+  assert.equal((await s.req(undefined, "GET", `/ds/${id}`)).status, 401, "the id link stays the owner's: signed out, it asks to sign in");
+  assert.equal((await s.req(OTHER, "GET", `/ds/${id}`)).status, 404, "and another account can't open it by id");
 
   const prev = await s.req(undefined, "GET", `/ds/${token}/components/button/preview?theme=dark`);
   assert.equal(prev.status, 200);
@@ -594,7 +603,10 @@ test("the brand book: private to the owner by id, shared read-only by a token li
   assert.ok(!/<script/i.test(prev.body));
 
   await s.req(OWNER, "PATCH", "/api/design-systems/acme", { share: "private" });
-  assert.equal((await s.req(undefined, "GET", `/ds/${token}`)).status, 404, "making it private kills the link");
+  const dead = await s.req(undefined, "GET", `/ds/${token}`);
+  assert.equal(dead.status, 401, "making it private kills the link (signed out, any unknown key asks to sign in)");
+  assert.ok(!dead.body.includes("Acme"));
+  assert.equal((await s.req(OTHER, "GET", `/ds/${token}`)).status, 404);
   const again = await s.req(OWNER, "PATCH", "/api/design-systems/acme", { share: "link" });
   assert.notEqual(again.body.system.share_url, link, "sharing again makes a new link");
   assert.equal((await s.req(undefined, "GET", "/ds/../../etc")).status, 404);

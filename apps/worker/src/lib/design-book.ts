@@ -5,7 +5,10 @@
  * Typography, Spacing, Corner radius, Shadows, Components (live previews),
  * Assets and Files.
  *
- * The page runs no script at all (its CSP says so). Everything the owner
+ * The page itself runs no script of the owner's. With `people` set it loads
+ * aired's one book script (search, comments, Ask your AI) by a nonce, under
+ * lib/design-book-people.ts bookCsp; without it, none (BOOK_CSP). It reads
+ * fully either way. Everything the owner
  * wrote is escaped; the README goes through aired's Markdown renderer with
  * raw HTML off; colours, sizes and fonts come from checked tokens. Component
  * previews are separate documents in `<iframe sandbox="">` frames (no script,
@@ -27,6 +30,7 @@ import {
   type Component,
   type SystemTokens,
 } from "./design-system.ts";
+import { commentsSection, headerExtras, navComments, PEOPLE_CSS, scriptTags, searchBox, searchIndex, type BookPeople } from "./design-book-people.ts";
 
 export type BookInput = {
   key: string;
@@ -38,10 +42,16 @@ export type BookInput = {
   systemId: string;
   isDefault: boolean;
   owner: boolean;
-  share: "private" | "link";
+  share: "private" | "people" | "link";
   theme?: string | null;
   updatedAt: number;
+  /** Search, comments, Ask your AI and the script (lib/design-book-people.ts). Absent: the plain book, no script. */
+  people?: BookPeople;
+  /** Where "Edit in dashboard" goes, when the viewer can edit (default: the owner's #brand/<slug>). */
+  editHref?: string | null;
 };
+
+const SHARE_CHIP: Record<BookInput["share"], string> = { private: "Private", people: "Shared with people", link: "Shared by link · read-only" };
 
 /** The brand book page's CSP: no script anywhere, styles inline, Google Fonts, images and frames from aired only. */
 export const BOOK_CSP =
@@ -173,12 +183,13 @@ export function bookHtml(input: BookInput): string {
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <title>${e(t.name)} · design system · aired</title>
 ${fonts !== null ? `<link rel="stylesheet" href="${fonts}">` : ""}
-<style>${BOOK_CSS}</style></head>
+<style>${BOOK_CSS}${input.people ? PEOPLE_CSS : ""}</style>
+${input.people ? scriptTags(input.people, searchIndex({ tokens: t, components: input.components, logo: input.logo, sections: NAV })) : ""}</head>
 <body>
 <header class="top"><a class="home" href="/">aired</a><span class="crumb">Design systems</span><span class="crumb">${e(t.name)}</span>
-<span class="grow"></span>${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${input.share === "link" ? "Shared by link · read-only" : "Private"}</span>
-${input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip" download>Export ZIP</a></header>
-<div class="wrap"><nav class="side"><div class="themes"><span class="sub">Theme</span>${themes}</div>${NAV.map(([id, label]) => `<a href="#${id}">${label}${id === "files" ? ` <span class="sub">4</span>` : ""}</a>`).join("")}</nav>
+<span class="grow"></span>${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${SHARE_CHIP[input.share]}</span>
+${input.people ? headerExtras(input.people) : ""}${input.editHref ? `<a class="btn" href="${e(input.editHref)}">Edit in dashboard</a>` : input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip" download>Export ZIP</a></header>
+<div class="wrap"><nav class="side">${input.people ? searchBox() : ""}<div class="themes"><span class="sub">Theme</span>${themes}</div>${NAV.map(([id, label]) => `<a href="#${id}">${label}${id === "files" ? ` <span class="sub">4</span>` : ""}</a>`).join("")}${input.people ? navComments(input.people) : ""}</nav>
 <main>
 <section id="overview">${cover(t, theme.id)}<div class="meta"><code>${e(input.slug)}</code> · updated ${updated} · publish with <code>--brand ${e(input.slug)}</code></div><article class="readme">${readme}</article></section>
 ${colorsSection(t)}
@@ -189,6 +200,7 @@ ${scaleSection("shadows", "Shadows", t.shadows, (v) => `<span class="shd" style=
 ${componentsSection(input, theme.id)}
 ${assetsSection(input)}
 ${filesSection(input)}
+${input.people ? commentsSection(input.people) : ""}
 </main></div></body></html>`;
 }
 
