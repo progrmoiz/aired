@@ -15,6 +15,7 @@
  */
 
 import { escapeHtml, renderMarkdown } from "./doc-render.ts";
+import { categoryOf, encodePath, groupsInOrder, labelOf, sectionLabel, type AssetGroup, type DsFile } from "./ds-files.ts";
 import { fontStack, isDark, type LogoRef } from "./brand-kit.ts";
 import {
   backgroundOf,
@@ -41,11 +42,22 @@ export type BookInput = {
   share: "private" | "link";
   theme?: string | null;
   updatedAt: number;
+  /** The system's file store (lib/ds-files.ts): cover, extra sections, asset groups, fonts, and the Files list. */
+  store?: BookStore;
+};
+
+export type BookStore = {
+  files: DsFile[];
+  groups: AssetGroup[];
+  sections: Array<{ file: DsFile; text: string }>;
+  /** @font-face blocks for the uploaded fonts (site-relative links). */
+  faces: string;
+  generated: Array<{ path: string; type: string; size: number | null; url: string; note: string }>;
 };
 
 /** The brand book page's CSP: no script anywhere, styles inline, Google Fonts, images and frames from aired only. */
 export const BOOK_CSP =
-  "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
+  "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
 /** A component preview's CSP: a sandboxed document that loads only fonts and draws only styles. */
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'; sandbox";
@@ -140,24 +152,108 @@ ${c.usage !== "" ? `<div class="notes"><b>Usage notes</b><p>${e(c.usage).replace
   return `<section id="components"><h2>Components</h2><p class="lede">Live previews in the ${e(themeId)} theme. Each runs in a sandboxed frame.</p>${rows}</section>`;
 }
 
-function assetsSection(input: BookInput): string {
-  const tile = (variant: "light" | "dark") => {
-    const ref = input.logo[variant];
-    const bg = variant === "light" ? "#ffffff" : "#0b0b0d";
-    return `<figure class="asset" style="background:${bg}">${ref !== null ? `<img src="/brand/${e(input.systemId)}/${variant}?v=${e(ref.hash)}" alt="${e(input.tokens.name)} logo for ${variant} backgrounds">` : `<span class="sub">No ${variant} logo</span>`}<figcaption>Logo · ${variant} backgrounds${ref !== null ? ` · ${e(ref.type.slice(6))}` : ""}</figcaption></figure>`;
-  };
-  return `<section id="assets"><h2>Assets</h2><div class="assets">${tile("light")}${tile("dark")}</div></section>`;
+const EMPTY_STORE: BookStore = { files: [], groups: [], sections: [], faces: "", generated: [] };
+
+function size(n: number | null): string {
+  if (n === null) return "—";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.ceil(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function filesSection(input: BookInput): string {
-  const base = `/ds/${e(input.key)}`;
-  const files = [
-    ["README.md", "Document · shown in Overview"],
-    ["tokens.json", "Data file · shown in Colors, Typography, Spacing"],
-    ["tokens.css", "Generated from tokens.json: CSS variables per theme"],
-    ["export.zip", "Everything: README, tokens, logos, components"],
-  ];
-  return `<section id="files"><h2>Files</h2><ul class="files">${files.map(([f, d]) => `<li><a href="${base}/${f}" download>${f}</a><span class="sub">${d}</span></li>`).join("")}</ul></section>`;
+const fileHref = (key: string, f: DsFile) => `/ds/${e(key)}/files/${e(encodePath(f.path))}?v=${e(f.sha256.slice(0, 16))}`;
+const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+const sectionId = (f: DsFile) => `doc-${f.path.replace(/^sections\//, "").replace(/\.md$/, "")}`;
+const manage = (input: BookInput, what: string) => (input.owner ? `<a class="btn small" href="/dashboard#brand/${e(input.slug)}">${what}</a>` : "");
+
+function logoTile(input: BookInput, variant: "light" | "dark"): string {
+  const ref = input.logo[variant];
+  if (ref === null) return "";
+  const bg = variant === "light" ? "#ffffff" : "#0b0b0d";
+  return `<figure class="tile" style="background:${bg}"><div class="tile-media"><img src="/brand/${e(input.systemId)}/${variant}?v=${e(ref.hash)}" alt="${e(input.tokens.name)} logo for ${variant} backgrounds"></div><figcaption>Logo · ${variant} backgrounds <span class="sub">${e(ref.type.slice(6))}</span></figcaption></figure>`;
+}
+
+function assetTile(input: BookInput, f: DsFile): string {
+  const cat = categoryOf(f.type);
+  const name = e(baseName(f.path));
+  const cap = `<figcaption>${name} <span class="sub">${e(labelOf(f.type))} · ${size(f.size)}</span></figcaption>`;
+  if (cat === "image") return `<figure class="tile"><div class="tile-media checker"><img src="${fileHref(input.key, f)}" alt="${name}" loading="lazy"></div>${cap}</figure>`;
+  if (cat === "video") return `<figure class="tile"><div class="tile-media"><video controls preload="metadata" src="${fileHref(input.key, f)}"></video></div>${cap}</figure>`;
+  return "";
+}
+
+function assetsSection(input: BookInput, store: BookStore): string {
+  const groups = groupsInOrder(store.groups, store.files);
+  const assets = store.files.filter((f) => f.kind === "asset");
+  const logos = logoTile(input, "light") + logoTile(input, "dark");
+  const blocks: string[] = [];
+  const hasLogosGroup = groups.some((g) => g.name.toLowerCase() === "logos");
+  if (logos !== "" && !hasLogosGroup) blocks.push(`<div class="agroup"><h3>Logos</h3><div class="tiles t-m">${logos}</div></div>`);
+  for (const g of groups) {
+    const list = assets.filter((f) => f.group === g.name);
+    const isLogos = g.name.toLowerCase() === "logos";
+    if (list.length === 0 && g.readme === null && !(isLogos && logos !== "")) continue;
+    const tiles = (isLogos ? logos : "") + list.map((f) => assetTile(input, f)).join("");
+    const rows = list.filter((f) => categoryOf(f.type) !== "image" && categoryOf(f.type) !== "video");
+    blocks.push(`<div class="agroup"><h3>${e(g.name)} <span class="sub">${list.length + (isLogos ? (input.logo.light ? 1 : 0) + (input.logo.dark ? 1 : 0) : 0)}</span></h3>
+${g.readme !== null ? `<div class="greadme">${renderMarkdown(g.readme)}</div>` : ""}
+${tiles !== "" ? `<div class="tiles t-${g.tile}">${tiles}</div>` : ""}
+${rows.length > 0 ? `<ul class="files dl">${rows.map((f) => `<li><a href="${fileHref(input.key, f)}" download>${e(baseName(f.path))}</a><span class="sub">${e(labelOf(f.type))} · ${size(f.size)}</span></li>`).join("")}</ul>` : ""}</div>`);
+  }
+  const fonts = store.files.filter((f) => f.kind === "font");
+  if (fonts.length > 0) {
+    blocks.push(`<div class="agroup"><h3>Fonts <span class="sub">${fonts.length}</span></h3><div class="fonts">${fonts
+      .map((f) => {
+        const fam = f.meta.family ?? "Brand font";
+        const style = `font-family:&quot;${e(fam)}&quot;,system-ui,sans-serif;font-weight:${e((f.meta.weight ?? "400").split(" ")[0]!)};font-style:${f.meta.style === "italic" ? "italic" : "normal"}`;
+        return `<div class="font-card"><div class="specimen" style="${style}">Aa Bb Cc 0123</div><div class="tok">${e(fam)}</div><span class="sub">${e(f.meta.weight ?? "400")} · ${f.meta.style === "italic" ? "italic" : "normal"} · ${e(labelOf(f.type))} · <a href="${fileHref(input.key, f)}" download>${e(baseName(f.path))}</a></span></div>`;
+      })
+      .join("")}</div></div>`);
+  }
+  const body = blocks.join("\n") || `<p class="lede">No assets yet.${input.owner ? " Add logos, icons, images and fonts in the dashboard." : ""}</p>`;
+  return `<section id="assets"><div class="sec-head"><h2>Assets</h2>${manage(input, "Manage in dashboard")}</div>${body}</section>`;
+}
+
+/** Every file the system has, generated ones first, each with its type, size and a Download link. */
+function fileRows(input: BookInput, store: BookStore): Array<{ path: string; type: string; size: number | null; href: string; note: string }> {
+  const rows: Array<{ path: string; type: string; size: number | null; href: string; note: string }> = store.generated.map((g) => ({ path: g.path, type: g.type, size: g.size, href: g.url, note: g.note }));
+  for (const variant of ["light", "dark"] as const) {
+    const ref = input.logo[variant];
+    if (ref !== null) rows.push({ path: `logo-${variant}.${ref.type === "image/svg+xml" ? "svg" : ref.type.slice(6).replace("jpeg", "jpg")}`, type: ref.type, size: ref.bytes, href: `/brand/${input.systemId}/${variant}?v=${ref.hash}`, note: `Logo for ${variant} backgrounds` });
+  }
+  for (const f of store.files) {
+    const note = f.kind === "section" ? `Section · ${sectionLabel(f.path, f.meta.title)}` : f.kind === "cover" ? "Cover · shown in Overview" : f.kind === "font" ? `Font · ${f.meta.family ?? ""}` : `Asset · ${f.group ?? ""}`;
+    rows.push({ path: f.path, type: f.type, size: f.size, href: `/ds/${input.key}/files/${encodePath(f.path)}?v=${f.sha256.slice(0, 16)}`, note });
+  }
+  return rows;
+}
+
+function filesSection(input: BookInput, store: BookStore): string {
+  const rows = fileRows(input, store);
+  const body = rows
+    .map((r) => `<tr><td><span class="fname">${e(r.path)}</span><div class="sub nomargin">${e(r.note)}</div></td><td>${e(r.type === "application/zip" ? "ZIP" : r.type === "text/css" ? "CSS" : labelOf(r.type))}</td><td class="num">${size(r.size)}</td><td><a href="${e(r.href)}" download>Download</a></td></tr>`)
+    .join("");
+  return `<section id="files"><div class="sec-head"><h2>Files</h2>${manage(input, "Manage in dashboard")}</div><p class="lede">${rows.length} files. README.md, tokens.json, tokens.css and export.zip are made from the system each time.</p>
+<div class="tbl"><table class="ftable"><thead><tr><th>Name</th><th>Type</th><th class="num">Size</th><th></th></tr></thead><tbody>${body}</tbody></table></div></section>`;
+}
+
+/** The menu: Overview, each extra section, then the token views, Assets and Files (with a count). */
+function nav(input: BookInput, store: BookStore): string {
+  const items: Array<[string, string, string]> = [["overview", "Overview", ""]];
+  for (const { file } of store.sections) items.push([sectionId(file), sectionLabel(file.path, file.meta.title), " sub-item"]);
+  for (const [id, label] of NAV) if (id !== "overview") items.push([id, label, ""]);
+  const count = fileRows(input, store).length;
+  return items.map(([id, label, cls]) => `<a class="${cls.trim()}" href="#${e(id)}">${e(label)}${id === "files" ? ` <span class="sub">${count}</span>` : ""}</a>`).join("");
+}
+
+function sectionsHtml(store: BookStore): string {
+  return store.sections.map(({ file, text }) => `<section id="${e(sectionId(file))}"><article class="readme">${renderMarkdown(text)}</article></section>`).join("\n");
+}
+
+function overviewCover(input: BookInput, store: BookStore, themeId: string): string {
+  const c = store.files.find((f) => f.kind === "cover");
+  if (c === undefined) return cover(input.tokens, themeId);
+  return `<div class="cover cover-img"><img src="${fileHref(input.key, c)}" alt="${e(input.tokens.name)} cover"></div>`;
 }
 
 /** The brand book page. */
@@ -168,27 +264,29 @@ export function bookHtml(input: BookInput): string {
   const readme = input.readme !== null && input.readme.trim() !== "" ? renderMarkdown(input.readme) : `<p class="lede">No README yet.${input.owner ? " Write one in the dashboard: agents read it before they make anything." : ""}</p>`;
   const themes = t.themes.map((th) => `<a class="pill${th.id === theme.id ? " on" : ""}" href="?theme=${e(th.id)}">${e(th.name)}</a>`).join("");
   const updated = new Date(input.updatedAt).toISOString().slice(0, 10);
+  const store = input.store ?? EMPTY_STORE;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <title>${e(t.name)} · design system · aired</title>
 ${fonts !== null ? `<link rel="stylesheet" href="${fonts}">` : ""}
-<style>${BOOK_CSS}</style></head>
+<style>${BOOK_CSS}${store.faces !== "" ? `\n${store.faces}` : ""}</style></head>
 <body>
 <header class="top"><a class="home" href="/">aired</a><span class="crumb">Design systems</span><span class="crumb">${e(t.name)}</span>
 <span class="grow"></span>${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${input.share === "link" ? "Shared by link · read-only" : "Private"}</span>
 ${input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip" download>Export ZIP</a></header>
-<div class="wrap"><nav class="side"><div class="themes"><span class="sub">Theme</span>${themes}</div>${NAV.map(([id, label]) => `<a href="#${id}">${label}${id === "files" ? ` <span class="sub">4</span>` : ""}</a>`).join("")}</nav>
+<div class="wrap"><nav class="side"><div class="themes"><span class="sub">Theme</span>${themes}</div>${nav(input, store)}</nav>
 <main>
-<section id="overview">${cover(t, theme.id)}<div class="meta"><code>${e(input.slug)}</code> · updated ${updated} · publish with <code>--brand ${e(input.slug)}</code></div><article class="readme">${readme}</article></section>
+<section id="overview">${overviewCover(input, store, theme.id)}<div class="meta"><code>${e(input.slug)}</code> · updated ${updated} · publish with <code>--brand ${e(input.slug)}</code></div><article class="readme">${readme}</article></section>
+${sectionsHtml(store)}
 ${colorsSection(t)}
 ${typeSection(t)}
 ${scaleSection("spacing", "Spacing", t.spacing, (v) => `<span class="bar" style="width:${Math.min(Number(v), 400)}px"></span>`)}
 ${scaleSection("radius", "Corner radius", t.radii, (v) => `<span class="rad" style="border-radius:${Math.min(Number(v), 999)}px"></span>`)}
 ${scaleSection("shadows", "Shadows", t.shadows, (v) => `<span class="shd" style="box-shadow:${String(v)}"></span>`)}
 ${componentsSection(input, theme.id)}
-${assetsSection(input)}
-${filesSection(input)}
+${assetsSection(input, store)}
+${filesSection(input, store)}
 </main></div></body></html>`;
 }
 
@@ -227,8 +325,19 @@ table.colors{border-collapse:collapse;width:100%}.colors th,.colors td{padding:1
 .bar{display:block;height:14px;background:var(--mark);border-radius:3px;min-width:2px}.rad{display:block;width:72px;height:72px;background:var(--soft);border:2px solid var(--mark)}.shd{display:block;width:120px;height:72px;background:var(--panel);border-radius:10px;margin:8px}
 .comp{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px}.comp-head{display:flex;gap:10px;align-items:center;margin-bottom:10px}
 .comp-frame{display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:#fff}.notes{margin-top:10px;font-size:13px;color:var(--muted)}.notes p{margin:4px 0 0}
-.assets{display:grid;grid-template-columns:1fr 1fr;gap:16px}.asset{margin:0;border:1px solid var(--line);border-radius:12px;min-height:160px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:20px}
-.asset img{max-width:70%;max-height:90px}.asset figcaption{font-size:12px;color:#888}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}.sec-head h2{margin:0}.btn.small{padding:4px 10px;font-size:12px}
+.side a.sub-item{padding-left:22px;font-size:13px;color:var(--muted)}
+.cover-img{display:block;min-height:0;background:var(--soft)}.cover-img img{display:block;width:100%;max-height:420px;object-fit:cover}
+.agroup{margin:18px 0 28px}.agroup h3{margin:0 0 8px}.greadme{color:var(--muted);font-size:13.5px;max-width:720px}.greadme p{margin:4px 0 10px}
+.tiles{display:grid;gap:12px}.t-l{grid-template-columns:1fr}.t-m{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}.t-s{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}.t-xs{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
+.tile{margin:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);display:flex;flex-direction:column;min-width:0}
+.tile-media{display:flex;align-items:center;justify-content:center;padding:16px;aspect-ratio:4/3}.t-l .tile-media{aspect-ratio:auto;min-height:200px}.t-xs .tile-media{padding:8px;aspect-ratio:1}
+.tile-media img{max-width:100%;max-height:100%;object-fit:contain}.t-l .tile-media img{max-height:480px}.tile-media video{width:100%;max-height:100%;border-radius:6px;background:#000}
+.checker{background:repeating-conic-gradient(rgba(127,127,127,.12) 0 25%,transparent 0 50%) 0 0/16px 16px}
+.tile figcaption{font-size:12px;padding:8px 10px;border-top:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-xs figcaption{display:none}
+.fonts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}.font-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel)}.specimen{font-size:32px;line-height:1.2;margin-bottom:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .files{list-style:none;padding:0;margin:0;background:var(--panel);border:1px solid var(--line);border-radius:12px}.files li{padding:12px 16px;border-bottom:1px solid var(--line)}.files li:last-child{border-bottom:0}
+.ftable{border-collapse:collapse;width:100%}.ftable th,.ftable td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.ftable th{font-size:12px;color:var(--muted);font-weight:600}.ftable .num{text-align:right;white-space:nowrap}
+.fname{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;overflow-wrap:anywhere}.sub.nomargin{margin-left:0}
 @media (max-width:820px){.wrap{grid-template-columns:1fr}.side{position:static;flex-direction:row;flex-wrap:wrap}.cover{grid-template-columns:1fr}.type-row,.scale-row{grid-template-columns:1fr}}
 `;
