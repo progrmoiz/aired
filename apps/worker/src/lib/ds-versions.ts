@@ -811,7 +811,7 @@ export function snapshotOut(s: Snapshot): Record<string, unknown> {
   return {
     name: s.name,
     slug: s.slug,
-    tokens: { themes: t.themes, colors: t.colors, roles: t.roles, type: t.type, spacing: t.spacing, radii: t.radii, shadows: t.shadows, fonts: t.fonts, footer: t.footer, radius: t.radius, density: t.density },
+    tokens: { themes: t.themes, colors: t.colors, roles: t.roles, type: t.type, families: t.families, font_files: t.fontFiles, spacing: t.spacing, radii: t.radii, shadows: t.shadows, extras: t.extras, notes: t.notes, fonts: t.fonts, footer: t.footer, radius: t.radius, density: t.density },
     readme: s.readme,
     components: snapshotComponents(s).map((c) => ({ name: c.name, slug: c.slug, group: c.group, html: c.html, css: c.css, usage: c.usage, height: c.height })),
     logo: { light: logo(s.logo.light), dark: logo(s.logo.dark) },

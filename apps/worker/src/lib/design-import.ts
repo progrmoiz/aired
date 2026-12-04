@@ -1,8 +1,9 @@
 /**
  * Starting a design system from what a brand already has: a stylesheet
- * (tokens.css, any CSS with custom properties), a DESIGN.md or other brand
- * notes in Markdown, a tokens.json (aired's or Claude's design-system
- * shape), or a website's URL. Each gives a draft change for
+ * (tokens.css, any CSS with custom properties, a Tailwind v4 `@theme {}`
+ * block), a DESIGN.md or other brand notes in Markdown, a tokens.json
+ * (Claude's design-system grammar, aired's older export, or a W3C / DTCG
+ * `$value` file), or a website's URL. Each gives a draft change for
  * lib/design-system.ts applyTokens (plus a README and maybe a logo); the
  * owner reviews it in the dashboard. Nothing here trusts its input: every
  * value goes through applyTokens' checks afterwards, and every scan is
@@ -17,7 +18,7 @@
  */
 
 import { FONTS, checkLogo, fontName, tagAttrs, type LogoCheck } from "./brand-kit.ts";
-import { DS_LIMITS, tokenColor, tokenName } from "./design-system.ts";
+import { DS_LIMITS, changeFromTokensJson, colorValue, extraKey, extraValue, familyStack, keyId, lengthValue, tokenColor, tokenId, tokenName } from "./design-system.ts";
 import { safeFetch, SourceFetchError, type Resolver } from "./source-net.ts";
 
 export const IMPORT_LIMITS = {
@@ -106,7 +107,7 @@ export function themeOfContext(context: string[]): string | null {
         const q = p[j] === '"' || p[j] === "'" ? p[j++] : "";
         let e = j;
         while (e < p.length && e - j < 30 && /[a-z0-9_-]/.test(p[e]!)) e++;
-        const id = tokenName(p.slice(j, e), 24);
+        const id = keyId(p.slice(j, e), 24);
         if (id !== null && (q === "" || p[e] === q)) return id;
       }
     }
@@ -117,7 +118,7 @@ export function themeOfContext(context: string[]): string | null {
     if (th !== -1) {
       let e = th + 7;
       while (e < p.length && e - th < 32 && /[a-z0-9-]/.test(p[e]!)) e++;
-      const id = tokenName(p.slice(th + 7, e), 24);
+      const id = keyId(p.slice(th + 7, e), 24);
       if (id !== null) return id;
     }
   }
@@ -189,11 +190,16 @@ export function cssPx(value: string): number | null {
   return best;
 }
 
-/** The first allow-listed family in a font-family value, or null. */
+/** Fonts a stack may name first that every reader has: never taken as the brand's font. */
+const LOCAL_FONT = /^(-apple-system|blinkmacsystemfont|system-ui|ui-[a-z-]+|segoe ui|helvetica( neue)?|arial|georgia|times( new roman)?|courier( new)?|menlo|monaco|consolas|sf ([a-z ]+)|roboto|noto color emoji|apple color emoji|segoe ui emoji|sans-serif|serif|monospace|cursive|fantasy)$/i;
+
+/** The first named font in a font-family value that isn't a local or generic one (any Google Fonts family name), or null. */
 export function cssFamily(value: string): string | null {
   for (const part of value.slice(0, 300).split(",")) {
-    const f = fontName(part.trim().replace(/^['"]|['"]$/g, ""));
-    if (f !== null && FONTS[f] !== undefined) return f;
+    const name = part.trim().replace(/^['"]|['"]$/g, "");
+    if (name === "" || LOCAL_FONT.test(name)) continue;
+    const f = fontName(name);
+    if (f !== null) return f;
   }
   return null;
 }
@@ -259,11 +265,28 @@ function guessRole(names: string[], role: keyof typeof ROLE_HINTS, taken: Set<st
 const groupOf = (name: string): string =>
   /text|fg|foreground|ink/.test(name) ? "Text" : /bg|background|surface|canvas|sidebar|popover|code/.test(name) ? "Surfaces" : /border|line|hairline|divider|ring/.test(name) ? "Lines" : /ok|success|warn|danger|error|info/.test(name) ? "States" : /chart|series|data/.test(name) ? "Charts" : "Brand";
 
+/** Which other family a custom property's name puts it in: opacity, zIndex or motion; null for none. */
+function extraFamilyOf(name: string): "opacity" | "zIndex" | "motion" | null {
+  const n = name.toLowerCase();
+  if (/(^|-)(opacity|alpha)(-|$)/.test(n)) return "opacity";
+  if (/(^|-)(z|z-index|zindex|layer|elevation-z)(-|$)/.test(n)) return "zIndex";
+  if (/(^|-)(duration|delay|ease|easing|motion|transition|timing)(-|$)/.test(n)) return "motion";
+  return null;
+}
+
+/** A Tailwind v4 / design-token property name as a token name: as written, minus `--`, with / and . as dashes. */
+const propName = (prop: string): string | null => tokenId(prop.slice(2).replace(/[./\\]+/g, "-"));
+
 /**
  * A stylesheet's custom properties as a draft change: colours (one value per
- * theme, themes from data-theme / .dark / prefers-color-scheme blocks),
- * spacing, radius and shadow tokens, type sizes as type styles, and fonts.
- * Roles are guessed from token names.
+ * theme, themes from `:root` or light first, then data-theme="x", .dark /
+ * .theme-x and prefers-color-scheme blocks), kept as written (hex, rgb(),
+ * hsl(), oklch() …; a colour that is var(--other) becomes the alias
+ * "{other}"); spacing, radius and shadow tokens with their lengths as
+ * written; type sizes as type styles (with a Tailwind `--text-x--line-height`
+ * beside them); font stacks as type.families; opacity, z-index and motion
+ * values as their own families. A Tailwind v4 `@theme {}` block reads like
+ * `:root`. Roles are guessed from token names.
  */
 export function importCss(css: string): { change: Change; notes: string[] } {
   const decls = cssDeclarations(css);
@@ -271,12 +294,14 @@ export function importCss(css: string): { change: Change; notes: string[] } {
   // The base theme's id: its color-scheme, else light.
   let baseScheme: string | null = null;
   const byTheme = new Map<string | null, Map<string, string>>();
+  const rawNames = new Map<string, string>();
   for (const d of decls) {
     const theme = themeOfContext(d.context);
     if (theme === null && d.prop === "color-scheme" && baseScheme === null) baseScheme = d.value.toLowerCase().includes("dark") ? "dark" : "light";
     if (!d.prop.startsWith("--")) continue;
-    const name = tokenName(d.prop.slice(2));
+    const name = propName(d.prop);
     if (name === null) continue;
+    rawNames.set(d.prop.slice(2), name);
     let m = byTheme.get(theme);
     if (m === undefined) { m = new Map(); byTheme.set(theme, m); }
     if (!m.has(name)) m.set(name, d.value.slice(0, 400));
@@ -285,54 +310,96 @@ export function importCss(css: string): { change: Change; notes: string[] } {
   const base = byTheme.get(null) ?? new Map<string, string>();
   const otherIds = [...byTheme.keys()].filter((k): k is string => k !== null && k !== baseId).slice(0, DS_LIMITS.themes - 1);
   const themes = [baseId, ...otherIds];
-  const lookupIn = (theme: string) => (name: string) => (theme === baseId ? undefined : byTheme.get(theme)?.get(name)) ?? base.get(name) ?? byTheme.get(baseId)?.get(name);
+  const lookupIn = (theme: string) => (name: string) => {
+    const n = rawNames.get(name) ?? name;
+    return (theme === baseId ? undefined : byTheme.get(theme)?.get(n)) ?? base.get(n) ?? byTheme.get(baseId)?.get(n);
+  };
   const baseLookup = lookupIn(baseId);
+  const rawOf = (name: string) => baseLookup(name) ?? byTheme.get(otherIds[0] ?? "")?.get(name) ?? "";
+
+  const allNames = new Set<string>([...base.keys(), ...(byTheme.get(baseId)?.keys() ?? [])]);
+  for (const t of otherIds) for (const k of byTheme.get(t)!.keys()) allNames.add(k);
+  /** A value as a colour: kept as written when it's one, else with its var()s resolved. */
+  const asColor = (raw: string, lookup: (n: string) => string | undefined) => colorValue(raw) ?? (() => { const r = resolveVars(raw, lookup); return colorValue(r) ?? cssColor(r); })();
+  const colorNames = new Set<string>();
+  for (const name of allNames) if (asColor(rawOf(name), baseLookup) !== null) colorNames.add(name);
+  /** A colour value in one theme: var(--other colour) as the alias {other}, else as written or resolved. */
+  const colorIn = (raw: string, theme: string): string | null => {
+    const m = /^var\(\s*--([A-Za-z0-9_.\/-]{1,80})\s*(?:,[^()]*)?\)$/.exec(raw.trim());
+    if (m !== null) {
+      const target = rawNames.get(m[1]!) ?? propName(`--${m[1]}`);
+      if (target !== null && colorNames.has(target)) return `{${target}}`;
+    }
+    return asColor(raw, lookupIn(theme));
+  };
 
   const colors: Array<{ name: string; group: string; value: Record<string, string>; usage: string }> = [];
-  const spacing: Array<{ name: string; value: number; usage: string }> = [];
-  const radii: Array<{ name: string; value: number; usage: string }> = [];
+  const spacing: Array<{ name: string; value: number | string; usage: string }> = [];
+  const radii: Array<{ name: string; value: number | string; usage: string }> = [];
   const shadows: Array<{ name: string; value: string; usage: string }> = [];
   const type: Array<Record<string, unknown>> = [];
+  const families: Record<string, string> = {};
+  const extras: Record<string, { tokens: Array<{ name: string; value: number | string; usage: string }> }> = {};
   let sans: string | null = null;
   let mono: string | null = null;
   let heading: string | null = null;
-  const allNames = new Set<string>([...base.keys(), ...(byTheme.get(baseId)?.keys() ?? [])]);
-  for (const t of otherIds) for (const k of byTheme.get(t)!.keys()) allNames.add(k);
+  let skipped = 0;
 
   for (const name of allNames) {
-    const raw = resolveVars(baseLookup(name) ?? byTheme.get(otherIds[0] ?? "")?.get(name) ?? "", baseLookup);
-    const hex = cssColor(raw);
-    if (hex !== null) {
+    const raw = rawOf(name);
+    if (colorNames.has(name)) {
       if (colors.length >= DS_LIMITS.colors) continue;
       const value: Record<string, string> = {};
-      for (const th of themes) value[th] = cssColor(resolveVars(lookupIn(th)(name) ?? raw, lookupIn(th))) ?? hex;
-      colors.push({ name, group: groupOf(name), value, usage: "" });
+      const first = colorIn(raw, baseId);
+      if (first === null) continue;
+      for (const th of themes) value[th] = colorIn(lookupIn(th)(name) ?? raw, th) ?? first;
+      colors.push({ name, group: groupOf(name.toLowerCase()), value, usage: "" });
       continue;
     }
-    if (/font/.test(name) && raw.includes(",")) {
-      const fam = cssFamily(raw);
+    const resolved = resolveVars(raw, baseLookup);
+    const lower = name.toLowerCase();
+    if (/(^|-)(font|family|ff)(-|$)/.test(lower) && !/size|weight|leading|tracking|line/.test(lower) && (resolved.includes(",") || /["']/.test(resolved))) {
+      const key = keyId(lower.replace(/^(font-family|font|ff|family)-/, "")) ?? keyId(lower);
+      const stack = familyStack(resolved);
+      if (key !== null && stack !== null && Object.keys(families).length < DS_LIMITS.families) families[key] = stack;
+      const fam = cssFamily(resolved);
       if (fam !== null) {
-        if (/mono|code/.test(name)) mono ??= fam;
-        else if (/head|display|title/.test(name)) heading ??= fam;
+        if (/mono|code/.test(lower)) mono ??= fam;
+        else if (/head|display|title/.test(lower)) heading ??= fam;
         else sans ??= fam;
       }
       continue;
     }
-    if (/shadow|elevation/.test(name)) {
-      const v = shadowFromCss(raw);
+    if (/shadow/.test(lower)) {
+      const v = shadowFromCss(resolved);
       if (v !== null && shadows.length < DS_LIMITS.scale) shadows.push({ name, value: v, usage: "" });
+      else skipped++;
       continue;
     }
-    const px = cssPx(raw);
-    if (px === null) continue;
-    if (/radius|rounded|corner/.test(name)) { if (radii.length < DS_LIMITS.scale && px <= 999) radii.push({ name, value: px, usage: "" }); continue; }
-    if (/space|spacing|gap|gutter|pad|margin|size-\d/.test(name)) { if (spacing.length < DS_LIMITS.scale && px <= 400) spacing.push({ name, value: px, usage: "" }); continue; }
-    if (/(^|-)(text|font-size|fs|type)(-|$)/.test(name) && px >= 8 && px <= 160 && type.length < DS_LIMITS.typeStyles) {
-      type.push({ name, group: "Sizes", family: sans ?? "Inter", size: px, weight: px >= 24 ? 600 : 400, lineHeight: px >= 24 ? 1.2 : 1.5, letterSpacing: 0, usage: "" });
+    const extra = extraFamilyOf(lower);
+    if (extra !== null) {
+      const v = extraValue(resolved);
+      const fam = (extras[extra] ??= { tokens: [] });
+      if (v !== null && fam.tokens.length < DS_LIMITS.scale) fam.tokens.push({ name, value: typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v, usage: "" });
+      else skipped++;
+      continue;
+    }
+    // A length as written ("0.75rem" stays 0.75rem); calc() and clamp() become their largest px.
+    const length = (range: { min: number; max: number; percent?: boolean }) => lengthValue(resolved.trim(), range) ?? (() => { const px = cssPx(resolved); return px !== null && px >= range.min && px <= range.max ? px : null; })();
+    if (/radius|rounded|corner/.test(lower)) { const v = length({ min: 0, max: 10000, percent: true }); if (v !== null && radii.length < DS_LIMITS.scale) radii.push({ name, value: v, usage: "" }); else skipped++; continue; }
+    if (/space|spacing|gap|gutter|pad|margin|size-\d/.test(lower)) { const v = length({ min: -2000, max: 10000, percent: true }); if (v !== null && spacing.length < DS_LIMITS.scale) spacing.push({ name, value: v, usage: "" }); else skipped++; continue; }
+    if (/(^|-)(text|font-size|fs|type)(-|$)/.test(lower) && !/--|line-height|leading|weight|tracking|letter/.test(lower) && type.length < DS_LIMITS.typeStyles) {
+      const size = length({ min: 4, max: 1000, percent: true });
+      if (size === null) continue;
+      const px = typeof size === "number" ? size : cssPx(String(size)) ?? 16;
+      // Tailwind v4 pairs a size with --text-x--line-height.
+      const lhRaw = lookupIn(baseId)(`${name}--line-height`) ?? base.get(`${name}--line-height`);
+      const lh = lhRaw !== undefined ? (/^\d*\.?\d+$/.test(lhRaw.trim()) ? Number(lhRaw.trim()) : lengthValue(lhRaw.trim(), { min: 1, max: 1000, percent: true })) : null;
+      type.push({ name, group: "Sizes", size, weight: px >= 24 ? 600 : 400, lineHeight: lh !== null && lh !== undefined && lh !== 0 ? lh : px >= 24 ? 1.2 : 1.5, letterSpacing: "0", usage: "" });
     }
   }
   // Type styles take the sans family found anywhere in the file.
-  for (const t of type) if (sans !== null) t.family = sans;
+  for (const t of type) t.family = sans ?? "Inter";
 
   const change: Change = {};
   if (colors.length > 0) {
@@ -351,34 +418,20 @@ export function importCss(css: string): { change: Change; notes: string[] } {
   if (radii.length > 0) change.radii = radii;
   if (shadows.length > 0) change.shadows = shadows;
   if (type.length > 0) change.type = type;
+  if (Object.keys(families).length > 0) change.families = families;
+  if (Object.keys(extras).length > 0) change.extras = Object.entries(extras).filter(([, f]) => f.tokens.length > 0).map(([key, f]) => ({ key, ...f }));
   if (sans !== null || heading !== null || mono !== null) {
     change.fonts = { heading: heading ?? sans ?? "Inter", body: sans ?? heading ?? "Inter", ...(mono !== null ? { mono } : {}) };
   }
+  if (skipped > 0) notes.push(`${skipped} variable${skipped === 1 ? "" : "s"} couldn't be read as a token (calc(), color-mix() or a value aired doesn't take) and ${skipped === 1 ? "was" : "were"} skipped.`);
   return { change, notes };
 }
 
-/** A CSS box-shadow with var()s resolved and rgb()/hsl() colours turned to hex, in the form parseShadow takes; null if it can't be. */
+/** A CSS box-shadow in the form parseShadow takes (lengths, hex or colour functions), or null. Colour functions are kept as written. */
 function shadowFromCss(value: string): string | null {
   const v = value.trim().toLowerCase();
-  if (v.length > 300 || v.includes("url(")) return null;
-  // Replace each rgb()/hsl() call with hex, by indexOf.
-  let out = "";
-  let i = 0;
-  for (;;) {
-    let at = -1;
-    for (const fn of ["rgba(", "rgb(", "hsla(", "hsl("]) {
-      const k = v.indexOf(fn, i);
-      if (k !== -1 && (at === -1 || k < at)) at = k;
-    }
-    if (at === -1) { out += v.slice(i); break; }
-    const close = v.indexOf(")", at);
-    if (close === -1) return null;
-    const hex = cssColor(v.slice(at, close + 1));
-    if (hex === null) return null;
-    out += v.slice(i, at) + hex;
-    i = close + 1;
-  }
-  return out.trim();
+  if (v.length > 400 || v.includes("url(") || v.includes("var(")) return null;
+  return v;
 }
 
 // --- Markdown -------------------------------------------------------------------------
@@ -469,6 +522,193 @@ function firstFamilyIn(text: string): string | null {
 // --- tokens.json ----------------------------------------------------------------------
 
 export { changeFromTokensJson } from "./design-system.ts";
+
+/**
+ * Any tokens.json as a draft change: a W3C / DTCG file (`$value` maps) is
+ * turned into lists first; Claude's grammar and aired's older export go
+ * through changeFromTokensJson. Null when it holds no tokens.
+ */
+export function tokensJsonChange(input: unknown): Change | null {
+  if (isDtcg(input)) return dtcgChange(input);
+  return changeFromTokensJson(input);
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Whether a JSON file is in the W3C design tokens format: somewhere in its first levels, an object with `$value`. */
+function isDtcg(input: unknown, depth = 0): boolean {
+  if (!isRecord(input) || depth > 6) return false;
+  if ("$value" in input) return true;
+  let n = 0;
+  for (const [k, v] of Object.entries(input)) {
+    if (k.startsWith("$") || !isRecord(v)) continue;
+    if (++n > 200) break;
+    if (isDtcg(v, depth + 1)) return true;
+  }
+  return false;
+}
+
+type DtcgToken = { path: string[]; type: string | null; value: unknown; description: string };
+
+/** Every token in a DTCG tree with its path and inherited `$type`, depth and count capped. */
+function dtcgTokens(node: Record<string, unknown>, path: string[], type: string | null, out: DtcgToken[]): void {
+  if (path.length > 8 || out.length >= 3000) return;
+  const t = typeof node.$type === "string" ? node.$type : type;
+  if ("$value" in node) {
+    out.push({ path, type: t, value: node.$value, description: typeof node.$description === "string" ? node.$description : "" });
+    return;
+  }
+  for (const [k, v] of Object.entries(node)) {
+    if (k.startsWith("$") || !isRecord(v)) continue;
+    dtcgTokens(v, [...path, k], t, out);
+  }
+}
+
+/** A DTCG reference "{color.brand.500}" as an alias of the token it names ("{color-brand-500}"), or null. */
+const dtcgRef = (v: unknown): string | null => (typeof v === "string" && /^\{[^{}]{1,200}\}$/.test(v.trim()) ? v.trim().slice(1, -1).split(".").join("-") : null);
+
+/** A DTCG dimension: "16px", or {value: 16, unit: "px"} (the 2025 draft). */
+function dtcgDimension(v: unknown): number | string | null {
+  if (isRecord(v) && typeof v.value === "number" && (v.unit === "px" || v.unit === "rem")) return v.unit === "px" ? v.value : `${v.value}rem`;
+  if (typeof v === "number") return v;
+  return typeof v === "string" ? v.trim() : null;
+}
+
+/** A DTCG colour: a CSS string, or {colorSpace, components, alpha} (the 2025 draft) as color() / hex. */
+function dtcgColor(v: unknown): string | null {
+  if (typeof v === "string") return colorValue(v.trim()) ?? cssColor(v.trim());
+  if (isRecord(v) && typeof v.hex === "string") return colorValue(v.hex);
+  if (isRecord(v) && Array.isArray(v.components) && v.components.length === 3 && v.components.every((n) => typeof n === "number")) {
+    const space = String(v.colorSpace ?? "srgb");
+    const [a, b, c] = v.components as number[];
+    const alpha = typeof v.alpha === "number" && v.alpha < 1 ? ` / ${v.alpha}` : "";
+    const fn = space === "oklch" || space === "oklab" || space === "lab" || space === "lch" || space === "hsl" ? `${space}(${a} ${b} ${c}${alpha})` : `color(${space} ${a} ${b} ${c}${alpha})`;
+    return colorValue(fn);
+  }
+  return null;
+}
+
+/** A DTCG shadow (one object or a list) as a CSS box-shadow. */
+function dtcgShadow(v: unknown, resolve: (ref: string) => string | null): string | null {
+  const layers = Array.isArray(v) ? v : [v];
+  const out: string[] = [];
+  for (const l of layers.slice(0, 8)) {
+    if (!isRecord(l)) return null;
+    const len = (x: unknown) => { const d = dtcgDimension(x ?? 0); return d === null ? null : typeof d === "number" ? (d === 0 ? "0" : `${d}px`) : d; };
+    const ref = dtcgRef(l.color);
+    const color = ref !== null ? resolve(ref) : dtcgColor(l.color);
+    const parts = [len(l.offsetX), len(l.offsetY), len(l.blur), len(l.spread)];
+    if (parts.some((p) => p === null) || color === null) return null;
+    out.push(`${l.inset === true ? "inset " : ""}${parts.join(" ")} ${color}`);
+  }
+  return out.join(", ");
+}
+
+/**
+ * A W3C / DTCG design tokens file as a draft change. Token names are their
+ * paths joined by dashes ("color.brand.500" → color-brand-500); references
+ * become aliases (colours) or their target's value (everything else). By
+ * $type, or by name when a token has none: colours; dimensions as spacing
+ * or radius; shadows; font families as type.families; typography as type
+ * styles; durations and cubic Béziers as motion; numbers named opacity or
+ * z-index as those families. A file whose top level is themes ("light",
+ * "dark") gives a value per theme.
+ */
+export function dtcgChange(input: unknown): Change | null {
+  if (!isRecord(input)) return null;
+  // Themes at the top: every top-level group named like a theme, holding tokens.
+  const top = Object.entries(input).filter(([k, v]) => !k.startsWith("$") && isRecord(v));
+  const themeLike = top.filter(([k]) => /^(light|dark|day|night|dim|high-contrast|default)$|mode|theme/i.test(k));
+  const themed = themeLike.length >= 2 && themeLike.length === top.length;
+  const sets: Array<[string, Record<string, unknown>]> = themed ? themeLike.map(([k, v]) => [keyId(k) ?? k, v as Record<string, unknown>]) : [["light", input]];
+  const perTheme = sets.map(([id, tree]) => { const out: DtcgToken[] = []; dtcgTokens(tree, [], null, out); return { id, tokens: out }; });
+  const first = perTheme[0]!;
+  const byName = new Map(first.tokens.map((t) => [t.path.join("-"), t]));
+  const resolveValue = (ref: string, depth = 0): unknown => {
+    const t = byName.get(ref);
+    if (t === undefined || depth > 16) return null;
+    const next = dtcgRef(t.value);
+    return next !== null ? resolveValue(next, depth + 1) : t.value;
+  };
+  const resolveColor = (ref: string) => dtcgColor(resolveValue(ref));
+  const colors: Array<Record<string, unknown>> = [];
+  const spacing: Array<Record<string, unknown>> = [];
+  const radii: Array<Record<string, unknown>> = [];
+  const shadows: Array<Record<string, unknown>> = [];
+  const type: Array<Record<string, unknown>> = [];
+  const families: Record<string, string> = {};
+  const extras: Record<string, Array<Record<string, unknown>>> = {};
+  const famKey = (path: string[]) => keyId(path[path.length - 1] ?? "") ?? keyId(path.join("-"));
+  for (const tok of first.tokens) {
+    const name = tokenId(tok.path.join("-"));
+    if (name === null) continue;
+    const kind = tok.type ?? (dtcgColor(tok.value) !== null || (dtcgRef(tok.value) !== null && dtcgColor(resolveValue(dtcgRef(tok.value)!)) !== null) ? "color" : null);
+    const lower = name.toLowerCase();
+    const plain = (v: unknown) => { const r = dtcgRef(v); return r !== null ? resolveValue(r) : v; };
+    if (kind === "color") {
+      const value: Record<string, string> = {};
+      for (const set of perTheme) {
+        const t = set.tokens.find((x) => x.path.join("-") === tok.path.join("-")) ?? tok;
+        const ref = dtcgRef(t.value);
+        const v = ref !== null ? `{${ref}}` : dtcgColor(t.value);
+        if (v !== null) value[set.id] = v;
+      }
+      if (Object.keys(value).length > 0 && colors.length < DS_LIMITS.colors) colors.push({ name, group: groupOf(lower), value, usage: tok.description });
+    } else if (kind === "dimension" || kind === "number" || kind === null) {
+      const v = plain(tok.value);
+      const extra = extraFamilyOf(lower);
+      if (extra !== null) { const ev = extraValue(typeof v === "number" ? v : dtcgDimension(v)); if (ev !== null) (extras[extra] ??= []).push({ name, value: ev, usage: tok.description }); continue; }
+      const d = dtcgDimension(v);
+      if (d === null) continue;
+      if (/radius|rounded|corner/.test(lower)) radii.push({ name, value: d, usage: tok.description });
+      else if (/space|spacing|gap|gutter|pad|margin|size/.test(lower)) spacing.push({ name, value: d, usage: tok.description });
+    } else if (kind === "shadow") {
+      const v = dtcgShadow(plain(tok.value), resolveColor);
+      if (v !== null) shadows.push({ name, value: v, usage: tok.description });
+    } else if (kind === "fontFamily") {
+      const v = plain(tok.value);
+      const list = Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : typeof v === "string" ? v.split(",").map((x) => x.trim().replace(/^["']|["']$/g, "")) : [];
+      const stack = familyStack(list.map((f) => (/\s/.test(f) && !/^(ui-|system-ui|sans-serif|serif|monospace)/.test(f) ? `"${f}"` : f)).join(", "));
+      const key = famKey(tok.path);
+      if (stack !== null && key !== null && Object.keys(families).length < DS_LIMITS.families) families[key] = stack;
+    } else if (kind === "typography") {
+      const v = plain(tok.value);
+      if (!isRecord(v)) continue;
+      const famRef = dtcgRef(v.fontFamily);
+      const famPath = famRef !== null ? famRef.split("-") : null;
+      const family = famPath !== null ? famKey(famPath) : Array.isArray(v.fontFamily) ? String(v.fontFamily[0] ?? "") : typeof v.fontFamily === "string" ? v.fontFamily.split(",")[0]!.trim().replace(/^["']|["']$/g, "") : undefined;
+      type.push({ name, group: tok.path.length > 1 ? tok.path[tok.path.length - 2] : "Text", family, size: dtcgDimension(plain(v.fontSize)), weight: plain(v.fontWeight), lineHeight: plain(v.lineHeight), letterSpacing: (() => { const l = dtcgDimension(plain(v.letterSpacing)); return typeof l === "number" ? `${l}px` : l ?? undefined; })(), usage: tok.description });
+    } else if (kind === "duration") {
+      const v = dtcgDimension(plain(tok.value));
+      const ev = extraValue(isRecord(tok.value) && typeof tok.value.value === "number" ? `${tok.value.value}${tok.value.unit === "s" ? "s" : "ms"}` : v);
+      if (ev !== null) (extras.motion ??= []).push({ name, value: ev, usage: tok.description });
+    } else if (kind === "cubicBezier") {
+      const v = plain(tok.value);
+      if (Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === "number")) (extras.motion ??= []).push({ name, value: `cubic-bezier(${v.join(", ")})`, usage: tok.description });
+    }
+  }
+  const change: Change = {};
+  if (themed) change.themes = perTheme.map((t) => ({ id: t.id, name: t.id.slice(0, 1).toUpperCase() + t.id.slice(1) }));
+  if (colors.length > 0) {
+    change.colors = colors;
+    const names = colors.map((c) => String(c.name));
+    const taken = new Set<string>();
+    const roles: Record<string, string> = {};
+    for (const role of ["background", "text", "primary", "accent"] as const) {
+      const n = guessRole(names, role, taken);
+      if (n !== null) { roles[role] = n; taken.add(n); }
+    }
+    change.roles = roles;
+  }
+  if (spacing.length > 0) change.spacing = spacing.slice(0, DS_LIMITS.scale);
+  if (radii.length > 0) change.radii = radii.slice(0, DS_LIMITS.scale);
+  if (shadows.length > 0) change.shadows = shadows.slice(0, DS_LIMITS.scale);
+  if (Object.keys(families).length > 0) change.families = families;
+  if (type.length > 0) change.type = type.slice(0, DS_LIMITS.typeStyles);
+  const ex = Object.entries(extras).filter(([k]) => extraKey(k) !== null).map(([key, tokens]) => ({ key, tokens: tokens.slice(0, DS_LIMITS.scale) }));
+  if (ex.length > 0) change.extras = ex;
+  return Object.keys(change).length === 0 ? null : change;
+}
 
 // --- A website -------------------------------------------------------------------------
 
@@ -595,7 +835,7 @@ function logoCandidates(html: string, base: URL): string[] {
 /**
  * A website as a draft design system: its CSS custom properties (or, when
  * it has none, the colours its CSS uses most), its fonts (font-family
- * declarations and Google Fonts links, kept only when on aired's list), its
+ * declarations and Google Fonts links), its
  * theme-color, and a logo (checked like any upload). Throws
  * SourceFetchError when the page itself can't be fetched; a stylesheet or
  * logo that can't be is noted and skipped.
@@ -636,7 +876,7 @@ export async function importUrl(rawUrl: string, deps: UrlImportDeps): Promise<Im
     if (u.hostname === "fonts.googleapis.com") {
       for (const fam of u.searchParams.getAll("family")) {
         const f = fontName(fam.split(":")[0]!.replace(/\+/g, " "));
-        if (f !== null && FONTS[f] !== undefined && !families.includes(f)) families.push(f);
+        if (f !== null && !families.includes(f)) families.push(f);
       }
       continue;
     }
@@ -679,7 +919,7 @@ export async function importUrl(rawUrl: string, deps: UrlImportDeps): Promise<Im
   }
   const fams = [...cssFams, ...families.filter((f) => !cssFams.includes(f))];
   if (change.fonts === undefined && fams.length > 0) change.fonts = { heading: fams[0], body: fams.find((f) => FONTS[f] !== "mono") ?? fams[0] };
-  if (fams.length === 0) notes.push("No font from aired's list found; Inter is the starting point.");
+  if (fams.length === 0) notes.push("No web font found; Inter is the starting point.");
 
   // A logo, checked like any upload.
   let logo: ImportDraft["logo"] = null;

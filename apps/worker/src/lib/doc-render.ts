@@ -24,7 +24,7 @@ import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import { frontMatterIsDeck, injectDeckRuntime, slideNotes, splitFrontMatter, splitSlides, takeComments, SLIDE_HEIGHT, SLIDE_WIDTH } from "./deck.ts";
 import { DOC_TOKENS, tokenVars } from "./doc-tokens.ts";
-import { brandVars, densityScale, fontsHref, isDark, logoAspect, type RenderBrand } from "./brand-kit.ts";
+import { brandVars, densityScale, fontsHrefs, isDark, logoAspect, type RenderBrand } from "./brand-kit.ts";
 
 /**
  * Markdown to a published page: a clean reading page (a "doc"), or a slide
@@ -215,8 +215,8 @@ const brandTheme = (brand: RenderBrand): "light" | "dark" => (isDark(brand.setti
 /** The font stylesheet link for a branded page (nothing for system fonts). */
 function brandHead(brand: RenderBrand | null): string {
   if (brand === null) return "";
-  const href = fontsHref(brand.fonts ?? [brand.settings.fonts.heading, brand.settings.fonts.body]);
-  return href === null ? "" : `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n<link rel="stylesheet" href="${href}">\n`;
+  const hrefs = fontsHrefs(brand.fonts ?? [brand.settings.fonts.heading, brand.settings.fonts.body], brand.uploadedFonts);
+  return hrefs.length === 0 ? "" : `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n${hrefs.map((h) => `<link rel="stylesheet" href="${h}">\n`).join("")}`;
 }
 
 /** The kit's logo if it's a data: URI aired made from a checked file (base64 only), else null. */

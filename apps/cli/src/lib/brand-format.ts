@@ -200,9 +200,15 @@ export type SystemFull = SystemSummary & {
     themes: Array<{ id: string; name: string }>
     colors: Array<{ name: string; group: string; value: Record<string, string>; usage: string }>
     roles: Record<string, string | null>
-    type: Array<{ name: string; family: string; size: number; weight: number }>
+    /** size: a number (px) or a CSS length like "1.25rem"; weight: 1–1000 or a range like "300 800". */
+    type: Array<{ name: string; family: string; size: number | string; weight: number | string; group?: string }>
     fonts: { heading: string; body: string; mono: string }
     footer: string | null
+    families?: Array<{ key: string; stack: string }>
+    spacing?: Array<{ name: string; value: unknown }>
+    radii?: Array<{ name: string; value: unknown }>
+    shadows?: Array<{ name: string; value: unknown }>
+    extras?: Array<{ key: string; tokens: Array<{ name: string; value: number | string }> }>
   }
   readme: string | null
   components: Array<{ name: string; slug: string }>
@@ -240,7 +246,10 @@ export function systemLines(s: SystemFull): string[] {
   for (const c of t.colors.slice(0, 40)) lines.push(`${c.name.padEnd(w)}  ${themes.map((th) => `${swatch((c.value[th] ?? '').slice(0, 7))}${c.value[th] ?? ''}`).join('  ')}`)
   if (t.colors.length > 40) lines.push(pc.dim(`… and ${t.colors.length - 40} more`))
   lines.push('', `${pc.dim('Fonts       ')}${clean(t.fonts.heading)} (headings), ${clean(t.fonts.body)} (body), ${clean(t.fonts.mono)} (code)`)
-  if (t.type.length > 0) lines.push(`${pc.dim('Type        ')}${t.type.map((x) => `${x.name} ${x.size}px`).join(', ')}`)
+  if (t.type.length > 0) lines.push(`${pc.dim('Type        ')}${t.type.map((x) => `${clean(x.name)} ${typeof x.size === 'number' ? `${x.size}px` : clean(String(x.size))}`).join(', ')}`)
+  const counts = [['spacing', t.spacing], ['radius', t.radii], ['shadows', t.shadows]].filter(([, l]) => Array.isArray(l) && l.length > 0).map(([k, l]) => `${(l as unknown[]).length} ${k}`)
+  for (const f of t.extras ?? []) counts.push(`${f.tokens.length} ${clean(f.key)}`)
+  if (counts.length > 0) lines.push(`${pc.dim('Tokens      ')}${counts.join(', ')}`)
   lines.push(`${pc.dim('Components  ')}${s.components.length > 0 ? s.components.map((c) => clean(c.name)).join(', ') : pc.dim('none')}`)
   lines.push(`${pc.dim('README      ')}${s.readme !== null && s.readme.trim() !== '' ? `${s.readme.length} characters` : pc.dim('none')}`)
   const failing = s.contrast.filter((c) => !c.pass)

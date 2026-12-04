@@ -18,9 +18,10 @@
  * Safety. Everything in a kit is the account holder's input and ends up in
  * pages other people open, so nothing is passed through as written:
  * - colours are `#rgb` or `#rrggbb` only, stored as lowercase `#rrggbb`;
- * - fonts come from FONTS (Google Fonts families) or SYSTEM_FONTS by exact
- *   name; the CSS and the stylesheet URL are built from the list, never
- *   from what was sent;
+ * - fonts are a name on FONTS or SYSTEM_FONTS, or any Google Fonts family
+ *   name of letters, digits and spaces (isGoogleFamily): nothing that can
+ *   leave a quoted CSS string or a URL query; system stacks come from the
+ *   list, never from what was sent;
  * - radius and density are a number in range and one of three words;
  * - the name and footer are plain text, capped, control characters
  *   removed, and HTML-escaped wherever they're drawn; they never go into CSS;
@@ -141,30 +142,96 @@ const FALLBACK: Record<FontCategory, string> = {
   mono: SYSTEM_FONTS["system-mono"]!,
 };
 
-/** Every font name a kit accepts, Google families first. */
+/** Every font name on aired's own list, Google families first (the dashboard's suggestions). */
 export const FONT_NAMES: readonly string[] = [...Object.keys(FONTS), ...Object.keys(SYSTEM_FONTS)];
 
 const FONT_LOOKUP = new Map(FONT_NAMES.map((n) => [n.toLowerCase(), n]));
 
-/** The canonical name of an allowed font (case and spacing forgiven), or null. */
-export function fontName(input: unknown): string | null {
-  if (typeof input !== "string") return null;
-  return FONT_LOOKUP.get(input.trim().replace(/\s+/g, " ").toLowerCase()) ?? null;
+/**
+ * A Google Fonts family name as aired accepts one: letters, digits and single
+ * spaces, at most 40 characters ("Noto Sans JP", "42dot Sans"). Nothing that
+ * can leave a quoted CSS string or a URL's query (no quotes, commas,
+ * semicolons, slashes or brackets). Whether Google really has the family
+ * isn't known here: each family is fetched with its own stylesheet link
+ * (fontsHrefs), so a misspelt one can't stop the others loading.
+ */
+const GOOGLE_FAMILY_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]| (?! ))*$/;
+/** Words CSS reads as generic families or keywords: never a Google family. */
+const NOT_FAMILIES = new Set(["serif", "sans", "monospace", "cursive", "fantasy", "math", "emoji", "fangsong", "inherit", "initial", "unset", "revert", "default", "none", "auto", "normal"]);
+/** Uploaded font names (another part of aired cleans them): letters, digits, spaces and dashes, at most 60. */
+const UPLOADED_RE = /^[A-Za-z0-9][A-Za-z0-9 -]{0,59}$/;
+
+/** Whether a name can be a Google Fonts family (any, not only aired's list). */
+export function isGoogleFamily(name: string): boolean {
+  return name.length <= 40 && GOOGLE_FAMILY_RE.test(name) && !name.endsWith(" ") && !NOT_FAMILIES.has(name.toLowerCase()) && SYSTEM_FONTS[name] === undefined;
 }
 
-/** The CSS font-family value for an allowed font name. */
+/**
+ * The canonical name of a font a kit may use, or null: one on aired's list
+ * (case and spacing forgiven), a system stack, one of `uploaded` (the
+ * system's own font files, matched without case), or any other Google Fonts
+ * family name (isGoogleFamily), kept as written.
+ */
+export function fontName(input: unknown, uploaded: readonly string[] = []): string | null {
+  if (typeof input !== "string") return null;
+  const tidy = input.trim().replace(/^["']|["']$/g, "").replace(/\s+/g, " ");
+  if (tidy === "" || tidy.length > 60) return null;
+  const known = FONT_LOOKUP.get(tidy.toLowerCase());
+  if (known !== undefined) return known;
+  const up = uploaded.find((u) => u.toLowerCase() === tidy.toLowerCase() && UPLOADED_RE.test(u));
+  if (up !== undefined) return up;
+  return isGoogleFamily(tidy) ? tidy : null;
+}
+
+/** The CSS font-family value for a font name fontName gave (a system stack, or the name quoted with a fallback). */
 export function fontStack(name: string): string {
   const sys = SYSTEM_FONTS[name];
   if (sys !== undefined) return sys;
   const cat = FONTS[name];
-  return cat === undefined ? FALLBACK.sans : `"${name}", ${FALLBACK[cat]}`;
+  if (cat !== undefined) return `"${name}", ${FALLBACK[cat]}`;
+  // Any other name was checked by fontName (letters, digits, spaces, dashes): safe inside quotes.
+  return UPLOADED_RE.test(name) ? `"${name}", ${FALLBACK.sans}` : FALLBACK.sans;
 }
 
-/** The Google Fonts stylesheet for the kit's fonts, or null when they're all system stacks. */
-export function fontsHref(fonts: readonly string[]): string | null {
-  const google = [...new Set(fonts)].filter((f) => FONTS[f] !== undefined);
+const MAX_GOOGLE_FAMILIES = 12;
+
+/** The Google families among `fonts` (aired's list or any valid name), not system stacks or `exclude`, at most 12. */
+function googleFamilies(fonts: readonly string[], exclude: readonly string[] = []): string[] {
+  const skip = new Set(exclude.map((f) => f.toLowerCase()));
+  const out: string[] = [];
+  for (const f of fonts) {
+    if (out.includes(f) || skip.has(f.toLowerCase())) continue;
+    if (FONTS[f] === undefined && !isGoogleFamily(f)) continue;
+    out.push(f);
+    if (out.length >= MAX_GOOGLE_FAMILIES) break;
+  }
+  return out;
+}
+
+/** One family's part of a Google Fonts URL: aired's list at 400 and 700 (they all have both), any other family at its default weight. */
+const familyParam = (f: string) => `family=${f.replace(/ /g, "+")}${FONTS[f] !== undefined ? ":wght@400;700" : ""}`;
+
+/** One Google Fonts stylesheet for every family, or null when they're all system stacks. */
+export function fontsHref(fonts: readonly string[], exclude: readonly string[] = []): string | null {
+  const google = googleFamilies(fonts, exclude);
   if (google.length === 0) return null;
-  return `https://fonts.googleapis.com/css2?${google.map((f) => `family=${f.replace(/ /g, "+")}:wght@400;700`).join("&")}&display=swap`;
+  return `https://fonts.googleapis.com/css2?${google.map(familyParam).join("&")}&display=swap`;
+}
+
+/**
+ * The Google Fonts stylesheets for a set of families: aired's own list in one
+ * link, then one link per other family, so a name Google doesn't have (it
+ * answers 400 for the whole request) can't stop the rest loading.
+ * `exclude`: families that load from elsewhere (uploaded font files).
+ */
+export function fontsHrefs(fonts: readonly string[], exclude: readonly string[] = []): string[] {
+  const google = googleFamilies(fonts, exclude);
+  const known = google.filter((f) => FONTS[f] !== undefined);
+  const other = google.filter((f) => FONTS[f] === undefined);
+  const out: string[] = [];
+  if (known.length > 0) out.push(`https://fonts.googleapis.com/css2?${known.map(familyParam).join("&")}&display=swap`);
+  for (const f of other) out.push(`https://fonts.googleapis.com/css2?${familyParam(f)}&display=swap`);
+  return out;
 }
 
 // --- The kit ------------------------------------------------------------------------
@@ -229,7 +296,7 @@ const COLOR_KEYS = ["primary", "accent", "background", "text"] as const;
  * CLI's flags and an agent's call can send either shape. Refuses the first
  * bad field, naming it; contrast problems are warnings, not errors.
  */
-export function mergeSettings(base: BrandSettings, input: unknown): SettingsResult {
+export function mergeSettings(base: BrandSettings, input: unknown, opts: { uploadedFonts?: readonly string[] } = {}): SettingsResult {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return { ok: false, error: "Send the brand kit as a JSON object.", field: "body" };
   const b = input as Record<string, unknown>;
   const out: BrandSettings = { ...base, colors: { ...base.colors, chart: [...base.colors.chart] }, fonts: { ...base.fonts } };
@@ -275,8 +342,8 @@ export function mergeSettings(base: BrandSettings, input: unknown): SettingsResu
   ];
   for (const [key, v] of pairs) {
     if (v === undefined) continue;
-    const name = fontName(v);
-    if (name === null) return bad(`${key}_font`, `${key} font must be one of the allowed fonts (GET /api/brand/fonts lists them), like Inter, Lora or system-sans.`);
+    const name = fontName(v, opts.uploadedFonts);
+    if (name === null) return bad(`${key}_font`, `${key} font must be a Google Fonts family name (letters, digits and spaces, like Inter or Noto Sans JP) or system-sans, system-serif, system-mono.`);
     out.fonts[key] = name;
   }
 
@@ -447,15 +514,16 @@ export function asksForBrandFonts(html: string): boolean {
 /**
  * An earlier publish's block (the variables <style> and the font <link>),
  * cut out in one pass: each marker is looked for only in the first
- * HEAD_SCAN_MAX characters (where aired puts it), at most two of each, and
+ * HEAD_SCAN_MAX characters (where aired puts it), a bounded number of each, and
  * the kept pieces are joined once. Linear in the page's length, whatever it holds.
  */
 function withoutOldBlock(html: string): string {
   const head = html.slice(0, HEAD_SCAN_MAX);
   const cuts: Array<[number, number]> = [];
-  for (const [open, close] of [['<style id="aired-brand">', "</style>"], ['<style id="aired-brand" ', "</style>"], ['<link id="aired-brand-fonts"', ">"]] as const) {
+  // A font link per family (up to 12, fontsHrefs), so up to 14 links; two of each other block.
+  for (const [open, close, max] of [['<style id="aired-brand">', "</style>", 2], ['<style id="aired-brand" ', "</style>", 2], ['<link id="aired-brand-fonts', ">", 14]] as const) {
     let from = 0;
-    for (let n = 0; n < 2; n++) {
+    for (let n = 0; n < max; n++) {
       const i = head.indexOf(open, from);
       if (i === -1) break;
       const j = html.indexOf(close, i + open.length);
@@ -503,20 +571,20 @@ export function injectBrandHtml(
   html: string,
   s: BrandSettings,
   logo?: { light: string | null; dark: string | null },
-  extra: { vars?: string; fonts?: string[]; system?: string } = {},
+  extra: { vars?: string; fonts?: string[]; system?: string; /** Families that load from uploaded files, not Google. */ uploadedFonts?: string[] } = {},
 ): string {
   const clean = withoutOldBlock(html);
   const fonts = asksForBrandFonts(clean)
     ? `:where(body){font-family:var(--brand-font-body)}:where(h1,h2,h3,h4,h5,h6){font-family:var(--brand-font-heading)}`
     : "";
-  const href = fontsHref(extra.fonts ?? [s.fonts.heading, s.fonts.body]);
+  const hrefs = fontsHrefs(extra.fonts ?? [s.fonts.heading, s.fonts.body], extra.uploadedFonts);
   // extra.vars is a design system's token variables (lib/design-system.ts tokenVarsFor), built from
   // checked values only. The system's slug isn't written into the page: a client's name shouldn't be public.
   // A design system's variables already hold --brand-*; only the logo's are added.
   const lv = brandLogoVars(s, logo);
   const vars = extra.vars !== undefined ? extra.vars + (lv !== "" ? `:root{${lv}}` : "") : `:root{${brandVars(s, logo)}}`;
   const block =
-    (href !== null ? `<link id="aired-brand-fonts" rel="stylesheet" href="${href}">` : "") +
+    hrefs.map((href, i) => `<link id="aired-brand-fonts${i === 0 ? "" : `-${i + 1}`}" rel="stylesheet" href="${href}">`).join("") +
     `<style id="aired-brand">${vars}${fonts}</style>`;
   const head = findTag(clean, "head");
   if (head !== null) return clean.slice(0, head.end) + block + clean.slice(head.end);
@@ -538,6 +606,8 @@ export type RenderBrand = {
   logo: string | null;
   /** Every font family to load (a design system's type styles too); heading and body when absent. */
   fonts?: string[];
+  /** Families that load from uploaded font files, not Google (never asked of Google Fonts). */
+  uploadedFonts?: string[];
   /** A design system's type styles as CSS for a doc and for a deck (lib/design-system.ts typeCss), built from checked values. */
   typeCss?: { doc: string; deck: string };
 };

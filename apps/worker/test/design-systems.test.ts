@@ -91,37 +91,55 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 
 // --- Tokens ---------------------------------------------------------------------
 
-test("token validation: hex only, allow-listed fonts, sizes in range, at most 4 themes, names made safe", () => {
+test("token validation: Claude's colour grammar, any Google font, lengths, at most 8 themes, names made safe", () => {
   const base = D.defaultTokens("Acme");
-  for (const bad of ["red", "rgb(1,2,3)", "#12345", "#4f46e5;}", "url(x)", "#gggggg"]) {
+  for (const bad of ["red", "#12345", "#4f46e5;}", "url(x)", "#gggggg", "var(--x)", "color-mix(in srgb, red, blue)", "rgb(1 2)", "rgb(1,2,3);color:red", "oklch(50% 0.1 20%)", "{x y}"]) {
     const r = D.applyTokens(base, { colors: [{ name: "x", value: bad }] });
     assert.equal(r.ok, false, bad);
+  }
+  for (const [good, kept] of [["rgb(1,2,3)", "rgb(1, 2, 3)"], ["OKLCH(62.8% 0.2577 29.23)", "oklch(62.8% 0.2577 29.23)"], ["hsl(120 100% 50% / 0.5)", "hsl(120 100% 50% / 0.5)"], ["color(display-p3 1 0 0)", "color(display-p3 1 0 0)"], ["{primary}", "{primary}"]] as const) {
+    const r = D.applyTokens(base, { colors: [{ name: "primary", value: "#4f46e5" }, { name: "x", value: good }] });
+    assert.ok(r.ok, good);
+    if (r.ok) assert.equal(r.tokens.colors[1]!.value.light, kept);
   }
   assert.equal(D.tokenColor("#ABC"), "#aabbcc");
   assert.equal(D.tokenColor("#ffffff80"), "#ffffff80");
   assert.equal(D.tokenColor("#ffffffff"), "#ffffff");
-  const font = D.applyTokens(base, { type: [{ name: "h1", family: "Comic Sans", size: 30 }] });
+  // Any Google Fonts family name of letters, digits and spaces; nothing that can leave a CSS string.
+  assert.ok(D.applyTokens(base, { type: [{ name: "h1", family: "Comic Neue", size: 30 }] }).ok);
+  const font = D.applyTokens(base, { type: [{ name: "h1", family: 'Inter", x', size: 30 }] });
   assert.equal(font.ok, false);
   assert.equal(!font.ok && font.field, "type");
-  for (const size of [4, 200, "30vw", "1e3px"]) assert.equal(D.applyTokens(base, { type: [{ name: "h1", family: "Inter", size }] }).ok, false, String(size));
-  assert.equal(D.applyTokens(base, { type: [{ name: "h1", family: "Inter", size: 30, weight: 450 }] }).ok, false);
-  assert.equal(D.applyTokens(base, { themes: [1, 2, 3, 4, 5].map((n) => ({ id: `t${n}` })) }).ok, false);
+  for (const size of [2, 2000, "30vw", "1e3px", "16px;"]) assert.equal(D.applyTokens(base, { type: [{ name: "h1", family: "Inter", size }] }).ok, false, String(size));
+  for (const size of [16, "16px", "1.25rem", "1em", "120%"]) assert.ok(D.applyTokens(base, { type: [{ name: "h1", family: "Inter", size }] }).ok, String(size));
+  assert.ok(D.applyTokens(base, { type: [{ name: "h1", family: "Inter", size: 30, weight: 450 }] }).ok);
+  assert.equal(D.applyTokens(base, { type: [{ name: "h1", family: "Inter", size: 30, weight: 1200 }] }).ok, false);
+  assert.equal(D.applyTokens(base, { themes: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ id: `t${n}` })) }).ok, false);
+  assert.ok(D.applyTokens(base, { themes: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: `t${n}` })) }).ok);
   assert.equal(D.applyTokens(base, { themes: [{ id: "a" }, { id: "a" }] }).ok, false);
-  // Names become [a-z0-9-]: nothing that can leave a CSS custom property or a file name.
+  // Component names and slugs stay [a-z0-9-]: nothing that can leave a file name.
   assert.equal(D.tokenName('x;}body{color:red'), "xbodycolorred");
   assert.equal(D.tokenName("../../etc/passwd"), "etc-passwd");
   assert.equal(D.tokenName("Primary Blue"), "primary-blue");
   assert.equal(D.tokenName("***"), null);
+  // Token names keep their case and may hold _ and . (Claude's rule); anything else goes.
+  assert.equal(D.tokenId("Primary Blue"), "Primary-Blue");
+  assert.equal(D.tokenId("--space-1.5"), "space-1.5");
+  assert.equal(D.tokenId('x;}body{color:red'), "xbodycolorred");
+  assert.equal(D.tokenId("***"), null);
+  assert.equal(D.tokenId("a".repeat(80))!.length, 64);
   assert.equal(D.slugify("Acme (client)"), "acme-client");
   assert.equal(D.slugify("default"), "default-system");
   assert.equal(D.validSlug("none"), false);
-  // Spacing, radii and shadows are numbers; a shadow is rebuilt from its parts.
+  // Spacing and radii are lengths; a shadow is rebuilt from its parts.
   assert.equal(D.applyTokens(base, { spacing: [{ name: "s", value: "4px;}" }] }).ok, false);
-  assert.deepEqual(D.parseShadow("0 1px 2px #000"), [{ inset: false, x: 0, y: 1, blur: 2, spread: 0, color: "#000000" }]);
-  assert.deepEqual(D.parseShadow("inset 0 1px 2px 0 #00000033"), [{ inset: true, x: 0, y: 1, blur: 2, spread: 0, color: "#00000033" }]);
-  for (const bad of ["0 1px url(x) #000", "0 1px 2px var(--x)", "0 1px 2px rgba(0,0,0,.2)", "0 0 0 0 #000; color: red", "1px #000"]) assert.equal(D.parseShadow(bad), null, bad);
+  assert.equal(D.applyTokens(base, { radii: [{ name: "r", value: -4 }] }).ok, false);
+  assert.deepEqual(D.parseShadow("0 1px 2px #000"), [{ inset: false, x: "0", y: "1px", blur: "2px", spread: "0", color: "#000000" }]);
+  assert.deepEqual(D.parseShadow("inset 0 1px 2px 0 #00000033"), [{ inset: true, x: "0", y: "1px", blur: "2px", spread: "0", color: "#00000033" }]);
+  assert.equal(D.shadowCss(D.parseShadow("0 1px 2px rgba(0,0,0,.2), inset 0 0 0 1px oklch(0.5 0.1 200)")!), "0 1px 2px 0 rgba(0, 0, 0, .2), inset 0 0 0 1px oklch(0.5 0.1 200)");
+  for (const bad of ["0 1px url(x) #000", "0 1px 2px var(--x)", "0 0 0 0 #000; color: red", "1px #000", "0 1px -2px #000", "0 1px 2px {primary}"]) assert.equal(D.parseShadow(bad), null, bad);
   // Usage notes and groups are text: control and bidi characters go.
-  const r = D.applyTokens(base, { colors: [{ name: "a", group: "G‮roup", value: "#fff", usage: "Use\u0000 it⁦." }] });
+  const r = D.applyTokens(base, { colors: [{ name: "a", group: "G\u202eroup", value: "#fff", usage: "Use\u0000 it\u2066." }] });
   assert.ok(r.ok);
   if (r.ok) assert.deepEqual([r.tokens.colors[0]!.group, r.tokens.colors[0]!.usage], ["Group", "Use it."]);
 });
@@ -146,18 +164,39 @@ test("tokens.css: :root for the first theme, prefers-color-scheme for the other 
   const t = D.defaultTokens("Acme */ <style>");
   const css = D.tokensCss(t);
   assert.match(css, /^\/\* Acme +style — generated by aired from tokens\.json \*\//);
-  assert.match(css, /:root\{--font-heading:[^}]*--color-background:#ffffff;[^}]*--brand-primary:#4f46e5[^}]*color-scheme:light\}/);
+  assert.match(css, /:root,\[data-theme="light"\]\{--font-heading:[^}]*--color-background:#ffffff;[^}]*--brand-primary:#4f46e5[^}]*--background:#ffffff;[^}]*color-scheme:light\}/);
   assert.match(css, /@media \(prefers-color-scheme:dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--color-background:#0b0b0d/);
-  assert.match(css, /\[data-theme="light"\]\{/);
   assert.match(css, /\[data-theme="dark"\]\{[^}]*--color-text:#ededef/);
-  assert.match(css, /\.ds-text-h1\{font-family:var\(--text-h1-family\)/);
+  assert.match(css, /\.h1,\.ds-text-h1\{font-family:var\(--text-h1-family\)/);
   assert.match(css, /--space-space-4:16px;/);
-  assert.match(css, /--shadow-md:0 8px 24px -8px #00000033/);
+  assert.match(css, /--space-4:16px;/);
+  assert.match(css, /--shadow-shadow-md:0 8px 24px -8px #00000033/);
+  assert.match(css, /\[data-theme="dark"\]\{[^}]*--shadow-md:0 8px 24px -8px #000000b3/);
+  assert.match(css, /--duration-base:200ms/);
   assert.ok(!css.includes("<"), "no markup in tokens.css");
   // HTML pages get variables only, one theme, no classes that could clash with the page's own.
   const vars = D.tokenVarsFor(t, "dark");
   assert.ok(!vars.includes(".ds-text") && !vars.includes("@media"));
   assert.match(vars, /--color-background:#0b0b0d/);
+  // Aliases are var(--other), re-declared in every theme; a "." is escaped; a style named with a leading digit is a valid class.
+  const r = D.applyTokens(t, {
+    colors: [...t.colors, { name: "link", value: "{primary}" }, { name: "brand.500", value: { light: "oklch(0.6 0.2 260)", dark: "{primary}" } }],
+    spacing: [{ name: "space-1.5", value: "0.375rem" }, { name: "gutter", value: { light: 16, dark: "1.5rem" } }],
+    type: [{ name: "2xl", family: "Inter", size: "1.5rem", lineHeight: 1.2, letterSpacing: "-0.01em", fontStyle: "italic", opticalSize: 32 }],
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  if (!r.ok) return;
+  const c2 = D.tokensCss(r.tokens);
+  assert.match(c2, /:root,\[data-theme="light"\]\{[^}]*--link:var\(--primary\)/);
+  assert.match(c2, /\[data-theme="dark"\]\{[^}]*--link:var\(--primary\)/);
+  assert.match(c2, /--brand\\\.500:oklch\(0\.6 0\.2 260\)/);
+  assert.match(c2, /--space-1\\\.5:0\.375rem/);
+  assert.match(c2, /\[data-theme="dark"\]\{[^}]*--gutter:1\.5rem/);
+  assert.match(c2, /:root,\[data-theme="light"\]\{[^}]*--gutter:16px/);
+  assert.match(c2, /\.\\32 xl,\.ds-text-\\32 xl\{[^}]*font-style:italic;font-variation-settings:'opsz' 32\}/);
+  // The hook for uploaded fonts: @font-face rules go right after the header.
+  const withFaces = D.tokensCss(r.tokens, { fontFaces: '@font-face{font-family:"Brand";src:url(/x.woff2)}' });
+  assert.equal(withFaces.split("\n")[1], '@font-face{font-family:"Brand";src:url(/x.woff2)}');
 });
 
 test("contrast: the WCAG ratio, text pairs checked in every theme, failures reported", () => {
@@ -450,9 +489,11 @@ test("import from aired's own tokens.css: two themes, colours with a value per t
   const colors = change.colors as Array<{ name: string; value: Record<string, string> }>;
   const bg = colors.find((c) => c.name === "aired-bg")!;
   assert.deepEqual(bg.value, { dark: "#0a0a0b", daylight: "#f7f7f8" });
-  assert.equal(colors.find((c) => c.name === "aired-hairline")!.value.dark, "#ffffff14");
+  // Colour functions are kept as written; aired converts them to sRGB only where it computes.
+  assert.equal(colors.find((c) => c.name === "aired-hairline")!.value.dark, "rgba(255, 255, 255, 0.08)");
+  assert.equal(D.colorToHex("rgba(255, 255, 255, 0.08)"), "#ffffff14");
   assert.deepEqual(change.roles, { background: "aired-bg", text: "aired-text-1", primary: "aired-primary", accent: "aired-mark" });
-  assert.ok((change.radii as Array<{ name: string; value: number }>).some((r) => r.name === "aired-radius-xl" && r.value === 16));
+  assert.ok((change.radii as Array<{ name: string; value: number | string }>).some((r) => r.name === "aired-radius-xl" && r.value === "16px"), JSON.stringify(change.radii));
   assert.deepEqual((change.fonts as Record<string, string>).body, "Inter");
   assert.deepEqual((change.fonts as Record<string, string>).mono, "JetBrains Mono");
   const r = D.applyTokens(D.defaultTokens("aired"), change);
@@ -552,7 +593,7 @@ test("ZIP export: fixed layout, every path safe, logos and components included",
   const entries = Z.readZip(zip.body as Uint8Array);
   const tj = JSON.parse(new TextDecoder().decode(entries.find((f) => f.path === "tokens.json")!.data));
   assert.equal(tj.meta.slug, "acme");
-  assert.ok(Array.isArray(tj.colors) && tj.colors[0].value.light);
+  assert.ok(Array.isArray(tj.color.tokens) && tj.color.tokens[0].value.light);
   assert.equal(Z.crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
   for (const bad of ["../x", "/abs", "a/../b", "a\\b", "", "a/./b"]) assert.equal(Z.zipPath(bad), false, bad);
   assert.throws(() => Z.buildZip([{ path: "../x", data: "x" }]), /unsafe/);
@@ -807,4 +848,46 @@ test("the old DELETE /api/brand removes a plain brand kit, but refuses one that 
   assert.equal(refused.status, 409);
   assert.match(refused.body.error.message, /aired brand delete acme --yes/);
   assert.equal((await s.req(OWNER, "GET", "/api/design-systems/acme")).status, 200, "nothing was deleted");
+});
+
+// --- Claude's token grammar through the API, MCP and export ------------------------
+
+test("the API, MCP and export carry the new families: aliases, per-theme radius, type groups and families, other families; a Claude tokens.json goes in and comes out", async () => {
+  const s = setup({ pro: [OWNER] });
+  await s.req(OWNER, "POST", "/api/design-systems", { name: "Acme" });
+  const patched = await s.req(OWNER, "PATCH", "/api/design-systems/acme", {
+    colors: [{ name: "background", value: { light: "#ffffff", dark: "#0b0b0d" } }, { name: "brand-500", value: "oklch(0.55 0.2 265)" }, { name: "primary", value: "{brand-500}" }, { name: "text", value: { light: "#111113", dark: "#ededef" } }],
+    families: { sans: '"Mona Sans", system-ui, sans-serif' },
+    radii: [{ name: "card", value: { light: 12, dark: "16px" } }],
+    extras: [{ key: "motion", tokens: [{ name: "fast", value: "120ms" }] }],
+    type: [{ name: "body", family: "sans", size: "1rem", lineHeight: 1.5 }],
+  });
+  assert.equal(patched.status, 200, JSON.stringify(patched.body));
+  const sys = patched.body.system;
+  assert.deepEqual(sys.tokens.families, [{ key: "sans", stack: '"Mona Sans", system-ui, sans-serif' }]);
+  assert.deepEqual(sys.tokens.radii[0].value, { light: 12, dark: "16px" });
+  assert.deepEqual(sys.tokens.extras, [{ key: "motion", note: "", tokens: [{ name: "fast", value: "120ms", usage: "" }] }]);
+  assert.match(sys.tokens_css, /--primary:var\(--brand-500\)/);
+  assert.ok(Array.isArray(sys.fonts_hrefs) && sys.fonts_hrefs.some((h: string) => h.includes("family=Mona+Sans&")), JSON.stringify(sys.fonts_hrefs));
+  assert.match(sys.settings.colors.primary, /^#[0-9a-f]{6}$/, "the brand kit shape stays hex");
+  // A bad value is refused, naming its field.
+  const bad = await s.req(OWNER, "PATCH", "/api/design-systems/acme", { colors: [{ name: "a", value: "{nope}" }] });
+  assert.equal(bad.status, 400);
+  // The exported tokens.json is Claude's grammar, and importing it makes the same system.
+  const zip = await s.req(OWNER, "GET", "/api/design-systems/acme/export");
+  const tj = JSON.parse(new TextDecoder().decode(Z.readZip(zip.body as Uint8Array).find((f) => f.path === "tokens.json")!.data));
+  assert.deepEqual(Object.keys(tj).sort(), ["color", "meta", "motion", "radius", "shadow", "spacing", "type"]);
+  assert.deepEqual(tj.radius.tokens[0], { name: "card", value: { light: 12, dark: "16px" } });
+  const imported = await s.req(OWNER, "POST", "/api/design-systems/import", { text: JSON.stringify(tj), name: "Copy" });
+  assert.equal(imported.status, 201, JSON.stringify(imported.body));
+  assert.deepEqual(imported.body.notes, []);
+  for (const k of ["colors", "families", "radii", "extras", "type", "roles"]) assert.deepEqual(imported.body.system.tokens[k], sys.tokens[k], k);
+  // MCP: set_design_system takes a whole Claude tokens.json; get_design_system tells agents about the families.
+  const call = await s.mcp(OWNER);
+  const set = await call("set_design_system", { slug: "acme", tokens_json: { color: { themes: [{ id: "light", name: "Light" }], tokens: [{ name: "background", value: "#fff" }, { name: "ink", value: "#111" }] }, opacity: { tokens: [{ name: "muted", value: 0.6 }] } } });
+  assert.ok(!set.isError, JSON.stringify(set.content));
+  const got = await call("get_design_system", { slug: "acme" });
+  assert.match(got.content[0]!.text, /Every token is --<name>/);
+  assert.match(got.content[0]!.text, /opacity: "muted" 0\.6/);
+  assert.deepEqual(got.structuredContent!.system.tokens.themes, [{ id: "light", name: "Light" }]);
 });
