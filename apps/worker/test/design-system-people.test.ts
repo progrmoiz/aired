@@ -341,7 +341,7 @@ test("the book: a fresh nonce for one first-party script, fetches only to its co
   assert.notEqual(nonce, /script-src 'nonce-([^']+)'/.exec(b.headers.get("Content-Security-Policy")!)![1], "a new nonce each response");
   assert.ok(!csp.includes("unsafe-eval") && !/script-src[^;]*unsafe-inline/.test(csp));
   assert.match(csp, new RegExp(`connect-src https://aired\\.sh/ds/${id}/comments/(;|$)`));
-  assert.match(a.body, new RegExp(`<script src="/ds/assets/book\\.js" nonce="${nonce.replace(/[+/=]/g, (c) => `\\${c}`)}" defer></script>`));
+  assert.match(a.body, new RegExp(`<script src="/ds/assets/book\\.js\\?v=[a-z0-9]+" nonce="${nonce.replace(/[+/=]/g, (c) => `\\${c}`)}" defer></script>`));
   assert.ok(!/ on[a-z]+="/i.test(a.body), "no inline handlers");
   // The owner's words can't close the JSON block.
   assert.equal((a.body.match(/<\/script>/g) ?? []).length, 3, "only the two JSON blocks and the script tag close");

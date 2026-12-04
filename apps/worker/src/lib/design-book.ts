@@ -25,6 +25,7 @@
 import { escapeHtml, renderMarkdown } from "./doc-render.ts";
 import { categoryOf, encodePath, groupsInOrder, labelOf, sectionLabel, uploadedFamilies, type AssetGroup, type DsFile } from "./ds-files.ts";
 import { isDark, type LogoRef } from "./brand-kit.ts";
+import { autoCoverHtml, COVER_CSS } from "./design-cover.ts";
 import {
   backgroundOf,
   colorGroups,
@@ -159,6 +160,12 @@ const e = escapeHtml;
 /** A theme's column title: its name, and its id under it only when that says something more ("Light", not "Light light"). */
 const themeHead = (th: { id: string; name: string }) => `${e(th.name)}${th.id.toLowerCase() === th.name.toLowerCase() ? "" : `<span class="sub">${e(th.id)}</span>`}`;
 
+/** A font reference as people say it: a family key's first font ("sans" → "Inter"), or the name as written. */
+function fontLabel(t: SystemTokens, ref: string): string {
+  const fam = t.families.find((f) => f.key === ref);
+  return ((fam?.stack ?? ref).split(",")[0] ?? ref).replace(/["']/g, "").trim() || ref;
+}
+
 const NAV = [
   ["overview", "Overview"],
   ["colors", "Colors"],
@@ -183,18 +190,12 @@ function badge(ratio: number): string {
   return `<span class="cr ${cls}" title="Contrast on this theme's background">${ratio >= 4.5 ? "✓ " : ""}${ratio.toFixed(1)}:1</span>`;
 }
 
-function cover(t: SystemTokens, themeId: string): string {
-  const pick = [t.roles.primary, t.roles.accent, t.roles.text, ...t.colors.map((c) => c.name)]
-    .filter((n, i, all): n is string => n !== null && all.indexOf(n) === i)
-    .map((n) => colorIn(t, n, themeId))
-    .filter((v): v is string => v !== null && v.length === 7)
-    .filter((v, i, all) => all.indexOf(v) === i && v !== backgroundOf(t, themeId))
-    .slice(0, 4);
-  const bg = backgroundOf(t, themeId);
-  const blocks = pick.map((hex, i) => `<span class="blk b${i}" style="background:${hex}"></span>`).join("");
-  return `<div class="cover" style="background:${bg};color:${colorIn(t, t.roles.text, themeId)?.slice(0, 7) ?? (isDark(bg) ? "#ededef" : "#111113")}">
-<div class="cover-name" style="font-family:${e(familyStackOf(t, t.fonts.heading))}">${e(t.name)}</div>
-<div class="cover-blocks">${blocks}</div></div>`;
+/** The automatic cover (lib/design-cover.ts), with the logo that suits this theme's ground. */
+export function bookAutoCover(input: Pick<BookInput, "tokens" | "readme" | "logo" | "key" | "systemId" | "version">, themeId: string): string {
+  const dark = isDark(backgroundOf(input.tokens, themeId));
+  const variant = dark ? "dark" : "light";
+  const ref = input.logo[variant];
+  return autoCoverHtml({ tokens: input.tokens, themeId, readme: input.readme, logoSrc: ref !== null ? logoHref(input as BookInput, variant, ref) : null });
 }
 
 /** A colour's cell in one theme: its swatch (sRGB, aliases followed) on the theme's background, its value as written, and a contrast badge where that matters. */
@@ -216,7 +217,7 @@ function colorsSection(t: SystemTokens): string {
   const names = new Set(t.colors.map((c) => c.name));
   let rows = "";
   for (const g of colorGroups(t)) {
-    rows += `<tr class="grp"><td colspan="${t.themes.length + 1}">${e(g.name)}${g.fromStem ? ` <span class="sub">by name</span>` : ""}</td></tr>`;
+    rows += `<tr class="grp"><td colspan="${t.themes.length + 1}">${e(g.name)}${g.fromStem ? ` <span class="sub">· grouped by name</span>` : ""}</td></tr>`;
     for (const c of g.colors) {
       const roles = (Object.entries(t.roles) as Array<[string, string | null]>).filter(([, v]) => v === c.name).map(([k]) => `<span class="role">${e(k)}</span>`).join("");
       // Text colours and primary: contrast on the background; on-<x>: contrast on <x>.
@@ -237,7 +238,7 @@ function colorsSection(t: SystemTokens): string {
 const SAMPLE_TEXT = "The quick brown fox jumps over the lazy dog";
 
 function typeSection(t: SystemTokens): string {
-  const fontsLine = `Headings in <b>${e(t.fonts.heading)}</b>, body in <b>${e(t.fonts.body)}</b>, code in <b>${e(t.fonts.mono)}</b>.`;
+  const fontsLine = `Headings in <b>${e(fontLabel(t, t.fonts.heading))}</b>, body in <b>${e(fontLabel(t, t.fonts.body))}</b>, code in <b>${e(fontLabel(t, t.fonts.mono))}</b>.`;
   const families = t.families.length === 0 ? "" : `<h3>Font families</h3><div class="tbl"><table class="colors"><tbody>${t.families.map((f) => `<tr data-anchor="${e(f.key)}"><td><div class="tok">${e(f.key)}</div><code class="sub">--font-${e(f.key)}</code></td><td><span class="fam" style="font-family:${e(f.stack)}">Aa Bb Cc 0123</span><div class="use"><code>${e(f.stack)}</code></div></td></tr>`).join("")}</tbody></table></div>`;
   const files = t.fontFiles.length === 0 ? "" : `<h3>Font files</h3><ul class="checks">${t.fontFiles.map((f) => `<li><b>${e(f.family)}</b> · ${e(f.weight)} · ${e(f.style)} <code class="sub">${e(f.file)}</code></li>`).join("")}</ul>`;
   if (t.type.length === 0) return `<section id="typography"><h2>Typography</h2><p class="lede">${fontsLine} No type styles yet.</p>${families}${files}</section>`;
@@ -250,8 +251,8 @@ function typeSection(t: SystemTokens): string {
       .map((s) => {
         const stack = familyStackOf(t, s.family);
         const style = `font-family:${e(stack)};font-size:${e(lengthCss(s.size))};font-weight:${weightCss(s.weight)};line-height:${e(lineHeightCss(s.lineHeight))};letter-spacing:${e(s.letterSpacing)}${s.fontStyle === "italic" ? ";font-style:italic" : ""}${s.opticalSize !== null ? `;font-variation-settings:'opsz' ${s.opticalSize}` : ""}`;
-        const meta = [`line ${e(lineHeightCss(s.lineHeight))}`, `tracking ${e(s.letterSpacing)}`, ...(s.fontStyle === "italic" ? ["italic"] : []), ...(s.opticalSize !== null ? [`opsz ${s.opticalSize}`] : [])].join(" · ");
-        return `<div class="type-row" data-anchor="${e(s.name)}"><div class="type-meta"><div class="tok">${e(s.name)}</div><span class="chip">${e(s.family)} · ${e(lengthCss(s.size))} · ${e(String(s.weight))}</span><div class="sub">${meta}</div>${s.usage !== "" ? `<div class="use">${e(s.usage)}</div>` : ""}</div>
+        const meta = [e(fontLabel(t, s.family)), e(lengthCss(s.size)), e(String(s.weight)), `line ${e(lineHeightCss(s.lineHeight))}`, `tracking ${e(s.letterSpacing)}`, ...(s.fontStyle === "italic" ? ["italic"] : []), ...(s.opticalSize !== null ? [`opsz ${s.opticalSize}`] : [])].join(" · ");
+        return `<div class="type-row" data-anchor="${e(s.name)}"><div class="type-meta"><div class="tok">${e(s.name)}</div><div class="spec">${meta}</div>${s.usage !== "" ? `<div class="use">${e(s.usage)}</div>` : ""}</div>
 <div class="type-sample" style="${style}">${e(s.sample || SAMPLE_TEXT)}</div></div>`;
       })
       .join("");
@@ -326,7 +327,9 @@ function scaleSections(t: SystemTokens): string {
 /** A component README for its card: a leading "# <Name>" isn't repeated; raw HTML is off. */
 function componentReadme(name: string, readme: string): string {
   const text = readme.replace(/^\s*#\s+(.{1,80})\n/, (m, title: string) => (title.trim().toLowerCase() === name.toLowerCase() ? "" : m));
-  return text.trim() === "" ? "" : `<div class="readme comp-readme">${renderMarkdown(text)}</div>`;
+  // Headings get the component in their id ("button-props"), so eleven READMEs don't share one "props" anchor.
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return text.trim() === "" ? "" : `<div class="readme comp-readme">${renderMarkdown(text).replace(/<(h[1-6]) id="/g, `<$1 id="${slug}-`)}</div>`;
 }
 
 function copyBlock(label: string, text: string): string {
@@ -412,14 +415,17 @@ function logoTile(input: BookInput, variant: "light" | "dark"): string {
   const ref = input.logo[variant];
   if (ref === null) return "";
   const bg = variant === "light" ? "#ffffff" : "#0b0b0d";
-  return `<figure class="tile" style="background:${bg}" data-anchor="Logo for ${variant} backgrounds"><div class="tile-media"><img src="${logoHref(input, variant, ref)}" alt="${e(input.tokens.name)} logo for ${variant} backgrounds"></div><figcaption>Logo · ${variant} backgrounds <span class="sub">${e(ref.type.slice(6))}</span></figcaption></figure>`;
+  return `<figure class="tile" data-anchor="Logo for ${variant} backgrounds"><div class="tile-media" style="background:${bg}"><img src="${logoHref(input, variant, ref)}" alt="${e(input.tokens.name)} logo for ${variant} backgrounds"></div><figcaption>Logo · ${variant} backgrounds <span class="sub">${e(ref.type.slice(6))}</span></figcaption></figure>`;
 }
+
+/** A file made for dark grounds by its name (logo-dark.svg, mark-white.png): drawn on a dark tile so it shows. */
+const DARK_FILE = /(^|[-_.])(dark|white|inverse|on-dark|reversed)([-_.]|$)/i;
 
 function assetTile(input: BookInput, f: DsFile): string {
   const cat = categoryOf(f.type);
   const name = e(baseName(f.path));
   const cap = `<figcaption>${name} <span class="sub">${e(labelOf(f.type))} · ${size(f.size)}</span></figcaption>`;
-  if (cat === "image") return `<figure class="tile" data-anchor="${name}"><div class="tile-media checker"><img src="${fileHref(input, f)}" alt="${name}" loading="lazy"></div>${cap}</figure>`;
+  if (cat === "image") return `<figure class="tile" data-anchor="${name}"><div class="tile-media checker${DARK_FILE.test(baseName(f.path)) ? " on-dark" : ""}"><img src="${fileHref(input, f)}" alt="${name}" loading="lazy"></div>${cap}</figure>`;
   if (cat === "video") return `<figure class="tile" data-anchor="${name}"><div class="tile-media"><video controls preload="metadata" src="${fileHref(input, f)}"></video></div>${cap}</figure>`;
   return "";
 }
@@ -438,7 +444,7 @@ function assetsSection(input: BookInput, store: BookStore): string {
     const tiles = (isLogos ? logos : "") + list.map((f) => assetTile(input, f)).join("");
     const rows = list.filter((f) => categoryOf(f.type) !== "image" && categoryOf(f.type) !== "video");
     blocks.push(`<div class="agroup"><h3>${e(g.name)} <span class="sub">${list.length + (isLogos ? (input.logo.light ? 1 : 0) + (input.logo.dark ? 1 : 0) : 0)}</span></h3>
-${g.readme !== null ? `<div class="greadme">${renderMarkdown(g.readme)}</div>` : ""}
+${g.readme !== null && withoutTitle(g.readme).trim() !== "" ? `<div class="greadme">${renderMarkdown(withoutTitle(g.readme))}</div>` : ""}
 ${tiles !== "" ? `<div class="tiles t-${g.tile}">${tiles}</div>` : ""}
 ${rows.length > 0 ? `<ul class="files dl">${rows.map((f) => `<li><a href="${fileHref(input, f)}" download>${e(baseName(f.path))}</a><span class="sub">${e(labelOf(f.type))} · ${size(f.size)}</span></li>`).join("")}</ul>` : ""}</div>`);
   }
@@ -516,7 +522,7 @@ function sectionsHtml(store: BookStore): string {
 
 function overviewCover(input: BookInput, store: BookStore, themeId: string): string {
   const c = store.files.find((f) => f.kind === "cover");
-  if (c === undefined) return cover(input.tokens, themeId);
+  if (c === undefined) return bookAutoCover(input, themeId);
   return `<div class="cover cover-img"><img src="${fileHref(input, c)}" alt="${e(input.tokens.name)} cover"></div>`;
 }
 
@@ -533,14 +539,14 @@ export function bookHtml(input: BookInput): string {
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <title>${e(t.name)} · design system · aired</title>
 ${fonts.map((href) => `<link rel="stylesheet" href="${href}">`).join("")}
-<style>${BOOK_CSS}${input.people ? PEOPLE_CSS : ""}${store.faces !== "" ? `\n${store.faces}` : ""}</style>
+<style>${BOOK_CSS}${COVER_CSS}${input.people ? PEOPLE_CSS : ""}${store.faces !== "" ? `\n${store.faces}` : ""}</style>
 ${input.people ? scriptTags(input.people, searchIndex({ tokens: t, components: input.components, live: input.live?.items ?? [], logo: input.logo, sections: menuItems(input, store).map(([id, label]) => [id, label] as const), files: store.files.map((f) => ({ path: f.path, kind: f.kind, group: f.group, family: f.meta.family ?? null })) })) : ""}</head>
 <body>
 <header class="top"><a class="home" href="/">aired</a><span class="crumb">Design systems</span><span class="crumb">${e(t.name)}</span>
 <span class="grow"></span>${input.editing === "code" ? `<span class="chip" title="Kept in a repository; edit it there">Synced from code</span>` : ""}${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${SHARE_CHIP[input.share]}</span>
 ${input.people ? headerExtras(input.people) : ""}${input.editHref ? `<a class="btn" href="${e(input.editHref)}">Edit in dashboard</a>` : input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip${vParam(input, "?")}" download>Export ZIP</a></header>
 ${banners(input)}
-<div class="wrap"><nav class="side">${input.people ? searchBox() : ""}<div class="themes"><span class="sub">Theme</span>${themes}</div>${nav(input, store)}${input.people ? navComments(input.people) : ""}</nav>
+<div class="wrap"><nav class="side">${input.people ? searchBox() : ""}<div class="themes"><span class="sub">Theme</span>${themes}</div><div class="links">${nav(input, store)}${input.people ? navComments(input.people) : ""}</div></nav>
 <main>
 <section id="overview">${overviewCover(input, store, theme.id)}<div class="meta"><code>${e(input.slug)}</code> · ${changeLine(input)} · publish with <code>--brand ${e(input.slug)}</code></div><article class="readme">${readme}</article></section>
 ${sectionsHtml(store)}
@@ -555,27 +561,27 @@ ${input.people ? commentsSection(input.people) : ""}
 }
 
 const BOOK_CSS = `
-:root{--bg:#f7f7f8;--panel:#fff;--line:#e4e4e7;--text:#111113;--muted:#5b5b63;--soft:#f1f1f3;--mark:#1971c2;color-scheme:light}
+:root{--bg:#f7f7f8;--panel:#fff;--line:#e4e4e7;--text:#111113;--muted:#5b5b63;--soft:#f1f1f3;--mark:#1971c2;--ease:cubic-bezier(.23,1,.32,1);color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--bg:#0a0a0b;--panel:#111113;--line:#26262a;--text:#ededef;--muted:#a1a1a6;--soft:#18181b;--mark:#4dabf7;color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:inherit}code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 .top{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
 .home{font-weight:700;text-decoration:none}.crumb{color:var(--muted)}.crumb::before{content:"/";margin-right:10px;opacity:.5}.grow{flex:1}
-.chip{display:inline-block;padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--muted);white-space:nowrap}.chip.strong{color:var(--mark);border-color:var(--mark)}
-.btn{padding:6px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none;font-size:13px;background:var(--soft)}
+.chip{display:inline-block;padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--muted);white-space:nowrap}.chip.strong{color:var(--text);background:var(--soft)}
+.btn{display:inline-flex;align-items:center;padding:6px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none;font-size:13px;line-height:1.4;background:var(--panel);color:var(--text);cursor:pointer;white-space:nowrap;transition:transform 160ms var(--ease),background-color 150ms ease}
+.btn:active{transform:scale(.97)}@media (hover:hover) and (pointer:fine){.btn:hover{background:var(--soft)}}
+.btn:focus-visible,.side a:focus-visible,.pill:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
 .wrap{display:grid;grid-template-columns:200px 1fr;max-width:1180px;margin:0 auto}
 .side{position:sticky;top:57px;align-self:start;display:flex;flex-direction:column;gap:2px;padding:24px 12px}
-.side a{padding:6px 10px;border-radius:8px;text-decoration:none}.side a:hover{background:var(--soft)}
+.links{display:flex;flex-direction:column;gap:2px}.side a{padding:6px 10px;border-radius:8px;text-decoration:none}@media (hover:hover) and (pointer:fine){.side a:hover{background:var(--soft)}}
 .themes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px}.pill{padding:3px 9px!important;border:1px solid var(--line);font-size:12px}.pill.on{background:var(--text);color:var(--bg);border-color:var(--text)}
 main{padding:24px 28px 120px;min-width:0}section{margin-bottom:56px;scroll-margin-top:72px}
 h2{font-size:22px;margin:0 0 6px;letter-spacing:-.01em}h3{font-size:15px;margin:28px 0 8px}.lede{color:var(--muted);margin:0 0 16px}
 .sub{color:var(--muted);font-size:12px;margin-left:6px}
-.cover{display:grid;grid-template-columns:1fr 1fr;min-height:260px;border-radius:16px;overflow:hidden;border:1px solid var(--line)}
-.cover-name{align-self:end;padding:32px;font-size:44px;font-weight:700;letter-spacing:-.02em;line-height:1.05;overflow-wrap:anywhere}
-.cover-blocks{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}.blk{display:block}.blk.b0{grid-row:span 2}
+.cover{border-radius:16px;overflow:hidden;border:1px solid var(--line)}
 .meta{color:var(--muted);margin:10px 2px 20px}
 .readme{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 28px 18px;max-width:760px}.readme h1{font-size:26px}.readme h2{font-size:19px;margin-top:22px}
-.readme img{max-width:100%}.readme pre{overflow:auto;background:var(--soft);padding:12px;border-radius:8px}.readme table{border-collapse:collapse}.readme td,.readme th{border:1px solid var(--line);padding:6px 10px}
+.readme img{max-width:100%}.readme table{display:block;max-width:100%;overflow-x:auto}.readme pre{overflow:auto;background:var(--soft);padding:12px;border-radius:8px}.readme table{border-collapse:collapse}.readme td,.readme th{border:1px solid var(--line);padding:6px 10px}
 .tbl{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px}
 table.colors{border-collapse:collapse;width:100%}.colors th,.colors td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 .colors th{font-size:12px;color:var(--muted);font-weight:600}.colors tr.grp td{background:var(--soft);font-weight:600;font-size:12px;color:var(--muted);padding:6px 14px}
@@ -583,8 +589,8 @@ table.colors{border-collapse:collapse;width:100%}.colors th,.colors td{padding:1
 .role{margin-left:6px;padding:0 6px;border-radius:4px;background:var(--soft);color:var(--mark);font:600 11px system-ui}
 .sw-wrap{display:inline-flex;padding:3px;border-radius:7px;border:1px solid var(--line);vertical-align:middle;margin-right:8px}.sw{display:block;width:26px;height:26px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(127,127,127,.25)}
 .cr{display:inline-block;margin-left:8px;padding:1px 6px;border-radius:5px;font-size:11px;font-weight:600}.cr.ok{background:#dcfce7;color:#166534}.cr.mid{background:#fef3c7;color:#92400e}.cr.low{background:#fee2e2;color:#991b1b}
-.checks{list-style:none;padding:0;margin:0;display:grid;gap:4px}.checks li{padding:6px 10px;background:var(--panel);border:1px solid var(--line);border-radius:8px}.checks .pass span:first-child{color:#16a34a}.checks .fail span:first-child{color:#dc2626}
-.type-row{display:grid;grid-template-columns:220px 1fr;gap:18px;align-items:center;padding:16px 0;border-bottom:1px solid var(--line)}.type-sample{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.checks{list-style:none;padding:0;margin:0;display:grid;gap:4px;grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr))}.checks li{padding:6px 10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:13px;min-width:0;overflow-wrap:anywhere}.checks .pass span:first-child{color:#16a34a}.checks .fail span:first-child{color:#dc2626}
+.type-row{display:grid;grid-template-columns:240px minmax(0,1fr);gap:20px;align-items:center;padding:18px 0;border-bottom:1px solid var(--line)}.spec{color:var(--muted);font-size:12.5px;margin-top:3px;font-variant-numeric:tabular-nums}.type-meta .use{margin-top:6px}.type-sample{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scale-row{display:grid;grid-template-columns:220px 1fr;gap:18px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
 .scale .scale-cell{display:flex;align-items:center;min-height:56px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);margin-bottom:6px}.tgrp{color:var(--muted);text-transform:none}
 .fam{font-size:22px}.op{display:inline-block;width:56px;height:32px;border-radius:6px;background:var(--mark)}
@@ -601,11 +607,11 @@ table.colors{border-collapse:collapse;width:100%}.colors th,.colors td{padding:1
 .tile{margin:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);display:flex;flex-direction:column;min-width:0}
 .tile-media{display:flex;align-items:center;justify-content:center;padding:16px;aspect-ratio:4/3}.t-l .tile-media{aspect-ratio:auto;min-height:200px}.t-xs .tile-media{padding:8px;aspect-ratio:1}
 .tile-media img{max-width:100%;max-height:100%;object-fit:contain}.t-l .tile-media img{max-height:480px}.tile-media video{width:100%;max-height:100%;border-radius:6px;background:#000}
-.checker{background:repeating-conic-gradient(rgba(127,127,127,.12) 0 25%,transparent 0 50%) 0 0/16px 16px}
+.checker{background:repeating-conic-gradient(rgba(127,127,127,.12) 0 25%,transparent 0 50%) 0 0/16px 16px}.checker.on-dark{background:#18181b repeating-conic-gradient(rgba(255,255,255,.06) 0 25%,transparent 0 50%) 0 0/16px 16px}
 .tile figcaption{font-size:12px;padding:8px 10px;border-top:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-xs figcaption{display:none}
 .fonts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}.font-card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel)}.specimen{font-size:26px;line-height:1.2;margin-bottom:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .comp.live .comp-head .grow{flex:1}.frame-wrap{position:relative}.frame-failed{display:flex;align-items:center;justify-content:center;min-height:72px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:13px}
-.comp-readme{border:0;padding:4px 2px 0;background:none;max-width:none}.comp-readme h2{font-size:16px}.props-tbl{margin-top:10px}
+.comp-readme{border:0;padding:4px 2px 0;background:none;max-width:none}.comp-readme h2{font-size:16px}.props-tbl{margin-top:10px;overflow-x:auto}
 table.props{border-collapse:collapse;width:100%;font-size:13px}.props th,.props td{padding:7px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.props th{font-size:12px;color:var(--muted);font-weight:600}
 details.use{margin-top:10px}details.use summary{cursor:pointer;font-weight:600;font-size:13px}.usage{margin-top:8px}.usage-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
 .usage pre{margin:0;overflow:auto;background:var(--soft);padding:10px 12px;border-radius:8px;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -616,5 +622,5 @@ details.use{margin-top:10px}details.use summary{cursor:pointer;font-weight:600;f
 .fname{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;overflow-wrap:anywhere}.sub.nomargin{margin-left:0}
 .banner{max-width:1180px;margin:12px auto 0;padding:10px 16px;border-radius:10px;font-size:13px}.banner.ci{background:#fff4e6;color:#a34700}.banner.ver{background:#e7f5ff;color:#1864ab}.banner a{font-weight:600}
 @media (prefers-color-scheme:dark){.banner.ci{background:#3b2410;color:#ffc078}.banner.ver{background:#0f2a40;color:#a5d8ff}}
-@media (max-width:820px){.banner{margin:12px 16px 0}.wrap{grid-template-columns:1fr}.side{position:static;flex-direction:row;flex-wrap:wrap}.cover{grid-template-columns:1fr}.type-row,.scale-row{grid-template-columns:1fr}}
+@media (max-width:820px){.banner{margin:12px 16px 0}.wrap{grid-template-columns:1fr}.side{position:static;padding:14px 16px 4px;min-width:0}.links{flex-direction:row;overflow-x:auto;margin:0 -16px;padding:0 16px 6px;scrollbar-width:none;white-space:nowrap}.links::-webkit-scrollbar{display:none}.side a.sub-item{display:none}main{padding:16px 16px 96px}.top{position:static;padding:10px 16px;gap:8px}.crumb{display:none}.type-row,.scale-row{grid-template-columns:1fr}}
 `;

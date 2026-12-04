@@ -497,7 +497,7 @@ test("MCP: get_design_system lists files, fonts and fenced sections; upload and 
 
 test("the book draws a system with no store the way it did; timing: path checks and section titles are linear", () => {
   const html = bookHtml({ key: "k".repeat(16), slug: "acme", tokens: defaultTokens("Acme"), readme: "# Hi", components: [], logo: { light: null, dark: null }, systemId: "s".repeat(16), isDefault: true, owner: false, share: "link", updatedAt: 0 });
-  assert.match(html, /class="cover"/);
+  assert.match(html, /class="cover[ "]/);
   assert.match(html, /href="#files">Files <span class="sub">0<\/span>/);
   fastEnough(500, () => F.sectionTitle("#".repeat(60_000) + "\n" + " ".repeat(60_000) + "\n# " + "#".repeat(60_000)));
   fastEnough(500, () => F.checkPath("assets/" + "a ".repeat(100_000)));

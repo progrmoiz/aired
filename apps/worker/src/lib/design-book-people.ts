@@ -24,6 +24,7 @@
  * No runtime imports besides escaping, so tests load it directly.
  */
 
+import { BOOK_JS_VERSION } from "./design-book-script.ts";
 import { escapeHtml } from "./doc-render.ts";
 import type { DsThreadOut } from "./design-comments.ts";
 import type { SystemLevel } from "./design-people.ts";
@@ -236,14 +237,14 @@ export function commentsSection(p: BookPeople): string {
   const open = p.threads.filter((t) => t.status === "open").length;
   const resolved = p.threads.length - open;
   const who = canComment(p)
-    ? `Point at a colour, type style, component or section with its comment button, or comment on the whole book.`
+    ? `Leave a note on a colour, type style, component or section, or on the whole book. Agents can read and answer them.`
     : p.viaLink
       ? `Anyone with the link can read comments. Only people the owner invited can add them.`
       : `Sign in to comment.`;
   return `<section id="comments" class="ds-comments"><h2>Comments</h2>
 <p class="lede"><span id="ds-cm-lede">${open} open · ${resolved} resolved.</span> ${e(who)}</p>
 <div class="cm-bar" id="ds-cm-bar" hidden><div class="seg" role="group" aria-label="Show"><button type="button" data-filter="open" class="on">Open</button><button type="button" data-filter="resolved">Resolved</button><button type="button" data-filter="all">All</button></div>${canComment(p) ? `<button type="button" class="btn" id="ds-cm-new">New comment</button>` : ""}</div>
-<ol class="threads" id="ds-threads">${p.threads.map(threadHtml).join("") || `<li class="empty">No comments yet.</li>`}</ol>
+<ol class="threads" id="ds-threads">${p.threads.map(threadHtml).join("") || `<li class="empty"><b>No comments yet</b><span>${canComment(p) ? "Hover over any colour, type style, component or asset and press its comment button, or start one about the whole book." : "Comments people leave on this book show up here."}</span></li>`}</ol>
 ${canComment(p) ? `<noscript><p class="lede">Turn on JavaScript to add a comment.</p></noscript>` : ""}</section>`;
 }
 
@@ -259,13 +260,13 @@ export function scriptTags(p: BookPeople, index: SearchItem[]): string {
   };
   return `<script type="application/json" id="ds-config">${jsonForScript(config)}</script>
 <script type="application/json" id="ds-index">${jsonForScript(index)}</script>
-<script src="/ds/assets/book.js" nonce="${e(p.nonce)}" defer></script>`;
+<script src="/ds/assets/book.js?v=${BOOK_JS_VERSION}" nonce="${e(p.nonce)}" defer></script>`;
 }
 
 /** Styles for everything above, added after the book's own. */
 export const PEOPLE_CSS = `
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.ico{width:15px;height:15px;vertical-align:-3px;margin-right:6px}.btn.ghost{background:transparent}.count{margin-left:6px;padding:0 6px;border-radius:999px;background:var(--mark);color:#fff;font-size:11px;font-weight:600}
+.ico{width:15px;height:15px;vertical-align:-3px;margin-right:6px}.count{margin-left:6px;padding:0 6px;border-radius:999px;background:var(--mark);color:#fff;font-size:11px;font-weight:600}
 .ask{position:relative}.ask summary{list-style:none;cursor:pointer}.ask summary::-webkit-details-marker{display:none}
 .ask-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:5;width:320px;max-width:calc(100vw - 32px);display:grid;gap:6px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.14)}
 .ask-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;border:0;background:transparent;color:inherit;font:inherit;text-decoration:none;cursor:pointer;text-align:left}.ask-item:hover{background:var(--soft)}
@@ -276,12 +277,13 @@ export const PEOPLE_CSS = `
 .ds-results{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:4;list-style:none;margin:0;padding:4px;max-height:60vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.14)}
 .ds-results li{padding:6px 8px;border-radius:6px;cursor:pointer;display:grid;gap:1px}.ds-results li[aria-selected=true],.ds-results li:hover{background:var(--soft)}.ds-results .k{font-size:11px;color:var(--muted)}.ds-results .v{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ds-hit{outline:2px solid var(--mark);outline-offset:4px;border-radius:6px}
-.pin{display:inline-flex;align-items:center;gap:3px;margin-left:8px;padding:1px 6px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font:600 11px system-ui;cursor:pointer;vertical-align:middle}.pin .ico{margin:0;width:12px;height:12px}.pin.has{color:var(--mark);border-color:var(--mark)}
+.pin{display:inline-flex;align-items:center;justify-content:center;gap:3px;margin-left:8px;min-width:22px;height:20px;padding:0 6px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted);font:600 11px system-ui;cursor:pointer;vertical-align:middle;transition:opacity 150ms ease,transform 160ms var(--ease,ease)}.pin .ico{margin:0;width:12px;height:12px}.pin.has{color:var(--mark);border-color:var(--mark)}.pin:active{transform:scale(.94)}.pin:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+@media (hover:hover) and (pointer:fine){.pin:not(.has){opacity:0}[data-anchor]:hover .pin,[data-anchor]:focus-within .pin,h2:hover .pin,.pin:focus-visible{opacity:1}}
 .threads{list-style:none;padding:0;margin:0;display:grid;gap:10px}.thread{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}.thread.resolved{opacity:.7}.thread p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .th-where{font-size:12px;color:var(--muted);margin-bottom:4px}.th-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.th-meta{font-size:12.5px}.th-meta time{color:var(--muted);margin-left:6px}
-.replies{list-style:none;margin:8px 0 0;padding:0 0 0 12px;border-left:2px solid var(--line);display:grid;gap:6px}.th-actions{display:flex;gap:6px;margin-top:8px}.th-actions button{font:inherit;font-size:12px;padding:3px 9px;border:1px solid var(--line);border-radius:7px;background:var(--soft);color:inherit;cursor:pointer}
+.replies{list-style:none;margin:8px 0 0;padding:0 0 0 12px;border-left:2px solid var(--line);display:grid;gap:6px}.th-actions{display:flex;gap:6px;margin-top:8px}.th-actions button{font:inherit;font-size:12px;padding:3px 9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:inherit;cursor:pointer;transition:transform 160ms var(--ease,ease)}.th-actions button:active,.seg button:active{transform:scale(.97)}
 .cm-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}.seg{display:inline-flex;gap:2px;padding:3px;background:var(--soft);border-radius:9px}.seg button{border:0;background:transparent;color:inherit;font:inherit;font-size:12.5px;padding:4px 10px;border-radius:7px;cursor:pointer}.seg button.on{background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .composer{display:grid;gap:8px;margin:0 0 14px;padding:12px;background:var(--panel);border:1px solid var(--mark);border-radius:12px}.composer textarea,.composer input{width:100%;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit}.composer .row{display:flex;gap:8px;flex-wrap:wrap}.composer .row input{flex:1;min-width:140px}.composer .err{color:#dc2626;font-size:12.5px;margin:0}.composer .where{font-size:12px;color:var(--muted)}
-.empty{color:var(--muted)}
+.empty{color:var(--muted)}.threads .empty{display:grid;gap:4px;padding:28px 20px;text-align:center;background:var(--panel);border:1px dashed var(--line);border-radius:12px}.threads .empty b{color:var(--text);font-size:14px}.threads .empty span{max-width:46ch;margin:0 auto}
 @media (max-width:820px){.top{flex-wrap:wrap}.ask-menu{right:auto;left:0}}
 `;

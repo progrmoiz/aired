@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { setupApi } from "./helpers/api-app.ts";
 import { assertLinear, fastEnough, repeatTo } from "./helpers/growth.ts";
 
+const { BOOK_JS_VERSION } = await import("../src/lib/design-book-script.ts");
 const L = await import("../src/lib/design-components.ts");
 const Z = await import("../src/lib/design-zip.ts");
 const S = await import("../src/lib/brand-store.ts");
@@ -432,7 +433,7 @@ test("the brand book lists live components by group with sandboxed previews, REA
   const nonce = /script-src 'nonce-([^']+)'/.exec(csp)![1]!;
   const scripts = [...(page.body as string).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
   // One CSP, one nonce: the book's people script (search, comments, Ask) and the frame script, plus two JSON blocks that never run.
-  assert.deepEqual(scripts, ['<script type="application/json" id="ds-config">', '<script type="application/json" id="ds-index">', `<script src="/ds/assets/book.js" nonce="${nonce}" defer>`, `<script nonce="${nonce}">`], "the book's only scripts are aired's own, by one nonce");
+  assert.deepEqual(scripts, ['<script type="application/json" id="ds-config">', '<script type="application/json" id="ds-index">', `<script src="/ds/assets/book.js?v=${BOOK_JS_VERSION}" nonce="${nonce}" defer>`, `<script nonce="${nonce}">`], "the book's only scripts are aired's own, by one nonce");
   assert.equal(csp.match(/script-src/g)!.length, 1, "one script-src");
   assert.match(page.body, /<iframe class="comp-frame" data-live sandbox="allow-scripts" loading="lazy" referrerpolicy="no-referrer" title="Button preview" style="height:88px" src="\/ds\/[A-Za-z0-9]+\/live\/Button\?theme=dark">/);
   assert.ok(!page.body.includes("allow-same-origin"));
@@ -448,7 +449,7 @@ test("the brand book lists live components by group with sandboxed previews, REA
   const plain = await s.req(OWNER, "GET", "/api/design-systems/plain");
   const plainPage = await s.req(OWNER, "GET", `/ds/${plain.body.system.id}`);
   const plainNonce = /script-src 'nonce-([^']+)'/.exec(plainPage.headers.get("Content-Security-Policy")!)![1]!;
-  assert.deepEqual([...(plainPage.body as string).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]).filter((t) => !t.includes("application/json")), [`<script src="/ds/assets/book.js" nonce="${plainNonce}" defer>`]);
+  assert.deepEqual([...(plainPage.body as string).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]).filter((t) => !t.includes("application/json")), [`<script src="/ds/assets/book.js?v=${BOOK_JS_VERSION}" nonce="${plainNonce}" defer>`]);
 });
 
 test("publishing HTML with brand: <slug> adds components.js and components.css by the components key; Markdown doesn't", async () => {

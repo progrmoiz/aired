@@ -617,7 +617,7 @@ test("the brand book: private to the owner by id, shared read-only by a token li
   assert.ok(!/unsafe-inline'[^;]*;?\s*$/.test(csp.split("script-src")[1]!.split(";")[0]!) && !csp.includes("unsafe-eval"));
   assert.ok(!/<script>alert/i.test(page.body), "the README's script is escaped");
   const scripts = [...page.body.matchAll(/<script\b[^>]*>/gi)].map((m) => m[0]);
-  assert.ok(scripts.every((t) => /type="application\/json"/.test(t) || /src="\/ds\/assets\/book\.js"/.test(t)), scripts.join(" "));
+  assert.ok(scripts.every((t) => /type="application\/json"/.test(t) || /src="\/ds\/assets\/book\.js\?v=[a-z0-9]+"/.test(t)), scripts.join(" "));
   assert.match(page.body, /Edit in dashboard/);
   assert.equal(made.body.system.share_url, null);
 
@@ -967,4 +967,27 @@ test("branded HTML pages get the type styles as zero-weight classes and load the
   const page = B.injectBrandHtml("<html><head><style>.display-xl{color:red}</style></head><body></body></html>", B.DEFAULT_SETTINGS, undefined, { vars: D.tokenVarsFor(r.tokens) + css, fonts: ["Inter"], fontWeights: D.fontWeightsOf(r.tokens) });
   assert.ok(page.indexOf(":where(.display-xl") < page.indexOf(".display-xl{color:red}"));
   assert.match(page, /family=Inter:wght@600/);
+});
+
+test("inverse text is checked on the inverse surface, and the automatic cover is drawn from the system", async () => {
+  const D = await import("../src/lib/design-system.ts");
+  const C = await import("../src/lib/design-cover.ts");
+  const r = D.applyTokens(D.defaultTokens("H"), {
+    color: { themes: [{ id: "light", name: "Light" }], tokens: [
+      { name: "surface-page", value: "#ffffff" }, { name: "surface-inverse", value: "#1d1d1f" },
+      { name: "ink-primary", value: "#1d1d1f" }, { name: "ink-inverse", value: "#f5f5f7" }, { name: "action-primary", value: "#0071e3" },
+    ] },
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  if (!r.ok) return;
+  const inv = D.contrastReport(r.tokens).find((c) => c.fg === "ink-inverse");
+  assert.equal(inv?.bg, "surface-inverse");
+  assert.ok(inv?.pass, JSON.stringify(inv));
+  assert.equal(C.taglineOf("Intro line that is long enough.\n\nTagline: **Hear the room.**"), "Hear the room.");
+  assert.equal(C.taglineOf("# Title\n\nHalden makes home audio. More words."), "Halden makes home audio.");
+  const html = C.autoCoverHtml({ tokens: { ...r.tokens, name: "Halden <x>" }, themeId: "light", readme: "Tagline: Quiet.", logoSrc: null });
+  assert.match(html, /Halden &lt;x&gt;/);
+  assert.ok(!/<script/i.test(html));
+  assert.match(html, /--cv-pr:#0071e3/);
+  assert.match(html, /action-primary/);
 });

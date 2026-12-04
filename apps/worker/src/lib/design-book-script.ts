@@ -107,7 +107,9 @@ export const BOOK_JS = String.raw`(function () {
         if (n > 0) b.appendChild(document.createTextNode(String(n)));
         b.setAttribute("aria-label", (n > 0 ? n + " open comment" + (n === 1 ? "" : "s") + " on " : "Comment on ") + (a.name || label(a.section)));
         b.addEventListener("click", function (ev) { ev.preventDefault(); compose({ section: a.section, name: a.name }); });
-        a.node.appendChild(b);
+        // Beside the name it is about (a row's name, a component's title, a tile's caption), not after the whole row.
+        var at = a.node.querySelector(".tok") || a.node.querySelector("figcaption") || a.node;
+        at.appendChild(b);
       })(anchors[k]);
     }
   }
@@ -129,7 +131,12 @@ export const BOOK_JS = String.raw`(function () {
     if (!list) return;
     while (list.firstChild) list.removeChild(list.firstChild);
     var shown = threads.filter(function (t) { return filter === "all" || t.status === filter; });
-    if (shown.length === 0) list.appendChild(el("li", "empty", filter === "resolved" ? "No resolved comments." : filter === "open" ? "No open comments." : "No comments yet."));
+    if (shown.length === 0) {
+      var none = el("li", "empty");
+      none.appendChild(el("b", "", filter === "resolved" ? "No resolved comments" : filter === "open" && threads.length > 0 ? "No open comments" : "No comments yet"));
+      none.appendChild(el("span", "", filter === "resolved" ? "Resolved comments show up here." : cfg.canComment ? "Hover over any colour, type style, component or asset and press its comment button, or start one about the whole book." : "Comments people leave on this book show up here."));
+      list.appendChild(none);
+    }
     shown.forEach(function (t) {
       var li = el("li", "thread" + (t.status === "resolved" ? " resolved" : ""));
       var where = el("div", "th-where");
@@ -341,3 +348,10 @@ export const BOOK_JS = String.raw`(function () {
   }
 })();
 `;
+
+/** A short stamp of BOOK_JS, put in the script's address so a new script isn't held back by the browser's one-hour cache. */
+export const BOOK_JS_VERSION: string = (() => {
+  let h = 5381;
+  for (let i = 0; i < BOOK_JS.length; i++) h = ((h * 33) ^ BOOK_JS.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+})();

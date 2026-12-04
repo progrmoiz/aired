@@ -53,7 +53,8 @@ import { importCss, importMarkdown, importUrl, SourceFetchError, tokensJsonChang
 import { exportEntries, memEntry, storeBinaries, zipStream, type StreamEntry } from "../lib/design-zip.ts";
 import { copyFiles, fontFaceCss, listFonts, uploadedFamilies } from "../lib/ds-files.ts";
 import { EMPTY_STORE, generatedFiles, loadStore, storeOut, tokensCssFor, uploadedFontNames, versionStore } from "./design-files.ts";
-import { bookHtml, previewCsp } from "../lib/design-book.ts";
+import { bookAutoCover, bookHtml, previewCsp } from "../lib/design-book.ts";
+import { coverPage } from "../lib/design-cover.ts";
 import { bookLive, exportLibraries, liveSummary } from "./design-components.ts";
 import { copyLive, liveExport, rotateServeKey, versionLive } from "../lib/design-components-store.ts";
 import { type DesignActor } from "../lib/design-access.ts";
@@ -981,6 +982,22 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
   // Views from people who can edit it (the owner, a team's Members and Admins, invited editors) aren't counted.
   if (!canEdit && b.version === null) later(c, countBookView(c.env.DB, s.id, Date.now()));
   return new Response(html, { headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": bookCsp(nonce, `${origin}/ds/${b.key}/comments/`), "X-Frame-Options": "SAMEORIGIN" }) });
+});
+
+/** The automatic cover alone (lib/design-cover.ts), for the dashboard's preview: no script, framed only by aired. */
+ds.get("/ds/:key/cover", rateLimit(TIERS.design_book), async (c) => {
+  const b = await book(c);
+  if (b instanceof Response) return b;
+  const s = b.system;
+  const theme = pickTheme(s.tokens, c.req.query("theme") ?? null);
+  const origin = new URL(c.req.url).origin;
+  const html = coverPage(bookAutoCover({ tokens: s.tokens, readme: s.readme, logo: s.logo, key: b.key, systemId: s.id, version: null }, theme.id), systemFontsHrefs(s.tokens));
+  return new Response(html, {
+    headers: bookHeaders("text/html; charset=utf-8", {
+      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com ${origin}/ds/ ${origin}/brand/; img-src ${origin}/brand/ ${origin}/ds/ data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`,
+      "X-Frame-Options": "SAMEORIGIN",
+    }),
+  });
 });
 
 /** The book's one script (lib/design-book-script.ts): the same for every book, allowed by each page's nonce. */

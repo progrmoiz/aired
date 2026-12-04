@@ -1717,10 +1717,18 @@ export function contrastReport(t: SystemTokens): ContrastCheck[] {
       out.push({ theme: th.id, fg: fgName, bg: bgTok, ratio, pass: ratio >= min, min });
     };
     const seen = new Set<string>();
+    // Text made for the inverse surface (ink-inverse, text-inverse) is checked on that surface (surface-inverse, bg-inverse …), not on the page.
+    const inverseBg = t.colors.find((c) => /(^|[-_.])inverse([-_.]|$)/i.test(c.name) && !isTextToken(t, c.name) && /^(surface|bg|background|canvas|fill|base)([-_.]|$)/i.test(c.name))?.name ?? null;
     for (const c of t.colors) {
       if (!isTextToken(t, c.name) || seen.has(c.name)) continue;
       seen.add(c.name);
-      add(c.name, bgName, colorIn(t, c.name, th.id) ?? "#000000", bg, 4.5);
+      const fg = colorIn(t, c.name, th.id) ?? "#000000";
+      if (inverseBg !== null && /(^|[-_.])inverse([-_.]|$)/i.test(c.name)) {
+        const under = flatten(colorIn(t, inverseBg, th.id) ?? bg, bg);
+        add(c.name, inverseBg, fg, under, 4.5);
+        continue;
+      }
+      add(c.name, bgName, fg, bg, 4.5);
     }
     const primaryName = t.roles.primary;
     const primary = colorIn(t, primaryName, th.id);
