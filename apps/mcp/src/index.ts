@@ -363,6 +363,31 @@ async function readPdfArg(path: string): Promise<{ base64: string; name: string 
   return { base64: bytes.toString("base64"), name: real.split(/[\\/]/).pop() ?? "document.pdf" };
 }
 
+/**
+ * upload_design_system_file's file_path: a file inside fileRoot() (after
+ * following links, so a prompt can't point it at ~/Desktop or ~/.ssh), at
+ * most 15 MB. The server reads its type from the bytes.
+ */
+async function readDsFileArg(path: string): Promise<{ base64: string; name: string }> {
+  const v = path.trim();
+  let real: string;
+  try {
+    real = realpathSync(v);
+    if (!statSync(real).isFile()) throw new Error("not a file");
+  } catch {
+    throw new Error(`Couldn't read ${JSON.stringify(v.slice(0, 120))}: pass the path of a file.`);
+  }
+  const root = fileRoot();
+  const rel = relative(root, real);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`The file must be inside ${root} (the folder the aired MCP server runs in). Copy it there, or pass it as content_base64.`);
+  }
+  const size = statSync(real).size;
+  if (size > 15 * 1024 * 1024) throw new Error(`The file is ${Math.ceil(size / 1024 / 1024)} MB; a design system file can be at most 15 MB.`);
+  const bytes = await readFile(real);
+  return { base64: bytes.toString("base64"), name: real.split(/[\\/]/).pop() ?? "file" };
+}
+
 async function readLogoArg(value: string): Promise<string> {
   const v = value.trim();
   if (v.startsWith("data:")) return v;
@@ -977,7 +1002,7 @@ registerDomainTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST
 registerClosingTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 registerAlertsTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // Brand kits: get_brand_kit and set_brand_kit; a logo can be a local file here.
-registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg });
+registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg, readFile: readDsFileArg });
 
 server.registerTool(
   "set_db_rules",
