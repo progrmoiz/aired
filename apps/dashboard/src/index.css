@@ -10,6 +10,15 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Hover styles only where there's a real pointer: a tap on a phone shouldn't leave one stuck on. */
+@custom-variant hover {
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      @slot;
+    }
+  }
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: var(--aired-font-sans);
@@ -125,4 +134,25 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   }
+}
+
+/* Press feedback for buttons and toggles: a quick, slight shrink while held.
+   Colours change with it; nothing else animates (no transition: all). */
+@utility press {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  &:active:not([aria-haspopup]):not(:disabled):not([data-disabled]) {
+    transform: scale(0.97);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &:active:not([aria-haspopup]) { transform: none; }
+  }
+}
+
+/* A row's secondary control (like "Different per theme"): with a mouse it shows
+   on the row's hover or focus; on touch screens it's always there. */
+@media (hover: hover) and (pointer: fine) {
+  .ds-row .reveal-on-row { opacity: 0; transition: opacity 150ms var(--aired-ease); }
+  .ds-row:hover .reveal-on-row, .ds-row:focus-within .reveal-on-row { opacity: 1; }
 }
