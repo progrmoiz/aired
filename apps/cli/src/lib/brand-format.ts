@@ -207,6 +207,39 @@ export type SystemFull = SystemSummary & {
   fonts_href: string | null
   contrast: Array<{ theme: string; fg: string; bg: string; ratio: number; pass: boolean; min: number }>
   logo?: { light: BrandLogo; dark: BrandLogo }
+  /** Live React components (GET /api/design-systems/:slug only). */
+  live?: LiveComponents
+}
+
+/** A system's live React components (GET /api/design-systems/:slug/components). */
+export type LiveComponents = {
+  namespace: string | null
+  bundle: { js: { bytes: number } | null; css: { bytes: number } | null; dts: { bytes: number } | null } | null
+  loader: { js: string; css: string; head_html: string } | null
+  components: Array<{ name: string; group: string; subtitle: string; summary: string; has_preview: boolean; props: Array<{ name: string }>; usage: { react: string; element: string }; preview_url: string }>
+  snippets?: Array<{ name: string; group: string }>
+}
+
+const kb = (n: number): string => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+
+/** A system's live components for the terminal: the bundle, each component by group, and how a page loads them. */
+export function liveLines(slug: string, l: LiveComponents): string[] {
+  const lines: string[] = []
+  const b = l.bundle
+  lines.push(`${pc.dim('Bundle      ')}${b === null || b.js === null ? pc.dim('none yet: aired brand bundle ' + slug + ' --js dist/bundle.js --namespace Acme') : `window.${clean(l.namespace ?? '?')}  bundle.js ${kb(b.js.bytes)}${b.css !== null ? `, bundle.css ${kb(b.css.bytes)}` : ''}${b.dts !== null ? `, index.d.ts ${kb(b.dts.bytes)}` : ''}`}`)
+  if (l.components.length === 0) lines.push(`${pc.dim('Live        ')}${pc.dim('none yet: aired brand component ' + slug + ' Button --preview button.html --readme button.md')}`)
+  else {
+    const groups = new Map<string, LiveComponents['components']>()
+    for (const c of l.components) groups.set(c.group, [...(groups.get(c.group) ?? []), c])
+    lines.push(pc.dim(`Live components (${l.components.length})`))
+    for (const [g, list] of groups) {
+      lines.push(`  ${pc.bold(g === '' ? 'Other' : clean(g))}`)
+      for (const c of list) lines.push(`    ${clean(c.name).padEnd(20)} ${c.summary !== '' ? clean(c.summary) : pc.dim('no README')}${c.has_preview ? '' : pc.yellow('  (no preview)')}${c.props.length > 0 ? pc.dim(`  ${c.props.length} props`) : ''}`)
+    }
+  }
+  if (l.snippets !== undefined && l.snippets.length > 0) lines.push(`${pc.dim('Snippets    ')}${l.snippets.map((c) => clean(c.name)).join(', ')}`)
+  if (l.loader !== null) lines.push('', pc.dim('On a page (published with --brand ' + slug + ' it\'s added for you):'), l.loader.head_html, pc.dim('then <aired-component name="Button">Go</aired-component>, or window.' + clean(l.namespace ?? '') + '.Button with React'))
+  return lines
 }
 
 export type SystemList = { systems: SystemSummary[]; default: string | null; default_mode: 'set' | 'unset' | 'none'; advice: string; limit: number }
@@ -238,6 +271,7 @@ export function systemLines(s: SystemFull): string[] {
   lines.push('', `${pc.dim('Fonts       ')}${clean(t.fonts.heading)} (headings), ${clean(t.fonts.body)} (body), ${clean(t.fonts.mono)} (code)`)
   if (t.type.length > 0) lines.push(`${pc.dim('Type        ')}${t.type.map((x) => `${x.name} ${x.size}px`).join(', ')}`)
   lines.push(`${pc.dim('Components  ')}${s.components.length > 0 ? s.components.map((c) => clean(c.name)).join(', ') : pc.dim('none')}`)
+  if (s.live !== undefined && s.live.components.length > 0) lines.push(`${pc.dim('Live        ')}${s.live.components.map((c) => clean(c.name)).join(', ')}${s.live.namespace !== null ? pc.dim(`  (window.${clean(s.live.namespace)}; aired brand components ${s.slug})`) : ''}`)
   lines.push(`${pc.dim('README      ')}${s.readme !== null && s.readme.trim() !== '' ? `${s.readme.length} characters` : pc.dim('none')}`)
   const failing = s.contrast.filter((c) => !c.pass)
   lines.push(`${pc.dim('Contrast    ')}${failing.length === 0 ? pc.green('every text pair passes') : pc.yellow(failing.slice(0, 3).map((c) => `${c.fg} on ${c.bg} (${c.theme}) ${c.ratio}:1`).join('; '))}`)

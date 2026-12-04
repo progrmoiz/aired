@@ -363,6 +363,33 @@ async function readPdfArg(path: string): Promise<{ base64: string; name: string 
   return { base64: bytes.toString("base64"), name: real.split(/[\\/]/).pop() ?? "document.pdf" };
 }
 
+/**
+ * A design system component file for set_design_system_components: when the
+ * value is the path of a file inside the folder this server runs in, with
+ * one of the expected extensions, its text; otherwise the value itself (the
+ * file's text, sent inline). Links are followed before the folder check.
+ */
+async function readTextArg(value: string, exts: readonly string[]): Promise<string> {
+  const v = value.trim();
+  if (v.length > 1024 || v.includes("\n") || !exts.some((e) => v.toLowerCase().endsWith(e))) return value;
+  let size: number | null = null;
+  try {
+    const st = statSync(v);
+    if (st.isFile()) size = st.size;
+  } catch {
+    size = null;
+  }
+  if (size === null) return value;
+  const root = fileRoot();
+  const real = realpathSync(v);
+  const rel = relative(root, real);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`${v} must be inside ${root} (the folder the aired MCP server runs in). Copy it there, or send its text.`);
+  }
+  if (size > 6 * 1024 * 1024) throw new Error(`${v} is ${Math.ceil(size / 1024 / 1024)} MB; a bundle can be at most 6 MB.`);
+  return readFile(real, "utf8");
+}
+
 async function readLogoArg(value: string): Promise<string> {
   const v = value.trim();
   if (v.startsWith("data:")) return v;
@@ -977,7 +1004,7 @@ registerDomainTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST
 registerClosingTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 registerAlertsTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // Brand kits: get_brand_kit and set_brand_kit; a logo can be a local file here.
-registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg });
+registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg, readText: readTextArg });
 
 server.registerTool(
   "set_db_rules",
