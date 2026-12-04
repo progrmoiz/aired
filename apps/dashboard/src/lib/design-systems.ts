@@ -330,8 +330,9 @@ function loadName(name: string, families: FontFamily[]): string {
  * name still being typed can't stop the rest). Uploaded families are skipped.
  */
 export function googleFontsHrefs(names: string[], fonts: FontList | null, families: FontFamily[] = [], uploaded: string[] = []): string[] {
-  const known = new Set(fonts?.fonts.map((f) => f.name) ?? [])
-  const skip = new Set(uploaded.map((u) => u.toLowerCase()))
+  // Uploaded families (category "uploaded") load from the system's own @font-face, never from Google.
+  const known = new Set(fonts?.fonts.filter((f) => f.category !== 'uploaded').map((f) => f.name) ?? [])
+  const skip = new Set([...uploaded, ...(fonts?.fonts.filter((f) => f.category === 'uploaded').map((f) => f.name) ?? [])].map((u) => u.toLowerCase()))
   const all = [...new Set(names.map((n) => loadName(n, families)))].filter((n) => !skip.has(n.toLowerCase()) && SYSTEM_STACKS[n] === undefined && GOOGLE_FAMILY_RE.test(n) && !/^(serif|sans|monospace|system-ui|ui-[a-z]+)$/i.test(n)).sort().slice(0, 12)
   const enc = (f: string) => 'family=' + encodeURIComponent(f).replace(/%20/g, '+')
   const listed = all.filter((f) => known.has(f))

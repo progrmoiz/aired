@@ -123,6 +123,13 @@ export const TIERS = {
   // Brand book pages and their files (/ds/:key...), per network: each reads
   // D1 (and R2 for an export). Public when shared by link.
   design_book:   { bucketPrefix: 'rl:dsbook', limit: 600, windowSeconds: 3600, network: true },
+  // A design system's file store (routes/design-files.ts). Uploads, moves
+  // and deletes, per account: a folder of assets is many files at once, so
+  // it has its own cap instead of spending `design`'s. Durable.
+  design_files:  { bucketPrefix: 'rl:dsfile', limit: 1200, windowSeconds: 3600, durable: true },
+  // The files a brand book page draws (/ds/:key/files/...), per network: one
+  // page can show a few hundred images, each a request that reads D1 and R2.
+  design_file_view: { bucketPrefix: 'rl:dsfview', limit: 6000, windowSeconds: 3600, network: true },
   // Custom thumbnails (routes/thumbnail.ts): an upload writes R2, a moment
   // runs the screenshotter (inside the shared browser budget). Per caller.
   thumbnail:     { bucketPrefix: 'rl:thumb',  limit: 30, windowSeconds: 3600 },

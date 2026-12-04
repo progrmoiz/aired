@@ -1,11 +1,12 @@
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, statSync } from 'node:fs'
+import { basename } from 'node:path'
 import { Command } from 'commander'
 import pc from 'picocolors'
 import type { GlobalOpts } from '../lib/config.js'
 import { resolveApiUrl } from '../lib/config.js'
 import { shouldOutputJson, outputError, ExitCode } from '../lib/output.js'
 import { withSpinner } from '../lib/spinner.js'
-import { downloadCall, sourcesCall } from '../core/client.js'
+import { downloadCall, sourcesCall, uploadCall } from '../core/client.js'
 import { getSession } from '../core/session.js'
 import { apiKeyConfigured } from '../lib/api-key-env.js'
 import { clean } from '../lib/terminal-text.js'
@@ -45,6 +46,9 @@ import { diffLines, historyLines, type VersionList, type VersionRead } from '../
  *   aired brand history <slug>              every version: when, who, via, label, what changed
  *   aired brand diff <slug> <n> [m]         what changed in version n (from m; the one before by default)
  *   aired brand restore <slug> <n>          put version n back as a new version
+ *   aired brand files <slug>                its stored files: assets, fonts, cover, sections
+ *   aired brand upload <slug> <file...>     add files (--group G, --font --rights, --cover, --section)
+ *   aired brand rm <slug> <path>            delete one file (with one argument, rm deletes the system)
  *   aired brand clear --yes                 delete the default (the brand kit's old command)
  */
 
@@ -74,9 +78,15 @@ function fail(err: unknown, opts: GlobalOpts): never {
 
 const json = (data: unknown): void => void process.stdout.write(JSON.stringify(data, null, 2) + '\n')
 
-type Opts = BrandFlags & { yes?: boolean; slug?: string; default?: boolean; theme?: string; readme?: string; output?: string; kind?: string; editing?: string; message?: string; via?: string; sync?: boolean }
+type Opts = BrandFlags & { yes?: boolean; slug?: string; default?: boolean; theme?: string; readme?: string; output?: string; kind?: string; editing?: string; message?: string; via?: string; sync?: boolean; group?: string; rights?: boolean; cover?: boolean; section?: boolean; family?: string; weight?: string; style?: string }
 
-const ACTIONS = ['list', 'show', 'get', 'create', 'new', 'set', 'use', 'default', 'rename', 'duplicate', 'delete', 'rm', 'clear', 'import', 'export', 'css', 'book', 'share', 'fonts', 'history', 'diff', 'restore']
+type StoredFile = { path: string; kind: string; group: string | null; size: number; type: string; url: string; font?: { family: string | null; weight: string; style: string; url: string }; title?: string }
+type FilesList = { files: StoredFile[]; asset_groups: Array<{ name: string; tile: string; count: number }>; generated: Array<{ path: string; type: string; size: number | null; url: string }>; usage: { files: number; bytes: number }; limits?: { files: number; total_bytes: number } }
+
+const FONT_EXT = /\.(woff2|woff|ttf|otf)$/i
+const sizeText = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
+
+const ACTIONS = ['list', 'show', 'get', 'create', 'new', 'set', 'use', 'default', 'rename', 'duplicate', 'delete', 'rm', 'clear', 'import', 'export', 'css', 'book', 'share', 'fonts', 'history', 'diff', 'restore', 'files', 'upload']
 
 /** --message, --via and --sync as body fields (history and "kept in code", routes/ds-versions.ts). */
 function changeFields(o: Opts, opts: GlobalOpts): Record<string, unknown> {
@@ -110,7 +120,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
     .option('--background <hex>', 'set: page background')
     .option('--text <hex>', 'set: body text colour')
     .option('--chart <hexes>', 'set: up to 8 chart colours, comma-separated ("" removes them)')
-    .option('--font <name>', 'set: one font for headings and body: any Google Fonts family, like Inter or "Noto Sans JP"')
+    .option('--font [name]', 'set: one font for headings and body: any Google Fonts family, like Inter or "Noto Sans JP". upload: the files are fonts')
     .option('--heading-font <name>', 'set: font for headings')
     .option('--body-font <name>', 'set: font for body text')
     .option('--footer <text>', 'set: a short line under docs and on every slide')
@@ -125,6 +135,13 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
     .option('-m, --message <text>', 'set/restore: a short label for this change, shown in the history (60 characters)')
     .option('--via <text>', 'set/restore: how the change was made, shown in the history (like "CI · GitHub Actions")')
     .option('--sync', 'set/restore: a code-sync push: lets the change through while the system is kept in code')
+    .option('--group <name>', 'upload: the asset group, like Logos or Icons (else Other)')
+    .option('--rights', 'upload --font: you have the right to use these fonts on the web')
+    .option('--cover', 'upload: the file is the cover image above the brand book')
+    .option('--section', 'upload: the files are extra brand-book sections (Markdown)')
+    .option('--family <name>', 'upload --font: the family name (read from the font when left out)')
+    .option('--weight <w>', 'upload --font: 400, or a range like "100 900"')
+    .option('--style <s>', 'upload --font: normal or italic')
     .option('-y, --yes', 'delete/clear: don\'t ask')
     .addHelpText('after', [
       '',
@@ -141,6 +158,9 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
       '  aired brand diff acme 4             (what changed in version 4)',
       '  aired brand restore acme 3 --message "Back to the spring colours"',
       '  aired brand set acme --editing code (kept in code: the dashboard turns read-only)',
+      '  aired brand upload acme logo.svg icon-close.svg --group Icons',
+      '  aired brand upload acme Inter-Bold.woff2 --font --rights',
+      '  aired brand files acme',
       '',
       'Agents: call list_design_systems first; use the default without asking; with several and no default, ask once.',
     ].join('\n'))
@@ -237,6 +257,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
             if (flags.logo === true) delete flags.logo
             if (flags.logoDark === true) delete flags.logoDark
             if (flags.footer === true) delete flags.footer
+            if ((flags.font as unknown) === true) delete flags.font
             let body: Record<string, unknown>
             try {
               body = brandBody(flags, fileBody)
@@ -307,6 +328,59 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
             const r = await withSpinner('Copying...', () => call<{ system: SystemFull }>('POST', path(slug, '/duplicate'), { ...(cmdOpts.name !== undefined ? { name: cmdOpts.name } : {}), ...(cmdOpts.slug !== undefined ? { slug: cmdOpts.slug } : {}) }), opts)
             if (shouldOutputJson(opts)) return json(r)
             showSystem(r.system, `Copied ${slug} to ${r.system.slug}`)
+            return
+          }
+          if (act === 'files') {
+            const slug = await slugOr(x)
+            const r = await withSpinner('Fetching...', () => call<FilesList>('GET', path(slug, '/files')), opts)
+            if (shouldOutputJson(opts)) return json(r)
+            const rows = [...r.generated.map((g) => ({ path: g.path, type: g.type, size: g.size, note: pc.dim('made from the system') })), ...r.files.map((f) => ({ path: f.path, type: f.type, size: f.size as number | null, note: f.font ? pc.dim(`${f.font.family ?? ''} ${f.font.weight} ${f.font.style}`) : f.title ? pc.dim(f.title) : '' }))]
+            const w = Math.min(60, Math.max(...rows.map((x) => x.path.length)))
+            for (const row of rows) process.stdout.write(`${clean(row.path).padEnd(w)}  ${row.type.padEnd(16)}  ${(row.size === null ? '' : sizeText(row.size)).padStart(8)}  ${row.note}\n`)
+            if (r.limits) process.stdout.write(pc.dim(`\n${r.usage.files} of ${r.limits.files} files, ${sizeText(r.usage.bytes)} of ${sizeText(r.limits.total_bytes)}\n`))
+            return
+          }
+          if (act === 'upload') {
+            if (x === undefined || args.length < 2) bad('aired brand upload <slug> <file...> [--group <name>] [--font --rights] [--cover] [--section]', opts)
+            if (!isSlug(x)) bad(`'${clean(x)}' isn't a slug: lowercase letters, digits and dashes (aired brand list shows them).`, opts)
+            const filesIn = args.slice(1)
+            if (cmdOpts.cover === true && filesIn.length > 1) bad('--cover takes one image.', opts)
+            const out: StoredFile[] = []
+            for (const file of filesIn) {
+              let bytes: Uint8Array
+              try {
+                if (statSync(file).size > 15 * 1024 * 1024) bad(`${file} is over 15 MB, the most a file can be.`, opts)
+                bytes = new Uint8Array(readFileSync(file))
+              } catch (err) {
+                if ((err as { code?: string }).code === 'ENOENT' || (err as { code?: string }).code === 'EISDIR') bad(`Can't read ${file}.`, opts)
+                throw err
+              }
+              const name = basename(file)
+              const kind = cmdOpts.cover === true ? 'cover' : cmdOpts.section === true ? 'section' : (cmdOpts.font as unknown) === true || FONT_EXT.test(name) ? 'font' : 'asset'
+              if (kind === 'font' && cmdOpts.rights !== true) bad(`${name} is a font. Add --rights to confirm you have the right to use it on the web (Google Fonts and other open fonts allow it; check a paid font's licence).`, opts)
+              const q = new URLSearchParams({ kind })
+              if (kind === 'asset' && cmdOpts.group !== undefined) q.set('group', cmdOpts.group)
+              if (kind === 'font') {
+                q.set('rights', 'yes')
+                if (cmdOpts.family !== undefined) q.set('family', cmdOpts.family)
+                if (cmdOpts.weight !== undefined) q.set('weight', cmdOpts.weight)
+                if (cmdOpts.style !== undefined) q.set('style', cmdOpts.style)
+              }
+              const target = kind === 'cover' ? `cover${name.slice(name.lastIndexOf('.')).toLowerCase()}` : name
+              const r = await withSpinner(`Uploading ${name}...`, () => uploadCall<StoredFile>(url, `${path(x, '/files/')}${encodeURIComponent(target)}?${q.toString()}`, bytes, 'application/octet-stream', jwt, null, 'Upload'), opts)
+              out.push(r)
+              if (!shouldOutputJson(opts)) process.stdout.write(`${pc.green('✓')} ${clean(r.path)}  ${pc.dim(`${r.type}, ${sizeText(r.size)}`)}${r.font ? pc.dim(`  ${r.font.family ?? ''} ${r.font.weight} ${r.font.style}`) : ''}\n`)
+            }
+            if (shouldOutputJson(opts)) return json({ files: out })
+            return
+          }
+          if (act === 'rm' && x !== undefined && y !== undefined) {
+            // `aired brand rm <slug> <path>`: one file. (With one argument, rm deletes the whole system, below.)
+            if (!isSlug(x)) bad(`'${clean(x)}' isn't a slug.`, opts)
+            const filePath = y.replace(/^\/+/, '')
+            const r = await withSpinner('Deleting...', () => call<{ ok: boolean; deleted: string }>('DELETE', `${path(x, '/files/')}${filePath.split('/').map(encodeURIComponent).join('/')}`, undefined, 'Delete'), opts)
+            if (shouldOutputJson(opts)) return json(r)
+            process.stdout.write(`${pc.green('✓')} Deleted ${clean(r.deleted)} from ${x}\n`)
             return
           }
           if (act === 'delete' || act === 'rm' || act === 'clear') {

@@ -40,6 +40,7 @@ import { brandForPublish } from "./brand-store.ts";
 import { logoUrl } from "./brand-kit.ts";
 import { brandAsk, type BrandAsk, type ContentBrand } from "./page-content.ts";
 import { tokenVarsFor } from "./design-system.ts";
+import { fontFaceCss, listFonts } from "./ds-files.ts";
 import { pageActor, publishOwner } from "./workspace-access.ts";
 import { auditStatement } from "./workspace-store.ts";
 import type { Level } from "./workspace-roles.ts";
@@ -262,11 +263,14 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
         : { brand: null, outcome: { applied: false, reason: "choose_system", systems: found.slugs, message: `Published without a design system: there's no default. Ask the person which to use, once, then publish again with brand: "<slug>". Systems: ${slugList(found.slugs)}.` } };
     }
     const { system, render, themeId } = found;
+    // Uploaded fonts (lib/ds-files.ts): @font-face blocks linking aired's public font URLs (served with CORS).
+    const faces = fontFaceCss(system.id, await listFonts(c.env.DB, system.id).catch(() => []), origin);
     return {
       brand: {
         ...render,
+        ...(faces !== "" ? { typeCss: { doc: faces + (render.typeCss?.doc ?? ""), deck: faces + (render.typeCss?.deck ?? "") } } : {}),
         logoUrls: { light: logoUrl(origin, system.id, "light", system.logo.light), dark: logoUrl(origin, system.id, "dark", system.logo.dark) },
-        vars: tokenVarsFor(system.tokens, themeId),
+        vars: faces + tokenVarsFor(system.tokens, themeId),
         system: system.slug,
       },
       outcome: { applied: true, kit: system.tokens.name, system: system.slug, theme: themeId },

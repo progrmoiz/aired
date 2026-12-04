@@ -713,6 +713,25 @@ const DS_BODY = obj(
   { description: "Families sent replace that family; the rest stay. The brand kit's flat fields work too (primary, heading_font, footer …)." },
 );
 const DS_PARAM_NOTE = "slug is the system's slug.";
+const DS_FILE = obj(
+  {
+    path: str("assets/<Group>/<file>, fonts/<file>, sections/<name>.md or cover.<ext>."),
+    kind: { type: "string", enum: ["asset", "font", "cover", "section"] },
+    group: nullable(str()),
+    size: int(),
+    type: str("Read from the file's bytes at upload; what it's served as."),
+    sha256: str(),
+    url: str("The file under your brand book's link (signed in)."),
+    share_url: str("The file under the shared brand book's link, while shared."),
+    font: looseObject("A font's family, weight, style and public url (CORS, for @font-face)."),
+    title: str("A section's title, from its first # heading."),
+    width: int(),
+    height: int(),
+    updated_at: str(),
+  },
+  ["path", "kind", "size", "type", "url"],
+);
+const DS_GROUP = obj({ name: str(), tile: { type: "string", enum: ["l", "m", "s", "xs"] }, readme: nullable(str()), count: int() }, ["name", "tile", "count"]);
 const DS_OPERATIONS: Record<string, Op> = {
   "GET /api/design-systems": {
     summary: "Your design systems",
@@ -804,6 +823,71 @@ const DS_OPERATIONS: Record<string, Op> = {
     auth: BRAND_AUTH,
     ok: { description: "The archive.", type: "application/zip", schema: { type: "string", format: "binary" } },
     errors: [401, 404, 429, 503],
+  },
+  "GET /api/design-systems/:slug/files": {
+    summary: "A design system's files",
+    description: "Every stored file (assets, fonts, the cover, extra brand-book sections) with its link, the asset groups in order, the uploaded fonts with their @font-face links, the generated files (README.md, tokens.json, tokens.css, export.zip), and how much of the plan's caps it uses.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "The files.", schema: obj({ files: arr(DS_FILE), asset_groups: arr(DS_GROUP), fonts: arr(looseObject("path, family, weight, style, url")), font_faces: str("The @font-face blocks tokens.css carries."), cover: nullable(DS_FILE), sections: arr(looseObject("path, title, text")), generated: arr(looseObject("path, type, size, url, note")), usage: looseObject("files, bytes, sections"), limits: looseObject("files, total_bytes, file_bytes, svg_bytes, font_bytes, sections, section_bytes, groups") }, ["files", "asset_groups", "generated", "usage"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "GET /api/design-systems/:slug/files/*": {
+    summary: "Download a design system file",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "The file, with the type read from its bytes at upload.", type: "application/octet-stream", schema: { type: "string", format: "binary" } },
+    errors: [401, 404, 429, 503],
+  },
+  "PUT /api/design-systems/:slug/files/*": {
+    summary: "Upload a design system file",
+    description: "The file as the raw body (or JSON {data: base64, group, kind, family, weight, style, rights}). Assets: PNG, JPEG, GIF, WebP, SVG (cleaned, 2 MB), MP4, WebM, PDF, Markdown, JSON, CSV, text, up to 15 MB. Fonts: WOFF2, WOFF, TTF, OTF up to 2 MB, with rights=yes (you have the right to use it on the web); family, weight and style are read from the file when they're left out. The type is read from the bytes, and the name's extension must agree. Uploading to an existing path replaces it. assets/<Group>/README.md sets that group's usage notes.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    query: [
+      { name: "group", schema: str(), description: "An asset's group, for a bare file name (else Other)." },
+      { name: "kind", schema: { type: "string", enum: ["asset", "font", "cover", "section"] }, description: "Where a bare file name goes." },
+      { name: "family", schema: str(), description: "A font's family name." },
+      { name: "weight", schema: str(), description: "A font's weight, 400, or a range, 100 900." },
+      { name: "style", schema: { type: "string", enum: ["normal", "italic"] }, description: "A font's style." },
+      { name: "rights", schema: str(), description: "yes: you have the right to use this font on the web. Fonts need it." },
+    ],
+    body: { type: "string", format: "binary", description: "The file." },
+    ok: { description: "Saved (201 when new).", schema: DS_FILE },
+    errors: [400, 401, 402, 404, 409, 413, 415, 429, 503],
+  },
+  "PATCH /api/design-systems/:slug/files/*": {
+    summary: "Move or rename a design system file",
+    description: "{path} renames or moves it (same kind, same extension); {group} moves an asset to another group; a font's {family, weight, style} change what tokens.css says about it.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    body: obj({ path: str(), group: str(), family: str(), weight: str(), style: str() }),
+    ok: { description: "The file.", schema: DS_FILE },
+    errors: [400, 401, 404, 409, 429, 503],
+  },
+  "DELETE /api/design-systems/:slug/files/*": {
+    summary: "Delete a design system file",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "Done.", schema: obj({ ok: bool(), deleted: str() }, ["ok", "deleted"]) },
+    errors: [401, 404, 429, 503],
+  },
+  "PATCH /api/design-systems/:slug/asset-groups": {
+    summary: "Order and set up asset groups",
+    description: "The whole list of groups, in order, each with its tile size in the brand book (l, m, s, xs) and an optional README (usage notes). {from} renames a group and moves its files. Groups left out lose their settings, not their files.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    body: obj({ groups: arr(obj({ name: str(), tile: { type: "string", enum: ["l", "m", "s", "xs"] }, readme: nullable(str()), from: str() }, ["name"])) }, ["groups"]),
+    ok: { description: "The groups.", schema: obj({ asset_groups: arr(DS_GROUP) }, ["asset_groups"]) },
+    errors: [400, 401, 404, 409, 413, 429, 503],
+  },
+  "PATCH /api/design-systems/:slug/sections": {
+    summary: "Order the brand book's extra sections",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    body: obj({ order: arr(str("sections/<name>.md")) }, ["order"]),
+    ok: { description: "The sections, in order.", schema: obj({ sections: arr(DS_FILE) }, ["sections"]) },
+    errors: [400, 401, 404, 429, 503],
   },
   "GET /api/design-systems/:slug/tokens.css": {
     summary: "A design system's tokens.css",
@@ -2363,7 +2447,8 @@ const SOURCE_SCHEMAS: Record<string, Schema> = {
   }),
 };
 
-const toOpenApiPath = (path: string): string => path.replace(/:([A-Za-z_]+)/g, "{$1}");
+/** Hono's :params as {params}; a trailing * (a design system file's path, routes/design-files.ts) as {file}. */
+const toOpenApiPath = (path: string): string => path.replace(/:([A-Za-z_]+)/g, "{$1}").replace(/\/\*$/, "/{file}");
 const PARAM_TEXT: Record<string, string> = {
   id: ID.description,
   n: "The version number, from the page's history.",
@@ -2376,6 +2461,7 @@ const PARAM_TEXT: Record<string, string> = {
   variant: "light (the logo for light backgrounds) or dark.",
   hostname: "A custom domain on your account, e.g. share.yourco.com.",
   path: "A path on the custom domain: 1 to 64 lowercase letters, digits and dashes.",
+  file: "A file's path in the design system, each part URL-encoded: assets/<Group>/<file>, fonts/<file>, sections/<name>.md or cover.<ext>. A bare file name is placed by kind and group.",
 };
 
 function operation(key: string, op: Op): Schema {
@@ -2387,6 +2473,7 @@ function operation(key: string, op: Op): Schema {
     schema: m[1] === "n" ? int() : str(),
     description: PARAM_TEXT[m[1]!] ?? m[1],
   }));
+  if (path.endsWith("/*")) pathParams.push({ name: "file", in: "path", required: true, schema: str(), description: PARAM_TEXT.file! });
   const parameters = [
     ...pathParams,
     ...(op.query ?? []).map((q) => ({ name: q.name, in: "query", required: false, schema: q.schema, description: q.description })),

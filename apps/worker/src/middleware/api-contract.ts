@@ -22,6 +22,10 @@ const SITE_BODY = /^\/api\/(?:sites|pages\/[^/]+\/site)$/;
 const DOC_BODY = /^\/api\/documents(?:\/[^/]+)?$/;
 const DOC_BODY_LIMIT_BYTES = DOC_MAX_BYTES + 1024 * 1024;
 
+/** A design system file upload (routes/design-files.ts): up to 15 MB raw, or as base64 in JSON. */
+const DS_FILE_BODY = /^\/api\/design-systems\/[^/]+\/files\/.+$/;
+const DS_FILE_BODY_LIMIT_BYTES = Math.ceil((15 * 1024 * 1024 * 4) / 3) + 64 * 1024;
+
 const READS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 const tooLarge = (max: number) => (c: Context) =>
@@ -31,6 +35,7 @@ const smallBodyLimit = bodyLimit({ maxSize: BODY_LIMIT_BYTES, onError: tooLarge(
 const docBodyLimit = bodyLimit({ maxSize: DOC_BODY_LIMIT_BYTES, onError: tooLarge(DOC_BODY_LIMIT_BYTES) });
 const thumbBodyLimit = bodyLimit({ maxSize: THUMB_BODY_LIMIT_BYTES, onError: tooLarge(THUMB_BODY_LIMIT_BYTES) });
 const siteBodyLimit = bodyLimit({ maxSize: SITE_BODY_LIMIT_BYTES, onError: tooLarge(SITE_BODY_LIMIT_BYTES) });
+const dsFileBodyLimit = bodyLimit({ maxSize: DS_FILE_BODY_LIMIT_BYTES, onError: tooLarge(DS_FILE_BODY_LIMIT_BYTES) });
 
 /**
  * The rules every API request follows, whatever route answers it, with the
@@ -65,6 +70,7 @@ export function applyApiContract(app: Hono<AppBindings>, auth: MiddlewareHandler
     if (THUMB_BODY.test(path)) return thumbBodyLimit(c, next);
     if (SITE_BODY.test(path)) return siteBodyLimit(c, next);
     if (DOC_BODY.test(path)) return docBodyLimit(c, next);
+    if (DS_FILE_BODY.test(path)) return dsFileBodyLimit(c, next);
     if (path.startsWith("/api/") || path.startsWith("/auth/") || path.startsWith("/oauth/") || !READS.has(c.req.method)) {
       return smallBodyLimit(c, next);
     }
