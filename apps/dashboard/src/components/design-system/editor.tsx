@@ -17,13 +17,15 @@ import { Field, NativeSelect } from '@/components/sources/fields'
 import { SaveBar, Section, type SaveState } from '@/components/design-system/fields'
 import { ColorsTab, SpacingTab, TypeTab } from '@/components/design-system/token-tabs'
 import { ComponentsTab, compKey, type CompDraft } from '@/components/design-system/components-tab'
+import { HistoryTab } from '@/components/design-system/history-tab'
+import { relativeAge } from '@/lib/format'
 import {
   dsCall, dsPath, googleFontsHref, importNotes, remember, toResult,
   type FontList, type FullSystem, type LogoOut, type Tokens,
 } from '@/lib/design-systems'
 
 type Family = 'overview' | 'colors' | 'type' | 'spacing' | 'components'
-type Tab = Family | 'assets' | 'preview'
+type Tab = Family | 'assets' | 'preview' | 'history'
 
 type Draft = { name: string; footer: string; readme: string; tokens: Tokens; components: CompDraft[] }
 
@@ -74,7 +76,9 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
   const [tab, setTab] = useState<Tab>('overview')
   const [saving, setSaving] = useState<Family | null>(null)
   const [saveState, setSaveState] = useState<Partial<Record<Family, SaveState>>>({})
-  const [notes] = useState<string[]>(() => { const n = importNotes.get(slug) ?? []; importNotes.delete(slug); return n })
+  // Each tab's optional "Describe this change", sent with its Save (the history shows it).
+  const [notes, setNotes] = useState<Partial<Record<Family, string>>>({})
+  const [importNotesShown] = useState<string[]>(() => { const n = importNotes.get(slug) ?? []; importNotes.delete(slug); return n })
 
   const adopt = useCallback((s: FullSystem) => {
     remember(s)
@@ -123,9 +127,11 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
     if (!draft) return
     setSaving(f)
     setSaveState((s) => ({ ...s, [f]: null }))
-    const r = await dsCall<{ system: FullSystem; warnings?: string[] }>('PATCH', dsPath(slug), payload(draft, f))
+    const note = (notes[f] ?? '').trim()
+    const r = await dsCall<{ system: FullSystem; warnings?: string[] }>('PATCH', dsPath(slug), { ...payload(draft, f), ...(note !== '' ? { message: note } : {}) })
     setSaving(null)
     if (!r.ok) { setSaveState((s) => ({ ...s, [f]: { error: r.message, field: r.field, warnings: [] } })); return }
+    setNotes((n) => ({ ...n, [f]: '' }))
     const fresh = adopt(r.data.system)
     setDraft((d) => (d ? merge(d, fresh, f) : fresh))
     setSaveState((s) => ({ ...s, [f]: { error: '', field: null, warnings: r.data.warnings ?? [] } }))
@@ -153,8 +159,14 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
   }
 
   const setTokens = (fn: (t: Tokens) => Tokens) => setDraft((d) => (d ? { ...d, tokens: fn(d.tokens) } : d))
-  const bar = (f: Family) => <SaveBar dirty={!!dirty[f]} saving={saving === f} onSave={() => save(f)} onReset={() => reset(f)} state={saveState[f] ?? null} />
-  const tabs: Array<[Tab, string]> = [['overview', 'Overview'], ['colors', 'Colors'], ['type', 'Typography'], ['spacing', 'Spacing'], ['components', 'Components'], ['assets', 'Assets'], ['preview', 'Preview']]
+  // Kept in code (routes/ds-versions.ts): read-only here, no save bars.
+  const readOnly = saved.editing === 'code'
+  const bar = (f: Family) => readOnly ? null : (
+    <SaveBar dirty={!!dirty[f]} saving={saving === f} onSave={() => save(f)} onReset={() => reset(f)} state={saveState[f] ?? null}
+      extra={dirty[f] && !saving ? <Input aria-label="Describe this change" placeholder="Describe this change (optional)" maxLength={60} value={notes[f] ?? ''}
+        onChange={(e) => setNotes((n) => ({ ...n, [f]: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') void save(f) }} className="h-9 w-full sm:w-72" /> : undefined} />
+  )
+  const tabs: Array<[Tab, string]> = [['overview', 'Overview'], ['colors', 'Colors'], ['type', 'Typography'], ['spacing', 'Spacing'], ['components', 'Components'], ['assets', 'Assets'], ['preview', 'Preview'], ['history', 'History']]
 
   return (
     <div className="grid min-w-0 gap-5">
@@ -167,6 +179,11 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
             {saved.share === 'link' && <Badge variant="outline">Shared</Badge>}
           </div>
           <p className="mt-1 font-mono text-[13px] text-subtle">brand: "{saved.slug}"</p>
+          {saved.last_change && (
+            <p className="mt-0.5 text-[13px] text-subtle" title={new Date(saved.last_change.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}>
+              Changed {relativeAge(saved.last_change.at)}{saved.last_change.by ? ` by ${saved.last_change.by}` : ''} via {saved.last_change.via}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           {!saved.is_default && <Button variant="outline" onClick={() => patchNow({ make_default: true }, `${saved.slug} is the default`)}><StarIcon />Make default</Button>}
@@ -174,26 +191,35 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
         </div>
       </div>
 
-      {notes.length > 0 && (
+      {importNotesShown.length > 0 && (
         <div className="rounded-xl bg-warn-bg px-4 py-3 text-[13px] text-warn" role="status">
           <p className="font-medium">From the import</p>
-          <ul className="mt-1 list-disc pl-5">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
+          <ul className="mt-1 list-disc pl-5">{importNotesShown.map((n, i) => <li key={i}>{n}</li>)}</ul>
         </div>
       )}
+
+      {readOnly ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-tint px-4 py-3 text-[13px]" role="status">
+          <p><span className="font-medium">Kept in code.</span> This system syncs from its repository, so it’s read-only here.</p>
+          <Button variant="outline" size="sm" onClick={() => patchNow({ editing: 'page' }, 'You can edit it here now')}>Edit here instead</Button>
+        </div>
+      ) : saved.last_change?.pipeline ? (
+        <div className="rounded-xl bg-warn-bg px-4 py-3 text-[13px] text-warn" role="status">A pipeline updates this system. Edits made here may be overwritten.</div>
+      ) : null}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-w-0 gap-5">
         <div className="-mx-6 overflow-x-auto border-b border-border px-6">
           <TabsList variant="line" className="h-auto gap-1 bg-transparent p-0">
             {tabs.map(([k, label]) => (
               <TabsTrigger key={k} value={k} className="h-10 flex-none px-3 text-[14px]">
-                {label}{k !== 'assets' && k !== 'preview' && dirty[k] && <span className="size-1.5 rounded-full bg-warn" aria-label="unsaved changes" />}
+                {label}{k !== 'assets' && k !== 'preview' && k !== 'history' && dirty[k] && <span className="size-1.5 rounded-full bg-warn" aria-label="unsaved changes" />}
               </TabsTrigger>
             ))}
           </TabsList>
         </div>
 
         <TabsContent value="overview" className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
-          <div className="grid min-w-0 content-start gap-5">
+          <fieldset disabled={readOnly} className="m-0 grid min-w-0 content-start gap-5 border-0 p-0">
             <Section title="Brand book" description="The README agents read before they make anything. Markdown; raw HTML isn’t drawn.">
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field id="ds-name" label="Name"><Input id="ds-name" value={draft.name} maxLength={60} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>
@@ -204,8 +230,9 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
               <p className="text-xs text-subtle">{new TextEncoder().encode(draft.readme).length.toLocaleString()} of 65,536 bytes</p>
             </Section>
             {bar('overview')}
-          </div>
+          </fieldset>
           <div className="grid min-w-0 content-start gap-5">
+            <EditingCard system={saved} onEditing={(editing) => patchNow({ editing }, editing === 'code' ? 'Kept in code: read-only here' : 'You can edit it here now')} />
             <ShareCard system={saved} onShare={(share) => patchNow({ share }, share === 'link' ? 'Anyone with the link can view the brand book' : 'The brand book is private')} />
             <Section title="Export" description="README.md, tokens.json, tokens.css, logos and components, as a ZIP.">
               <Button variant="outline" nativeButton={false} render={<a href={dsPath(saved.slug, '/export')} download />}><DownloadIcon />Download ZIP</Button>
@@ -214,28 +241,42 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
         </TabsContent>
 
         <TabsContent value="colors" className="grid min-w-0 gap-5">
-          <ColorsTab tokens={draft.tokens} setTokens={setTokens} contrast={saved.contrast} />
-          {bar('colors')}
+          <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
+            <ColorsTab tokens={draft.tokens} setTokens={setTokens} contrast={saved.contrast} />
+            {bar('colors')}
+          </fieldset>
         </TabsContent>
 
         <TabsContent value="type" className="grid min-w-0 gap-5">
-          <TypeTab tokens={draft.tokens} setTokens={setTokens} fonts={fonts} />
-          {bar('type')}
+          <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
+            <TypeTab tokens={draft.tokens} setTokens={setTokens} fonts={fonts} />
+            {bar('type')}
+          </fieldset>
         </TabsContent>
 
         <TabsContent value="spacing" className="grid min-w-0 gap-5">
-          <SpacingTab tokens={draft.tokens} setTokens={setTokens} />
-          {bar('spacing')}
+          <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
+            <SpacingTab tokens={draft.tokens} setTokens={setTokens} />
+            {bar('spacing')}
+          </fieldset>
         </TabsContent>
 
         <TabsContent value="components" className="grid min-w-0 gap-5">
+          <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
           <ComponentsTab items={draft.components} setItems={(fn) => setDraft((d) => (d ? { ...d, components: fn(d.components) } : d))}
             tokensCss={saved.tokens_css} fontsHref={saved.fonts_href} themes={saved.tokens.themes} />
           {bar('components')}
+          </fieldset>
         </TabsContent>
 
         <TabsContent value="assets" className="grid min-w-0 gap-5">
-          <AssetsTab system={saved} onSystem={adopt} />
+          <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
+            <AssetsTab system={saved} onSystem={adopt} />
+          </fieldset>
+        </TabsContent>
+
+        <TabsContent value="history" className="grid min-w-0 gap-5">
+          {tab === 'history' && <HistoryTab system={saved} readOnly={readOnly} onRestored={(s) => { const fresh = adopt(s); setDraft(fresh) }} />}
         </TabsContent>
 
         <TabsContent value="preview" className="grid min-w-0 gap-5">
@@ -248,6 +289,24 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
 
 function BackLink() {
   return <a href="#brand" className="inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"><ArrowLeftIcon className="size-4" />Design systems</a>
+}
+
+/** Where the system is edited: here, or kept in code (a repository syncs it; read-only here). */
+function EditingCard({ system, onEditing }: { system: FullSystem; onEditing: (editing: 'page' | 'code') => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const editing = system.editing ?? 'page'
+  const change = async (v: 'page' | 'code') => { setBusy(true); await onEditing(v); setBusy(false) }
+  return (
+    <Section title="Where it’s edited" description="Keep it in code when a repository holds the real tokens and a sync tool sends them here.">
+      <ToggleGroup aria-label="Where the design system is edited" variant="segment" spacing={1} value={[editing]} disabled={busy}
+        onValueChange={(v: unknown[]) => { const k = v[0]; if ((k === 'page' || k === 'code') && k !== editing) void change(k) }}
+        className="w-full rounded-xl bg-tint p-1">
+        <ToggleGroupItem value="page">Here</ToggleGroupItem>
+        <ToggleGroupItem value="code">In code</ToggleGroupItem>
+      </ToggleGroup>
+      <p className="text-[13px] text-subtle">{editing === 'code' ? 'Read-only here. Agents and the API can change it only with sync: true.' : 'You, the CLI and agents can change it. Every change is kept in History.'}</p>
+    </Section>
+  )
 }
 
 function ShareCard({ system, onShare }: { system: FullSystem; onShare: (share: 'private' | 'link') => Promise<void> }) {

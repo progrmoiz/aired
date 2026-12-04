@@ -19,7 +19,13 @@ export type Summary = {
   book_url: string
   share_url: string | null
   updated_at: string
+  /** History (routes/ds-versions.ts): who changed it last, how and why. */
+  last_change?: LastChange | null
+  /** "code": kept in a repository, read-only here. */
+  editing?: 'page' | 'code'
 }
+
+export type LastChange = { by: string | null; at: string; via: string; note: string | null; pipeline: boolean }
 
 export type ListResponse = {
   systems: Summary[]
