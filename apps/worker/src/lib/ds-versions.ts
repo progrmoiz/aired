@@ -743,6 +743,8 @@ const NOUNS: Record<string, [string, string]> = {
   roles: ["colour role", "colour roles"],
   fonts: ["font", "fonts"],
   components: ["component", "components"],
+  files: ["file", "files"],
+  "live components": ["live component", "live components"],
 };
 
 const short = (s: string, max = 120): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
@@ -809,7 +811,7 @@ function tokensDiff(a: SystemTokens, b: SystemTokens): VersionChange[] {
   return out;
 }
 
-const SINGLE: Record<string, string> = { footer: "Footer", radius: "Corner radius", density: "Density" };
+const SINGLE: Record<string, string> = { footer: "Footer", radius: "Corner radius", density: "Density", bundle: "Components bundle", "asset groups": "Asset groups" };
 
 /** The plain-words line for a list of changes: "3 colours changed, 1 added; README edited". */
 export function summarize(changes: VersionChange[]): string {
@@ -831,7 +833,7 @@ export function summarize(changes: VersionChange[]): string {
     const word = (c: VersionChange) => (c.change === "removed" ? "removed" : c.change === "added" ? "added" : "changed");
     if (SINGLE[area] !== undefined) { parts.push(`${SINGLE[area]} ${word(list[0]!)}`); continue; }
     // Another feature's part (extras) or an unnamed token family: its name and what happened.
-    if (NOUNS[area] === undefined && list.every((c) => c.name === null)) { parts.push(`${area[0]!.toUpperCase()}${area.slice(1)} ${word(list[0]!)}`); continue; }
+    if (list.every((c) => c.name === null)) { parts.push(`${area[0]!.toUpperCase()}${area.slice(1)} ${word(list[0]!)}`); continue; }
     const [one, many] = NOUNS[area] ?? [area, area];
     const counts: Array<[number, string]> = [
       [list.filter((c) => c.change === "changed").length, "changed"],
@@ -842,6 +844,30 @@ export function summarize(changes: VersionChange[]): string {
     parts.push(bits.join(", "));
   }
   return parts.join("; ");
+}
+
+/**
+ * The files and live components parts, item by item: files by path (with
+ * their size), live components by name, plus "bundle" when bundle.js,
+ * bundle.css or index.d.ts changed. Null for any other part.
+ */
+function extrasDiff(k: string, x: unknown, y: unknown): VersionChange[] | null {
+  const list = (v: unknown, field: string): unknown[] => (isObj(v) && Array.isArray(v[field]) ? (v[field] as unknown[]) : []);
+  if (k === "files") {
+    const norm = (v: unknown) => list(v, "manifest").map((m) => (isObj(m) ? { name: String(m.path), value: `${Math.ceil(Number(m.size) / 1024)} KB`, key: m.key, meta: m.meta, group: m.group } : m));
+    const out = namedDiff("files", norm(x), norm(y));
+    const g = (v: unknown) => JSON.stringify(list(v, "groups"));
+    if (g(x) !== g(y)) out.push({ area: "asset groups", name: null, change: "changed", before: null, after: null });
+    return out.length > 0 ? out : null;
+  }
+  if (k === "components") {
+    const norm = (v: unknown) => list(v, "items").map((c) => (isObj(c) ? { name: String(c.name), value: String(c.group ?? ""), rest: c } : c));
+    const out = namedDiff("live components", norm(x), norm(y));
+    const bundle = (v: unknown) => JSON.stringify(isObj(v) ? (v.bundle ?? null) : null);
+    if (bundle(x) !== bundle(y)) out.push({ area: "bundle", name: null, change: bundle(x) === "null" ? "added" : bundle(y) === "null" ? "removed" : "changed", before: null, after: null });
+    return out.length > 0 ? out : null;
+  }
+  return null;
 }
 
 /** What changed from `a` to `b`, in plain words and as a list. With no `a` (the first version): "First version". */
@@ -867,6 +893,8 @@ export function diffSnapshots(a: Snapshot | null, b: Snapshot): VersionDiff {
   if (a.editing !== b.editing) changes.push({ area: "editing", name: null, change: "changed", before: a.editing, after: b.editing });
   for (const k of new Set([...Object.keys(a.extras), ...Object.keys(b.extras)])) {
     if (JSON.stringify(a.extras[k] ?? null) === JSON.stringify(b.extras[k] ?? null)) continue;
+    const named = extrasDiff(k, a.extras[k], b.extras[k]);
+    if (named !== null) { changes.push(...named); continue; }
     changes.push({ area: k, name: null, change: a.extras[k] === undefined ? "added" : b.extras[k] === undefined ? "removed" : "changed", before: null, after: null });
   }
   return { summary: summarize(changes), changes: changes.slice(0, 500) };

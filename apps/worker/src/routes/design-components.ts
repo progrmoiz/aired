@@ -185,10 +185,14 @@ async function liveOf(env: { DB: D1Database; PAGES_BUCKET: R2Bucket }, origin: s
 }
 
 /** What the brand book's Components section needs (lib/design-book.ts BookLive), for a reader opening it by `bookKey`. */
-export async function bookLive(env: { DB: D1Database; PAGES_BUCKET: R2Bucket }, origin: string, s: DesignSystem, bookKey: string) {
-  const live = await loadLive(env.DB, s.id);
+export async function bookLive(env: { DB: D1Database; PAGES_BUCKET: R2Bucket }, origin: string, s: DesignSystem, bookKey: string, version?: LiveState) {
+  const live = version ?? (await loadLive(env.DB, s.id));
   if (live.components.length === 0 && live.bundle === null) return null;
   const out = await liveOf(env, origin, bookKey, live, LIVE_LIMITS.readmeBytes);
+  // An earlier version (the book's ?v view): its list, README and props, but no live previews or loader, which run today's bundle.
+  if (version !== undefined) {
+    return { namespace: out.namespace, loader: null, items: out.components.map((c) => ({ name: c.name, group: c.group, height: c.height, subtitle: c.subtitle, readme: c.readme, props: c.props, usage: c.usage, hasPreview: false })) };
+  }
   // The owner sees the components key's links; a visitor sees the share link's (they stop when sharing does).
   const viaShare = s.shareToken !== null && bookKey === s.shareToken;
   const loader = out.loader === null ? null : viaShare ? { ...out.loader, js: `${origin}/ds/${bookKey}/components.js`, css: `${origin}/ds/${bookKey}/components.css` } : out.loader;

@@ -34,7 +34,10 @@ function d1() {
   db.exec(migration("0041_custom_domains.sql"));
   db.exec(migration("0046_closing_tools.sql"));
   db.exec(migration("0047_alerts_reading_map.sql"));
+  db.exec(migration("0049_design_system_files.sql"));
   db.exec(migration("0050_design_system_components.sql"));
+  db.exec(migration("0051_design_system_versions.sql"));
+  db.exec(migration("0052_design_system_people.sql"));
   const prepare = (sql: string) => {
     let args: unknown[] = [];
     const stmt = {
@@ -112,6 +115,27 @@ test("account deletion stops the account's custom domains serving and drops thei
   const paths = (id: string) => (raw.prepare("SELECT count(*) AS n FROM custom_domain_paths WHERE domain_id = ?").get(id) as { n: number }).n;
   assert.equal(paths("dom_1"), 0);
   assert.equal(paths("dom_2"), 1);
+});
+
+test("account deletion removes its design systems' people, comments and views, and blanks its comments on other people's books", async () => {
+  const { raw, d1: db } = d1();
+  seed(raw, 1, "cus_1");
+  seed(raw, 2, "cus_2");
+  for (const uid of [1, 2]) {
+    raw.prepare("INSERT INTO design_system_people (system_id, email, role, invited_by, created_at) VALUES (?, 'client@example.com', 'viewer', ?, 1)").run(`kit${uid}`, uid);
+    raw.prepare("INSERT INTO design_system_views (system_id, day, count) VALUES (?, '2026-12-01', 3)").run(`kit${uid}`);
+    raw.prepare("INSERT INTO design_system_comments (id, system_id, anchor_section, author_user_id, author_name, author_email, body, created_at, last_activity_at) VALUES (?, ?, 'colors', ?, 'Owner', ?, 'hi', 1, 1)").run(`cm_own${uid}`, `kit${uid}`, uid, `u${uid}@example.com`);
+  }
+  // Account 1 also commented on account 2's book.
+  raw.prepare("INSERT INTO design_system_comments (id, system_id, anchor_section, author_user_id, author_name, author_email, body, created_at, last_activity_at, resolved_by, resolved_at) VALUES ('cm_x', 'kit2', 'typography', 1, 'Ann', 'u1@example.com', 'too small', 1, 1, 1, 2)").run();
+  await deleteAccountRows(db, 1);
+  const n = (sql: string, ...a: unknown[]) => (raw.prepare(sql).get(...(a as never[])) as { n: number }).n;
+  for (const t of ["design_system_people", "design_system_views", "design_system_comments"]) {
+    assert.equal(n(`SELECT count(*) AS n FROM ${t} WHERE system_id = 'kit1'`), 0, t);
+    assert.ok(n(`SELECT count(*) AS n FROM ${t} WHERE system_id = 'kit2'`) >= 1, t);
+  }
+  const left = raw.prepare("SELECT author_user_id, author_name, author_email, resolved_by, body FROM design_system_comments WHERE id = 'cm_x'").get() as Record<string, unknown>;
+  assert.deepEqual({ ...left }, { author_user_id: null, author_name: null, author_email: null, resolved_by: null, body: "too small" });
 });
 
 test("deleting an account with no billing rows is a no-op, not an error", async () => {

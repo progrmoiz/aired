@@ -92,7 +92,7 @@ export const bookNotFound = () =>
   new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 
 /** An earlier version a book shows (?v=<n>, for people who can edit the system). */
-export type BookVersion = { n: number; at: number; by: string | null; via: string | null; note: string | null };
+export type BookVersion = { n: number; at: number; by: string | null; via: string | null; note: string | null; extras: Record<string, unknown> };
 
 /**
  * The system a book key opens, and who's looking:
@@ -133,7 +133,7 @@ export async function book(c: C, opts: { signInPage?: boolean; versions?: boolea
     if (got === null) return bookNotFound();
     const snap = got.snapshot;
     const system: DesignSystem = { ...found.system, slug: snap.slug, tokens: snapshotTokens(snap), readme: snap.readme, components: snapshotComponents(snap), logo: snap.logo, share: snap.share, editing: snap.editing };
-    return { ...found, system, version: { n: got.version.n, at: got.version.createdAt, by: got.version.byName, via: got.version.via, note: got.version.message } };
+    return { ...found, system, version: { n: got.version.n, at: got.version.createdAt, by: got.version.byName, via: got.version.via, note: got.version.message, extras: snap.extras } };
   } catch (err) {
     console.error("brand book read failed", err);
     return new Response("Unavailable", { status: 503, headers: { "Cache-Control": "no-store" } });

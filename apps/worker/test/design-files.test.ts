@@ -235,7 +235,7 @@ test("upload, list, serve and delete: types fixed, nosniff, sandboxed, attachmen
   // The replaced bytes stay while a version lists them (history can show and restore them).
   assert.equal([...s.r2.m.keys()].filter((k) => k.startsWith(`ds/${sys.id}/`)).length, 2, "the replaced bytes are kept for history");
   const versions = (await s.req(OWNER, "GET", "/api/design-systems/acme/versions")).body.versions;
-  assert.match(versions[0].summary, /Files changed/);
+  assert.equal(versions[0].summary, "1 file changed");
   // A bare name with ?group=; the Content-Type sent is ignored.
   const doc = await s.req(OWNER, "PUT", "/api/design-systems/acme/files/guide.pdf?group=Docs", PDF, { "Content-Type": "image/png" });
   assert.equal(doc.status, 201);

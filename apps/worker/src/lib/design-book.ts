@@ -391,7 +391,8 @@ function size(n: number | null): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-const fileHref = (key: string, f: DsFile) => `/ds/${e(key)}/files/${e(encodePath(f.path))}?v=${e(f.sha256.slice(0, 16))}`;
+/** A stored file's link; on a version view, that version's copy (routes/design-files.ts ?version=). */
+const fileHref = (input: BookInput, f: DsFile) => `/ds/${e(input.key)}/files/${e(encodePath(f.path))}?v=${e(f.sha256.slice(0, 16))}${input.version ? `&amp;version=${input.version.n}` : ""}`;
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const sectionId = (f: DsFile) => `doc-${f.path.replace(/^sections\//, "").replace(/\.md$/, "")}`;
 const manage = (input: BookInput, what: string) => (input.owner ? `<a class="btn small" href="/dashboard#brand/${e(input.slug)}">${what}</a>` : "");
@@ -413,8 +414,8 @@ function assetTile(input: BookInput, f: DsFile): string {
   const cat = categoryOf(f.type);
   const name = e(baseName(f.path));
   const cap = `<figcaption>${name} <span class="sub">${e(labelOf(f.type))} · ${size(f.size)}</span></figcaption>`;
-  if (cat === "image") return `<figure class="tile"><div class="tile-media checker"><img src="${fileHref(input.key, f)}" alt="${name}" loading="lazy"></div>${cap}</figure>`;
-  if (cat === "video") return `<figure class="tile"><div class="tile-media"><video controls preload="metadata" src="${fileHref(input.key, f)}"></video></div>${cap}</figure>`;
+  if (cat === "image") return `<figure class="tile"><div class="tile-media checker"><img src="${fileHref(input, f)}" alt="${name}" loading="lazy"></div>${cap}</figure>`;
+  if (cat === "video") return `<figure class="tile"><div class="tile-media"><video controls preload="metadata" src="${fileHref(input, f)}"></video></div>${cap}</figure>`;
   return "";
 }
 
@@ -434,7 +435,7 @@ function assetsSection(input: BookInput, store: BookStore): string {
     blocks.push(`<div class="agroup"><h3>${e(g.name)} <span class="sub">${list.length + (isLogos ? (input.logo.light ? 1 : 0) + (input.logo.dark ? 1 : 0) : 0)}</span></h3>
 ${g.readme !== null ? `<div class="greadme">${renderMarkdown(g.readme)}</div>` : ""}
 ${tiles !== "" ? `<div class="tiles t-${g.tile}">${tiles}</div>` : ""}
-${rows.length > 0 ? `<ul class="files dl">${rows.map((f) => `<li><a href="${fileHref(input.key, f)}" download>${e(baseName(f.path))}</a><span class="sub">${e(labelOf(f.type))} · ${size(f.size)}</span></li>`).join("")}</ul>` : ""}</div>`);
+${rows.length > 0 ? `<ul class="files dl">${rows.map((f) => `<li><a href="${fileHref(input, f)}" download>${e(baseName(f.path))}</a><span class="sub">${e(labelOf(f.type))} · ${size(f.size)}</span></li>`).join("")}</ul>` : ""}</div>`);
   }
   const fonts = store.files.filter((f) => f.kind === "font");
   if (fonts.length > 0) {
@@ -442,7 +443,7 @@ ${rows.length > 0 ? `<ul class="files dl">${rows.map((f) => `<li><a href="${file
       .map((f) => {
         const fam = f.meta.family ?? "Brand font";
         const style = `font-family:&quot;${e(fam)}&quot;,system-ui,sans-serif;font-weight:${e((f.meta.weight ?? "400").split(" ")[0]!)};font-style:${f.meta.style === "italic" ? "italic" : "normal"}`;
-        return `<div class="font-card"><div class="specimen" style="${style}">Aa Bb Cc 0123</div><div class="tok">${e(fam)}</div><span class="sub">${e(f.meta.weight ?? "400")} · ${f.meta.style === "italic" ? "italic" : "normal"} · ${e(labelOf(f.type))} · <a href="${fileHref(input.key, f)}" download>${e(baseName(f.path))}</a></span></div>`;
+        return `<div class="font-card"><div class="specimen" style="${style}">Aa Bb Cc 0123</div><div class="tok">${e(fam)}</div><span class="sub">${e(f.meta.weight ?? "400")} · ${f.meta.style === "italic" ? "italic" : "normal"} · ${e(labelOf(f.type))} · <a href="${fileHref(input, f)}" download>${e(baseName(f.path))}</a></span></div>`;
       })
       .join("")}</div></div>`);
   }
@@ -459,7 +460,7 @@ function fileRows(input: BookInput, store: BookStore): Array<{ path: string; typ
   }
   for (const f of store.files) {
     const note = f.kind === "section" ? `Section · ${sectionLabel(f.path, f.meta.title)}` : f.kind === "cover" ? "Cover · shown in Overview" : f.kind === "font" ? `Font · ${f.meta.family ?? ""}` : `Asset · ${f.group ?? ""}`;
-    rows.push({ path: f.path, type: f.type, size: f.size, href: `/ds/${input.key}/files/${encodePath(f.path)}?v=${f.sha256.slice(0, 16)}`, note });
+    rows.push({ path: f.path, type: f.type, size: f.size, href: `/ds/${input.key}/files/${encodePath(f.path)}?v=${f.sha256.slice(0, 16)}${input.version ? `&version=${input.version.n}` : ""}`, note });
   }
   return rows;
 }
@@ -495,7 +496,7 @@ function sectionsHtml(store: BookStore): string {
 function overviewCover(input: BookInput, store: BookStore, themeId: string): string {
   const c = store.files.find((f) => f.kind === "cover");
   if (c === undefined) return cover(input.tokens, themeId);
-  return `<div class="cover cover-img"><img src="${fileHref(input.key, c)}" alt="${e(input.tokens.name)} cover"></div>`;
+  return `<div class="cover cover-img"><img src="${fileHref(input, c)}" alt="${e(input.tokens.name)} cover"></div>`;
 }
 
 /** The brand book page. */

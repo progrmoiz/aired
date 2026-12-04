@@ -435,8 +435,8 @@ export type LiveExport = {
   components: Array<{ name: string; group: string; height: number; subtitle: string; preview: string | null; readme: string | null }>;
 };
 
-export async function liveExport(env: Env, systemId: string): Promise<LiveExport | null> {
-  const live = await loadLive(env.DB, systemId);
+export async function liveExport(env: Env, systemId: string, state?: LiveState): Promise<LiveExport | null> {
+  const live = state ?? (await loadLive(env.DB, systemId));
   if (live.bundle === null && live.components.length === 0) return null;
   const b = live.bundle;
   const [js, css, dts] = b === null ? [null, null, null] : await Promise.all([readFile(env, systemId, "js", b.js), readFile(env, systemId, "css", b.css), readFile(env, systemId, "dts", b.dts)]);

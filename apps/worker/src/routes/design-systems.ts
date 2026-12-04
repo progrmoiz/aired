@@ -52,10 +52,10 @@ import {
 import { importCss, importMarkdown, importUrl, SourceFetchError, tokensJsonChange, type ImportDraft } from "../lib/design-import.ts";
 import { exportEntries, memEntry, storeBinaries, zipStream, type StreamEntry } from "../lib/design-zip.ts";
 import { copyFiles, fontFaceCss, tokensCssWithFonts } from "../lib/ds-files.ts";
-import { EMPTY_STORE, generatedFiles, loadStore, storeOut, tokensCssFor, uploadedFontNames } from "./design-files.ts";
+import { EMPTY_STORE, generatedFiles, loadStore, storeOut, tokensCssFor, uploadedFontNames, versionStore } from "./design-files.ts";
 import { bookHtml, PREVIEW_CSP } from "../lib/design-book.ts";
 import { bookLive, liveSummary } from "./design-components.ts";
-import { copyLive, liveExport, rotateServeKey } from "../lib/design-components-store.ts";
+import { copyLive, liveExport, rotateServeKey, versionLive } from "../lib/design-components-store.ts";
 import { type DesignActor } from "../lib/design-access.ts";
 import { accountExists, actor, book, bookNotFound, bookSignIn, gone, signIn, target, type BookAccess } from "./design-target.ts";
 import {
@@ -778,7 +778,7 @@ ds.delete("/api/design-systems/:slug/logo/:variant", rateLimit(TIERS.design), as
 });
 
 /** Everything in a system's export, with its logo bytes read from R2. */
-async function exportZip(c: C, s: DesignSystem): Promise<Response> {
+async function exportZip(c: C, s: DesignSystem, version: { extras: Record<string, unknown> } | null = null): Promise<Response> {
   const logos: Array<{ variant: "light" | "dark"; ref: LogoRef; bytes: Uint8Array }> = [];
   for (const variant of LOGO_VARIANTS) {
     const ref = s.logo[variant];
@@ -787,8 +787,9 @@ async function exportZip(c: C, s: DesignSystem): Promise<Response> {
     if (obj !== null) logos.push({ variant, ref, bytes: new Uint8Array(await obj.arrayBuffer()) });
   }
   // The file store's index and sections go in as text; its binaries stream from R2 (lib/design-zip.ts zipStream).
-  const store = await loadStore(c.env, s, "").catch(() => EMPTY_STORE);
-  const live = await liveExport(c.env, s.id);
+  // An earlier version exports its own files and components (the book's ?v view).
+  const store = await (version !== null ? versionStore(c.env, s, version.extras) : loadStore(c.env, s, "")).catch(() => EMPTY_STORE);
+  const live = await liveExport(c.env, s.id, version !== null ? versionLive(s.id, version.extras) : undefined);
   const mem = exportEntries({
     slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt, live,
     store: { files: store.files, groups: store.groups, sections: store.sections, faces: fontFaceCss(s.id, store.files, "", "relative") },
@@ -907,10 +908,10 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
   const b = await book(c, { signInPage: true });
   if (b instanceof Response) return b;
   const s = b.system;
-  // The file store (routes/design-files.ts): cover, sections, assets, fonts and the Files list.
-  const store = await loadStore(c.env, s, "").catch((err) => { console.error("brand book files read failed", err); return EMPTY_STORE; });
+  // The file store (routes/design-files.ts): cover, sections, assets, fonts and the Files list; on a version view, that version's.
+  const store = await (b.version !== null ? versionStore(c.env, s, b.version.extras) : loadStore(c.env, s, "")).catch((err) => { console.error("brand book files read failed", err); return EMPTY_STORE; });
   // Live components (routes/design-components.ts): their previews run in frames that report their height to the book's script.
-  const live = await bookLive(c.env, siteOrigin(c.env), s, b.key).catch((err) => {
+  const live = await bookLive(c.env, siteOrigin(c.env), s, b.key, b.version !== null ? versionLive(s.id, b.version.extras) : undefined).catch((err) => {
     console.error("brand book live components read failed", err);
     return null;
   });
@@ -998,7 +999,7 @@ ds.get("/ds/:key/export.zip", rateLimit(TIERS.design_book), async (c) => {
   const b = await book(c);
   if (b instanceof Response) return b;
   try {
-    return await exportZip(c, b.system);
+    return await exportZip(c, b.system, b.version);
   } catch (err) {
     console.error("brand book export failed", err);
     return new Response("Unavailable", { status: 503, headers: { "Cache-Control": "no-store" } });

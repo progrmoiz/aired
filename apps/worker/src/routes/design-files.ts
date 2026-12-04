@@ -164,6 +164,12 @@ export async function loadStore(env: { DB: D1Database; PAGES_BUCKET: R2Bucket },
   return { files: list, groups: groupsInOrder(groups, list), sections: withSections ? await sectionTexts(env, list) : [], faces: fontFaceCss(s.id, list, origin) };
 }
 
+/** An earlier version's store (the book's ?v view), from the manifest that version kept (lib/ds-files.ts versionFiles). */
+export async function versionStore(env: { DB: D1Database; PAGES_BUCKET: R2Bucket }, s: DesignSystem, extras: Record<string, unknown>): Promise<StoreView> {
+  const v = versionFiles(s.id, extras);
+  return { files: v.files, groups: groupsInOrder(v.groups, v.files), sections: await sectionTexts(env, v.files), faces: fontFaceCss(s.id, v.files, "") };
+}
+
 /** A store's empty view (when it can't be read, the system still shows). */
 export const EMPTY_STORE: StoreView = { files: [], groups: [], sections: [], faces: "" };
 

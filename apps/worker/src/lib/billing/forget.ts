@@ -101,6 +101,15 @@ export async function deleteAccountRows(
     // and leads this person left elsewhere (lib/closing-store.ts). Before identities go.
     ...deleteAccountClosingStatements(db, uid),
     // API keys stop working with the account.
+    // Its design systems' invited people, comments and book views (migration 0052), before the systems go.
+    db.prepare('DELETE FROM design_system_people WHERE system_id IN (SELECT id FROM brand_kits WHERE owner_id = ?)').bind(uid),
+    db.prepare('DELETE FROM design_system_comments WHERE system_id IN (SELECT id FROM brand_kits WHERE owner_id = ?)').bind(uid),
+    db.prepare('DELETE FROM design_system_views WHERE system_id IN (SELECT id FROM brand_kits WHERE owner_id = ?)').bind(uid),
+    // Comments this person left on other people's brand books stay, without their name or email.
+    db.prepare('UPDATE design_system_comments SET author_user_id = NULL, author_name = NULL, author_email = NULL WHERE author_user_id = ?').bind(uid),
+    db.prepare('UPDATE design_system_comments SET resolved_by = NULL WHERE resolved_by = ?').bind(uid),
+    // Its design systems' file rows and history rows (their R2 bytes go in routes/me.ts, lib/brand-store.ts deleteOwnerKits).
+    db.prepare('DELETE FROM design_system_asset_groups WHERE owner_id = ?').bind(uid),
     // The account's brand kits (their logo files go from R2 in routes/me.ts).
     db.prepare('DELETE FROM brand_kits WHERE owner_id = ?').bind(uid),
     // Its "no default" choice for design systems.
