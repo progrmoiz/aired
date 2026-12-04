@@ -12,9 +12,10 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { LoadError, ViewHeader } from '@/components/common'
 import { Field, NativeSelect } from '@/components/sources/fields'
 import { DesignSystemEditor } from '@/components/design-system/editor'
+import { cn } from '@/lib/utils'
 import {
-  type CallResult, type FullSystem, type ListResponse, type Summary,
-  dsCall, dsPath, forget, importNotes, loadFull, remember, typedSlug,
+  type CallResult, type FullSystem, type ListResponse, type LogoOut, type Summary,
+  componentCount, dsCall, dsPath, forget, importNotes, loadFull, remember, swatchPicks, typedSlug,
 } from '@/lib/design-systems'
 
 // Settings → Design systems (routes/design-systems.ts): several per account,
@@ -193,14 +194,14 @@ function SystemCard({ s, full, busy, canAdmin = true, canCreate = true, teamDefa
   onDefault: () => void; onDuplicate: () => void; onRename: () => void; onDelete: () => void
 }) {
   const theme = full?.tokens.themes[0]?.id ?? s.themes[0] ?? 'light'
-  const swatches = (full?.tokens.colors ?? []).slice(0, 8)
+  // Role colours first, then the most different others, so a system with many greys still shows its brand colours.
+  const swatches = full ? swatchPicks(full.tokens, theme) : []
+  const components = componentCount(s, full)
   const logo = s.logo?.light ?? s.logo?.dark ?? null
   return (
     <Card className="gap-3 px-5 py-4">
       <div className="flex items-start gap-3">
-        <a href={'#brand/' + encodeURIComponent(s.slug)} className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-white" aria-hidden="true" tabIndex={-1}>
-          {logo ? <img src={logo.url} alt="" className="max-h-8 max-w-9 object-contain" /> : <span className="text-[15px] font-medium text-black/60">{s.name.trim().charAt(0).toUpperCase() || '·'}</span>}
-        </a>
+        <a href={'#brand/' + encodeURIComponent(s.slug)} aria-hidden="true" tabIndex={-1} className="shrink-0"><LogoTile logo={logo} name={s.name} /></a>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <a href={'#brand/' + encodeURIComponent(s.slug)} className="truncate text-[15px] font-medium hover:underline">{s.name}</a>
@@ -223,11 +224,11 @@ function SystemCard({ s, full, busy, canAdmin = true, canCreate = true, teamDefa
       </div>
       <div className="flex h-7 items-center gap-1" aria-label="Colours">
         {swatches.length > 0
-          ? swatches.map((c) => <span key={c.name} title={`${c.name} ${c.value[theme] ?? ''}`} className="h-7 flex-1 rounded-md border border-foreground/15" style={{ background: c.value[theme] ?? Object.values(c.value)[0] }} />)
+          ? swatches.map((c) => <span key={c.name} title={`${c.name} ${c.hex}`} className="h-7 flex-1 rounded-md border border-foreground/15" style={{ background: c.hex }} />)
           : <span className="h-7 flex-1 animate-pulse rounded-md bg-tint" />}
       </div>
       <p className="text-[13px] text-muted-foreground">
-        {s.themes.length} theme{s.themes.length === 1 ? '' : 's'} · {s.counts.colors} colours · {s.counts.type_styles} type styles · {s.counts.components} components
+        {s.themes.length} theme{s.themes.length === 1 ? '' : 's'} · {s.counts.colors} colours · {s.counts.type_styles} type styles · {components} component{components === 1 ? '' : 's'}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => open(s.slug)}>Open</Button>
@@ -235,6 +236,23 @@ function SystemCard({ s, full, busy, canAdmin = true, canCreate = true, teamDefa
         <Button size="sm" variant="ghost" nativeButton={false} render={<a href={s.book_url} target="_blank" rel="noopener noreferrer" />}>Brand book</Button>
       </div>
     </Card>
+  )
+}
+
+/**
+ * A system's logo on its card, fitted whole with a little padding. A wordmark
+ * (much wider than tall, by its stored size or once it loads) gets a wider
+ * tile so it isn't shrunk to a speck.
+ */
+function LogoTile({ logo, name }: { logo: LogoOut; name: string }) {
+  const known = logo !== null && logo.width !== undefined && logo.height !== undefined && logo.height > 0 ? logo.width / logo.height : null
+  const [ratio, setRatio] = useState<number | null>(known)
+  return (
+    <span className={cn('grid h-11 place-items-center overflow-hidden rounded-lg border border-border bg-white p-1.5', ratio !== null && ratio > 1.8 ? 'w-20' : 'w-11')}>
+      {logo
+        ? <img src={logo.url} alt="" className="size-full object-contain" onLoad={(e) => { const i = e.currentTarget; if (known === null && i.naturalHeight > 0) setRatio(i.naturalWidth / i.naturalHeight) }} />
+        : <span className="text-[15px] font-medium text-black/60">{name.trim().charAt(0).toUpperCase() || '·'}</span>}
+    </span>
   )
 }
 
@@ -251,9 +269,7 @@ function SharedCard({ s }: { s: Summary & { role: 'viewer' | 'editor' } }) {
   return (
     <Card className="gap-3 px-5 py-4">
       <div className="flex items-start gap-3">
-        <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-white" aria-hidden="true">
-          {logo ? <img src={logo.url} alt="" className="max-h-8 max-w-9 object-contain" /> : <span className="text-[15px] font-medium text-black/60">{s.name.trim().charAt(0).toUpperCase() || '·'}</span>}
-        </div>
+        <div aria-hidden="true" className="shrink-0"><LogoTile logo={logo} name={s.name} /></div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="truncate text-[15px] font-medium">{s.name}</span>
@@ -263,7 +279,7 @@ function SharedCard({ s }: { s: Summary & { role: 'viewer' | 'editor' } }) {
           <p className="truncate font-mono text-[12px] text-subtle">{ref}</p>
         </div>
       </div>
-      <p className="text-[13px] text-muted-foreground">{s.themes.length} theme{s.themes.length === 1 ? '' : 's'} · {s.counts.colors} colours · {s.counts.components} components</p>
+      <p className="text-[13px] text-muted-foreground">{s.themes.length} theme{s.themes.length === 1 ? '' : 's'} · {s.counts.colors} colours · {componentCount(s, null)} components</p>
       <div className="flex flex-wrap gap-2">
         {s.role === 'editor' && <Button size="sm" onClick={() => open(ref)}>Open</Button>}
         <Button size="sm" variant={s.role === 'editor' ? 'ghost' : 'default'} nativeButton={false} render={<a href={s.book_url} target="_blank" rel="noopener noreferrer" />}>Brand book</Button>
@@ -393,7 +409,7 @@ function ImportDialog({ open: isOpen, onOpenChange }: { open: boolean; onOpenCha
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void readFile(f); e.target.value = '' }} />
               </div>
               <Textarea aria-label="CSS, Markdown or tokens.json" value={text} onChange={(e) => setText(e.target.value)} spellCheck={false}
-                placeholder={':root {\n  --color-primary: #4f46e5;\n  --font-body: Inter;\n}'} className="max-h-72 min-h-40 font-mono text-[12px] [field-sizing:fixed]" />
+                placeholder={':root {\n  --color-primary: #4f46e5;\n  --font-body: Inter;\n}'} className="max-h-72 min-h-40 font-mono text-[12px] field-sizing-fixed" />
             </>
           ) : (
             <Field id="ds-import-url" label="Website" hint="aired reads its colours, fonts and logo from the home page.">

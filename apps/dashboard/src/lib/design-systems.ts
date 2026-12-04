@@ -13,7 +13,8 @@ export type Summary = {
   name: string
   is_default: boolean
   themes: string[]
-  counts: { colors: number; type_styles: number; components: number }
+  /** `live`: React components, when the server counts them in the list (else read from the full system). */
+  counts: { colors: number; type_styles: number; components: number; live?: number }
   has_readme: boolean
   logo: { light: LogoOut; dark: LogoOut } | null
   share: Share
@@ -113,6 +114,13 @@ export type FullSystem = Summary & {
   fonts_href: string | null
   fonts_hrefs?: string[]
   contrast: ContrastCheck[]
+  /** Live React components (routes/design-components.ts liveSummary); missing when that read failed. */
+  live?: { components: Array<{ name: string }> } | null
+}
+
+/** Every component a system has: HTML snippets plus live React components. */
+export function componentCount(s: Pick<Summary, 'counts'>, full: Pick<FullSystem, 'live'> | null): number {
+  return s.counts.components + (s.counts.live ?? full?.live?.components.length ?? 0)
 }
 
 export type FontList = { fonts: Array<{ name: string; category: string }>; system: Array<{ name: string; category: string }> }
@@ -347,6 +355,10 @@ export function fontStack(name: string, fonts: FontList | null, families: FontFa
 }
 
 /** The first font a family key's stack names (what Google Fonts would load), or the name itself. */
+export function fontLabel(name: string, families: FontFamily[]): string {
+  return loadName(name, families)
+}
+
 function loadName(name: string, families: FontFamily[]): string {
   const fam = families.find((f) => f.key === name)
   return fam ? fam.stack.split(',')[0]!.trim().replace(/^["']|["']$/g, '') : name
@@ -416,3 +428,50 @@ export function forget(slug: string) {
 
 /** Notes an import left (what it couldn't read), shown once when its editor opens. */
 export const importNotes = new Map<string, string[]>()
+
+/** sRGB hex to OKLab, for telling colours apart the way eyes do. */
+function oklab(hex: string): [number, number, number] {
+  const ch = (i: number) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+  const r = ch(1), g = ch(3), b = ch(5)
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s]
+}
+
+/**
+ * The colours a system's card shows: its role colours first (primary, accent,
+ * background, text, when set), then the others that differ most from what's
+ * already shown, so a system with many greys still shows its brand colours.
+ */
+export function swatchPicks(t: Pick<Tokens, 'colors' | 'roles' | 'themes'>, themeId: string, max = 8): Array<{ name: string; hex: string }> {
+  const first = t.themes[0]?.id ?? themeId
+  const out: Array<{ name: string; hex: string; lab: [number, number, number] }> = []
+  const add = (name: string) => {
+    if (out.length >= max || out.some((o) => o.name === name)) return
+    const hex = resolveColor(t.colors, name, themeId, first)
+    if (hex !== null) out.push({ name, hex, lab: oklab(hex) })
+  }
+  for (const k of ROLE_KEYS) { const n = t.roles[k]; if (n) add(n) }
+  const rest = t.colors.flatMap((c) => {
+    if (out.some((o) => o.name === c.name)) return []
+    const hex = resolveColor(t.colors, c.name, themeId, first)
+    // See-through overlays and scrims read as a different colour on the card; leave them out.
+    if (hex === null || (hex.length === 9 && parseInt(hex.slice(7), 16) < 200)) return []
+    return [{ name: c.name, hex, lab: oklab(hex) }]
+  })
+  const dist = (a: [number, number, number], b: [number, number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+  while (out.length < max && rest.length > 0) {
+    // With nothing picked yet, start from the most colourful; then take whichever is farthest from everything shown.
+    let best = 0
+    let bestScore = -1
+    rest.forEach((c, i) => {
+      const score = out.length === 0 ? Math.hypot(c.lab[1], c.lab[2]) : Math.min(...out.map((o) => dist(o.lab, c.lab)))
+      if (score > bestScore) { bestScore = score; best = i }
+    })
+    // Near-copies of colours already shown add nothing.
+    if (out.length > 0 && bestScore < 0.02) break
+    out.push(rest.splice(best, 1)[0]!)
+  }
+  return out.map(({ name, hex }) => ({ name, hex }))
+}
