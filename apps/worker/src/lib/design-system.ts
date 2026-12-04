@@ -1981,13 +1981,19 @@ export const DEFAULT_COMPONENTS: Array<{ name: string; group: string; html: stri
   },
 ];
 
-/** A component's preview page: the system's fonts and variables in one theme, then the snippet. Served sandboxed (routes/design-systems.ts). */
-export function componentPreviewHtml(t: SystemTokens, comp: Component, themeId?: string): string {
+/**
+ * A component's preview page: the system's fonts and variables in one theme,
+ * then the snippet. Served sandboxed (routes/design-systems.ts). Every font
+ * link the system has (systemFontsHrefs), and `fontFaces`: @font-face
+ * blocks for its uploaded fonts (lib/ds-files.ts fontFaceCss, checked
+ * files); `uploaded` names those families so Google is never asked for them.
+ */
+export function componentPreviewHtml(t: SystemTokens, comp: Component, themeId?: string, opts: { fontFaces?: string; uploaded?: readonly string[] } = {}): string {
   const theme = pickTheme(t, themeId);
-  const href = systemFontsHref(t);
-  return `<!doctype html><html lang="en" data-theme="${theme.id}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">${
-    href !== null ? `<link rel="stylesheet" href="${href}">` : ""
-  }<style>${tokensCss(t)}html,body{margin:0;background:var(--color-background,${backgroundOf(t, theme.id)});color:var(--color-text);font-family:var(--font-body)}body{padding:16px;box-sizing:border-box}</style><style>${comp.css}</style></head><body>${comp.html}</body></html>`;
+  const hrefs = systemFontsHrefs(t, { uploaded: opts.uploaded ?? [] });
+  return `<!doctype html><html lang="en" data-theme="${theme.id}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">${hrefs
+    .map((h) => `<link rel="stylesheet" href="${h}">`)
+    .join("")}<style>${tokensCss(t, { fontFaces: opts.fontFaces ?? "" })}html,body{margin:0;background:var(--color-background,${backgroundOf(t, theme.id)});color:var(--color-text);font-family:var(--font-body)}body{padding:16px;box-sizing:border-box}</style><style>${comp.css}</style></head><body>${comp.html}</body></html>`;
 }
 
 // --- tokens.json, as exported --------------------------------------------------------------

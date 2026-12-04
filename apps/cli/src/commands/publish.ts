@@ -110,7 +110,7 @@ export function makePublishCommand(globalOpts: () => GlobalOpts): Command {
     .option('--project <name>', 'Tag with a project (auto-detected from git/dir by default)')
     .option('--no-project', 'Do not tag this publish with a project')
     .option('--deck', 'Show as slides: Markdown split on --- lines, or HTML <section> slides')
-    .option('--brand [slug]', 'Apply a design system (aired brand list): --brand for your default, --brand <slug> for another. Markdown comes out in its theme colours, type, logo and footer; HTML gets its CSS variables')
+    .option('--brand [slug]', 'Apply a design system (aired brand list): --brand for your default, --brand <slug> for another, --brand ds_<id> for one shared with you as an editor. Markdown comes out in its theme colours, type, logo and footer; HTML gets its CSS variables')
     .option('--markdown', 'Treat the input as Markdown (automatic for .md files)')
     .option('--build', 'For a project folder (package.json with a build script): build it and publish the output, without asking')
     .option('--no-build', "For a project folder: don't build; publish the last build output, or the folder as it is")

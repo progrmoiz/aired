@@ -37,7 +37,7 @@
  * Imports only lib/design-system.ts (pure), so tests load it directly.
  */
 
-import { pickTheme, systemFontsHref, tokensCss, type SystemTokens } from "./design-system.ts";
+import { pickTheme, systemFontsHrefs, tokensCss, type SystemTokens } from "./design-system.ts";
 
 export const LIVE_LIMITS = {
   components: 200,
@@ -585,6 +585,10 @@ export type PreviewWrap = {
   assetKey: string;
   bundle: { namespace: string; jsHash: string | null; cssHash: string | null } | null;
   nonce: string;
+  /** @font-face blocks for the system's uploaded fonts (lib/ds-files.ts fontFaceCss, absolute links to aired). */
+  fontFaces?: string;
+  /** Those families' names, so Google Fonts is never asked for them. */
+  uploaded?: readonly string[];
 };
 
 /** The policy a preview runs under, without the parts only a header can carry (frame-ancestors, sandbox). */
@@ -594,7 +598,7 @@ export function previewPolicy(origin: string, assetKey: string, nonce: string): 
     "default-src 'none'",
     `script-src 'nonce-${nonce}' ${origin}${REACT_BASE}/ ${assets}`,
     `style-src 'unsafe-inline' ${assets} https://fonts.googleapis.com`,
-    `font-src https://fonts.gstatic.com ${origin}/ds/ data:`,
+    `font-src https://fonts.gstatic.com ${origin}/ds/ ${origin}/brand/ data:`,
     `img-src 'self' ${origin}/ds/ ${origin}/brand/ data:`,
     "media-src data:",
     "connect-src 'none'",
@@ -717,15 +721,15 @@ const PREVIEW_BASE_CSS =
  */
 export function wrapPreview(w: PreviewWrap): string {
   const theme = pickTheme(w.tokens, w.theme ?? null);
-  const fonts = systemFontsHref(w.tokens);
+  const fonts = systemFontsHrefs(w.tokens, { uploaded: w.uploaded ?? [] });
   const assets = `${w.origin}/ds/${w.assetKey}`;
   const n = w.nonce;
   const parts = [
     `<!doctype html><html lang="en" data-theme="${escAttr(theme.id)}"><head><meta charset="utf-8">`,
     `<meta http-equiv="Content-Security-Policy" content="${escAttr(previewPolicy(w.origin, w.assetKey, n))}">`,
     `<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">`,
-    fonts !== null ? `<link rel="stylesheet" href="${escAttr(fonts)}">` : "",
-    `<style>${tokensCss(w.tokens)}${PREVIEW_BASE_CSS}</style>`,
+    fonts.map((h) => `<link rel="stylesheet" href="${escAttr(h)}">`).join(""),
+    `<style>${tokensCss(w.tokens, { fontFaces: w.fontFaces ?? "" })}${PREVIEW_BASE_CSS}</style>`,
     w.bundle?.cssHash ? `<link rel="stylesheet" href="${escAttr(`${assets}/bundle.css?v=${w.bundle.cssHash}`)}">` : "",
     `<script nonce="${n}">${previewRuntime(w.bundle?.jsHash ? w.bundle.namespace : null)}</script>`,
     `<script nonce="${n}" src="${escAttr(`${w.origin}${REACT_BASE}/${REACT_FILES[0]}`)}"></script>`,

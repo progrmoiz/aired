@@ -564,17 +564,6 @@ export function fontFaceCss(systemId: string, files: readonly DsFile[], origin: 
     .join("\n");
 }
 
-/**
- * tokens.css with the system's @font-face blocks after its first line (the
- * header comment). The one place the tokens.css builders get uploaded fonts.
- */
-export function tokensCssWithFonts(t: SystemTokens, faces: string): string {
-  const css = tokensCss(t);
-  if (faces === "") return css;
-  const nl = css.indexOf("\n");
-  return nl === -1 ? `${faces}\n${css}` : `${css.slice(0, nl + 1)}${faces}\n${css.slice(nl + 1)}`;
-}
-
 /** The families a system's uploaded fonts give, each once, as typed. */
 export const uploadedFamilies = (files: readonly DsFile[]): string[] => [...new Set(files.filter((f) => f.kind === "font" && typeof f.meta.family === "string").map((f) => f.meta.family!))];
 

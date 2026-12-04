@@ -51,14 +51,16 @@ const markdown = ifType("string", z.string());
 const deck = ifType("boolean", z.boolean());
 /**
  * Apply one of the account's design systems (signed-in publishers): true for
- * the default, or a system's slug (lowercase letters, digits and dashes).
- * CSS variables in HTML, the full look in Markdown. Anything else counts as
- * not sent.
+ * the default, a system's slug (lowercase letters, digits and dashes), or
+ * the ds_<id> reference of a system shared with the publisher as an editor
+ * (case kept). CSS variables in HTML, the full look in Markdown. Anything
+ * else counts as not sent.
  */
 const brand = z.preprocess(
   (v) => {
     if (typeof v === "boolean") return v;
     if (typeof v !== "string") return undefined;
+    if (/^ds_[A-Za-z0-9]{8,32}$/.test(v.trim())) return v.trim();
     const s = v.trim().toLowerCase();
     if (s === "true" || s === "default") return true;
     if (s === "false" || s === "none") return false;

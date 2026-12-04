@@ -25,7 +25,7 @@ import {
 } from "../lib/ds-versions.ts";
 import { retentionText } from "../lib/version-limits.ts";
 import { getEntitlements } from "../lib/entitlements.js";
-import { changeOf, designSystemFull, keptInCode } from "./design-systems.ts";
+import { changeOf, fullOut, keptInCode } from "./design-systems.ts";
 
 /**
  * A design system's history (lib/ds-versions.ts), signed in, for anyone who
@@ -175,7 +175,7 @@ dsv.post("/api/design-systems/:slug/versions/:n/restore", rateLimit(TIERS.design
     }
     const rec = await recordSafely(c.env, o, s.id, change, { extras: snap.extras, replaceExtras: true });
     const after = (await getSystemById(c.env.DB, o, s.id)) ?? s;
-    return c.json({ system: designSystemFull(siteOrigin(c.env), after), restored_from: n, version: rec?.n ?? null, changed: rec?.created ?? false, notes });
+    return c.json({ system: await fullOut(c, after), restored_from: n, version: rec?.n ?? null, changed: rec?.created ?? false, notes });
   } catch (err) {
     console.error("design system restore failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);

@@ -43,7 +43,6 @@ import {
   sectionTexts,
   setGroupReadme,
   setGroups,
-  tokensCssWithFonts,
   uploadedFamilies,
   usageOf,
   utf8Text,
@@ -180,7 +179,7 @@ export function generatedFiles(origin: string, key: string, s: DesignSystem, fac
   return [
     { path: "README.md", type: "text/markdown", size: enc.encode(readme).length, url: `${origin}/ds/${key}/README.md`, note: "Document · shown in Overview" },
     { path: "tokens.json", type: "application/json", size: null, url: `${origin}/ds/${key}/tokens.json`, note: "Data · shown in Colors, Typography, Spacing" },
-    { path: "tokens.css", type: "text/css", size: enc.encode(tokensCssWithFonts(s.tokens, faces)).length, url: `${origin}/ds/${key}/tokens.css`, note: "Generated from tokens.json: CSS variables per theme" },
+    { path: "tokens.css", type: "text/css", size: enc.encode(tokensCss(s.tokens, { fontFaces: faces })).length, url: `${origin}/ds/${key}/tokens.css`, note: "Generated from tokens.json: CSS variables per theme" },
     { path: "export.zip", type: "application/zip", size: null, url: `${origin}/ds/${key}/export.zip`, note: "Everything, as a ZIP" },
   ];
 }
@@ -208,7 +207,7 @@ export function storeOut(origin: string, s: DesignSystem, v: StoreView) {
 /** tokens.css with the system's uploaded fonts, for every route that serves it. */
 export async function tokensCssFor(env: { DB: D1Database }, s: DesignSystem, origin: string): Promise<string> {
   try {
-    return tokensCssWithFonts(s.tokens, fontFaceCss(s.id, await listFiles(env.DB, s.id), origin));
+    return tokensCss(s.tokens, { fontFaces: fontFaceCss(s.id, await listFiles(env.DB, s.id), origin) });
   } catch (err) {
     console.error("design system fonts read failed", err);
     return tokensCss(s.tokens);

@@ -40,6 +40,7 @@ import {
 } from "../lib/brand-store.ts";
 import { renderMarkdownPage } from "../lib/doc-render.ts";
 import { applyTokens, defaultTokens } from "../lib/design-system.ts";
+import { listFonts, uploadedFamilies } from "../lib/ds-files.ts";
 import { changeOf, createDesignSystem, keptInCode } from "./design-systems.ts";
 // History and "kept in code" for the brand kit's writes too (lib/ds-versions.ts).
 import { codeModeRefusal, recordSafely } from "../lib/ds-versions.ts";
@@ -202,7 +203,9 @@ brand.put("/api/brand", rateLimit(TIERS.brand), async (c) => {
     if (why !== null) return keptInCode(c, why);
     const change = await changeOf(c, b);
     if (change instanceof Response) return change;
-    const merged = applyTokens(target.tokens, b);
+    // The system's uploaded font families count as font names (lib/ds-files.ts).
+    const uploadedFonts = uploadedFamilies(await listFonts(c.env.DB, target.id).catch(() => []));
+    const merged = applyTokens(target.tokens, b, uploadedFonts.length > 0 ? { uploadedFonts } : {});
     if (!merged.ok) return apiError(c, 400, "invalid_input", merged.error, { field: merged.field });
     await updateSystem(c.env.DB, o, target.id, { tokens: merged.tokens });
     for (const [variant, logo] of logos) {

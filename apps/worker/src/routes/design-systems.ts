@@ -51,10 +51,10 @@ import {
 } from "../lib/brand-store.ts";
 import { importCss, importMarkdown, importUrl, SourceFetchError, tokensJsonChange, type ImportDraft } from "../lib/design-import.ts";
 import { exportEntries, memEntry, storeBinaries, zipStream, type StreamEntry } from "../lib/design-zip.ts";
-import { copyFiles, fontFaceCss, tokensCssWithFonts } from "../lib/ds-files.ts";
+import { copyFiles, fontFaceCss, listFonts, uploadedFamilies } from "../lib/ds-files.ts";
 import { EMPTY_STORE, generatedFiles, loadStore, storeOut, tokensCssFor, uploadedFontNames, versionStore } from "./design-files.ts";
-import { bookHtml, PREVIEW_CSP } from "../lib/design-book.ts";
-import { bookLive, liveSummary } from "./design-components.ts";
+import { bookHtml, previewCsp } from "../lib/design-book.ts";
+import { bookLive, exportLibraries, liveSummary } from "./design-components.ts";
 import { copyLive, liveExport, rotateServeKey, versionLive } from "../lib/design-components-store.ts";
 import { type DesignActor } from "../lib/design-access.ts";
 import { accountExists, actor, book, bookNotFound, bookSignIn, gone, signIn, target, type BookAccess } from "./design-target.ts";
@@ -197,7 +197,8 @@ export function systemSummary(origin: string, s: DesignSystem) {
 }
 
 /** A system with everything an agent or the dashboard needs. */
-export function systemFull(origin: string, s: DesignSystem) {
+/** A system in full. `uploaded`: its uploaded font families (routes/design-files.ts), never asked of Google Fonts. */
+export function systemFull(origin: string, s: DesignSystem, uploaded: readonly string[] = []) {
   const light = logoOut(origin, s.id, "light", s.logo.light);
   const dark = logoOut(origin, s.id, "dark", s.logo.dark);
   const settings = settingsFor(s.tokens);
@@ -226,12 +227,18 @@ export function systemFull(origin: string, s: DesignSystem) {
     tokens_css: tokensCss(t),
     css: brandCss(settings, { light: light?.url ?? null, dark: dark?.url ?? null }),
     // One link for older readers; fonts_hrefs has one per family not on aired's list, so a misspelt name can't stop the rest.
-    fonts_href: fontsHref(systemFonts(t), t.fontFiles.map((f) => f.family)),
-    fonts_hrefs: systemFontsHrefs(t),
+    fonts_href: fontsHref(systemFonts(t), [...uploaded, ...t.fontFiles.map((f) => f.family)]),
+    fonts_hrefs: systemFontsHrefs(t, { uploaded }),
     contrast: contrastReport(t),
     settings,
     source: s.source,
   };
+}
+
+/** A system in full for an answer, with its uploaded font families (their links are aired's, never Google's). */
+export async function fullOut(c: C, s: DesignSystem) {
+  const uploaded = uploadedFamilies(await listFonts(c.env.DB, s.id).catch(() => []));
+  return systemFull(siteOrigin(c.env), s, uploaded);
 }
 
 /** What an agent should do about defaults, in words (list_design_systems shows it). */
@@ -589,7 +596,7 @@ ds.get("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
     });
     const [views, comments] = canEdit ? await Promise.all([bookViews(c.env.DB, s.id, Date.now()), dsCommentCounts(c.env.DB, s.id)]) : [null, null];
     return c.json({
-      system: { ...systemFull(origin, s), tokens_css: tokensCssWithFonts(s.tokens, store.faces), ...storeOut(origin, s, store), ...(live !== null ? { live } : {}) },
+      system: { ...systemFull(origin, s, uploadedFamilies(store.files)), tokens_css: tokensCss(s.tokens, { fontFaces: store.faces }), ...storeOut(origin, s, store), ...(live !== null ? { live } : {}) },
       access: { level: t.level, can_edit: canEdit, can_admin: t.level === "admin" },
       ...(canEdit ? { stats: { views_30d: views, comments } } : {}),
     });
@@ -652,7 +659,7 @@ ds.patch("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
     await recordSafely(c.env, o, s.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     const after = await getSystem(c.env.DB, o, typeof b.new_slug === "string" ? b.new_slug : s.slug);
-    return c.json({ system: systemFull(siteOrigin(c.env), after ?? s), warnings: applied.warnings });
+    return c.json({ system: await fullOut(c, after ?? s), warnings: applied.warnings });
   } catch (err) {
     console.error("design system update failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -703,7 +710,7 @@ ds.post("/api/design-systems/:slug/duplicate", rateLimit(TIERS.design), async (c
     await recordSafely(c.env, o, made.system.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
     const after = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
-    return c.json({ system: systemFull(siteOrigin(c.env), after), created: true }, 201);
+    return c.json({ system: await fullOut(c, after), created: true }, 201);
   } catch (err) {
     console.error("design system duplicate failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -745,7 +752,7 @@ ds.put("/api/design-systems/:slug/logo/:variant", rateLimit(TIERS.design), async
     const after = await saveLogo(c.env, o, s.id, variant, checked);
     await recordSafely(c.env, o, s.id, change);
     if (!(await accountExists(c, o))) return gone(c, o);
-    return c.json({ system: systemFull(siteOrigin(c.env), (await getSystem(c.env.DB, o, s.slug)) ?? after ?? s) });
+    return c.json({ system: await fullOut(c, (await getSystem(c.env.DB, o, s.slug)) ?? after ?? s) });
   } catch (err) {
     console.error("design system logo save failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -770,7 +777,7 @@ ds.delete("/api/design-systems/:slug/logo/:variant", rateLimit(TIERS.design), as
     const removed = await removeLogo(c.env, o, s.id, variant);
     if (removed) await recordSafely(c.env, o, s.id, change);
     const after = await getSystem(c.env.DB, o, s.slug);
-    return c.json({ ok: true, removed, system: systemFull(siteOrigin(c.env), after ?? s) });
+    return c.json({ ok: true, removed, system: await fullOut(c, after ?? s) });
   } catch (err) {
     console.error("design system logo remove failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -792,6 +799,7 @@ async function exportZip(c: C, s: DesignSystem, version: { extras: Record<string
   const live = await liveExport(c.env, s.id, version !== null ? versionLive(s.id, version.extras) : undefined);
   const mem = exportEntries({
     slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt, live,
+    lastChange: s.lastChange, libraries: live !== null && live.js !== null ? await exportLibraries(c) : [],
     store: { files: store.files, groups: store.groups, sections: store.sections, faces: fontFaceCss(s.id, store.files, "", "relative") },
   });
   const entries: StreamEntry[] = [
@@ -1007,17 +1015,21 @@ ds.get("/ds/:key/export.zip", rateLimit(TIERS.design_book), async (c) => {
 });
 
 /**
- * A component's live preview: a document of its own, served with a CSP
+ * A snippet component's preview: a document of its own, served with a CSP
  * that sandboxes it (no script, an opaque origin, no forms) and loads only
- * Google Fonts; the brand book frames it with sandbox="" too.
+ * Google Fonts and the system's uploaded fonts; the brand book frames it
+ * with sandbox="" too.
  */
 ds.get("/ds/:key/components/:comp/preview", rateLimit(TIERS.design_book), async (c) => {
   const b = await book(c);
   if (b instanceof Response) return b;
   const comp = b.system.components.find((x) => x.slug === c.req.param("comp"));
   if (comp === undefined) return bookNotFound();
-  return new Response(componentPreviewHtml(b.system.tokens, comp, c.req.query("theme")), {
-    headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": PREVIEW_CSP, "X-Frame-Options": "SAMEORIGIN", "Cross-Origin-Resource-Policy": "same-origin" }),
+  const origin = siteOrigin(c.env);
+  const fonts = await listFonts(c.env.DB, b.system.id).catch(() => []);
+  const html = componentPreviewHtml(b.system.tokens, comp, c.req.query("theme"), { fontFaces: fontFaceCss(b.system.id, fonts, origin), uploaded: uploadedFamilies(fonts) });
+  return new Response(html, {
+    headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": previewCsp(origin), "X-Frame-Options": "SAMEORIGIN", "Cross-Origin-Resource-Policy": "same-origin" }),
   });
 });
 

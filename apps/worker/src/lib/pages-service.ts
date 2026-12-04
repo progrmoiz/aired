@@ -36,12 +36,12 @@ import { buildContent, contentFields, type PageContent } from "./page-content.ts
 import { embedUrlFor, type EmbedPage } from "./embed.ts";
 import { versionAuthor, type VersionAuthor } from "./page-versions.ts";
 import { publishOrigin, publishPoint, type PublishOrigin } from "./publish-source.ts";
-import { brandForPublish } from "./brand-store.ts";
-import { publishKitOwner } from "./design-access.ts";
+import { brandForPublish, publishWith, systemByIdUnscoped } from "./brand-store.ts";
+import { publishKitOwner, systemLevel } from "./design-access.ts";
 import { logoUrl } from "./brand-kit.ts";
 import { brandAsk, type BrandAsk, type ContentBrand } from "./page-content.ts";
 import { tokenVarsFor } from "./design-system.ts";
-import { fontFaceCss, listFonts } from "./ds-files.ts";
+import { fontFaceCss, listFonts, uploadedFamilies } from "./ds-files.ts";
 import { componentTags } from "./design-components.ts";
 import { loadBundle } from "./design-components-store.ts";
 import { pageActor, publishOwner } from "./workspace-access.ts";
@@ -254,7 +254,14 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
   }
   try {
     // A team page uses the team's systems and default (Claude's organization default); a personal one, the person's.
-    const found = await brandForPublish(c.env, await publishKitOwner(c, user.id), wantsLogo, ask.slug, ask.theme);
+    // A ds_<id> reference names a system shared with the caller: people who can edit it may publish with it.
+    const ref = ask.slug !== null ? /^ds_([A-Za-z0-9]{8,32})$/.exec(ask.slug) : null;
+    let found: Awaited<ReturnType<typeof brandForPublish>>;
+    if (ref !== null) {
+      const shared = await systemByIdUnscoped(c.env.DB, ref[1]!);
+      const level = shared === null ? null : await systemLevel(c, shared);
+      found = shared !== null && (level === "edit" || level === "admin") ? await publishWith(c.env, shared, wantsLogo, ask.theme) : { kind: "not_found", slug: ask.slug!, slugs: [] };
+    } else found = await brandForPublish(c.env, await publishKitOwner(c, user.id), wantsLogo, ask.slug, ask.theme);
     if (found.kind === "none_saved") {
       return { brand: null, outcome: { applied: false, reason: "no_brand_kit", message: `Published without a design system: this account has none yet. Make one with set_design_system, aired brand create, or at ${origin}/dashboard#brand.` } };
     }
@@ -268,7 +275,9 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
     }
     const { system, render, themeId } = found;
     // Uploaded fonts (lib/ds-files.ts): @font-face blocks linking aired's public font URLs (served with CORS).
-    const faces = fontFaceCss(system.id, await listFonts(c.env.DB, system.id).catch(() => []), origin);
+    const fontFiles = await listFonts(c.env.DB, system.id).catch(() => []);
+    const faces = fontFaceCss(system.id, fontFiles, origin);
+    const uploadedFonts = uploadedFamilies(fontFiles);
     // Live components: an HTML page gets components.js and components.css by the system's components key,
     // which needs no cookie (the page runs sandboxed). Markdown pages draw no components.
     // (wantsLogo is true for Markdown, which carries its logo inline.)
@@ -276,6 +285,7 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
     return {
       brand: {
         ...render,
+        ...(uploadedFonts.length > 0 ? { uploadedFonts } : {}),
         ...(faces !== "" ? { typeCss: { doc: faces + (render.typeCss?.doc ?? ""), deck: faces + (render.typeCss?.deck ?? "") } } : {}),
         logoUrls: { light: logoUrl(origin, system.id, "light", system.logo.light), dark: logoUrl(origin, system.id, "dark", system.logo.dark) },
         vars: faces + tokenVarsFor(system.tokens, themeId),

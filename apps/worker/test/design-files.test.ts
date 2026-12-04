@@ -9,7 +9,7 @@ const Z = await import("../src/lib/design-zip.ts");
 const V = await import("../src/lib/ds-versions.ts");
 const { DESIGN_SYSTEM_LIMITS } = await import("../src/lib/design-limits.ts");
 const { bookHtml } = await import("../src/lib/design-book.ts");
-const { defaultTokens } = await import("../src/lib/design-system.ts");
+const { defaultTokens, tokensCss } = await import("../src/lib/design-system.ts");
 const { createAiredMcpServer } = await import("../src/routes/mcp.ts");
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
 const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
@@ -214,7 +214,7 @@ test("@font-face blocks are built from checked values only; tokens.css carries t
   assert.equal(F.fontFaceCss("bad/id", files, ""), "");
   const rel = F.fontFaceCss("sys12345", files, "", "relative");
   assert.match(rel, /url\("fonts\/Acme%20Sans\.woff2"\)/);
-  const tokens = F.tokensCssWithFonts(defaultTokens("Acme"), css);
+  const tokens = tokensCss(defaultTokens("Acme"), { fontFaces: css });
   const lines = tokens.split("\n");
   assert.match(lines[0]!, /^\/\* Acme/);
   assert.match(lines[1]!, /^@font-face/);
@@ -426,7 +426,7 @@ test("export: assets, fonts, sections, cover and group READMEs in Claude's layou
   assert.equal(Number(res.headers.get("Content-Length")), res.body.length, "the streamed length is exact");
   const entries = Z.readZip(res.body);
   const paths = entries.map((e) => e.path);
-  for (const p of ["README.md", "tokens.json", "tokens.css", "assets/Logos/mark.png", "assets/Logos/README.md", "fonts/Acme-Bold.ttf", "voice.md", "cover.png", "components/Cover/preview.html", "design-system.json"]) assert.ok(paths.includes(p), `${p} in ${paths.join(", ")}`);
+  for (const p of ["README.md", "tokens.json", "tokens.css", "assets/Logos/mark.png", "assets/Logos/README.md", "fonts/Acme-Bold.ttf", "voice.md", "cover.png", "components/Cover/preview.html", "manifest.json"]) assert.ok(paths.includes(p), `${p} in ${paths.join(", ")}`);
   const mark = entries.find((e) => e.path === "assets/Logos/mark.png")!;
   assert.deepEqual([...mark.data], [...png()]);
   assert.equal(Z.crc32(mark.data), Z.crc32(png()));
@@ -435,9 +435,14 @@ test("export: assets, fonts, sections, cover and group READMEs in Claude's layou
   const tj = JSON.parse(new TextDecoder().decode(entries.find((e) => e.path === "tokens.json")!.data));
   const fontList = typeof tj.type === "object" && !Array.isArray(tj.type) ? tj.type.fonts : tj.fonts;
   assert.ok(fontList.some((f: Json) => f.family === "Acme" && f.file === "fonts/Acme-Bold.ttf" && f.weight === "700" && f.style === "normal"), JSON.stringify(fontList));
-  const index = JSON.parse(new TextDecoder().decode(entries.find((e) => e.path === "design-system.json")!.data));
+  const index = JSON.parse(new TextDecoder().decode(entries.find((e) => e.path === "manifest.json")!.data));
+  assert.equal(index.manifestVersion, 3);
   assert.deepEqual(index.assetGroups, [{ name: "Logos", tile: "m", order: ["assets/Logos/mark.png"] }]);
-  assert.deepEqual(index.sections, [{ file: "voice.md", title: "Voice" }]);
+  // An extra section is a top-level .md file, titled by its first heading (Claude reads it that way).
+  assert.equal(new TextDecoder().decode(entries.find((e) => e.path === "voice.md")!.data), "# Voice\n\nPlain.");
+  // The last change, as Claude's lastChange: who, how, when.
+  assert.equal(index.lastChange.by, "u7");
+  assert.match(index.lastChange.via, /CLI|API/);
 });
 
 test("deleting a system or an account deletes its files; duplicate copies them to keys of their own", async () => {

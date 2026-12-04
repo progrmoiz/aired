@@ -542,6 +542,11 @@ export async function brandForPublish(env: Env, owner: KitOwner, withLogo: boole
       return { kind: "no_default", chosen: await noDefaultChosen(env.DB, owner), slugs: all.map((s) => s.slug) };
     }
   }
+  return publishWith(env, system, withLogo, theme);
+}
+
+/** What a publish with this system draws with (brandForPublish, or a system shared with the caller by its ds_ reference). */
+export async function publishWith(env: Env, system: DesignSystem, withLogo: boolean, theme?: string | null): Promise<Extract<PublishSystem, { kind: "ok" }>> {
   const th = pickTheme(system.tokens, theme ?? null);
   const settings = settingsFor(system.tokens, th.id);
   const logo = withLogo ? await logoData(env, logoFor(settings.colors.background, system.logo), system.id) : null;

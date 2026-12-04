@@ -371,9 +371,10 @@ export function normalizeBrandArgv(argv: string[]): string[] {
   return out
 }
 
-/** What `--brand` gave: true (the default), a slug, or nothing. */
+/** What `--brand` gave: true (the default), a slug, a ds_<id> ref of a system shared with you as an editor, or nothing. */
 export function brandOption(v: unknown): { brand?: boolean | string } {
   if (v === true || v === 'true' || v === 'default') return { brand: true }
+  if (typeof v === 'string' && /^ds_[A-Za-z0-9]{8,32}$/.test(v.trim())) return { brand: v.trim() }
   if (typeof v === 'string' && isSlug(v.trim().toLowerCase())) return { brand: v.trim().toLowerCase() }
   return {}
 }

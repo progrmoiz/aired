@@ -23,7 +23,7 @@
  */
 
 import { escapeHtml, renderMarkdown } from "./doc-render.ts";
-import { categoryOf, encodePath, groupsInOrder, labelOf, sectionLabel, type AssetGroup, type DsFile } from "./ds-files.ts";
+import { categoryOf, encodePath, groupsInOrder, labelOf, sectionLabel, uploadedFamilies, type AssetGroup, type DsFile } from "./ds-files.ts";
 import { isDark, type LogoRef } from "./brand-kit.ts";
 import {
   backgroundOf,
@@ -151,6 +151,8 @@ export const BOOK_CSP =
 
 /** A component preview's CSP: a sandboxed document that loads only fonts and draws only styles. */
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'; sandbox";
+/** The same, also allowing the system's uploaded fonts from aired (`origin`/brand/…; the frame's own origin is opaque, so 'self' wouldn't match). */
+export const previewCsp = (origin: string): string => PREVIEW_CSP.replace("font-src https://fonts.gstatic.com", `font-src https://fonts.gstatic.com ${origin}/brand/`);
 
 const e = escapeHtml;
 
@@ -503,10 +505,10 @@ function overviewCover(input: BookInput, store: BookStore, themeId: string): str
 export function bookHtml(input: BookInput): string {
   const t = input.tokens;
   const theme = pickTheme(t, input.theme ?? null);
-  const fonts = systemFontsHrefs(t);
   const readme = input.readme !== null && input.readme.trim() !== "" ? renderMarkdown(input.readme) : `<p class="lede">No README yet.${input.owner ? " Write one in the dashboard: agents read it before they make anything." : ""}</p>`;
   const themes = t.themes.map((th) => `<a class="pill${th.id === theme.id ? " on" : ""}" href="?theme=${e(th.id)}${vParam(input, "&")}">${e(th.name)}</a>`).join("");
   const store = input.store ?? EMPTY_STORE;
+  const fonts = systemFontsHrefs(t, { uploaded: uploadedFamilies(store.files) });
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">

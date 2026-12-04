@@ -592,7 +592,7 @@ test("ZIP export: fixed layout, every path safe, logos and components included",
   assert.equal(zip.status, 200);
   assert.equal(zip.headers.get("Content-Type"), "application/zip");
   const files = Z.readZip(zip.body as Uint8Array).map((f) => f.path);
-  assert.deepEqual(files, ["README.md", "tokens.json", "tokens.css", "assets/logo-light.svg", "components/evil/preview.html", "components/evil/README.md", "components/button/preview.html", "components/button/README.md", "design-system.json"]);
+  assert.deepEqual(files, ["README.md", "tokens.json", "tokens.css", "assets/logo-light.svg", "components/Evil/preview.html", "components/Evil/README.md", "components/Button/preview.html", "components/Button/README.md", "manifest.json"]);
   const entries = Z.readZip(zip.body as Uint8Array);
   const tj = JSON.parse(new TextDecoder().decode(entries.find((f) => f.path === "tokens.json")!.data));
   assert.equal(tj.meta.slug, "acme");

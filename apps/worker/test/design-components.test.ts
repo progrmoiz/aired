@@ -482,11 +482,17 @@ test("ZIP export writes Claude's layout: components/bundle.js with its header on
   const preview = files.get("components/Button/preview.html")!;
   assert.equal(preview.split("\n")[0], '<!-- @dsCard group="Actions" height=88 subtitle="Primary and secondary" -->');
   assert.equal(files.get("components/Button/README.md"), README);
-  // The starter snippet "button" gets its own folder so the two never meet on a case-insensitive disk.
-  assert.ok(files.has("components/button-html/preview.html"));
-  const manifest = JSON.parse(files.get("design-system.json")!);
+  // The starter snippet "button" gets its own identifier folder so the two never meet on a case-insensitive disk.
+  assert.ok(files.has("components/ButtonHtml/preview.html"));
+  assert.ok([...files.keys()].every((p) => !p.startsWith("components/") || /^components\/(bundle\.js|bundle\.css|index\.d\.ts|lib\/[^/]+|[A-Za-z_$][A-Za-z0-9_$]*\/(preview\.html|README\.md))$/.test(p)), [...files.keys()].join(" "));
+  // manifest.json in Claude's v3 shape (design-system.json is a path Claude's format refuses).
+  assert.ok(!files.has("design-system.json"));
+  const manifest = JSON.parse(files.get("manifest.json")!);
+  assert.equal(manifest.manifestVersion, 3);
   assert.equal(manifest.namespace, "Acme");
-  assert.ok(manifest.components.some((c: Json) => c.kind === "live" && c.name === "Button" && c.summary === "The main action on a screen."));
+  assert.deepEqual(manifest.components[0], { name: "Button", group: "Actions", summary: "The main action on a screen." });
+  assert.equal(typeof manifest.lastChange.by, "string");
+  assert.match(manifest.lastChange.at, /^\d{4}-\d\d-\d\dT/);
 });
 
 test("duplicate copies the components under the copy's own files and key; deleting a system or the account deletes its files", async () => {

@@ -11,6 +11,7 @@ import { systemLevel } from "../lib/design-access.ts";
 import type { SystemLevel } from "../lib/design-people.ts";
 import { codeModeRefusal, recordSafely, type ChangeMeta } from "../lib/ds-versions.ts";
 import { accountExists, actor, book, signIn, target } from "./design-target.ts";
+import { fontFaceCss, listFonts, uploadedFamilies } from "../lib/ds-files.ts";
 import { changeOf, keptInCode } from "./design-systems.ts";
 import {
   ELEMENT_NAME,
@@ -276,6 +277,7 @@ dc.post("/api/design-systems/:slug/components/render", rateLimit(TIERS.design), 
     if (t instanceof Response) return t;
     const { s } = t;
     const bundle = await loadBundle(c.env.DB, s.id);
+    const fonts = await listFonts(c.env.DB, s.id).catch(() => []);
     const html = wrapPreview({
       doc: checked.change.preview ?? "",
       tokens: s.tokens,
@@ -284,6 +286,8 @@ dc.post("/api/design-systems/:slug/components/render", rateLimit(TIERS.design), 
       assetKey: bundle?.serveKey ?? s.id,
       bundle: bundle === null ? null : { namespace: bundle.namespace, jsHash: bundle.js?.hash ?? null, cssHash: bundle.css?.hash ?? null },
       nonce: makeNonce(),
+      fontFaces: fontFaceCss(s.id, fonts, siteOrigin(c.env)),
+      uploaded: uploadedFamilies(fonts),
     });
     c.header("Cache-Control", "private, no-store");
     return c.json({ html });
@@ -496,6 +500,16 @@ async function vendorText(c: C, file: (typeof REACT_FILES)[number]): Promise<str
   return text;
 }
 
+/** React and ReactDOM as an export packs them (components/lib/, Claude's `libraries`); none when the site's assets can't be read. */
+export async function exportLibraries(c: C): Promise<Array<{ name: string; version: string; global: string; file: string; text: string }>> {
+  const [react, dom] = await Promise.all([vendorText(c, REACT_FILES[0]).catch(() => null), vendorText(c, REACT_FILES[1]).catch(() => null)]);
+  if (react === null || dom === null) return [];
+  return [
+    { name: "react", version: REACT_VERSION, global: "React", file: `components/lib/${REACT_FILES[0]}`, text: react },
+    { name: "react-dom", version: REACT_VERSION, global: "ReactDOM", file: `components/lib/${REACT_FILES[1]}`, text: dom },
+  ];
+}
+
 /**
  * React wrapped so it sets window.React (and window.ReactDOM) even on a page
  * with an AMD or CommonJS loader, and leaves a React the page already has.
@@ -570,7 +584,8 @@ dc.get("/ds/:key/live/:name", rateLimit(TIERS.design_assets), async (c) => {
     const assetKey = s.shareToken !== null && key === s.shareToken ? key : (b?.serveKey ?? key);
     const origin = siteOrigin(c.env);
     const nonce = makeNonce();
-    const html = wrapPreview({ doc, tokens: s.tokens, theme: c.req.query("theme") ?? null, origin, assetKey, bundle: b === null ? null : { namespace: b.namespace, jsHash: b.js?.hash ?? null, cssHash: b.css?.hash ?? null }, nonce });
+    const fonts = await listFonts(c.env.DB, s.id).catch(() => []);
+    const html = wrapPreview({ doc, tokens: s.tokens, theme: c.req.query("theme") ?? null, origin, assetKey, bundle: b === null ? null : { namespace: b.namespace, jsHash: b.js?.hash ?? null, cssHash: b.css?.hash ?? null }, nonce, fontFaces: fontFaceCss(s.id, fonts, origin), uploaded: uploadedFamilies(fonts) });
     return new Response(html, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",

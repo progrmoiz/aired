@@ -1,11 +1,16 @@
 /**
  * A design system as a ZIP (GET /api/design-systems/:slug/export and the
- * brand book's Files): README.md, tokens.json, tokens.css,
- * design-system.json, the logos under assets/, and each component as
- * components/<slug>/preview.html and README.md. Live components follow
- * Claude's layout exactly: components/bundle.js (its `@ds-bundle` header on
- * line 1), components/bundle.css, components/index.d.ts and
- * components/<Comp>/{preview.html (its `@dsCard` marker on line 1), README.md}.
+ * brand book's Files), laid out the way Claude's design-system format reads
+ * it, so the ZIP imports as it is: README.md, tokens.json (Claude's grammar,
+ * uploaded fonts in type.fonts), tokens.css, manifest.json (manifestVersion
+ * 3: namespace, libraries, the component catalogue, assetGroups and the
+ * lastChange stamp), the logos under assets/, fonts/, extra sections as
+ * top-level .md files, and every component under components/<Comp>/ with
+ * <Comp> a JavaScript identifier: preview.html (its `@dsCard` marker on line
+ * 1) and README.md. Live components add components/bundle.js (its
+ * `@ds-bundle` header on line 1), bundle.css, index.d.ts and React 18.3.1
+ * in components/lib/. No design-system.json: Claude's format refuses that
+ * path.
  *
  * The archive is written by hand, stored (no compression: the files are
  * small text and images, and it keeps this tiny). Every path in it is made
@@ -255,6 +260,10 @@ export type ExportInput = {
   updatedAt: number;
   /** The system's file store (lib/ds-files.ts): its index here, the bytes streamed by the caller (storeBinaries). */
   store?: { files: DsFile[]; groups: AssetGroup[]; sections: Array<{ file: DsFile; text: string }>; faces: string };
+  /** Who changed it last, how and why (lib/ds-versions.ts LastChange), for manifest.json's lastChange. */
+  lastChange?: { by: string | null; at: number; via: string; note: string | null } | null;
+  /** React and ReactDOM to pack in components/lib/ when there are live components (routes/design-components.ts). */
+  libraries?: Array<{ name: string; version: string; global: string; file: string; text: string }>;
   /** Live components (lib/design-components-store.ts liveExport), or null/absent for none. */
   live?: {
     namespace: string | null;
@@ -280,18 +289,22 @@ export function exportEntries(s: ExportInput): ZipEntry[] {
     files.push({ path, data: l.bytes });
     assets[`logo-${l.variant}`] = path;
   }
-  const components: Array<{ name: string; group: string; preview: string; readme: string; kind?: string; summary?: string }> = [];
+  const catalogue: Array<{ name: string; group?: string; summary?: string }> = [];
   const live = s.live ?? null;
-  // Live component folders are named by their identifiers ("Button"); a snippet whose slug is the same name
-  // ignoring case gets its own folder, so the two never meet on a case-insensitive disk.
-  const liveDirs = new Set((live?.components ?? []).map((c) => c.name.toLowerCase()));
+  // Every component folder is named by a JavaScript identifier, as Claude's format needs: live ones by
+  // their own names ("Button"), snippets by their slug in PascalCase ("primary-button" → PrimaryButton),
+  // never the same name as another ignoring case (a case-insensitive disk would merge them).
+  const used = new Set<string>([...(live?.components ?? []).map((c) => c.name.toLowerCase()), "lib", "src", "cover"]);
+  // Uploaded fonts in snippet previews: the export's own fonts/ folder, two levels up.
+  const faces = s.store?.faces ? s.store.faces.replace(/url\("fonts\//g, 'url("../../fonts/') : "";
+  const uploaded = [...new Set((s.store?.files ?? []).filter((f) => f.kind === "font" && typeof f.meta.family === "string").map((f) => f.meta.family!))];
   for (const c of s.components) {
-    const dir = liveDirs.has(c.slug) ? `components/${c.slug}-html` : `components/${c.slug}`;
-    files.push({ path: `${dir}/preview.html`, data: `<!-- @dsCard group="${c.group.replace(/["<>-]/g, "")}" height=${c.height} -->\n${componentPreviewHtml(s.tokens, c)}\n` });
+    const dir = `components/${snippetDir(c.slug, used)}`;
+    files.push({ path: `${dir}/preview.html`, data: `<!-- @dsCard group="${c.group.replace(/["<>-]/g, "")}" height=${c.height} -->\n${componentPreviewHtml(s.tokens, c, undefined, { fontFaces: faces, uploaded })}\n` });
     files.push({ path: `${dir}/README.md`, data: `# ${c.name}\n\n${c.usage}\n\n## HTML\n\n\`\`\`html\n${c.html}\n\`\`\`\n\n## CSS\n\n\`\`\`css\n${c.css}\n\`\`\`\n` });
-    components.push({ name: c.name, group: c.group, preview: `${dir}/preview.html`, readme: `${dir}/README.md` });
+    catalogue.push({ name: dir.slice("components/".length), ...(c.group !== "" ? { group: c.group } : {}), ...(c.usage !== "" ? { summary: c.usage.split(/(?<=[.!?])\s/)[0]!.slice(0, 200) } : {}) });
   }
-  const extra = s.store !== undefined ? storeEntries(s, files) : {};
+  const extra = s.store !== undefined ? storeEntries(s, files) : { assetGroups: [] as unknown[] };
   if (live !== null) {
     if (live.js !== null && live.namespace !== null) files.push({ path: "components/bundle.js", data: `${bundleHeader(live.namespace, live.components.map((c) => c.name))}\n${live.js}` });
     if (live.css !== null) files.push({ path: "components/bundle.css", data: live.css });
@@ -300,14 +313,41 @@ export function exportEntries(s: ExportInput): ZipEntry[] {
       const dir = `components/${c.name}`;
       if (c.preview !== null) files.push({ path: `${dir}/preview.html`, data: `${cardMarker(c)}\n${c.preview}` });
       if (c.readme !== null) files.push({ path: `${dir}/README.md`, data: c.readme });
-      components.push({ name: c.name, kind: "live", group: c.group, summary: readmeSummary(c.readme, c.name), preview: `${dir}/preview.html`, readme: `${dir}/README.md` });
+      const summary = readmeSummary(c.readme, c.name);
+      catalogue.unshift({ name: c.name, ...(c.group !== "" ? { group: c.group } : {}), ...(summary !== "" ? { summary } : {}) });
     }
   }
-  files.push({
-    path: "design-system.json",
-    data: JSON.stringify({ title: s.tokens.name, slug: s.slug, generator: "aired", themes: s.tokens.themes, ...(live?.namespace ? { namespace: live.namespace } : {}), assets, components, ...extra, lastChange: { at: new Date(s.updatedAt).toISOString(), via: "aired" } }, null, 2) + "\n",
-  });
+  // Live components run on React: pack it, as make.ts does (components/lib/, classic scripts, in order).
+  const libraries = live !== null && live.js !== null ? (s.libraries ?? []) : [];
+  for (const l of libraries) files.push({ path: l.file, data: l.text });
+  // Live ones first, in their own order (unshift above reversed them).
+  const liveCount = live?.components.length ?? 0;
+  const ordered = [...catalogue.slice(0, liveCount).reverse(), ...catalogue.slice(liveCount)];
+  const l = s.lastChange ?? null;
+  const manifest = {
+    manifestVersion: 3,
+    name: s.tokens.name,
+    ...(live?.namespace ? { namespace: live.namespace } : {}),
+    ...(libraries.length > 0 ? { libraries: libraries.map((x) => ({ name: x.name, version: x.version, global: x.global, file: x.file })) } : {}),
+    components: ordered,
+    // Claude's lastChange: by (required), via, at, note; plus where it came from.
+    lastChange: { by: (l?.by ?? "aired").slice(0, 200), via: (l?.via ?? "aired").slice(0, 120), at: new Date(l?.at ?? s.updatedAt).toISOString(), ...(l?.note ? { note: l.note.replace(/\s+/g, " ").slice(0, 280) } : {}), source: "aired", slug: s.slug },
+    assetGroups: extra.assetGroups ?? [],
+  };
+  void assets;
+  files.push({ path: "manifest.json", data: JSON.stringify(manifest, null, 2) + "\n" });
   return files;
+}
+
+/** A snippet's folder: its slug as a JavaScript identifier in PascalCase, not one taken (ignoring case). */
+function snippetDir(slug: string, used: Set<string>): string {
+  let base = slug.split(/[^a-z0-9]+/).filter(Boolean).map((w) => w[0]!.toUpperCase() + w.slice(1)).join("") || "Component";
+  if (/^[0-9]/.test(base)) base = `C${base}`;
+  base = base.slice(0, 60);
+  let name = base;
+  for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}Html${n === 2 ? "" : n}`;
+  used.add(name.toLowerCase());
+  return name;
 }
 
 /**
@@ -369,7 +409,7 @@ function storeEntries(s: ExportInput, files: ZipEntry[]): Record<string, unknown
     files.push({ path: "components/Cover/preview.html", data: `<!-- @dsCard group="Cover" height=320 -->\n<!doctype html><html lang="en"><head><meta charset="utf-8"><style>html,body{margin:0;height:100%}img{display:block;width:100%;height:100%;object-fit:cover}</style></head><body><img src="../../${cover.path}" alt=""></body></html>\n` });
   }
   return {
-    assetGroups: groups.map((g) => ({ name: g.name, tile: g.tile, order: store.files.filter((f) => f.kind === "asset" && f.group === g.name).map((f) => f.path) })),
+    assetGroups: groups.map((g) => ({ name: g.name, tile: g.tile, order: store.files.filter((f) => f.kind === "asset" && f.group === g.name).map((f) => f.path) })) as unknown[],
     ...(fonts.length > 0 ? { fonts } : {}),
     ...(sections.length > 0 ? { sections } : {}),
     ...(cover !== null ? { cover: cover.path } : {}),

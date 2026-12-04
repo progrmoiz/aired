@@ -317,3 +317,32 @@ test("the book's search covers every token family, extra sections, assets and li
   assert.equal(find("close.svg")?.s, "assets");
   assert.equal(find("Halden Sans")?.k, "Font");
 });
+
+test("an invited editor publishes with the system by its ds_ reference; a viewer can't; uploaded fonts never go to Google", async () => {
+  const s = setup();
+  const { id, ref } = await shared(s);
+  // A font the owner uploaded, used for headings.
+  const woff2 = new Uint8Array(64);
+  woff2.set([0x77, 0x4f, 0x46, 0x32]);
+  const font = await s.req(as(OWNER), "PUT", "/api/design-systems/halden/files/fonts/HaldenSans.woff2?rights=yes&family=Halden%20Sans&weight=700", woff2);
+  assert.equal(font.status, 201, JSON.stringify(font.body));
+  const named = await s.req(as(OWNER), "PATCH", "/api/design-systems/halden", { heading_font: "Halden Sans" });
+  assert.equal(named.status, 200, JSON.stringify(named.body));
+  assert.ok(!named.body.system.fonts_hrefs.some((h: string) => h.includes("Halden")), "the API's font links skip it too");
+  const html = "<!doctype html><html><head><title>x</title></head><body>x</body></html>";
+  const ed = await s.req(as(EDITOR), "POST", "/api/publish", { html, brand: ref });
+  assert.equal(ed.status, 200, JSON.stringify(ed.body));
+  assert.equal(ed.body.brand?.applied, true, JSON.stringify(ed.body.brand));
+  const page = new TextDecoder().decode((await s.r2.m.get(`pages/${ed.body.id}/index.html`))!.v);
+  assert.match(page, /id="aired-brand"/);
+  assert.match(page, /@font-face\{font-family:"Halden Sans"/);
+  assert.ok(!/fonts\.googleapis\.com[^"]*Halden/.test(page), "an uploaded family is never asked of Google Fonts");
+  const book = await s.req(as(OWNER), "GET", `/ds/${id}`);
+  assert.ok(!/fonts\.googleapis\.com[^"]*Halden/.test(book.body), "nor in the brand book");
+  const viewer = await s.req(as(FRIEND), "POST", "/api/publish", { html, brand: ref });
+  assert.equal(viewer.status, 200);
+  assert.equal(viewer.body.brand.applied, false);
+  assert.equal(viewer.body.brand.reason, "not_found");
+  const stranger = await s.req(as(STRANGER), "POST", "/api/publish", { html, brand: ref });
+  assert.equal(stranger.body.brand.applied, false);
+});
