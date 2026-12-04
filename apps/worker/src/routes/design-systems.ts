@@ -48,7 +48,9 @@ import {
   type KitOwner,
 } from "../lib/brand-store.ts";
 import { importCss, importMarkdown, importUrl, SourceFetchError, type ImportDraft } from "../lib/design-import.ts";
-import { buildZip, exportEntries } from "../lib/design-zip.ts";
+import { exportEntries, memEntry, storeBinaries, zipStream, type StreamEntry } from "../lib/design-zip.ts";
+import { copyFiles, fontFaceCss, tokensCssWithFonts } from "../lib/ds-files.ts";
+import { EMPTY_STORE, generatedFiles, loadStore, storeOut, tokensCssFor, uploadedFontNames } from "./design-files.ts";
 import { bookHtml, PREVIEW_CSP, BOOK_CSP } from "../lib/design-book.ts";
 import { getEntitlements, planLimitError, billingEnabled } from "../lib/entitlements.js";
 import { loadUserRecord } from "../lib/user-record.ts";
@@ -186,9 +188,11 @@ const limitError = (c: C, limit: number) =>
     : apiError(c, 409, "limit_reached", `You have the most design systems your plan keeps (${limit}). Delete one first.`);
 
 /** The parts of a body that change a system, checked: tokens, README, components. */
-function applyBody(base: { tokens: SystemTokens; readme: string | null }, b: Record<string, unknown>) {
+function applyBody(base: { tokens: SystemTokens; readme: string | null }, b: Record<string, unknown>, uploadedFonts: string[] = []) {
   const theme = typeof b.theme === "string" ? b.theme : undefined;
-  const tok = applyTokens(base.tokens, b, theme !== undefined ? { theme } : {});
+  // uploadedFonts: the system's uploaded font families (routes/design-files.ts), accepted as font names.
+  const opts: NonNullable<Parameters<typeof applyTokens>[2]> & { uploadedFonts?: string[] } = { ...(theme !== undefined ? { theme } : {}), ...(uploadedFonts.length > 0 ? { uploadedFonts } : {}) };
+  const tok = applyTokens(base.tokens, b, opts);
   if (!tok.ok) return tok;
   let readme: string | null | undefined;
   if (b.readme !== undefined) {
@@ -441,7 +445,10 @@ ds.get("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
   try {
     const s = await mine(c, o);
     if (s instanceof Response) return s;
-    return c.json({ system: systemFull(siteOrigin(c.env), s) });
+    const origin = siteOrigin(c.env);
+    // The file store (routes/design-files.ts): files with links, fonts with their @font-face links, sections' text.
+    const store = await loadStore(c.env, s, origin).catch((err) => { console.error("design system files read failed", err); return EMPTY_STORE; });
+    return c.json({ system: { ...systemFull(origin, s), tokens_css: tokensCssWithFonts(s.tokens, store.faces), ...storeOut(origin, s, store) } });
   } catch (err) {
     console.error("design system read failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -461,7 +468,7 @@ ds.patch("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
     if (!(await accountExists(c, o))) return signIn(c);
     const s = await mine(c, o);
     if (s instanceof Response) return s;
-    const applied = applyBody(s, b);
+    const applied = applyBody(s, b, await uploadedFontNames(c.env, s.id));
     if (!applied.ok) return apiError(c, 400, "invalid_input", applied.error, { field: applied.field });
     try {
       await updateSystem(c.env.DB, o, s.id, {
@@ -518,6 +525,7 @@ ds.post("/api/design-systems/:slug/duplicate", rateLimit(TIERS.design), async (c
     const made = await create(c, o, { name: renamed.tokens.name, slug: b.slug, tokens: renamed.tokens, readme: s.readme, components: s.components, source: s.source });
     if (made instanceof Response) return made;
     await copyLogos(c.env, o, s, made.system.id);
+    await copyFiles(c.env, o.id, s.id, made.system.id);
     if (!(await accountExists(c, o))) return gone(c, o);
     const after = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
     return c.json({ system: systemFull(siteOrigin(c.env), after), created: true }, 201);
@@ -585,10 +593,21 @@ async function exportZip(c: C, s: DesignSystem): Promise<Response> {
     const obj = await c.env.PAGES_BUCKET.get(ref.key);
     if (obj !== null) logos.push({ variant, ref, bytes: new Uint8Array(await obj.arrayBuffer()) });
   }
-  const zip = buildZip(exportEntries({ slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt }));
-  return new Response(zip, {
+  // The file store's index and sections go in as text; its binaries stream from R2 (lib/design-zip.ts zipStream).
+  const store = await loadStore(c.env, s, "").catch(() => EMPTY_STORE);
+  const mem = exportEntries({
+    slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt,
+    store: { files: store.files, groups: store.groups, sections: store.sections, faces: fontFaceCss(s.id, store.files, "", "relative") },
+  });
+  const entries: StreamEntry[] = [
+    ...mem.map(memEntry),
+    ...storeBinaries(store.files).map((f) => ({ path: f.path, size: f.size, crc: f.crc32, open: async () => ((await c.env.PAGES_BUCKET.get(f.r2Key))?.body as ReadableStream<Uint8Array> | undefined) ?? null })),
+  ];
+  const zip = zipStream(entries);
+  return new Response(zip.stream, {
     headers: {
       "Content-Type": "application/zip",
+      "Content-Length": String(zip.length),
       "Content-Disposition": `attachment; filename="${s.slug}-design-system.zip"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
@@ -618,7 +637,7 @@ ds.get("/api/design-systems/:slug/tokens.css", rateLimit(TIERS.design), async (c
   try {
     const s = await mine(c, o);
     if (s instanceof Response) return s;
-    return cssResponse(tokensCss(s.tokens), "private, no-store");
+    return cssResponse(await tokensCssFor(c.env, s, siteOrigin(c.env)), "private, no-store");
   } catch (err) {
     console.error("design system css failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -708,6 +727,8 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
   const b = await book(c);
   if (b instanceof Response) return b;
   const s = b.system;
+  // The file store (routes/design-files.ts): cover, sections, assets, fonts and the Files list.
+  const store = await loadStore(c.env, s, "").catch((err) => { console.error("brand book files read failed", err); return EMPTY_STORE; });
   const html = bookHtml({
     key: b.key,
     slug: s.slug,
@@ -721,6 +742,7 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
     share: s.share,
     theme: c.req.query("theme") ?? null,
     updatedAt: s.updatedAt,
+    store: { files: store.files, groups: store.groups, sections: store.sections, faces: store.faces, generated: generatedFiles("", b.key, s, store.faces) },
   });
   return new Response(html, { headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": BOOK_CSP, "X-Frame-Options": "SAMEORIGIN" }) });
 });
@@ -740,7 +762,7 @@ ds.get("/ds/:key/tokens.json", rateLimit(TIERS.design_book), async (c) => {
 ds.get("/ds/:key/tokens.css", rateLimit(TIERS.design_book), async (c) => {
   const b = await book(c);
   if (b instanceof Response) return b;
-  return new Response(tokensCss(b.system.tokens), { headers: bookHeaders("text/css; charset=utf-8") });
+  return new Response(await tokensCssFor(c.env, b.system, siteOrigin(c.env)), { headers: bookHeaders("text/css; charset=utf-8") });
 });
 
 ds.get("/ds/:key/export.zip", rateLimit(TIERS.design_book), async (c) => {
