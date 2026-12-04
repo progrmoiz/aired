@@ -11,11 +11,12 @@ const toolsIn = (code: string) => [...code.matchAll(/registerTool\(\s*"(\w+)"/g)
 
 test("the docs name every MCP tool both servers register", () => {
   // get_template and the data source tools are registered from files both servers share.
-  const shared = [...toolsIn(read("apps/worker/src/lib/mcp-templates.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-site.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-rooms.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-domains.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-closing.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-alerts.ts"))];
+  const shared = [...toolsIn(read("apps/worker/src/lib/mcp-templates.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-sources.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-ds-versions.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-site.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-rooms.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-domains.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-closing.ts")), ...toolsIn(read("apps/worker/src/lib/mcp-alerts.ts"))];
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-site.ts")), ["publish_site"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-rooms.ts")), ["publish_document", "list_rooms", "create_room", "update_room", "get_room_activity"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-domains.ts")), ["add_domain", "list_domains", "domain_status", "set_domain_page", "remove_domain"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-brand.ts")), ["get_brand_kit", "set_brand_kit", "list_design_systems", "get_design_system", "set_design_system", "import_design_system"]);
+  assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-ds-versions.ts")), ["list_design_system_versions", "get_design_system_version", "restore_design_system_version"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-opens.ts")), ["create_recipient_link", "list_recipient_links"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-closing.ts")), ["set_closing_tools", "list_acceptances", "list_leads"]);
   assert.deepEqual(toolsIn(read("apps/worker/src/lib/mcp-alerts.ts")), ["get_reading_map", "list_alert_channels", "add_alert_channel", "set_digest"]);

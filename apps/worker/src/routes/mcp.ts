@@ -110,6 +110,7 @@ import {
 import { carded, cardTitle, cardToolMeta, registerCard } from "../lib/mcp-card.ts";
 import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../lib/mcp-templates.ts";
 import { registerBrandTools } from "../lib/mcp-brand.ts";
+import { registerDesignVersionTools } from "../lib/mcp-ds-versions.ts";
 import { registerSourceTools } from "../lib/mcp-sources.ts";
 import { registerOpensTools } from "../lib/mcp-opens.ts";
 import { registerSiteTool } from "../lib/mcp-site.ts";
@@ -833,6 +834,8 @@ export function createAiredMcpServer(
   registerClosingTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   // Brand kits: get_brand_kit and set_brand_kit (lib/mcp-brand.ts).
   registerBrandTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
+  // A design system's history: list, read and restore versions (lib/mcp-ds-versions.ts).
+  registerDesignVersionTools(server, { call: (method, path, body) => callApi(method, path, body), signedIn: () => signedIn !== null, signInText: signInRequiredText(origin) });
   registerPrompts(server);
   registerCard(server, origin);
   registerResources(server, {

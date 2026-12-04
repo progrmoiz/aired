@@ -101,6 +101,7 @@ import {
 import { carded, cardTitle, cardToolMeta, registerCard, withCard } from "../../worker/src/lib/mcp-card.ts";
 import { BRAND_INPUT, CONTENT_INPUT, GET_PAGE_DESCRIPTION, getPageInput, MISSING_CONTENT, registerTemplateTool } from "../../worker/src/lib/mcp-templates.ts";
 import { registerBrandTools } from "../../worker/src/lib/mcp-brand.ts";
+import { registerDesignVersionTools } from "../../worker/src/lib/mcp-ds-versions.ts";
 import { registerSourceTools } from "../../worker/src/lib/mcp-sources.ts";
 import { registerOpensTools } from "../../worker/src/lib/mcp-opens.ts";
 import { registerSiteTool } from "../../worker/src/lib/mcp-site.ts";
@@ -978,6 +979,7 @@ registerClosingTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRS
 registerAlertsTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 // Brand kits: get_brand_kit and set_brand_kit; a logo can be a local file here.
 registerBrandTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST, readLogo: readLogoArg });
+registerDesignVersionTools(server, { call: apiCall, signedIn, signInText: SIGN_IN_FIRST });
 
 server.registerTool(
   "set_db_rules",
