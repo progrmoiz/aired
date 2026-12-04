@@ -849,3 +849,45 @@ test("the old DELETE /api/brand removes a plain brand kit, but refuses one that 
   assert.match(refused.body.error.message, /aired brand delete acme --yes/);
   assert.equal((await s.req(OWNER, "GET", "/api/design-systems/acme")).status, 200, "nothing was deleted");
 });
+
+// --- Claude's token grammar through the API, MCP and export ------------------------
+
+test("the API, MCP and export carry the new families: aliases, per-theme radius, type groups and families, other families; a Claude tokens.json goes in and comes out", async () => {
+  const s = setup({ pro: [OWNER] });
+  await s.req(OWNER, "POST", "/api/design-systems", { name: "Acme" });
+  const patched = await s.req(OWNER, "PATCH", "/api/design-systems/acme", {
+    colors: [{ name: "background", value: { light: "#ffffff", dark: "#0b0b0d" } }, { name: "brand-500", value: "oklch(0.55 0.2 265)" }, { name: "primary", value: "{brand-500}" }, { name: "text", value: { light: "#111113", dark: "#ededef" } }],
+    families: { sans: '"Mona Sans", system-ui, sans-serif' },
+    radii: [{ name: "card", value: { light: 12, dark: "16px" } }],
+    extras: [{ key: "motion", tokens: [{ name: "fast", value: "120ms" }] }],
+    type: [{ name: "body", family: "sans", size: "1rem", lineHeight: 1.5 }],
+  });
+  assert.equal(patched.status, 200, JSON.stringify(patched.body));
+  const sys = patched.body.system;
+  assert.deepEqual(sys.tokens.families, [{ key: "sans", stack: '"Mona Sans", system-ui, sans-serif' }]);
+  assert.deepEqual(sys.tokens.radii[0].value, { light: 12, dark: "16px" });
+  assert.deepEqual(sys.tokens.extras, [{ key: "motion", note: "", tokens: [{ name: "fast", value: "120ms", usage: "" }] }]);
+  assert.match(sys.tokens_css, /--primary:var\(--brand-500\)/);
+  assert.ok(Array.isArray(sys.fonts_hrefs) && sys.fonts_hrefs.some((h: string) => h.includes("family=Mona+Sans&")), JSON.stringify(sys.fonts_hrefs));
+  assert.match(sys.settings.colors.primary, /^#[0-9a-f]{6}$/, "the brand kit shape stays hex");
+  // A bad value is refused, naming its field.
+  const bad = await s.req(OWNER, "PATCH", "/api/design-systems/acme", { colors: [{ name: "a", value: "{nope}" }] });
+  assert.equal(bad.status, 400);
+  // The exported tokens.json is Claude's grammar, and importing it makes the same system.
+  const zip = await s.req(OWNER, "GET", "/api/design-systems/acme/export");
+  const tj = JSON.parse(new TextDecoder().decode(Z.readZip(zip.body as Uint8Array).find((f) => f.path === "tokens.json")!.data));
+  assert.deepEqual(Object.keys(tj).sort(), ["color", "meta", "motion", "radius", "shadow", "spacing", "type"]);
+  assert.deepEqual(tj.radius.tokens[0], { name: "card", value: { light: 12, dark: "16px" } });
+  const imported = await s.req(OWNER, "POST", "/api/design-systems/import", { text: JSON.stringify(tj), name: "Copy" });
+  assert.equal(imported.status, 201, JSON.stringify(imported.body));
+  assert.deepEqual(imported.body.notes, []);
+  for (const k of ["colors", "families", "radii", "extras", "type", "roles"]) assert.deepEqual(imported.body.system.tokens[k], sys.tokens[k], k);
+  // MCP: set_design_system takes a whole Claude tokens.json; get_design_system tells agents about the families.
+  const call = await s.mcp(OWNER);
+  const set = await call("set_design_system", { slug: "acme", tokens_json: { color: { themes: [{ id: "light", name: "Light" }], tokens: [{ name: "background", value: "#fff" }, { name: "ink", value: "#111" }] }, opacity: { tokens: [{ name: "muted", value: 0.6 }] } } });
+  assert.ok(!set.isError, JSON.stringify(set.content));
+  const got = await call("get_design_system", { slug: "acme" });
+  assert.match(got.content[0]!.text, /Every token is --<name>/);
+  assert.match(got.content[0]!.text, /opacity: "muted" 0\.6/);
+  assert.deepEqual(got.structuredContent!.system.tokens.themes, [{ id: "light", name: "Light" }]);
+});

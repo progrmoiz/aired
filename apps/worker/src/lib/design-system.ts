@@ -2036,7 +2036,7 @@ export function tokensJson(t: SystemTokens, meta: { slug: string; source?: unkno
   const fontKeys = { heading: refKey(t.fonts.heading), body: refKey(t.fonts.body), mono: refKey(t.fonts.mono) };
   const groups: Array<{ name: string; family: string; styles: Array<Record<string, unknown>> }> = [];
   for (const s of t.type) {
-    const gname = s.group !== "" ? s.group : "Styles";
+    const gname = s.group;
     let g = groups.find((x) => x.name === gname);
     const fam = refKey(s.family);
     if (g === undefined) { g = { name: gname, family: fam, styles: [] }; groups.push(g); }
