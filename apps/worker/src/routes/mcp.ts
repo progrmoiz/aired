@@ -163,7 +163,7 @@ export function createAiredMcpServer(
 ) {
   const server = new McpServer({
     name: "aired",
-    version: "1.19.0",
+    version: "1.20.0",
   });
   const origin = siteOrigin(env);
 
