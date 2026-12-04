@@ -49,7 +49,10 @@ import {
 } from "../lib/brand-store.ts";
 import { importCss, importMarkdown, importUrl, SourceFetchError, type ImportDraft } from "../lib/design-import.ts";
 import { buildZip, exportEntries } from "../lib/design-zip.ts";
-import { bookHtml, PREVIEW_CSP, BOOK_CSP } from "../lib/design-book.ts";
+import { bookHtml, bookCspWithScript, PREVIEW_CSP, BOOK_CSP } from "../lib/design-book.ts";
+import { bookLive, liveSummary } from "./design-components.ts";
+import { copyLive, liveExport } from "../lib/design-components-store.ts";
+import { makeNonce } from "../lib/design-components.ts";
 import { getEntitlements, planLimitError, billingEnabled } from "../lib/entitlements.js";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { dohResolver } from "../lib/source-net.ts";
@@ -441,7 +444,13 @@ ds.get("/api/design-systems/:slug", rateLimit(TIERS.design), async (c) => {
   try {
     const s = await mine(c, o);
     if (s instanceof Response) return s;
-    return c.json({ system: systemFull(siteOrigin(c.env), s) });
+    const origin = siteOrigin(c.env);
+    // Live components (routes/design-components.ts): the bundle, each component's summary, props and usage.
+    const live = await liveSummary(c.env, origin, s).catch((err) => {
+      console.error("design system live components read failed", err);
+      return null;
+    });
+    return c.json({ system: { ...systemFull(origin, s), ...(live !== null ? { live } : {}) } });
   } catch (err) {
     console.error("design system read failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -518,6 +527,7 @@ ds.post("/api/design-systems/:slug/duplicate", rateLimit(TIERS.design), async (c
     const made = await create(c, o, { name: renamed.tokens.name, slug: b.slug, tokens: renamed.tokens, readme: s.readme, components: s.components, source: s.source });
     if (made instanceof Response) return made;
     await copyLogos(c.env, o, s, made.system.id);
+    await copyLive(c.env, o, s.id, made.system.id, newShareToken);
     if (!(await accountExists(c, o))) return gone(c, o);
     const after = (await getSystem(c.env.DB, o, made.system.slug)) ?? made.system;
     return c.json({ system: systemFull(siteOrigin(c.env), after), created: true }, 201);
@@ -585,7 +595,8 @@ async function exportZip(c: C, s: DesignSystem): Promise<Response> {
     const obj = await c.env.PAGES_BUCKET.get(ref.key);
     if (obj !== null) logos.push({ variant, ref, bytes: new Uint8Array(await obj.arrayBuffer()) });
   }
-  const zip = buildZip(exportEntries({ slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt }));
+  const live = await liveExport(c.env, s.id);
+  const zip = buildZip(exportEntries({ slug: s.slug, tokens: s.tokens, readme: s.readme, components: s.components, logos, source: s.source, updatedAt: s.updatedAt, live }));
   return new Response(zip, {
     headers: {
       "Content-Type": "application/zip",
@@ -708,6 +719,12 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
   const b = await book(c);
   if (b instanceof Response) return b;
   const s = b.system;
+  // Live components (routes/design-components.ts): their previews run in frames that report their height to a small script here.
+  const live = await bookLive(c.env, siteOrigin(c.env), s, b.key).catch((err) => {
+    console.error("brand book live components read failed", err);
+    return null;
+  });
+  const nonce = live !== null && live.items.length > 0 ? makeNonce() : null;
   const html = bookHtml({
     key: b.key,
     slug: s.slug,
@@ -721,8 +738,10 @@ ds.get("/ds/:key", rateLimit(TIERS.design_book), async (c) => {
     share: s.share,
     theme: c.req.query("theme") ?? null,
     updatedAt: s.updatedAt,
+    live,
+    scriptNonce: nonce,
   });
-  return new Response(html, { headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": BOOK_CSP, "X-Frame-Options": "SAMEORIGIN" }) });
+  return new Response(html, { headers: bookHeaders("text/html; charset=utf-8", { "Content-Security-Policy": nonce !== null ? bookCspWithScript(nonce) : BOOK_CSP, "X-Frame-Options": "SAMEORIGIN" }) });
 });
 
 ds.get("/ds/:key/README.md", rateLimit(TIERS.design_book), async (c) => {

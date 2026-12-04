@@ -2,7 +2,10 @@
  * A design system as a ZIP (GET /api/design-systems/:slug/export and the
  * brand book's Files): README.md, tokens.json, tokens.css,
  * design-system.json, the logos under assets/, and each component as
- * components/<slug>/preview.html and README.md.
+ * components/<slug>/preview.html and README.md. Live components follow
+ * Claude's layout exactly: components/bundle.js (its `@ds-bundle` header on
+ * line 1), components/bundle.css, components/index.d.ts and
+ * components/<Comp>/{preview.html (its `@dsCard` marker on line 1), README.md}.
  *
  * The archive is written by hand, stored (no compression: the files are
  * small text and images, and it keeps this tiny). Every path in it is made
@@ -15,6 +18,7 @@
 
 import type { LogoRef } from "./brand-kit.ts";
 import { componentPreviewHtml, tokensCss, tokensJson, type Component, type SystemTokens } from "./design-system.ts";
+import { bundleHeader, cardMarker, readmeSummary } from "./design-components.ts";
 
 let CRC_TABLE: Uint32Array | null = null;
 
@@ -141,6 +145,14 @@ export type ExportInput = {
   logos: Array<{ variant: "light" | "dark"; ref: LogoRef; bytes: Uint8Array }>;
   source: Record<string, unknown> | null;
   updatedAt: number;
+  /** Live components (lib/design-components-store.ts liveExport), or null/absent for none. */
+  live?: {
+    namespace: string | null;
+    js: string | null;
+    css: string | null;
+    dts: string | null;
+    components: Array<{ name: string; group: string; height: number; subtitle: string; preview: string | null; readme: string | null }>;
+  } | null;
 };
 
 const EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/svg+xml": "svg" };
@@ -158,16 +170,31 @@ export function exportEntries(s: ExportInput): ZipEntry[] {
     files.push({ path, data: l.bytes });
     assets[`logo-${l.variant}`] = path;
   }
-  const components: Array<{ name: string; group: string; preview: string; readme: string }> = [];
+  const components: Array<{ name: string; group: string; preview: string; readme: string; kind?: string; summary?: string }> = [];
+  const live = s.live ?? null;
+  // Live component folders are named by their identifiers ("Button"); a snippet whose slug is the same name
+  // ignoring case gets its own folder, so the two never meet on a case-insensitive disk.
+  const liveDirs = new Set((live?.components ?? []).map((c) => c.name.toLowerCase()));
   for (const c of s.components) {
-    const dir = `components/${c.slug}`;
+    const dir = liveDirs.has(c.slug) ? `components/${c.slug}-html` : `components/${c.slug}`;
     files.push({ path: `${dir}/preview.html`, data: `<!-- @dsCard group="${c.group.replace(/["<>-]/g, "")}" height=${c.height} -->\n${componentPreviewHtml(s.tokens, c)}\n` });
     files.push({ path: `${dir}/README.md`, data: `# ${c.name}\n\n${c.usage}\n\n## HTML\n\n\`\`\`html\n${c.html}\n\`\`\`\n\n## CSS\n\n\`\`\`css\n${c.css}\n\`\`\`\n` });
     components.push({ name: c.name, group: c.group, preview: `${dir}/preview.html`, readme: `${dir}/README.md` });
   }
+  if (live !== null) {
+    if (live.js !== null && live.namespace !== null) files.push({ path: "components/bundle.js", data: `${bundleHeader(live.namespace, live.components.map((c) => c.name))}\n${live.js}` });
+    if (live.css !== null) files.push({ path: "components/bundle.css", data: live.css });
+    if (live.dts !== null) files.push({ path: "components/index.d.ts", data: live.dts });
+    for (const c of live.components) {
+      const dir = `components/${c.name}`;
+      if (c.preview !== null) files.push({ path: `${dir}/preview.html`, data: `${cardMarker(c)}\n${c.preview}` });
+      if (c.readme !== null) files.push({ path: `${dir}/README.md`, data: c.readme });
+      components.push({ name: c.name, kind: "live", group: c.group, summary: readmeSummary(c.readme, c.name), preview: `${dir}/preview.html`, readme: `${dir}/README.md` });
+    }
+  }
   files.push({
     path: "design-system.json",
-    data: JSON.stringify({ title: s.tokens.name, slug: s.slug, generator: "aired", themes: s.tokens.themes, assets, components, lastChange: { at: new Date(s.updatedAt).toISOString(), via: "aired" } }, null, 2) + "\n",
+    data: JSON.stringify({ title: s.tokens.name, slug: s.slug, generator: "aired", themes: s.tokens.themes, ...(live?.namespace ? { namespace: live.namespace } : {}), assets, components, lastChange: { at: new Date(s.updatedAt).toISOString(), via: "aired" } }, null, 2) + "\n",
   });
   return files;
 }

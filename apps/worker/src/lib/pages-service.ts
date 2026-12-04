@@ -40,6 +40,8 @@ import { brandForPublish } from "./brand-store.ts";
 import { logoUrl } from "./brand-kit.ts";
 import { brandAsk, type BrandAsk, type ContentBrand } from "./page-content.ts";
 import { tokenVarsFor } from "./design-system.ts";
+import { componentTags } from "./design-components.ts";
+import { loadBundle } from "./design-components-store.ts";
 import { pageActor, publishOwner } from "./workspace-access.ts";
 import { auditStatement } from "./workspace-store.ts";
 import type { Level } from "./workspace-roles.ts";
@@ -262,12 +264,17 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
         : { brand: null, outcome: { applied: false, reason: "choose_system", systems: found.slugs, message: `Published without a design system: there's no default. Ask the person which to use, once, then publish again with brand: "<slug>". Systems: ${slugList(found.slugs)}.` } };
     }
     const { system, render, themeId } = found;
+    // Live components: an HTML page gets components.js and components.css by the system's components key,
+    // which needs no cookie (the page runs sandboxed). Markdown pages draw no components.
+    // (wantsLogo is true for Markdown, which carries its logo inline.)
+    const bundle = !wantsLogo ? await loadBundle(c.env.DB, system.id).catch(() => null) : null;
     return {
       brand: {
         ...render,
         logoUrls: { light: logoUrl(origin, system.id, "light", system.logo.light), dark: logoUrl(origin, system.id, "dark", system.logo.dark) },
         vars: tokenVarsFor(system.tokens, themeId),
         system: system.slug,
+        ...(bundle !== null && bundle.js !== null ? { components: componentTags(origin, bundle.serveKey) } : {}),
       },
       outcome: { applied: true, kit: system.tokens.name, system: system.slug, theme: themeId },
     };
