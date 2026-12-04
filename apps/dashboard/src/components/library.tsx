@@ -1,12 +1,13 @@
-// The library features of the Pages view: pin, duplicate, move to a project,
-// download the source (from each page's ⋯ menu), project rename and delete
-// (from the project chips), the Type and Date filters, and the "Shared with
-// you" tab. The server side is apps/worker/src/routes/library.ts.
+// The library features of the Pages view: pin, duplicate, move to a project
+// (with Undo), download the source (from each page's ⋯ menu), new projects,
+// adding several pages to one, project rename and delete (from the project
+// chips), the Type and Date filters, and the "Shared with you" tab. The
+// server side is apps/worker/src/routes/library.ts.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import {
   CheckIcon, ChevronDownIcon, CopyPlusIcon, EllipsisIcon, FileCodeIcon, FolderIcon, FolderInputIcon, FolderMinusIcon, FolderPlusIcon,
-  PencilIcon, PinIcon, PinOffIcon, Trash2Icon, UsersIcon,
+  PencilIcon, PinIcon, PinOffIcon, PlusIcon, SearchIcon, Trash2Icon, UsersIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -24,7 +25,7 @@ import { LoadError } from '@/components/common'
 import { CopyLinkAction } from '@/components/icon-action'
 import { PageCover } from '@/components/page-cover'
 import { PageTile } from '@/components/page-tile'
-import { type Page, type SharedPage, failure, getJson, loadShared, mutate, ownerName } from '@/lib/api'
+import { type Page, type SharedPage, UNSORTED, failure, getJson, loadShared, mutate, ownerName } from '@/lib/api'
 import { formatDate, plural, relativeAge, type Kind } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -80,6 +81,8 @@ type Library = {
   togglePin: (p: Page) => void
   duplicate: (p: Page) => void
   move: (p: Page, project: string | null) => void
+  /** Several pages into one project at once, with Undo. Answers how many moved. */
+  moveMany: (ids: string[], project: string | null) => Promise<number>
   newProjectFor: (p: Page) => void
   download: (p: Page) => void
 }
@@ -144,14 +147,62 @@ export function LibraryProvider({ projects, reload, patchPage, children }: {
   }, [reload])
 
   const move = useCallback(async (p: Page, project: string | null) => {
-    if ((p.project ?? null) === project) return
+    const was = p.project ?? null
+    if (was === project) return
+    const name = p.title || 'Untitled page'
     try {
       const res = await mutate('PATCH', `/api/pages/${encodeURIComponent(p.id)}`, { project })
       if (!res.ok) throw new Error((await failure(res, 'That didn’t move. Try again.')).message)
-      toast.success(project ? `Moved to ${project}` : 'Taken out of its project')
+      const landed = ((await res.json().catch(() => ({}))) as { project?: string | null }).project ?? project
+      patchPage(p.id, { project: landed, group: landed ?? UNSORTED })
+      toast.success(landed ? `Moved “${name}” to ${landed}` : `Took “${name}” out of its project`, {
+        duration: 8000,
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            const back = await mutate('PATCH', `/api/pages/${encodeURIComponent(p.id)}`, { project: was })
+            if (!back.ok) { toast.error('That didn’t undo. Move it back from its ⋯ menu.'); return }
+            patchPage(p.id, { project: was, group: was ?? UNSORTED })
+            reload()
+          },
+        },
+      })
       reload()
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : 'That didn’t move. Try again.')
+    }
+  }, [reload, patchPage])
+
+  const moveMany = useCallback(async (ids: string[], project: string | null): Promise<number> => {
+    if (ids.length === 0) return 0
+    try {
+      const res = await mutate('POST', '/api/me/pages/move', { ids, project })
+      if (!res.ok) throw new Error((await failure(res, 'Those didn’t move. Try again.')).message)
+      const out = (await res.json()) as { project: string | null; moved: { id: string; from: string | null }[]; skipped: string[] }
+      const n = out.moved.length
+      const where = out.project ?? 'Not in a project'
+      const notYours = out.skipped.length > 0 ? ` ${plural(out.skipped.length, 'page')} weren’t yours to move.` : ''
+      if (n === 0) { toast.error(`Nothing moved.${notYours}`); return 0 }
+      toast.success(`Moved ${plural(n, 'page')} to ${where}`, {
+        duration: 8000,
+        description: notYours.trim() || undefined,
+        action: {
+          label: 'Undo',
+          onClick: async () => {
+            // Each page back where it was: one call per project they came from.
+            const byFrom = new Map<string | null, string[]>()
+            for (const m of out.moved) byFrom.set(m.from, [...(byFrom.get(m.from) ?? []), m.id])
+            const results = await Promise.all([...byFrom].map(([from, back]) => mutate('POST', '/api/me/pages/move', { ids: back, project: from })))
+            if (results.some((r) => !r.ok)) toast.error('Some pages didn’t move back. Move them from their ⋯ menu.')
+            reload()
+          },
+        },
+      })
+      reload()
+      return n
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : 'Those didn’t move. Try again.')
+      return 0
     }
   }, [reload])
 
@@ -166,7 +217,7 @@ export function LibraryProvider({ projects, reload, patchPage, children }: {
     }
   }, [])
 
-  const value = useMemo<Library>(() => ({ projects, togglePin, duplicate, move, download, newProjectFor: setNaming }), [projects, togglePin, duplicate, move, download])
+  const value = useMemo<Library>(() => ({ projects, togglePin, duplicate, move, moveMany, download, newProjectFor: setNaming }), [projects, togglePin, duplicate, move, moveMany, download])
   return (
     <LibraryContext.Provider value={value}>
       {children}
@@ -227,15 +278,21 @@ export function usePinKey(page: Page) {
 
 /* ─── Naming a project ─── */
 
-function NameDialog({ open, title, description, action, initial = '', taken, onClose, onSave }: {
+export function NameDialog({ open, title, description, action, initial = '', taken, creating = false, onClose, onSave }: {
   open: boolean; title: string; description: string; action: string; initial?: string; taken: string[]
+  /** Making a project, not moving pages: a name in use opens that project instead of merging. */
+  creating?: boolean
   onClose: () => void; onSave: (name: string) => Promise<void>
 }) {
   const [name, setName] = useState(initial)
   const [busy, setBusy] = useState(false)
   useEffect(() => { if (open) { setName(initial); setBusy(false) } }, [open, initial])
   const trimmed = name.trim()
-  const merges = trimmed !== initial && taken.includes(trimmed)
+  // A–Z only, as the server matches names (SQLite NOCASE).
+  const fold = (x: string) => x.replace(/[A-Z]/g, (c) => c.toLowerCase())
+  const same = (a: string, b: string) => fold(a) === fold(b)
+  const merges = !same(trimmed, initial) && taken.some((t) => same(t, trimmed))
+  const existing = taken.find((t) => same(t, trimmed))
   const error = trimmed.length > 64 ? 'Up to 64 characters.' : trimmed === '__unsorted__' ? 'Pick another name.' : ''
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -254,7 +311,7 @@ function NameDialog({ open, title, description, action, initial = '', taken, onC
           <div className="grid gap-1.5">
             <Input autoFocus onFocus={(e) => e.currentTarget.select()} aria-label="Project name" placeholder="Client work" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} aria-invalid={!!error || undefined} />
             {error ? <p className="text-[13px] text-destructive" role="alert">{error}</p>
-              : merges ? <p className="text-[13px] text-subtle">You already have a project called “{trimmed}”. Its pages and these go together.</p> : null}
+              : merges ? <p className="text-[13px] text-subtle">You already have a project called “{existing}”. {creating ? 'You’ll go to it.' : 'Its pages and these go together.'}</p> : null}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
@@ -268,7 +325,13 @@ function NameDialog({ open, title, description, action, initial = '', taken, onC
 
 /* ─── Project chips: rename and delete ─── */
 
-export function ProjectChipMenu({ name, count, projects, onChanged }: { name: string; count: number; projects: string[]; onChanged: (renamedTo: string | null) => void }) {
+export function ProjectChipMenu({ name, count, projects, canManage = true, onAddPages, onChanged }: {
+  name: string; count: number; projects: string[]
+  /** Rename and delete: yours always; in a team, Owners and Admins only. */
+  canManage?: boolean
+  onAddPages: () => void
+  onChanged: (renamedTo: string | null) => void
+}) {
   const [renaming, setRenaming] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -276,16 +339,18 @@ export function ProjectChipMenu({ name, count, projects, onChanged }: { name: st
   const rename = async (to: string) => {
     const res = await mutate('PATCH', path, { name: to })
     if (!res.ok) { toast.error((await failure(res, 'That didn’t rename. Try again.')).message); return }
-    toast.success(`Renamed to ${to}`)
+    // The server's spelling: renaming onto a project you have in another case merges into it.
+    const named = ((await res.json().catch(() => ({}))) as { name?: string }).name ?? to
+    toast.success(`Renamed to ${named}`)
     setRenaming(false)
-    onChanged(to)
+    onChanged(named)
   }
   const remove = async () => {
     setBusy(true)
     try {
       const res = await mutate('DELETE', path)
       if (!res.ok) { toast.error((await failure(res, 'That didn’t delete. Try again.')).message); return }
-      toast.success(`Deleted ${name}. Its pages are still here.`)
+      toast.success(count === 0 ? `Deleted ${name}` : `Deleted ${name}. Its pages are still here.`)
       setDeleting(false)
       onChanged(null)
     } finally {
@@ -295,14 +360,15 @@ export function ProjectChipMenu({ name, count, projects, onChanged }: { name: st
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<button type="button" aria-label={`Rename or delete ${name}`} className="-mr-1.5 grid size-6 place-items-center rounded-md text-subtle hover:bg-tint hover:text-foreground" />}>
+        <DropdownMenuTrigger render={<button type="button" aria-label={`${name}: add pages${canManage ? ', rename or delete' : ''}`} className="-mr-1.5 grid size-6 place-items-center rounded-md text-subtle hover:bg-tint hover:text-foreground" />}>
           <EllipsisIcon className="size-4" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-44 rounded-xl p-1.5 shadow-pop">
           <DropdownMenuGroup>
             <DropdownMenuLabel className="max-w-56 truncate">{name}</DropdownMenuLabel>
-            <DropdownMenuItem onClick={() => setRenaming(true)}><PencilIcon /> Rename…</DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}><Trash2Icon /> Delete project…</DropdownMenuItem>
+            <DropdownMenuItem onClick={onAddPages}><FolderInputIcon /> Add pages…</DropdownMenuItem>
+            {canManage && <DropdownMenuItem onClick={() => setRenaming(true)}><PencilIcon /> Rename…</DropdownMenuItem>}
+            {canManage && <DropdownMenuItem variant="destructive" onClick={() => setDeleting(true)}><Trash2Icon /> Delete project…</DropdownMenuItem>}
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -311,7 +377,7 @@ export function ProjectChipMenu({ name, count, projects, onChanged }: { name: st
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete “{name}”?</AlertDialogTitle>
-            <AlertDialogDescription>Only the project goes. {count === 1 ? 'Its page stays' : `Its ${plural(count, 'page')} stay`} here, live, under Not in a project.</AlertDialogDescription>
+            <AlertDialogDescription>{count === 0 ? 'It has no pages, so nothing else changes.' : <>Only the project goes. {count === 1 ? 'Its page stays' : `Its ${plural(count, 'page')} stay`} here, live, under Not in a project. Links keep working.</>}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
@@ -321,6 +387,96 @@ export function ProjectChipMenu({ name, count, projects, onChanged }: { name: st
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </>
+  )
+}
+
+/* ─── Several pages into a project ─── */
+
+/** Tick pages from anywhere and move them into `project` in one go (POST /api/me/pages/move). */
+export function AddPagesDialog({ project: asked, pages, open, onClose }: { project: string | null; pages: Page[]; open: boolean; onClose: () => void }) {
+  const lib = useLibrary()
+  const [query, setQuery] = useState('')
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState(false)
+  // Kept while the dialog animates closed, so its title doesn't change on the way out.
+  const [project, setProject] = useState(asked)
+  useEffect(() => { if (open) { setProject(asked); setQuery(''); setPicked(new Set()); setBusy(false) } }, [open, asked])
+  const candidates = useMemo(() => pages.filter((p) => (p.project ?? null) !== project), [pages, project])
+  const q = query.trim().toLowerCase()
+  const shown = q ? candidates.filter((p) => `${p.title ?? ''} ${p.id} ${p.project ?? ''}`.toLowerCase().includes(q)) : candidates
+  const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const allShown = shown.length > 0 && shown.every((p) => picked.has(p.id))
+  const toggleAll = () => setPicked((s) => { const n = new Set(s); for (const p of shown) { if (allShown) n.delete(p.id); else n.add(p.id) } return n })
+  const count = picked.size
+  const go = async () => {
+    if (!lib || count === 0 || busy) return
+    setBusy(true)
+    try {
+      const ids = [...picked]
+      // The server takes 200 at a time.
+      for (let i = 0; i < ids.length; i += 200) await lib.moveMany(ids.slice(i, i + 200), project)
+      onClose()
+    } finally {
+      setBusy(false)
+    }
+  }
+  const where = project ?? 'Not in a project'
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) onClose() }}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{project ? <>Add pages to “{project}”</> : 'Take pages out of their projects'}</DialogTitle>
+          <DialogDescription>Tick the pages to move. Links and who can open them don’t change.</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="relative min-w-0 flex-1">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-subtle" />
+              <Input aria-label="Find pages" placeholder="Find pages" value={query} onChange={(e) => setQuery(e.target.value)} className="h-8 pl-8 text-sm" />
+            </div>
+            {shown.length > 0 && <button type="button" className="shrink-0 text-xs text-muted-foreground hover:text-foreground" onClick={toggleAll}>{allShown ? 'Untick all' : q ? 'Tick these' : 'Tick all'}</button>}
+          </div>
+          <ul className="max-h-72 overflow-y-auto rounded-lg border border-border" aria-label={`Pages to move to ${where}`}>
+            {shown.map((p) => (
+              <li key={p.id}>
+                <label className="flex cursor-pointer items-center gap-2.5 border-b border-border px-3 py-2 text-sm last:border-b-0 hover:bg-tint">
+                  <input type="checkbox" className="size-4 accent-foreground" aria-label={p.title || 'Untitled page'} checked={picked.has(p.id)} onChange={() => toggle(p.id)} />
+                  <span className="min-w-0 flex-1 truncate">{p.title || 'Untitled page'}</span>
+                  <span className="max-w-[40%] shrink-0 truncate text-xs text-subtle">{p.project ?? 'Not in a project'}</span>
+                </label>
+              </li>
+            ))}
+            {shown.length === 0 && <li className="px-3 py-3 text-sm text-muted-foreground">{candidates.length === 0 ? `Every page is already in ${where}.` : 'No pages match.'}</li>}
+          </ul>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button onClick={go} disabled={busy || count === 0}><FolderInputIcon />{busy ? 'Moving…' : count > 0 ? `Move ${plural(count, 'page')}` : 'Move'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** "New project" at the end of the project chips: name it (POST /api/me/projects), then pick pages for it. */
+export function NewProjectButton({ projects, onCreated }: { projects: string[]; onCreated: (name: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const save = async (name: string) => {
+    const res = await mutate('POST', '/api/me/projects', { name })
+    if (!res.ok) { toast.error((await failure(res, 'That project wasn’t made. Try again.')).message); return }
+    const made = (await res.json()) as { name: string; created: boolean }
+    toast.success(made.created ? `Made ${made.name}` : `You already have ${made.name}`)
+    setOpen(false)
+    onCreated(made.name)
+  }
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}
+        className="flex h-9 shrink-0 items-center gap-2 rounded-xl border border-dashed border-hairline-strong px-3 text-sm text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
+        <PlusIcon className="size-4" />New project
+      </button>
+      <NameDialog open={open} title="New project" description="Projects group pages on this dashboard. Pick pages for it next, publish into it, or ask your AI app to file pages there. Links don’t change." action="Make project" taken={projects} creating onClose={() => setOpen(false)} onSave={save} />
     </>
   )
 }

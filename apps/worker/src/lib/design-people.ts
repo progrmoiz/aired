@@ -1,6 +1,6 @@
 /**
  * Who may open or change a design system besides its owner: the people it's
- * shared with by email (D1 design_system_people, migration 0052) and, for a
+ * shared with by email (D1 design_system_people, migration 0053) and, for a
  * team's system, the team's members. The rules are one pure function
  * (levelFor) so every route and test asks the same question; the D1 reads
  * are below it. Only type imports, so tests run the real SQL over node:sqlite.

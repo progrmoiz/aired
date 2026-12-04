@@ -18,7 +18,7 @@ import { UpgradePrompt, usePromptVisible } from '@/components/upgrade-prompt'
 import { promptEvent } from '@/hooks/use-upgrade-prompts'
 import { PASTE_EVENT } from '@/components/onboarding'
 import { TEMPLATE_EVENT, type TemplateEventDetail } from '@/components/template-gallery'
-import { copyText, mutate, readJson } from '@/lib/api'
+import { copyText, mutate, readJson, workspaceHeader } from '@/lib/api'
 import { sizeWords } from '@/lib/format'
 import { isZipFile, sendSite, siteError, siteFromDrop, siteFromFolderInput, type SiteUpload } from '@/lib/site-upload'
 
@@ -34,8 +34,11 @@ const isHtmlFile = (f: File) => /\.html?$/i.test(f.name) || f.type === 'text/htm
 const isPdfFile = (f: File) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf'
 const needsPdfExport = (f: File) => /\.(pptx?|key|odp|docx?|pages)$/i.test(f.name)
 
-export function PublishZone({ size = 'compact', title, description, onPublished }: {
-  size?: 'compact' | 'hero'; title: string; description: string; onPublished: () => void
+export function PublishZone({ size = 'compact', title, description, project = null, onPublished }: {
+  size?: 'compact' | 'hero'; title: string; description: string
+  /** The project open on the dashboard: what's published here goes into it. */
+  project?: string | null
+  onPublished: () => void
 }) {
   const input = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
@@ -124,7 +127,8 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
     else form.append('ttl', String(choice.body.ttl))
     if (pin) form.append('pin', pin)
     if (download) form.append('allow_download', 'true')
-    return fetch('/api/documents', { method: 'POST', body: form, credentials: 'same-origin', headers: { 'X-Aired-Request': '1' } })
+    if (project) form.append('project', project)
+    return fetch('/api/documents', { method: 'POST', body: form, credentials: 'same-origin', headers: { 'X-Aired-Request': '1', ...workspaceHeader() } })
   }
 
   const publish = async () => {
@@ -155,8 +159,8 @@ export function PublishZone({ size = 'compact', title, description, onPublished 
     try {
       const choice = LASTS.find((l) => l.label === lasts) ?? LASTS[0]
       const res = site
-        ? await sendSite(site, { ...choice.body, ...(pin ? { pin } : {}) })
-        : await mutate('POST', '/api/publish', { html, ...choice.body, ...(pin ? { pin } : {}) })
+        ? await sendSite(site, { ...choice.body, ...(pin ? { pin } : {}), ...(project ? { project } : {}) })
+        : await mutate('POST', '/api/publish', { html, ...choice.body, ...(pin ? { pin } : {}), ...(project ? { project } : {}) })
       const data = await readJson(res)
       if (!res.ok && site) {
         const problem = siteError(data, res.status)

@@ -8,7 +8,7 @@
  *   sections/<slug>.md        an extra brand-book section, titled by its first `#` heading
  *   cover.<ext>               the cover image above the brand book
  *
- * Rows in D1 `design_system_files` (migration 0049), one per file; the bytes
+ * Rows in D1 `design_system_files` (migration 0050), one per file; the bytes
  * in R2 under `ds/<system id>/<kind>/<sha256>-<random>.<ext>`. A key is made
  * once, for one row, and never written again: a replaced or deleted file's
  * old key is removed after the row stops pointing at it (a future version

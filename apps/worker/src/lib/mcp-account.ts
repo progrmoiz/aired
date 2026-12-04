@@ -211,6 +211,20 @@ export function listResult(body: unknown, origin: string): ToolResult {
   return withData(text(lines), data);
 }
 
+/** GET /api/me/projects for list_projects: names to pass as `project` when publishing or moving a page. */
+export function projectsResult(body: unknown): ToolResult {
+  const b = (body ?? {}) as Obj;
+  const projects = (Array.isArray(b.projects) ? (b.projects as Obj[]) : [])
+    .filter((p) => str(p.name) !== null)
+    .map((p) => ({ name: String(p.name), pages: typeof p.count === 'number' ? p.count : 0 }));
+  if (projects.length === 0) {
+    return withData(text(['No projects yet. Pass project: "<name>" to publish_html (or set_options) to make one.']), { projects });
+  }
+  const lines = projects.map((p) => `${p.name} · ${p.pages} ${p.pages === 1 ? 'page' : 'pages'}`);
+  lines.push('', 'Pass one of these names as project to publish_html or set_options to file a page there.');
+  return withData(text(lines), { projects });
+}
+
 /** GET /api/me for get_account. upgradeUrl is null when billing is off. */
 export function accountResult(
   body: unknown,

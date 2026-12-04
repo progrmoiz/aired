@@ -1,6 +1,6 @@
 /**
  * Comments on a design system's brand book: the rules and the D1 store
- * (design_system_comments, migration 0052). Threads point at a part of the
+ * (design_system_comments, migration 0053). Threads point at a part of the
  * book: a section (colors, typography, components …) and, optionally, one
  * named thing in it (a colour token, a type style, a component, a logo).
  *

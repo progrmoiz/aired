@@ -1,6 +1,6 @@
 {
   "name": "aired",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "description": "Publish HTML, Markdown and slide decks to shareable links with aired.sh. Adds the aired MCP server, the aired skills and /aired:publish.",
   "author": {
     "name": "Abdul Moiz",
@@ -13,7 +13,7 @@
   "mcpServers": {
     "aired": {
       "command": "npx",
-      "args": ["-y", "aired@1.19.0", "--mcp"]
+      "args": ["-y", "aired@1.20.0", "--mcp"]
     }
   }
 }

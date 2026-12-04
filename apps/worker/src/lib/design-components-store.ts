@@ -1,5 +1,5 @@
 /**
- * Live components in storage (migration 0050): which bundle and previews
+ * Live components in storage (migration 0051): which bundle and previews
  * are current in D1, the files themselves in R2 under content-hashed keys
  * (`design/<system id>/components/<sha256>.<ext>`), so a key never changes
  * what it holds. lib/design-components.ts checks what's stored;

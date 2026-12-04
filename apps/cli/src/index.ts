@@ -30,6 +30,7 @@ import { normalizeBrandArgv } from './lib/brand-format.js'
 import { makeRestoreCommand, makeVersionsCommand } from './commands/versions.js'
 import { makeDataCommand } from './commands/data.js'
 import { makeListCommand } from './commands/list.js'
+import { makeProjectsCommand } from './commands/projects.js'
 import { makePullCommand } from './commands/pull.js'
 import { makeWatchCommand } from './commands/watch.js'
 import { makeSetupCommand } from './commands/setup.js'
@@ -97,6 +98,7 @@ if (process.argv.includes('--mcp')) {
   program.addCommand(makeDuplicateCommand(getGlobalOpts))
   program.addCommand(makeInfoCommand(getGlobalOpts))
   program.addCommand(makeListCommand(getGlobalOpts))
+  program.addCommand(makeProjectsCommand(getGlobalOpts))
   program.addCommand(makePullCommand(getGlobalOpts))
   program.addCommand(makeWatchCommand(getGlobalOpts))
   program.addCommand(makeTokensCommand(getGlobalOpts))

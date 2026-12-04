@@ -130,6 +130,8 @@ export default function App() {
     switchTo(w.id)
   }, [switchTo])
   const inTeam = current !== 'personal' && workspaces.some((w) => w.id === current)
+  // In a team, renaming or deleting a project moves other people's pages: Owners and Admins only. Viewers can't file pages.
+  const teamRole = inTeam ? workspaces.find((w) => w.id === current)?.role ?? null : null
 
   const links = [
     { label: 'Pages', href: '#pages', current: view === 'pages' },
@@ -186,7 +188,7 @@ export default function App() {
             )}
           </div>
         ))}
-        {view === 'pages' && <PagesView pages={pages} reload={reloadPages} removePage={removePage} patchPage={patchPage} email={user?.email ?? null} isPro={plan.loaded && plan.isPro} />}
+        {view === 'pages' && <PagesView pages={pages} reload={reloadPages} removePage={removePage} patchPage={patchPage} email={user?.email ?? null} isPro={plan.loaded && plan.isPro} canManageProjects={!inTeam || teamRole === 'owner' || teamRole === 'admin'} canCreateProjects={!inTeam || teamRole !== 'viewer'} />}
         {view === 'views' && <Suspense fallback={<div aria-busy="true" className="min-h-[60vh]" />}><ViewsView pageId={sub} pages={pages} /></Suspense>}
         {view === 'responses' && <ResponsesView pageId={sub} pages={pages} />}
         {view === 'data' && <DataView pageId={sub} pages={pages} />}

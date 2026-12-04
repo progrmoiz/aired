@@ -1,4 +1,5 @@
 import { pageBase } from "../lib/pages-origin.ts";
+import { canonicalProject } from "../lib/library-store.ts";
 import { Hono, type Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { loadStats, publicStats } from "../lib/stats.js";
@@ -271,6 +272,8 @@ api.patch("/pages/:id", requireCsrfHeader, rateLimit(TIERS.page_options), async 
   }
 
   const now = Date.now();
+  // Moving it to a project the owner has in another case lands in that one (lib/library-store.ts).
+  if (typeof change.project === "string") change.project = await canonicalProject(c.env.DB, page.row.ownerId, change.project, now);
   const pinHash = typeof change.pin === "string" ? await hashPin(change.pin) : null;
   const columns = settingsChange(change, pinHash, now, page.row);
 

@@ -94,6 +94,8 @@ export async function deleteAccountRows(
     ...accountRoomDeletes(db, uid),
     // The account's dashboard pins (migrations/0023_dashboard_basics.sql).
     db.prepare('DELETE FROM page_pins WHERE owner_id = ?').bind(uid),
+    // Projects they made on purpose, empty or not (migrations/0049_projects.sql).
+    db.prepare('DELETE FROM projects WHERE owner_id = ?').bind(uid),
     // Comments on the account's pages: viewers' names and emails go with it.
     db.prepare('DELETE FROM comment_replies WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM comment_threads WHERE owner_id = ?').bind(uid),
@@ -101,7 +103,7 @@ export async function deleteAccountRows(
     // and leads this person left elsewhere (lib/closing-store.ts). Before identities go.
     ...deleteAccountClosingStatements(db, uid),
     // API keys stop working with the account.
-    // Its design systems' invited people, comments and book views (migration 0052), before the systems go.
+    // Its design systems' invited people, comments and book views (migration 0053), before the systems go.
     db.prepare('DELETE FROM design_system_people WHERE system_id IN (SELECT id FROM brand_kits WHERE owner_id = ?)').bind(uid),
     db.prepare('DELETE FROM design_system_comments WHERE system_id IN (SELECT id FROM brand_kits WHERE owner_id = ?)').bind(uid),
     db.prepare('DELETE FROM design_system_views WHERE system_id IN (SELECT id FROM brand_kits WHERE owner_id = ?)').bind(uid),

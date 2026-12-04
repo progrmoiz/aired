@@ -82,17 +82,134 @@ export async function formsFor(db: D1Database, ids: readonly string[]): Promise<
 // --- Projects -------------------------------------------------------------------
 
 /**
- * Every live page of this owner in project `from` moves to `to` (null: no
- * project). Renaming onto a project that exists merges the two. Answers the
- * ids that moved, so their cached records can follow. Only the owner's own
- * pages: the owner_id is in the WHERE.
+ * The name to store for `name`: the spelling of a project this owner already
+ * has whatever its case (a project made on purpose, or a live page's), so
+ * "client work" from an agent lands in "Client work". Null stays null.
  */
-export async function moveProject(db: D1Database, ownerId: number, from: string, to: string | null, now: number): Promise<string[]> {
-  const { results } = await db
-    .prepare(`UPDATE pages SET project = ?, updated_at = ? WHERE owner_id = ? AND project = ? AND ${LIVE} RETURNING id`)
-    .bind(to, now, ownerId, from, now)
-    .all<{ id: string }>();
-  return (results ?? []).map((r) => r.id);
+export async function canonicalProject(db: D1Database, ownerId: number | null, name: string | null, now = Date.now()): Promise<string | null> {
+  if (name === null || ownerId === null) return name;
+  return (await findProject(db, ownerId, name, now)) ?? name;
+}
+
+/** The stored spelling of the owner's project called `name` in any case, or null when there's none. */
+async function findProject(db: D1Database, ownerId: number, name: string, now: number): Promise<string | null> {
+  const row = await db
+    .prepare(
+      `SELECT name FROM projects WHERE owner_id = ? AND name = ?
+       UNION ALL
+       SELECT project AS name FROM pages WHERE owner_id = ? AND project = ? COLLATE NOCASE AND ${LIVE}
+       LIMIT 1`,
+    )
+    .bind(ownerId, name, ownerId, name, now)
+    .first<{ name: string }>();
+  return row?.name ?? null;
+}
+
+/** Most projects one owner may make on purpose (projects with pages don't count). */
+export const PROJECTS_MAX = 500;
+
+/**
+ * Make a project, with no pages yet. A name the owner already uses (any
+ * case) is that project: answers its stored name and created false.
+ * Null when the owner already has PROJECTS_MAX projects made on purpose.
+ */
+export async function createProject(db: D1Database, ownerId: number, name: string, now: number): Promise<{ name: string; created: boolean } | null> {
+  const known = await findProject(db, ownerId, name, now);
+  const stored = known ?? name;
+  if (known === null) {
+    const row = await db.prepare("SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?").bind(ownerId).first<{ n: number }>();
+    if (Number(row?.n ?? 0) >= PROJECTS_MAX) return null;
+  }
+  // Kept even when it has pages, so it stays after they move out.
+  await db.prepare("INSERT OR IGNORE INTO projects (owner_id, name, created_at) VALUES (?, ?, ?)").bind(ownerId, stored, now).run();
+  return { name: stored, created: known === null };
+}
+
+/** The owner's projects made on purpose (some may have pages too). */
+export async function madeProjects(db: D1Database, ownerId: number): Promise<string[]> {
+  const { results } = await db.prepare("SELECT name FROM projects WHERE owner_id = ? ORDER BY name").bind(ownerId).all<{ name: string }>();
+  return (results ?? []).map((r) => r.name);
+}
+
+/**
+ * Projects with page counts, plus the ones made on purpose that have no
+ * live pages yet (count 0, after the rest). Names differing only in case are
+ * one project.
+ */
+export function withMadeProjects(counted: Array<{ name: string; count: number }>, made: string[]): Array<{ name: string; count: number }> {
+  const seen = new Set(counted.map((p) => asciiLower(p.name)));
+  const empty = made.filter((n) => !seen.has(asciiLower(n))).sort((a, b) => a.localeCompare(b)).map((name) => ({ name, count: 0 }));
+  return [...counted, ...empty];
+}
+
+/**
+ * Rename a project, or delete it (`to` null). `from` matches whatever its
+ * case, and so do pages: every live page of this owner in the project
+ * (old labels differing only by case included) moves to `to` (null: no
+ * project), and a project made on purpose follows. Renaming onto a project
+ * that exists merges the two; changing only the case keeps one project with
+ * the new spelling. Answers the ids of pages that moved, and whether there
+ * was a project at all (an empty one made on purpose counts). Only the
+ * owner's own pages: the owner_id is in the WHERE.
+ */
+export async function moveProject(db: D1Database, ownerId: number, from: string, to: string | null, now: number): Promise<{ moved: string[]; found: boolean }> {
+  const stored = await findProject(db, ownerId, from, now);
+  if (stored === null) return { moved: [], found: false };
+  const sameName = to !== null && asciiLower(to) === asciiLower(stored);
+  const target = to === null || sameName ? to : await canonicalProject(db, ownerId, to, now);
+  const made =
+    target === null
+      ? [db.prepare("DELETE FROM projects WHERE owner_id = ? AND name = ?").bind(ownerId, stored)]
+      : sameName
+        ? [db.prepare("UPDATE projects SET name = ? WHERE owner_id = ? AND name = ?").bind(target, ownerId, stored)]
+        : [
+            // Copy first, in the same batch, so a made project is never lost on the way.
+            db.prepare("INSERT OR IGNORE INTO projects (owner_id, name, created_at) SELECT owner_id, ?, created_at FROM projects WHERE owner_id = ? AND name = ?").bind(target, ownerId, stored),
+            db.prepare("DELETE FROM projects WHERE owner_id = ? AND name = ?").bind(ownerId, stored),
+          ];
+  const [pages] = await db.batch([
+    db.prepare(`UPDATE pages SET project = ?, updated_at = ? WHERE owner_id = ? AND project = ? COLLATE NOCASE AND ${LIVE} RETURNING id`).bind(target, now, ownerId, stored, now),
+    ...made,
+  ]);
+  return { moved: ((pages?.results ?? []) as Array<{ id: string }>).map((r) => r.id), found: true };
+}
+
+/** Lower case for A–Z only: the same folding SQLite's NOCASE does, so JS and SQL agree on what's one name. */
+export function asciiLower(s: string): string {
+  return s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
+/** Most pages one bulk move takes. */
+export const MOVE_MAX = 200;
+
+/**
+ * Move these pages to project `to` (null: no project), when they're live and
+ * belong to `ownerId` (and, when `createdBy` is set, were published by that
+ * person: a team Member moves only their own pages). Answers each moved
+ * page's id with the project it had, for an undo; ids it skipped don't show.
+ */
+export async function movePages(
+  db: D1Database,
+  ownerId: number,
+  ids: string[],
+  to: string | null,
+  now: number,
+  createdBy: number | null = null,
+): Promise<Array<{ id: string; from: string | null }>> {
+  if (ids.length === 0) return [];
+  // One JSON parameter through json_each: D1 allows 100 bound parameters a query.
+  const byPerson = createdBy !== null ? " AND created_by = ?" : "";
+  const { results: before } = await db
+    .prepare(`SELECT id, project FROM pages WHERE owner_id = ? AND id IN (SELECT value FROM json_each(?)) AND ${LIVE}${byPerson}`)
+    .bind(ownerId, JSON.stringify(ids), now, ...(createdBy !== null ? [createdBy] : []))
+    .all<{ id: string; project: string | null }>();
+  const moving = (before ?? []).filter((r) => r.project !== to);
+  if (moving.length === 0) return [];
+  await db
+    .prepare("UPDATE pages SET project = ?, updated_at = ? WHERE owner_id = ? AND id IN (SELECT value FROM json_each(?))")
+    .bind(to, now, ownerId, JSON.stringify(moving.map((r) => r.id)))
+    .run();
+  return moving.map((r) => ({ id: r.id, from: r.project }));
 }
 
 // --- Shared with you --------------------------------------------------------------

@@ -6,7 +6,7 @@ import { LOGO_EXT, type LogoRef, type LogoType } from "./brand-kit.ts";
 import { ownerCol, ownerVal, planIdOf, type KitOwner } from "./kit-owner.ts";
 
 /**
- * Design system history: D1 `design_system_versions` (migration 0051) and
+ * Design system history: D1 `design_system_versions` (migration 0052) and
  * snapshots and logo copies in R2 under ds-versions/<system id>/.
  *
  * Every change to a system is a numbered version. After a write succeeds,

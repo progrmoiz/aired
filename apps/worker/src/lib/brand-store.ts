@@ -558,7 +558,7 @@ export async function publishWith(env: Env, system: DesignSystem, withLogo: bool
   };
 }
 
-/** What goes with a deleted system: its invited people, comments and view counts (migration 0052). */
+/** What goes with a deleted system: its invited people, comments and view counts (migration 0053). */
 export function systemPeopleDeletes(db: D1Database, ids: readonly string[]): D1PreparedStatement[] {
   return ids.flatMap((id) => [
     db.prepare("DELETE FROM design_system_people WHERE system_id = ?").bind(id),

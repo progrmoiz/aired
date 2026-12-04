@@ -135,6 +135,7 @@ export async function deleteWorkspace(db: D1Database, id: number, actorId: numbe
     db.prepare(`UPDATE api_keys SET revoked_at = ? WHERE workspace_id = ? AND revoked_at IS NULL`).bind(now, String(id)),
     // Its domains are free for another workspace to verify, and its company sign-in ends.
     db.prepare('DELETE FROM workspace_domains WHERE workspace_id = ?').bind(id),
+    db.prepare('DELETE FROM projects WHERE owner_id = ?').bind(-id),
     db.prepare('DELETE FROM workspace_join_requests WHERE workspace_id = ?').bind(id),
     db.prepare('DELETE FROM workspace_sso WHERE workspace_id = ?').bind(id),
     auditStatement(db, { workspaceId: id, at: now, actorId, action: 'workspace.deleted' }),

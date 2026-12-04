@@ -17,7 +17,9 @@ import { TITLE_MAX, parseProject } from "../lib/page-options.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { getAccessEntries, listAccessEntries, replaceAccessList } from "../lib/access-store.ts";
 import { hashPin, isPinHash } from "../lib/pin-hash.js";
-import { kindsFor, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
+import { MOVE_MAX, PROJECTS_MAX, asciiLower, canonicalProject, createProject, kindsFor, movePages, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
+import { actingWorkspace } from "../lib/workspace-access.ts";
+import { can } from "../lib/workspace-roles.ts";
 
 /**
  * The dashboard's library features, beside the page routes in api.ts and
@@ -25,8 +27,10 @@ import { kindsFor, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails }
  * - POST /api/pages/:id/duplicate: a new page with the same content
  *   (duplicate_page, `aired duplicate`).
  * - PUT and DELETE /api/me/pins/:id: pin a page to the top of the dashboard.
+ * - POST /api/me/projects: make a project before it has pages.
  * - PATCH and DELETE /api/me/projects/:name: rename a project, or take
  *   every page out of it (pages are never deleted).
+ * - POST /api/me/pages/move: move several pages into a project at once.
  * - GET /api/me/shared: "Shared with you", the "only these people" pages the
  *   caller opened with the emailed code and is still on the list of.
  * All of them are for a signed-in caller (session, API key or OAuth).
@@ -222,11 +226,56 @@ function projectParam(c: C): string | null {
   return normalizeProject(c.req.param("name") ?? "");
 }
 
+/**
+ * Whose projects a rename or delete changes: your own, or, working in a team
+ * (X-Aired-Workspace), the team's. A team project holds other people's pages,
+ * so only roles that manage every page (Owner, Admin) may rename or delete it.
+ */
+async function projectOwner(c: C): Promise<number | Response> {
+  const acting = await actingWorkspace(c);
+  if (acting instanceof Response) return acting;
+  if (acting.kind === "personal") return c.get("user")!.id;
+  if (!can(acting.role, "pages.manage_all")) {
+    return apiError(c, 403, "forbidden", "Only an Owner or Admin can rename or delete a team project. You can still move your own pages.");
+  }
+  return -acting.workspace.id;
+}
+
+// POST /api/me/projects — make a project before it has pages: body { name }.
+// A name you already use (any case) answers that project with created false.
+// In a team, anyone who can publish there may make one.
+library.post("/me/projects", requireCsrfHeader, signedIn, rateLimit(TIERS.library), async (c) => {
+  const json = await readJson(c);
+  if (json instanceof Response) return json;
+  const body = json.body as Record<string, unknown> | null;
+  if (typeof body !== "object" || body === null || Array.isArray(body) || !("name" in body)) {
+    return apiError(c, 400, "invalid_input", "Send { \"name\": \"Project name\" }", { field: "name" });
+  }
+  const parsed = parseProject(body.name);
+  if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error.replace(/^project/, "name"), { field: "name" });
+  if (parsed.project === null) return apiError(c, 400, "invalid_input", "name can't be empty", { field: "name" });
+  const acting = await actingWorkspace(c);
+  if (acting instanceof Response) return acting;
+  if (acting.kind === "team" && !can(acting.role, "pages.create")) {
+    return apiError(c, 403, "forbidden", "Viewers can't make projects in this team.");
+  }
+  const owner = acting.kind === "personal" ? c.get("user")!.id : -acting.workspace.id;
+  try {
+    const made = await createProject(c.env.DB, owner, parsed.project, Date.now());
+    if (made === null) return apiError(c, 400, "invalid_input", `You can have up to ${PROJECTS_MAX} projects you made yourself. Delete some you don't use first.`, { field: "name" });
+    return c.json(made, made.created ? 201 : 200);
+  } catch (err) {
+    console.error("project create failed", { err });
+    return apiError(c, 503, "unavailable", "Could not make this project. Please try again.");
+  }
+});
+
 // PATCH /api/me/projects/:name — rename a project: body { name }. Every one
 // of your pages in it moves to the new name; a name you already use merges
 // the two. Answers how many pages moved.
 library.patch("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIERS.library), async (c) => {
-  const user = c.get("user")!;
+  const owner = await projectOwner(c);
+  if (owner instanceof Response) return owner;
   const from = projectParam(c);
   if (from === null) return apiError(c, 404, "not_found", "Project not found");
   const json = await readJson(c);
@@ -240,32 +289,76 @@ library.patch("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIERS
   if (parsed.project === null) {
     return apiError(c, 400, "invalid_input", "name can't be empty. To take every page out of the project, DELETE it instead.", { field: "name" });
   }
-  let moved: string[];
+  let result: { moved: string[]; found: boolean };
+  let name: string | null;
   try {
-    moved = await moveProject(c.env.DB, user.id, from, parsed.project, Date.now());
+    result = await moveProject(c.env.DB, owner, from, parsed.project, Date.now());
+    // The name it ended up with: a project you have in another case keeps its spelling.
+    name = asciiLower(parsed.project) === asciiLower(from) ? parsed.project : await canonicalProject(c.env.DB, owner, parsed.project);
   } catch (err) {
     console.error("project rename failed", { err });
     return apiError(c, 503, "unavailable", "Could not rename this project. Please try again.");
   }
-  if (moved.length === 0) return apiError(c, 404, "not_found", "Project not found");
-  return c.json({ from, name: parsed.project, moved: moved.length });
+  if (!result.found) return apiError(c, 404, "not_found", "Project not found");
+  return c.json({ from, name, moved: result.moved.length });
 });
 
 // DELETE /api/me/projects/:name — take every one of your pages out of the
 // project. The pages stay, with no project; nothing is deleted.
 library.delete("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIERS.library), async (c) => {
-  const user = c.get("user")!;
+  const owner = await projectOwner(c);
+  if (owner instanceof Response) return owner;
   const name = projectParam(c);
   if (name === null) return apiError(c, 404, "not_found", "Project not found");
-  let moved: string[];
+  let result: { moved: string[]; found: boolean };
   try {
-    moved = await moveProject(c.env.DB, user.id, name, null, Date.now());
+    result = await moveProject(c.env.DB, owner, name, null, Date.now());
   } catch (err) {
     console.error("project delete failed", { err });
     return apiError(c, 503, "unavailable", "Could not delete this project. Please try again.");
   }
-  if (moved.length === 0) return apiError(c, 404, "not_found", "Project not found");
-  return c.json({ name, moved: moved.length });
+  if (!result.found) return apiError(c, 404, "not_found", "Project not found");
+  return c.json({ name, moved: result.moved.length });
+});
+
+// POST /api/me/pages/move — body { ids: [...], project: "Name" | null }.
+// Moves up to MOVE_MAX of your pages into a project (a new name makes a new
+// project; null takes them out of theirs). In a team, Owners and Admins move
+// any of the team's pages and everyone else only the pages they published.
+// Answers what moved, with where each page was, so the dashboard can undo;
+// ids that aren't yours, or are gone, are listed as skipped. Links never change.
+library.post("/me/pages/move", requireCsrfHeader, signedIn, rateLimit(TIERS.library), async (c) => {
+  const user = c.get("user")!;
+  const json = await readJson(c);
+  if (json instanceof Response) return json;
+  const body = json.body as Record<string, unknown> | null;
+  if (typeof body !== "object" || body === null || Array.isArray(body) || !Array.isArray(body.ids) || !("project" in body)) {
+    return apiError(c, 400, "invalid_input", "Send { \"ids\": [\"page id\", …], \"project\": \"Name\" } (project null takes them out of their project)", { field: "ids" });
+  }
+  const ids = [...new Set(body.ids)];
+  if (ids.length === 0 || ids.length > MOVE_MAX || !ids.every((id): id is string => typeof id === "string" && PAGE_ID.test(id))) {
+    return apiError(c, 400, "invalid_input", `ids must be 1 to ${MOVE_MAX} page ids`, { field: "ids" });
+  }
+  const parsed = parseProject(body.project);
+  if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: "project" });
+  const acting = await actingWorkspace(c);
+  if (acting instanceof Response) return acting;
+  if (acting.kind === "team" && !can(acting.role, "pages.create")) {
+    return apiError(c, 403, "forbidden", "Viewers can't move pages in this team.");
+  }
+  const owner = acting.kind === "personal" ? user.id : -acting.workspace.id;
+  const onlyMine = acting.kind === "team" && !can(acting.role, "pages.manage_all") ? user.id : null;
+  let moved: Array<{ id: string; from: string | null }>;
+  let project: string | null;
+  try {
+    project = await canonicalProject(c.env.DB, owner, parsed.project);
+    moved = await movePages(c.env.DB, owner, ids, project, Date.now(), onlyMine);
+  } catch (err) {
+    console.error("bulk move failed", { err });
+    return apiError(c, 503, "unavailable", "Could not move these pages. Please try again.");
+  }
+  const done = new Set(moved.map((m) => m.id));
+  return c.json({ project, moved, skipped: ids.filter((id) => !done.has(id)) });
 });
 
 // --- Shared with you --------------------------------------------------------------
