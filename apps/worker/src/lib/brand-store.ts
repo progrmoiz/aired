@@ -19,6 +19,7 @@ import {
   type Component,
   type SystemTokens,
 } from "./design-system.ts";
+import { deleteOwnerFiles, deleteSystemFiles } from "./ds-files.ts";
 
 /**
  * Design systems in storage: rows in D1 `brand_kits` (migrations 0032 and
@@ -294,7 +295,7 @@ export async function setDefault(db: D1Database, owner: KitOwner, id: string | n
 }
 
 /**
- * Delete one of the owner's systems and its logo files. When it was the
+ * Delete one of the owner's systems, its logo files and its file store. When it was the
  * default and exactly one other system is left (and the owner hasn't chosen
  * "no default"), that one becomes the default; with several left, none is
  * (agents will ask). False when it isn't theirs.
@@ -305,6 +306,8 @@ export async function deleteSystem(env: Env, owner: KitOwner, id: string): Promi
   await env.DB.prepare("DELETE FROM brand_kits WHERE id = ? AND owner_id = ?").bind(id, owner.id).run();
   const keys = [s.logo.light?.key, s.logo.dark?.key].filter((k): k is string => typeof k === "string");
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys).catch(() => {});
+  // The system's file store (lib/ds-files.ts): assets, fonts, cover, sections.
+  await deleteSystemFiles(env, owner.id, id);
   if (s.isDefault && !(await noDefaultChosen(env.DB, owner))) {
     await env.DB.prepare(
       "UPDATE brand_kits SET is_default = 1 WHERE owner_id = ? AND (SELECT count(*) FROM brand_kits WHERE owner_id = ?) = 1 AND NOT EXISTS (SELECT 1 FROM brand_kits WHERE owner_id = ? AND is_default = 1)",
@@ -400,6 +403,7 @@ export async function deleteOwnerKits(env: Env, owner: KitOwner): Promise<void> 
     env.DB.prepare("DELETE FROM design_system_prefs WHERE owner_id = ?").bind(owner.id),
   ]);
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys);
+  await deleteOwnerFiles(env, owner.id);
 }
 
 /** A served logo: the R2 object of a system's current logo, by system id and variant. Public (it's on published pages). */
