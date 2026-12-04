@@ -16,6 +16,7 @@ import { pageFor, readJson } from '../lib/pages-service.ts';
 import { PageGone, setPageOptions } from '../lib/page-write.ts';
 import { directoryActive, groupIsSynced, memberSource } from '../lib/business-store.ts';
 import { clearAccessList } from '../lib/access-store.ts';
+import { deleteOwnerKits } from '../lib/brand-store.ts';
 import { pruneViewersOffList } from '../lib/viewer-sources.ts';
 import { callerLevel, keyWorkspaceOf, pageWorkspace, resolveMembership, ssoRequiredError, workspaceKey } from '../lib/workspace-access.ts';
 import {
@@ -315,6 +316,8 @@ workspaces.delete('/workspaces/:ws', requireCsrfHeader, async (c) => {
     if (!(await deleteWorkspace(c.env.DB, m.ws.id, c.get('user')!.id, Date.now()))) {
       return apiError(c, 409, 'workspace_not_empty', 'Delete or move its pages first: the workspace still has live pages.');
     }
+    // Its design systems, their logos, people, comments and views go with it.
+    await deleteOwnerKits(c.env, { kind: 'workspace', id: m.ws.id }).catch((err) => console.error('workspace design systems cleanup failed', err));
     return c.json({ ok: true });
   } catch (err) {
     return unavailable(c, err, 'workspace delete');

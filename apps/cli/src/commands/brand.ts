@@ -13,7 +13,9 @@ import { clean } from '../lib/terminal-text.js'
 import {
   brandBody,
   importKind,
+  commentLines,
   isSlug,
+  isSystemName,
   kitLines,
   listLines,
   liveLines,
@@ -21,6 +23,7 @@ import {
   type BrandFlags,
   type BrandKit,
   type LiveComponents,
+  type CommentList,
   type SystemFull,
   type SystemList,
 } from '../lib/brand-format.js'
@@ -44,6 +47,7 @@ import { diffLines, historyLines, type VersionList, type VersionRead } from '../
  *   aired brand css [slug]                  the <head> snippet: fonts and CSS variables
  *   aired brand book [slug]                 the brand book's link
  *   aired brand share <slug> on|off         share the brand book read-only by link
+ *   aired brand comments [slug]             comments on the brand book (--status open|resolved|all)
  *   aired brand fonts                       the fonts a system can use
  *   aired brand history <slug>              every version: when, who, via, label, what changed
  *   aired brand diff <slug> <n> [m]         what changed in version n (from m; the one before by default)
@@ -105,6 +109,7 @@ type Opts = BrandFlags & {
   editing?: string; message?: string; via?: string; sync?: boolean
   group?: string; rights?: boolean; cover?: boolean; section?: boolean; family?: string; weight?: string; style?: string
   js?: string; css?: string; dts?: string; namespace?: string; preview?: string; height?: string; subtitle?: string; delete?: boolean
+  status?: string
 }
 
 /** The caps the server checks, checked first so a big file isn't sent for nothing. */
@@ -116,7 +121,7 @@ type FilesList = { files: StoredFile[]; asset_groups: Array<{ name: string; tile
 const FONT_EXT = /\.(woff2|woff|ttf|otf)$/i
 const sizeText = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
-const ACTIONS = ['list', 'show', 'get', 'create', 'new', 'set', 'use', 'default', 'rename', 'duplicate', 'delete', 'rm', 'clear', 'import', 'export', 'css', 'book', 'share', 'fonts', 'history', 'diff', 'restore', 'files', 'upload', 'components', 'bundle', 'component']
+const ACTIONS = ['list', 'show', 'get', 'create', 'new', 'set', 'use', 'default', 'rename', 'duplicate', 'delete', 'rm', 'clear', 'import', 'export', 'css', 'book', 'share', 'comments', 'fonts', 'history', 'diff', 'restore', 'files', 'upload', 'components', 'bundle', 'component']
 
 /** --message, --via and --sync as body fields (history and "kept in code", routes/ds-versions.ts). */
 function changeFields(o: Opts, opts: GlobalOpts): Record<string, unknown> {
@@ -153,6 +158,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
     .option('--delete', 'component: delete it (with --yes)')
     .option('-o, --output <file>', 'export: where to write the ZIP')
     .option('--kind <kind>', 'import: css, markdown or tokens (guessed from the file)')
+    .option('--status <status>', 'comments: open (default), resolved or all')
     .option('--name <name>', 'set/create/duplicate/import: the name')
     .option('--primary <hex>', 'set: main colour, like #4f46e5')
     .option('--accent <hex>', 'set: second colour')
@@ -202,6 +208,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
       '  aired brand bundle acme --js dist/bundle.js --css dist/bundle.css --dts index.d.ts --namespace Acme',
       '  aired brand component acme Button --preview button.html --readme button.md --group Actions',
       '  aired brand components acme',
+      '  aired brand comments acme --status all',
       '',
       'Agents: call list_design_systems first; use the default without asking; with several and no default, ask once.',
     ].join('\n'))
@@ -226,7 +233,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
       }
       if (!ACTIONS.includes(act)) {
         // `aired brand acme` reads as `aired brand show acme`.
-        if (isSlug(act) && args.length === 0) return run('show', [act])
+        if (isSystemName(act) && args.length === 0) return run('show', [act])
         bad(`'${clean(act)}' isn't an action. Use ${ACTIONS.filter((a) => !['get', 'new', 'rm'].includes(a)).join(', ')}.`, opts)
       }
       return run(act, args)
@@ -239,7 +246,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
         /** The slug given, else the default; a sentence when there's none. */
         const slugOr = async (given: string | undefined): Promise<string> => {
           if (given !== undefined) {
-            if (!isSlug(given)) bad(`'${clean(given)}' isn't a slug: lowercase letters, digits and dashes (aired brand list shows them).`, opts)
+            if (!isSystemName(given)) bad(`'${clean(given)}' isn't a slug: lowercase letters, digits and dashes, or a shared system's ds_… ref (aired brand list shows them).`, opts)
             return given
           }
           const l = await list()
@@ -280,7 +287,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
             // `aired brand set [slug] [file.json]`: a first word that's a slug (and not a file) names the system.
             let slugArg: string | undefined
             let file: string | undefined
-            if (x !== undefined && isSlug(x) && !existsSync(x)) { slugArg = x; file = y } else file = x
+            if (x !== undefined && isSystemName(x) && !existsSync(x)) { slugArg = x; file = y } else file = x
             if (file !== undefined && !existsSync(file)) bad(`'${clean(file)}' isn't a design system's slug or a file.`, opts)
             const slug = await slugOr(slugArg)
             let fileBody: Record<string, unknown> | null = null
@@ -565,12 +572,21 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
             for (const w of r.warnings ?? []) process.stderr.write(pc.yellow(`Warning: ${clean(w)}`) + '\n')
             return
           }
+          if (act === 'comments') {
+            const status = cmdOpts.status ?? 'open'
+            if (status !== 'open' && status !== 'resolved' && status !== 'all') bad('--status is open, resolved or all.', opts)
+            const slug = await slugOr(x)
+            const r = await withSpinner('Fetching...', () => call<CommentList>('GET', path(slug, `/comments?status=${status}`), undefined, 'Comments'), opts)
+            if (shouldOutputJson(opts)) return json(r)
+            process.stdout.write(commentLines(r).join('\n') + '\n')
+            return
+          }
           if (act === 'share') {
             if (x === undefined || (y !== 'on' && y !== 'off')) bad('aired brand share <slug> on|off', opts)
             const slug = await slugOr(x)
-            const r = await call<{ system: SystemFull }>('PATCH', path(slug), { share: y === 'on' ? 'link' : 'private' })
+            const r = await call<{ system: SystemFull }>('PATCH', path(slug), { share: y === 'on' ? 'link' : 'people' })
             if (shouldOutputJson(opts)) return json({ share: r.system.share, share_url: r.system.share_url ?? null })
-            process.stdout.write(y === 'on' ? `${pc.green('✓')} Anyone with this link can read the brand book: ${r.system.share_url}\n` : `${pc.green('✓')} The brand book is private again; the old link stops working.\n`)
+            process.stdout.write(y === 'on' ? `${pc.green('✓')} Anyone with this link can read the brand book: ${r.system.share_url}\n` : `${pc.green('✓')} The link is off; the old link stops working. People you invited by email keep access until you take them off in the dashboard.\n`)
             return
           }
         } catch (err) {

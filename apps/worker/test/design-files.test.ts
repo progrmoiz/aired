@@ -368,7 +368,9 @@ test("cover, sections and asset groups: one cover, sections in the menu in order
   const html = new TextDecoder().decode(page.body);
   assert.match(page.headers.get("Content-Security-Policy")!, /media-src 'self'/);
   assert.match(page.headers.get("Content-Security-Policy")!, /font-src 'self'/);
-  assert.ok(!/<script/i.test(html), "no script anywhere");
+  // No script of the owner's: only aired's own, by the page's nonce, and JSON blocks that never run.
+  const nonce = /script-src 'nonce-([^']+)'/.exec(page.headers.get("Content-Security-Policy")!)![1]!;
+  for (const tag of html.matchAll(/<script\b[^>]*>/gi)) assert.ok(tag[0].includes(`nonce="${nonce}"`) || tag[0].includes('type="application/json"'), tag[0]);
   assert.ok(!html.includes("<img src=x") && html.includes("&lt;img src=x"), "group READMEs are drawn with raw HTML off");
   assert.match(html, /class="cover cover-img"><img src="\/ds\/[A-Za-z0-9]+\/files\/cover\.svg\?v=/);
   const menu = html.slice(html.indexOf('<nav class="side">'), html.indexOf("</nav>"));

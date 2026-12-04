@@ -427,7 +427,9 @@ test("the brand book lists live components by group with sandboxed previews, REA
   const csp = page.headers.get("Content-Security-Policy")!;
   const nonce = /script-src 'nonce-([^']+)'/.exec(csp)![1]!;
   const scripts = [...(page.body as string).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]);
-  assert.deepEqual(scripts, [`<script nonce="${nonce}">`], "the book's only script is its own, by nonce");
+  // One CSP, one nonce: the book's people script (search, comments, Ask) and the frame script, plus two JSON blocks that never run.
+  assert.deepEqual(scripts, ['<script type="application/json" id="ds-config">', '<script type="application/json" id="ds-index">', `<script src="/ds/assets/book.js" nonce="${nonce}" defer>`, `<script nonce="${nonce}">`], "the book's only scripts are aired's own, by one nonce");
+  assert.equal(csp.match(/script-src/g)!.length, 1, "one script-src");
   assert.match(page.body, /<iframe class="comp-frame" data-live sandbox="allow-scripts" loading="lazy" referrerpolicy="no-referrer" title="Button preview" style="height:88px" src="\/ds\/[A-Za-z0-9]+\/live\/Button\?theme=dark">/);
   assert.ok(!page.body.includes("allow-same-origin"));
   assert.ok(page.body.indexOf("<h3>Actions</h3>") < page.body.indexOf("<h3>Feedback</h3>"));
@@ -437,11 +439,12 @@ test("the brand book lists live components by group with sandboxed previews, REA
   assert.ok(!page.body.includes("<script>alert(1)"), "README raw HTML is off");
   assert.match(page.body, /Math\.max\(40,Math\.min\(4000/);
   assert.match(page.body, /components\.js/);
-  // Without live components the book keeps its no-script policy.
+  // Without live components the book runs only its people script: no inline frame script.
   await s.req(OWNER, "POST", "/api/design-systems", { name: "Plain", slug: "plain" });
   const plain = await s.req(OWNER, "GET", "/api/design-systems/plain");
   const plainPage = await s.req(OWNER, "GET", `/ds/${plain.body.system.id}`);
-  assert.ok(!plainPage.headers.get("Content-Security-Policy")!.includes("script-src"));
+  const plainNonce = /script-src 'nonce-([^']+)'/.exec(plainPage.headers.get("Content-Security-Policy")!)![1]!;
+  assert.deepEqual([...(plainPage.body as string).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]).filter((t) => !t.includes("application/json")), [`<script src="/ds/assets/book.js" nonce="${plainNonce}" defer>`]);
 });
 
 test("publishing HTML with brand: <slug> adds components.js and components.css by the components key; Markdown doesn't", async () => {

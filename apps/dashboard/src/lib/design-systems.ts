@@ -2,7 +2,7 @@
 // sends, one call helper, and the small pieces the editor computes in the
 // browser (WCAG contrast, token names, a component's sandboxed preview).
 
-import { SIGN_IN, isNavigableUrl, mutate, readJson } from '@/lib/api'
+import { SIGN_IN, isNavigableUrl, mutate, readJson, workspaceHeader } from '@/lib/api'
 import { aliasOf, colorToHex, colorValue } from '@/lib/color'
 
 export type LogoOut = { url: string; type: string; bytes: number; width?: number; height?: number } | null
@@ -16,7 +16,12 @@ export type Summary = {
   counts: { colors: number; type_styles: number; components: number }
   has_readme: boolean
   logo: { light: LogoOut; dark: LogoOut } | null
-  share: 'private' | 'link'
+  share: Share
+  /** ds_<id>: opens it for anyone with access, whoever owns it. */
+  ref?: string
+  link_comments?: boolean
+  owner?: { kind: 'person' } | { kind: 'workspace'; id: string }
+  comments_open?: number
   book_url: string
   share_url: string | null
   updated_at: string
@@ -28,13 +33,36 @@ export type Summary = {
 
 export type LastChange = { by: string | null; at: string; via: string; note: string | null; pipeline: boolean }
 
+/** private: only you (or your team); people: also those you invited; link: also anyone with the link. */
+export type Share = 'private' | 'people' | 'link'
+export type PersonRole = 'viewer' | 'editor'
+export type Level = 'admin' | 'edit' | 'view'
+
 export type ListResponse = {
   systems: Summary[]
   default: string | null
   default_mode: 'set' | 'unset' | 'none'
+  /** Whose default: yours, or the team workspace's. */
+  default_scope?: 'person' | 'workspace'
   advice: string
   limit: number
+  workspace?: { id: string; slug: string; name: string; role: string } | null
+  can?: { create: boolean; set_default: boolean }
+  /** Systems other people shared with you by email. */
+  shared?: Array<Summary & { role: PersonRole }>
 }
+
+export type People = {
+  share: Share
+  link_comments: boolean
+  share_url: string | null
+  book_url: string
+  people: Array<{ email: string; role: PersonRole; invited_at: string }>
+  limit: number
+}
+
+export type SystemAccess = { level: Level; can_edit: boolean; can_admin: boolean }
+export type SystemStats = { views_30d: number; comments: { open: number; resolved: number } }
 
 export type Theme = { id: string; name: string }
 /** value per theme id: hex, a colour function (oklch() …) or an alias "{other}". */
@@ -103,7 +131,7 @@ export type CallResult<T> =
 export async function dsCall<T = Record<string, unknown>>(method: string, path: string, body?: unknown): Promise<CallResult<T>> {
   let res: Response
   try {
-    res = method === 'GET' ? await fetch(path, { credentials: 'same-origin' }) : await mutate(method, path, body)
+    res = method === 'GET' ? await fetch(path, { credentials: 'same-origin', headers: workspaceHeader() }) : await mutate(method, path, body)
   } catch {
     return { ok: false, status: 0, message: 'Could not reach aired. Check your connection and try again.', field: null, upgradeUrl: null }
   }

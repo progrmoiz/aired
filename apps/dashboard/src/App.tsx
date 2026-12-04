@@ -119,7 +119,8 @@ export default function App() {
     setCurrentWorkspace(id)
     setCurrent(id)
     setPages({ status: 'loading' })
-    if (window.location.hash !== '#pages' && window.location.hash !== '#team') window.location.hash = 'pages'
+    if (window.location.hash === '#brand' || window.location.hash.startsWith('#brand/')) window.location.hash = 'brand'
+    else if (window.location.hash !== '#pages' && window.location.hash !== '#team') window.location.hash = 'pages'
     reloadPages()
   }, [reloadPages])
   const joined = useCallback((w: Workspace) => {
@@ -196,7 +197,7 @@ export default function App() {
         {view === 'connect' && <ConnectView onSetup={openSetup} sub={sub} />}
         {view === 'billing' && <BillingView {...planApi} />}
         {view === 'account' && <AccountView user={user} pages={pages.status === 'ready' ? pages.pages : []} onBadgeSaved={badgeSaved} />}
-        {view === 'brand' && <DesignSystemsView sub={sub} />}
+        {view === 'brand' && <DesignSystemsView key={current} sub={sub} />}
         {view === 'transfer' && <TransferView onAccepted={reloadPages} />}
         {view === 'rooms' && <RoomsView sub={sub} pages={pages} />}
         {view === 'team' && (inTeam

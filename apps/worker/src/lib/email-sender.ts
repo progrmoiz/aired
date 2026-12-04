@@ -267,3 +267,31 @@ export function pageSharedEmail(opts: { to: string; workspace: string | null; ti
   const text = [...lines, "", `Open: ${opts.link}`, "", "aired · aired.sh"].join("\n");
   return { to: opts.to, subject: `${from} shared ${title} with you`, text, html: plainEmail(lines, { label: "Open the page", href: opts.link }, "You got this because someone typed your address in aired's Share dialog.") };
 }
+
+/**
+ * A design system shared with someone by email (routes/design-systems.ts,
+ * the Sharing card). Names the system and the role, nothing the sender typed
+ * as a message. They open it by signing in to aired with this address (an
+ * email code works, no password).
+ */
+export function designSystemSharedEmail(opts: { to: string; system: string; role: "viewer" | "editor"; link: string }): EmailMessage {
+  const name = line(opts.system, 60) || "a design system";
+  const lines = [
+    `Someone on aired shared the design system "${name}" with you${opts.role === "editor" ? " and you can edit it" : ""}.`,
+    `Open its brand book and sign in with this address (${opts.to}). Your AI tools can use it too, once you connect them to aired.`,
+  ];
+  const text = [...lines, "", `Open: ${opts.link}`, "", "aired · aired.sh"].join("\n");
+  return { to: opts.to, subject: `"${name}" was shared with you on aired`, text, html: plainEmail(lines, { label: "Open the brand book", href: opts.link }, "You got this because someone typed your address in aired's Sharing card.") };
+}
+
+/**
+ * A new comment on a design system's brand book, to its owner. Says where
+ * the comment is, not what it says or who wrote it, so the owner's inbox
+ * never carries a stranger's words.
+ */
+export function designSystemCommentEmail(opts: { to: string; system: string; where: string; link: string; reply: boolean }): EmailMessage {
+  const name = line(opts.system, 60) || "your design system";
+  const lines = [`There's a new ${opts.reply ? "reply" : "comment"} on "${name}", on ${line(opts.where, 80)}.`, "Open the brand book to read it and answer."];
+  const text = [...lines, "", `Open: ${opts.link}#comments`, "", "aired · aired.sh"].join("\n");
+  return { to: opts.to, subject: `New ${opts.reply ? "reply" : "comment"} on "${name}"`, text, html: plainEmail(lines, { label: "Read the comment", href: `${opts.link}#comments` }, "You get at most one of these every 15 minutes per design system.") };
+}

@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { CopyRow, LoadError } from '@/components/common'
+import { LoadError } from '@/components/common'
 import { Field, NativeSelect } from '@/components/sources/fields'
 import { SaveBar, Section, type SaveState } from '@/components/design-system/fields'
 import { ColorsTab, SpacingTab, TypeTab } from '@/components/design-system/token-tabs'
@@ -22,9 +22,10 @@ import { relativeAge } from '@/lib/format'
 import { AssetsTab } from '@/components/design-system/assets-tab'
 import { CoverCard, SectionsCard } from '@/components/design-system/overview-extras'
 import { useFontFaces, useSystemFiles, withUploadedFonts } from '@/lib/design-files'
+import { SharingCard } from '@/components/design-system/sharing-card'
 import {
   dsCall, dsPath, googleFontsHrefs, importNotes, remember,
-  type FontList, type FullSystem, type Tokens,
+  type FontList, type FullSystem, type SystemAccess, type SystemStats, type Tokens,
 } from '@/lib/design-systems'
 
 type Family = 'overview' | 'colors' | 'type' | 'spacing' | 'components'
@@ -90,6 +91,9 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
   const store = useSystemFiles(slug)
   useFontFaces(store.data?.font_faces)
   const pickerFonts = useMemo(() => withUploadedFonts(fonts, store.data), [fonts, store.data])
+  // What you may do here (an invited editor or a team Member can't share or delete) and the book's numbers.
+  const [access, setAccess] = useState<SystemAccess | null>(null)
+  const [stats, setStats] = useState<SystemStats | null>(null)
 
   const adopt = useCallback((s: FullSystem) => {
     remember(s)
@@ -101,10 +105,19 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
 
   const load = useCallback(async () => {
     setStatus('loading')
-    const r = await dsCall<{ system: FullSystem }>('GET', dsPath(slug))
+    const r = await dsCall<{ system: FullSystem; access?: SystemAccess; stats?: SystemStats }>('GET', dsPath(slug))
     if (!r.ok) { setStatus(r.status === 404 ? 'missing' : 'error'); return }
     setDraft(adopt(r.data.system))
+    setAccess(r.data.access ?? null)
+    setStats(r.data.stats ?? null)
     setStatus('ready')
+  }, [slug, adopt])
+  /** The saved copy again (after sharing changes), leaving unsaved edits alone. */
+  const refresh = useCallback(async () => {
+    const r = await dsCall<{ system: FullSystem; access?: SystemAccess; stats?: SystemStats }>('GET', dsPath(slug))
+    if (!r.ok) return
+    adopt(r.data.system)
+    setStats(r.data.stats ?? null)
   }, [slug, adopt])
   useEffect(() => { void load() }, [load])
   useEffect(() => { fetch('/api/brand/fonts').then((r) => r.json()).then((f: FontList) => setFonts(f)).catch(() => {}) }, [])
@@ -196,10 +209,11 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 tabIndex={-1} className="text-[26px] leading-tight font-medium tracking-tight outline-none">{saved.name}</h1>
-            {saved.is_default && <Badge variant="secondary">Default</Badge>}
-            {saved.share === 'link' && <Badge variant="outline">Shared</Badge>}
+            {saved.is_default && <Badge variant="secondary">{saved.owner?.kind === 'workspace' ? 'Team default' : 'Default'}</Badge>}
+            {saved.share !== 'private' && <Badge variant="outline">{saved.share === 'link' ? 'Shared by link' : 'Shared'}</Badge>}
+            {access !== null && access.level !== 'admin' && <Badge variant="outline">{access.can_edit ? 'You can edit' : 'You can view'}</Badge>}
           </div>
-          <p className="mt-1 font-mono text-[13px] text-subtle">brand: "{saved.slug}"</p>
+          <p className="mt-1 font-mono text-[13px] text-subtle">{slug.startsWith('ds_') ? `ref: ${slug}` : `brand: "${saved.slug}"`}</p>
           {saved.last_change && (
             <p className="mt-0.5 text-[13px] text-subtle" title={new Date(saved.last_change.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}>
               Changed {relativeAge(saved.last_change.at)}{saved.last_change.by ? ` by ${saved.last_change.by}` : ''} via {saved.last_change.via}
@@ -207,7 +221,7 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          {!saved.is_default && <Button variant="outline" onClick={() => patchNow({ make_default: true }, `${saved.slug} is the default`)}><StarIcon />Make default</Button>}
+          {access?.can_admin !== false && !saved.is_default && <Button variant="outline" onClick={() => patchNow({ make_default: true }, `${saved.slug} is the default`)}><StarIcon />Make default</Button>}
           <Button variant="outline" nativeButton={false} render={<a href={saved.book_url} target="_blank" rel="noopener noreferrer" />}><BookOpenIcon />Brand book</Button>
         </div>
       </div>
@@ -254,13 +268,22 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
             <SectionsCard slug={saved.slug} files={store.data} reload={store.reload} />
           </fieldset>
           <div className="grid min-w-0 content-start gap-5">
-            <EditingCard system={saved} onEditing={(editing) => patchNow({ editing }, editing === 'code' ? 'Kept in code: read-only here' : 'You can edit it here now')} />
+            {(access?.can_admin ?? true) && <EditingCard system={saved} onEditing={(editing) => patchNow({ editing }, editing === 'code' ? 'Kept in code: read-only here' : 'You can edit it here now')} />}
             <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
               <CoverCard slug={saved.slug} files={store.data} reload={store.reload} />
             </fieldset>
-            <ShareCard system={saved} onShare={(share) => patchNow({ share }, share === 'link' ? 'Anyone with the link can view the brand book' : 'The brand book is private')} />
+            {stats !== null && (
+              <Section title="Brand book" description="Views from people who can’t edit it, like clients and link visitors.">
+                <dl className="grid grid-cols-2 gap-3">
+                  <div className="rounded-lg bg-tint px-3 py-2"><dt className="text-[12px] text-subtle">Views (30 days)</dt><dd className="text-[22px] font-medium tabular-nums">{stats.views_30d.toLocaleString()}</dd></div>
+                  <div className="rounded-lg bg-tint px-3 py-2"><dt className="text-[12px] text-subtle">Open comments</dt><dd className="text-[22px] font-medium tabular-nums">{stats.comments.open.toLocaleString()}</dd></div>
+                </dl>
+                {stats.comments.open + stats.comments.resolved > 0 && <Button variant="ghost" size="sm" className="w-fit" nativeButton={false} render={<a href={`${saved.book_url}#comments`} target="_blank" rel="noopener noreferrer" />}>Read the comments</Button>}
+              </Section>
+            )}
+            {(access?.can_edit ?? true) && <SharingCard system={saved} path={slug} canAdmin={access?.can_admin ?? true} onChanged={() => void refresh()} />}
             <Section title="Export" description="README.md, tokens.json, tokens.css, logos, components, assets, fonts, the cover and sections, as a ZIP.">
-              <Button variant="outline" nativeButton={false} render={<a href={dsPath(saved.slug, '/export')} download />}><DownloadIcon />Download ZIP</Button>
+              <Button variant="outline" nativeButton={false} render={<a href={dsPath(slug, '/export')} download />}><DownloadIcon />Download ZIP</Button>
             </Section>
           </div>
         </TabsContent>
@@ -330,25 +353,6 @@ function EditingCard({ system, onEditing }: { system: FullSystem; onEditing: (ed
         <ToggleGroupItem value="code">In code</ToggleGroupItem>
       </ToggleGroup>
       <p className="text-[13px] text-subtle">{editing === 'code' ? 'Read-only here. Agents and the API can change it only with sync: true.' : 'You, the CLI and agents can change it. Every change is kept in History.'}</p>
-    </Section>
-  )
-}
-
-function ShareCard({ system, onShare }: { system: FullSystem; onShare: (share: 'private' | 'link') => Promise<void> }) {
-  const [busy, setBusy] = useState(false)
-  const change = async (share: 'private' | 'link') => { setBusy(true); await onShare(share); setBusy(false) }
-  return (
-    <Section title="Sharing" description="The brand book is a read-only page with the README, tokens, logos and component previews.">
-      <ToggleGroup aria-label="Who can view the brand book" variant="segment" spacing={1} value={[system.share]} disabled={busy}
-        onValueChange={(v: unknown[]) => { const k = v[0]; if ((k === 'private' || k === 'link') && k !== system.share) void change(k) }}
-        className="w-full rounded-xl bg-tint p-1">
-        <ToggleGroupItem value="private">Only you</ToggleGroupItem>
-        <ToggleGroupItem value="link">Anyone with the link</ToggleGroupItem>
-      </ToggleGroup>
-      {system.share === 'link' && system.share_url
-        ? <CopyRow text={system.share_url} label="Copy the brand book link" />
-        : <p className="text-[13px] text-subtle">Only you, signed in, can open it. Making it private again turns the old link off.</p>}
-      <Button variant="ghost" size="sm" className="w-fit" nativeButton={false} render={<a href={system.book_url} target="_blank" rel="noopener noreferrer" />}><BookOpenIcon />Open your brand book</Button>
     </Section>
   )
 }

@@ -5,16 +5,19 @@
  * Typography, Spacing, Corner radius, Shadows, Components (live previews),
  * Assets and Files.
  *
- * The page runs no script of its own unless it has live previews (its CSP
- * says so). Everything the owner wrote is escaped; the README goes through
- * aired's Markdown renderer with raw HTML off; colours, sizes and fonts come
- * from checked tokens. Snippet previews are separate documents in
- * `<iframe sandbox="">` frames (no script, no same-origin, no forms, no
- * popups), each served with its own sandboxing CSP. Live component previews
- * run React in `<iframe sandbox="allow-scripts">` frames (still no
- * same-origin, forms or popups) under their own strict CSP
- * (routes/design-components.ts); only then does this page run one small
- * script by nonce, to size those frames and copy usage snippets. Editing
+ * The page runs no script of the owner's. It may run aired's own scripts,
+ * each allowed by one nonce made for the response (bookCsp): the people
+ * script (/ds/assets/book.js: search, comments, Ask your AI; with `people`
+ * set) and, when there are live previews, a small inline script that sizes
+ * those frames and copies usage snippets. Without either, no script at all
+ * (BOOK_CSP). It reads fully either way. Everything the owner
+ * wrote is escaped; the README goes through aired's Markdown renderer with
+ * raw HTML off; colours, sizes and fonts come from checked tokens. Snippet
+ * previews are separate documents in `<iframe sandbox="">` frames (no
+ * script, no same-origin, no forms, no popups), each served with its own
+ * sandboxing CSP. Live component previews run React in
+ * `<iframe sandbox="allow-scripts">` frames (still no same-origin, forms or
+ * popups) under their own strict CSP (routes/design-components.ts). Editing
  * happens in the dashboard; this page is read-only, for the
  * owner (by the system's id, signed in) or anyone with the share link.
  */
@@ -46,6 +49,7 @@ import {
   type Themed,
 } from "./design-system.ts";
 import { isPipeline, type Editing, type LastChange } from "./ds-versions.ts";
+import { commentsSection, headerExtras, navComments, PEOPLE_CSS, scriptTags, searchBox, searchIndex, type BookPeople } from "./design-book-people.ts";
 
 export type BookInput = {
   key: string;
@@ -57,7 +61,7 @@ export type BookInput = {
   systemId: string;
   isDefault: boolean;
   owner: boolean;
-  share: "private" | "link";
+  share: "private" | "people" | "link";
   theme?: string | null;
   updatedAt: number;
   /** History (lib/ds-versions.ts): who changed it last, how and why. */
@@ -72,6 +76,10 @@ export type BookInput = {
   live?: BookLive | null;
   /** The nonce of the one small script the page runs when it has live previews (frame heights, copy buttons). */
   scriptNonce?: string | null;
+  /** Search, comments, Ask your AI and the script (lib/design-book-people.ts). Absent: the plain book, no script. */
+  people?: BookPeople;
+  /** Where "Edit in dashboard" goes, when the viewer can edit (default: the owner's #brand/<slug>). */
+  editHref?: string | null;
 };
 
 /** What the Components section shows of a system's live components. */
@@ -135,17 +143,11 @@ function banners(input: BookInput): string {
   return out.join("");
 }
 
+const SHARE_CHIP: Record<BookInput["share"], string> = { private: "Private", people: "Shared with people", link: "Shared by link · read-only" };
+
 /** The brand book page's CSP: no script anywhere, styles inline, Google Fonts, images and frames from aired only. */
 export const BOOK_CSP =
   "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
-
-/**
- * The book's CSP when it frames live previews: the same, plus one script by
- * nonce (bookScript) that sizes each preview frame to what it reports and
- * runs the Copy buttons. The previews run their own scripts in frames with
- * sandbox="allow-scripts" and no same-origin (routes/design-components.ts).
- */
-export const bookCspWithScript = (nonce: string): string => `${BOOK_CSP}; script-src 'nonce-${nonce}'`;
 
 /** A component preview's CSP: a sandboxed document that loads only fonts and draws only styles. */
 export const PREVIEW_CSP = "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src data:; base-uri 'none'; form-action 'none'; sandbox";
@@ -472,10 +474,16 @@ function filesSection(input: BookInput, store: BookStore): string {
 }
 
 /** The menu: Overview, each extra section, then the token views, Assets and Files (with a count). */
-function nav(input: BookInput, store: BookStore): string {
+/** The menu's entries in order: Overview, each extra section, then the token views, Components, Assets and Files. */
+function menuItems(input: BookInput, store: BookStore): Array<[string, string, string]> {
   const items: Array<[string, string, string]> = [["overview", "Overview", ""]];
   for (const { file } of store.sections) items.push([sectionId(file), sectionLabel(file.path, file.meta.title), " sub-item"]);
   for (const [id, label] of navItems(input.tokens)) if (id !== "overview") items.push([id, label, ""]);
+  return items;
+}
+
+function nav(input: BookInput, store: BookStore): string {
+  const items = menuItems(input, store);
   const count = fileRows(input, store).length;
   return items.map(([id, label, cls]) => `<a class="${cls.trim()}" href="#${e(id)}">${e(label)}${id === "files" ? ` <span class="sub">${count}</span>` : ""}</a>`).join("");
 }
@@ -503,13 +511,14 @@ export function bookHtml(input: BookInput): string {
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <title>${e(t.name)} · design system · aired</title>
 ${fonts.map((href) => `<link rel="stylesheet" href="${href}">`).join("")}
-<style>${BOOK_CSS}${store.faces !== "" ? `\n${store.faces}` : ""}</style></head>
+<style>${BOOK_CSS}${input.people ? PEOPLE_CSS : ""}${store.faces !== "" ? `\n${store.faces}` : ""}</style>
+${input.people ? scriptTags(input.people, searchIndex({ tokens: t, components: input.components, live: input.live?.items ?? [], logo: input.logo, sections: menuItems(input, store).map(([id, label]) => [id, label] as const), files: store.files.map((f) => ({ path: f.path, kind: f.kind, group: f.group, family: f.meta.family ?? null })) })) : ""}</head>
 <body>
 <header class="top"><a class="home" href="/">aired</a><span class="crumb">Design systems</span><span class="crumb">${e(t.name)}</span>
-<span class="grow"></span>${input.editing === "code" ? `<span class="chip" title="Kept in a repository; edit it there">Synced from code</span>` : ""}${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${input.share === "link" ? "Shared by link · read-only" : "Private"}</span>
-${input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip${vParam(input, "?")}" download>Export ZIP</a></header>
+<span class="grow"></span>${input.editing === "code" ? `<span class="chip" title="Kept in a repository; edit it there">Synced from code</span>` : ""}${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${SHARE_CHIP[input.share]}</span>
+${input.people ? headerExtras(input.people) : ""}${input.editHref ? `<a class="btn" href="${e(input.editHref)}">Edit in dashboard</a>` : input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip${vParam(input, "?")}" download>Export ZIP</a></header>
 ${banners(input)}
-<div class="wrap"><nav class="side"><div class="themes"><span class="sub">Theme</span>${themes}</div>${nav(input, store)}</nav>
+<div class="wrap"><nav class="side">${input.people ? searchBox() : ""}<div class="themes"><span class="sub">Theme</span>${themes}</div>${nav(input, store)}${input.people ? navComments(input.people) : ""}</nav>
 <main>
 <section id="overview">${overviewCover(input, store, theme.id)}<div class="meta"><code>${e(input.slug)}</code> · ${changeLine(input)} · publish with <code>--brand ${e(input.slug)}</code></div><article class="readme">${readme}</article></section>
 ${sectionsHtml(store)}
@@ -519,6 +528,7 @@ ${scaleSections(t)}
 ${componentsSection(input, theme.id)}
 ${assetsSection(input, store)}
 ${filesSection(input, store)}
+${input.people ? commentsSection(input.people) : ""}
 </main></div>${input.scriptNonce && input.live && input.live.items.length > 0 ? `<script nonce="${e(input.scriptNonce)}">${BOOK_SCRIPT}</script>` : ""}</body></html>`;
 }
 

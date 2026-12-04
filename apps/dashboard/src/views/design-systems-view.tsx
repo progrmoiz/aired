@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { CopyIcon, DownloadIcon, EllipsisIcon, FileUpIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon } from 'lucide-react'
+import { CopyIcon, DownloadIcon, EllipsisIcon, FileUpIcon, MessageSquareIcon, PencilIcon, PlusIcon, StarIcon, Trash2Icon } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -84,19 +84,24 @@ function DesignSystemList() {
   }
 
   const systems = list?.systems ?? []
+  const shared = list?.shared ?? []
   const atLimit = list !== null && systems.length >= list.limit
+  // In a team workspace, Viewers can't make systems and only Owners and Admins pick the default.
+  const canCreate = list?.can?.create ?? true
+  const canDefault = list?.can?.set_default ?? true
+  const teamName = list?.workspace?.name ?? null
 
   return (
     <div className="grid min-w-0 gap-5">
       <ViewHeader
-        title="Design systems"
-        description={<>Brand books your AI tools read before they make a deck, doc or dashboard: a README, colours, type, spacing, logos and small components. Publish with <code className="rounded bg-tint px-1 text-[13px]">brand: "&lt;slug&gt;"</code>, or <code className="rounded bg-tint px-1 text-[13px]">brand: true</code> for the default.</>}
-        action={
+        title={teamName !== null ? `${teamName}’s design systems` : 'Design systems'}
+        description={<>Brand books your AI tools read before they make a deck, doc or dashboard: a README, colours, type, spacing, logos and small components. Publish with <code className="rounded bg-tint px-1 text-[13px]">brand: "&lt;slug&gt;"</code>, or <code className="rounded bg-tint px-1 text-[13px]">brand: true</code> for the default.{teamName !== null && <> Everyone in {teamName} can use these; team pages use the team’s default.</>}</>}
+        action={canCreate ? (
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => setImporting(true)} disabled={list === null}><FileUpIcon />Import</Button>
             <Button onClick={() => setCreating(true)} disabled={list === null}><PlusIcon />New design system</Button>
           </div>
-        }
+        ) : undefined}
       />
 
       {failed && <LoadError what="your design systems" onRetry={load} />}
@@ -104,26 +109,40 @@ function DesignSystemList() {
 
       {list !== null && (
         <>
-          <DefaultChoice list={list} busy={busy} onChange={setDefault} />
+          {canDefault && <DefaultChoice list={list} busy={busy} onChange={setDefault} />}
 
           {systems.length === 0 ? (
             <Card className="items-center gap-3 px-6 py-10 text-center">
               <p className="text-[15px] font-medium">No design systems yet</p>
-              <p className="max-w-md text-sm text-muted-foreground">Start from aired’s defaults, or import one from a website, a CSS file, a DESIGN.md or a tokens.json.</p>
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button onClick={() => setCreating(true)}><PlusIcon />New design system</Button>
-                <Button variant="outline" onClick={() => setImporting(true)}><FileUpIcon />Import</Button>
-              </div>
+              <p className="max-w-md text-sm text-muted-foreground">{canCreate ? 'Start from aired’s defaults, or import one from a website, a CSS file, a DESIGN.md or a tokens.json.' : `An Owner, Admin or Member of ${teamName ?? 'the team'} can make one.`}</p>
+              {canCreate && (
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button onClick={() => setCreating(true)}><PlusIcon />New design system</Button>
+                  <Button variant="outline" onClick={() => setImporting(true)}><FileUpIcon />Import</Button>
+                </div>
+              )}
             </Card>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {systems.map((s) => (
-                <SystemCard key={s.id} s={s} full={full[s.slug] ?? null} busy={busy}
+                <SystemCard key={s.id} s={s} full={full[s.slug] ?? null} busy={busy} canAdmin={canDefault} canCreate={canCreate} teamDefault={list.default_scope === 'workspace'}
                   onDefault={() => setDefault(s.slug)} onDuplicate={() => duplicate(s)} onRename={() => setRenaming(s)} onDelete={() => remove(s)} />
               ))}
             </div>
           )}
-          <p className="text-xs text-subtle">{systems.length} of {list.limit} design system{list.limit === 1 ? '' : 's'} on your plan.{atLimit && <> <a href="#billing" className="underline underline-offset-2">Need more?</a></>}</p>
+          <p className="text-xs text-subtle">{systems.length} of {list.limit} design system{list.limit === 1 ? '' : 's'} on {teamName !== null ? `${teamName}’s` : 'your'} plan.{atLimit && <> <a href="#billing" className="underline underline-offset-2">Need more?</a></>}</p>
+
+          {shared.length > 0 && (
+            <section className="grid gap-3" aria-labelledby="ds-shared">
+              <div>
+                <h2 id="ds-shared" className="text-[17px] font-medium">Shared with you</h2>
+                <p className="text-[13px] text-subtle">Design systems other people shared with your email. Name one by its ref (<code className="font-mono">ds_…</code>) in place of a slug.</p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {shared.map((s) => <SharedCard key={s.id} s={s} />)}
+              </div>
+            </section>
+          )}
         </>
       )}
 
@@ -168,8 +187,9 @@ function DefaultChoice({ list, busy, onChange }: { list: ListResponse; busy: boo
   )
 }
 
-function SystemCard({ s, full, busy, onDefault, onDuplicate, onRename, onDelete }: {
+function SystemCard({ s, full, busy, canAdmin = true, canCreate = true, teamDefault = false, onDefault, onDuplicate, onRename, onDelete }: {
   s: Summary; full: FullSystem | null; busy: boolean
+  canAdmin?: boolean; canCreate?: boolean; teamDefault?: boolean
   onDefault: () => void; onDuplicate: () => void; onRename: () => void; onDelete: () => void
 }) {
   const theme = full?.tokens.themes[0]?.id ?? s.themes[0] ?? 'light'
@@ -184,20 +204,20 @@ function SystemCard({ s, full, busy, onDefault, onDuplicate, onRename, onDelete 
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <a href={'#brand/' + encodeURIComponent(s.slug)} className="truncate text-[15px] font-medium hover:underline">{s.name}</a>
-            {s.is_default && <Badge variant="secondary">Default</Badge>}
-            {s.share === 'link' && <Badge variant="outline">Shared</Badge>}
+            {s.is_default && <Badge variant="secondary">{teamDefault ? 'Team default' : 'Default'}</Badge>}
+            {s.share !== 'private' && <Badge variant="outline">{s.share === 'link' ? 'Shared by link' : 'Shared'}</Badge>}
+            <CommentCount n={s.comments_open ?? 0} />
           </div>
           <p className="truncate font-mono text-[12px] text-subtle">{s.slug}</p>
         </div>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${s.name}`} disabled={busy} />}><EllipsisIcon /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44 rounded-xl p-1.5 shadow-pop">
-            {!s.is_default && <DropdownMenuItem onClick={onDefault}><StarIcon />Set as default</DropdownMenuItem>}
-            <DropdownMenuItem onClick={onRename}><PencilIcon />Rename</DropdownMenuItem>
-            <DropdownMenuItem onClick={onDuplicate}><CopyIcon />Duplicate</DropdownMenuItem>
+            {canAdmin && !s.is_default && <DropdownMenuItem onClick={onDefault}><StarIcon />Set as default</DropdownMenuItem>}
+            {canAdmin && <DropdownMenuItem onClick={onRename}><PencilIcon />Rename</DropdownMenuItem>}
+            {canCreate && <DropdownMenuItem onClick={onDuplicate}><CopyIcon />Duplicate</DropdownMenuItem>}
             <DropdownMenuItem render={<a href={dsPath(s.slug, '/export')} download />}><DownloadIcon />Export ZIP</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={onDelete}><Trash2Icon />Delete</DropdownMenuItem>
+            {canAdmin && <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onClick={onDelete}><Trash2Icon />Delete</DropdownMenuItem></>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -211,8 +231,42 @@ function SystemCard({ s, full, busy, onDefault, onDuplicate, onRename, onDelete 
       </p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" onClick={() => open(s.slug)}>Open</Button>
-        {!s.is_default && <Button size="sm" variant="outline" onClick={onDefault} disabled={busy}>Set as default</Button>}
+        {canAdmin && !s.is_default && <Button size="sm" variant="outline" onClick={onDefault} disabled={busy}>Set as default</Button>}
         <Button size="sm" variant="ghost" nativeButton={false} render={<a href={s.book_url} target="_blank" rel="noopener noreferrer" />}>Brand book</Button>
+      </div>
+    </Card>
+  )
+}
+
+/** Open comments on a system's brand book, when there are any. */
+function CommentCount({ n }: { n: number }) {
+  if (n === 0) return null
+  return <span className="inline-flex items-center gap-1 rounded-full bg-tint px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" title={`${n} open comment${n === 1 ? '' : 's'} on the brand book`}><MessageSquareIcon className="size-3" aria-hidden="true" />{n}</span>
+}
+
+/** A system someone else shared with you: open it (editors can change it), or read its brand book. */
+function SharedCard({ s }: { s: Summary & { role: 'viewer' | 'editor' } }) {
+  const ref = s.ref ?? `ds_${s.id}`
+  const logo = s.logo?.light ?? s.logo?.dark ?? null
+  return (
+    <Card className="gap-3 px-5 py-4">
+      <div className="flex items-start gap-3">
+        <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg border border-border bg-white" aria-hidden="true">
+          {logo ? <img src={logo.url} alt="" className="max-h-8 max-w-9 object-contain" /> : <span className="text-[15px] font-medium text-black/60">{s.name.trim().charAt(0).toUpperCase() || '·'}</span>}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-[15px] font-medium">{s.name}</span>
+            <Badge variant="outline">{s.role === 'editor' ? 'Can edit' : 'Can view'}</Badge>
+            <CommentCount n={s.comments_open ?? 0} />
+          </div>
+          <p className="truncate font-mono text-[12px] text-subtle">{ref}</p>
+        </div>
+      </div>
+      <p className="text-[13px] text-muted-foreground">{s.themes.length} theme{s.themes.length === 1 ? '' : 's'} · {s.counts.colors} colours · {s.counts.components} components</p>
+      <div className="flex flex-wrap gap-2">
+        {s.role === 'editor' && <Button size="sm" onClick={() => open(ref)}>Open</Button>}
+        <Button size="sm" variant={s.role === 'editor' ? 'ghost' : 'default'} nativeButton={false} render={<a href={s.book_url} target="_blank" rel="noopener noreferrer" />}>Brand book</Button>
       </div>
     </Card>
   )

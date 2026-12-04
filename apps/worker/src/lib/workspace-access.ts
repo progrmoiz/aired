@@ -295,6 +295,8 @@ const TEAM_KEY_ROUTES: ReadonlyArray<[string, RegExp]> = [
   ['GET', /^\/api\/me\/(pages|projects)$/],
   ['GET|POST|PATCH|PUT|DELETE', /^\/api\/workspaces(\/.*)?$/],
   ['POST', /^\/api\/feedback$/],
+  // Design systems: owner, team role and invites decided in lib/design-access.ts (a team key acts on its team's systems only).
+  ['GET|POST|PATCH|PUT|DELETE', /^\/api\/design-systems(\/.*)?$/],
 ];
 
 export function teamKeyAllowed(method: string, path: string): boolean {
