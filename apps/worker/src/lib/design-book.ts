@@ -26,6 +26,7 @@ import { escapeHtml, renderMarkdown } from "./doc-render.ts";
 import { categoryOf, encodePath, groupsInOrder, labelOf, sectionLabel, uploadedFamilies, type AssetGroup, type DsFile } from "./ds-files.ts";
 import { isDark, type LogoRef } from "./brand-kit.ts";
 import { autoCoverHtml, COVER_CSS } from "./design-cover.ts";
+import { icon, iconTemplate } from "./book-icons.ts";
 import {
   backgroundOf,
   colorGroups,
@@ -333,7 +334,7 @@ function componentReadme(name: string, readme: string): string {
 }
 
 function copyBlock(label: string, text: string): string {
-  return `<div class="usage"><div class="usage-head"><span class="sub">${e(label)}</span><button type="button" class="copy" data-copy>Copy</button></div><pre><code>${e(text)}</code></pre></div>`;
+  return `<div class="usage"><div class="usage-head"><span class="sub">${e(label)}</span><button type="button" class="copy" data-copy>${icon("copy")}<span>Copy</span></button></div><pre><code>${e(text)}</code></pre></div>`;
 }
 
 /** Live components, by group: a running preview, the README, props from index.d.ts, and copy-ready usage. */
@@ -355,7 +356,7 @@ function liveSection(input: BookInput, live: BookLive, themeId: string): string 
     return `<div class="comp live" id="component-${e(c.name)}" data-anchor="${e(c.name)}"><div class="comp-head"><div class="tok">${e(c.name)}</div>${c.subtitle !== "" ? `<span class="sub">${e(c.subtitle)}</span>` : ""}<span class="grow"></span><span class="chip">React</span></div>
 ${frame}
 ${componentReadme(c.name, c.readme)}${props}
-<details class="use"><summary>Use it</summary>${copyBlock("React", c.usage.react)}${copyBlock("Any HTML page, no build", c.usage.element)}</details></div>`;
+<details class="use-it"><summary>${icon("chevron-right", "ico chev")}Use it</summary>${copyBlock("React", c.usage.react)}${copyBlock("Any HTML page, no build", c.usage.element)}</details></div>`;
   };
   const body = ordered.map(([g, list]) => `${g !== "" ? `<h3>${e(g)}</h3>` : ordered.length > 1 ? "<h3>Other</h3>" : ""}${list.map(card).join("")}`).join("");
   const loader =
@@ -372,7 +373,9 @@ addEventListener("message",function(e){var d=e.data;if(!d||d.airedPreview!==1)re
 if(d.failed===true){f.style.display="none";var m=f.nextElementSibling;if(m)m.style.display="flex"}
 else if(typeof d.h==="number"&&isFinite(d.h)){f.style.height=Math.max(40,Math.min(4000,Math.ceil(d.h)))+"px"}}});
 document.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest("button[data-copy]"):null;if(!b)return;var pre=b.parentElement&&b.parentElement.parentElement?b.parentElement.parentElement.querySelector("pre"):null;
-if(!pre||!navigator.clipboard)return;navigator.clipboard.writeText(pre.textContent||"").then(function(){b.textContent="Copied";setTimeout(function(){b.textContent="Copy"},1500)},function(){})});
+if(!pre||!navigator.clipboard)return;navigator.clipboard.writeText(pre.textContent||"").then(function(){var sp=b.querySelector("span"),ic=b.querySelector("svg"),t=document.getElementById("ds-icons"),ck=t&&t.content?t.content.querySelector('[data-i="check"]'):null;
+if(b._t)clearTimeout(b._t);if(ic&&ck&&!b._ic){b._ic=ic;var c=ck.cloneNode(true);c.removeAttribute("data-i");b.replaceChild(c,ic)}b.classList.add("done");if(sp)sp.textContent="Copied";
+b._t=setTimeout(function(){b.classList.remove("done");if(sp)sp.textContent="Copy";var now=b.querySelector("svg");if(b._ic&&now){b.replaceChild(b._ic,now);b._ic=null}},1600)},function(){})});
 })();`;
 
 function componentsSection(input: BookInput, themeId: string): string {
@@ -479,7 +482,7 @@ function fileRows(input: BookInput, store: BookStore): Array<{ path: string; typ
 function filesSection(input: BookInput, store: BookStore): string {
   const rows = fileRows(input, store);
   const body = rows
-    .map((r) => `<tr><td><span class="fname">${e(r.path)}</span><div class="sub nomargin">${e(r.note)}</div></td><td>${e(r.type === "application/zip" ? "ZIP" : r.type === "text/css" ? "CSS" : labelOf(r.type))}</td><td class="num">${size(r.size)}</td><td><a href="${e(r.href)}" download>Download</a></td></tr>`)
+    .map((r) => `<tr><td><span class="fname">${e(r.path)}</span><div class="sub nomargin">${e(r.note)}</div></td><td>${e(r.type === "application/zip" ? "ZIP" : r.type === "text/css" ? "CSS" : labelOf(r.type))}</td><td class="num">${size(r.size)}</td><td><a class="dl" href="${e(r.href)}" download>${icon("download")}<span>Download</span></a></td></tr>`)
     .join("");
   return `<section id="files"><div class="sec-head"><h2>Files</h2>${manage(input, "Manage in dashboard")}</div><p class="lede">${rows.length} files. README.md, tokens.json, tokens.css and export.zip are made from the system each time.</p>
 <div class="tbl"><table class="ftable"><thead><tr><th>Name</th><th>Type</th><th class="num">Size</th><th></th></tr></thead><tbody>${body}</tbody></table></div></section>`;
@@ -531,7 +534,7 @@ export function bookHtml(input: BookInput): string {
   const t = input.tokens;
   const theme = pickTheme(t, input.theme ?? null);
   const readme = input.readme !== null && input.readme.trim() !== "" ? renderMarkdown(input.readme) : `<p class="lede">No README yet.${input.owner ? " Write one in the dashboard: agents read it before they make anything." : ""}</p>`;
-  const themes = t.themes.map((th) => `<a class="pill${th.id === theme.id ? " on" : ""}" href="?theme=${e(th.id)}${vParam(input, "&")}">${e(th.name)}</a>`).join("");
+  const themes = t.themes.map((th) => `<a class="pill${th.id === theme.id ? " on" : ""}" href="?theme=${e(th.id)}${vParam(input, "&")}"${th.id === theme.id ? ` aria-current="true"` : ""}>${e(th.name)}</a>`).join("");
   const store = input.store ?? EMPTY_STORE;
   const fonts = systemFontsHrefs(t, { uploaded: uploadedFamilies(store.files) });
   return `<!doctype html>
@@ -542,11 +545,12 @@ ${fonts.map((href) => `<link rel="stylesheet" href="${href}">`).join("")}
 <style>${BOOK_CSS}${COVER_CSS}${input.people ? PEOPLE_CSS : ""}${store.faces !== "" ? `\n${store.faces}` : ""}</style>
 ${input.people ? scriptTags(input.people, searchIndex({ tokens: t, components: input.components, live: input.live?.items ?? [], logo: input.logo, sections: menuItems(input, store).map(([id, label]) => [id, label] as const), files: store.files.map((f) => ({ path: f.path, kind: f.kind, group: f.group, family: f.meta.family ?? null })) })) : ""}</head>
 <body>
+${iconTemplate()}
 <header class="top"><a class="home" href="/">aired</a><span class="crumb">Design systems</span><span class="crumb">${e(t.name)}</span>
 <span class="grow"></span>${input.editing === "code" ? `<span class="chip" title="Kept in a repository; edit it there">Synced from code</span>` : ""}${input.isDefault ? `<span class="chip strong">Default</span>` : ""}<span class="chip">${SHARE_CHIP[input.share]}</span>
-${input.people ? headerExtras(input.people) : ""}${input.editHref ? `<a class="btn" href="${e(input.editHref)}">Edit in dashboard</a>` : input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">Edit in dashboard</a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip${vParam(input, "?")}" download>Export ZIP</a></header>
+${input.people ? headerExtras(input.people) : ""}${input.editHref ? `<a class="btn" href="${e(input.editHref)}">${icon("pencil")}<span>Edit in dashboard</span></a>` : input.owner ? `<a class="btn" href="/dashboard#brand/${e(input.slug)}">${icon("pencil")}<span>Edit in dashboard</span></a>` : ""}<a class="btn" href="/ds/${e(input.key)}/export.zip${vParam(input, "?")}" download>${icon("download")}<span>Export ZIP</span></a></header>
 ${banners(input)}
-<div class="wrap"><nav class="side">${input.people ? searchBox() : ""}<div class="themes"><span class="sub">Theme</span>${themes}</div><div class="links">${nav(input, store)}${input.people ? navComments(input.people) : ""}</div></nav>
+<div class="wrap"><nav class="side">${input.people ? searchBox() : ""}<div class="themes" role="group" aria-label="Theme"><span class="t-label">Theme</span><span class="t-seg">${themes}</span></div><div class="links">${nav(input, store)}${input.people ? navComments(input.people) : ""}</div></nav>
 <main>
 <section id="overview">${overviewCover(input, store, theme.id)}<div class="meta"><code>${e(input.slug)}</code> · ${changeLine(input)} · publish with <code>--brand ${e(input.slug)}</code></div><article class="readme">${readme}</article></section>
 ${sectionsHtml(store)}
@@ -565,16 +569,17 @@ const BOOK_CSS = `
 @media (prefers-color-scheme:dark){:root{--bg:#0a0a0b;--panel:#111113;--line:#26262a;--text:#ededef;--muted:#a1a1a6;--soft:#18181b;--mark:#4dabf7;color-scheme:dark}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:inherit}code{font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
-.top{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:10px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
 .home{font-weight:700;text-decoration:none}.crumb{color:var(--muted)}.crumb::before{content:"/";margin-right:10px;opacity:.5}.grow{flex:1}
 .chip{display:inline-block;padding:2px 8px;border:1px solid var(--line);border-radius:999px;font-size:12px;color:var(--muted);white-space:nowrap}.chip.strong{color:var(--text);background:var(--soft)}
-.btn{display:inline-flex;align-items:center;padding:6px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none;font-size:13px;line-height:1.4;background:var(--panel);color:var(--text);cursor:pointer;white-space:nowrap;transition:transform 160ms var(--ease),background-color 150ms ease}
-.btn:active{transform:scale(.97)}@media (hover:hover) and (pointer:fine){.btn:hover{background:var(--soft)}}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none;font-size:13px;line-height:1.4;background:var(--panel);color:var(--text);cursor:pointer;white-space:nowrap;transition:transform 160ms var(--ease),background-color 150ms ease}
+.btn:active{transform:scale(.97)}.ico{width:15px;height:15px;flex:none}.btn .ico{color:var(--muted)}.btn .count{margin-left:1px}@media (hover:hover) and (pointer:fine){.btn:hover{background:var(--soft)}}
 .btn:focus-visible,.side a:focus-visible,.pill:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
 .wrap{display:grid;grid-template-columns:200px 1fr;max-width:1180px;margin:0 auto}
-.side{position:sticky;top:57px;align-self:start;display:flex;flex-direction:column;gap:2px;padding:24px 12px}
-.links{display:flex;flex-direction:column;gap:2px}.side a{padding:6px 10px;border-radius:8px;text-decoration:none}@media (hover:hover) and (pointer:fine){.side a:hover{background:var(--soft)}}
-.themes{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:14px}.pill{padding:3px 9px!important;border:1px solid var(--line);font-size:12px}.pill.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.side{position:sticky;top:57px;z-index:5;align-self:start;display:flex;flex-direction:column;gap:2px;padding:24px 12px}
+.links{display:flex;flex-direction:column;gap:1px}.links a{position:relative;padding:6px 10px;border-radius:8px;text-decoration:none;color:var(--muted);transition:background-color 120ms ease,color 120ms ease}.links a.on{color:var(--text);background:var(--soft);font-weight:500}.side a{text-decoration:none}@media (hover:hover) and (pointer:fine){.links a:hover{color:var(--text);background:var(--soft)}}
+.themes{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 16px 10px}.t-label{font-size:12px;color:var(--muted)}.t-seg{display:inline-flex;gap:2px;padding:3px;background:var(--soft);border-radius:9px}
+.side .pill{padding:3px 10px;border-radius:7px;font-size:12.5px;color:var(--muted);transition:transform 160ms var(--ease),color 120ms ease}.side .pill:active{transform:scale(.96)}.side .pill.on{background:var(--panel);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08)}
 main{padding:24px 28px 120px;min-width:0}section{margin-bottom:56px;scroll-margin-top:72px}
 h2{font-size:22px;margin:0 0 6px;letter-spacing:-.01em}h3{font-size:15px;margin:28px 0 8px}.lede{color:var(--muted);margin:0 0 16px}
 .sub{color:var(--muted);font-size:12px;margin-left:6px}
@@ -613,9 +618,10 @@ table.colors{border-collapse:collapse;width:100%}.colors th,.colors td{padding:1
 .comp.live .comp-head .grow{flex:1}.frame-wrap{position:relative}.frame-failed{display:flex;align-items:center;justify-content:center;min-height:72px;border:1px dashed var(--line);border-radius:8px;color:var(--muted);font-size:13px}
 .comp-readme{border:0;padding:4px 2px 0;background:none;max-width:none}.comp-readme h2{font-size:16px}.props-tbl{margin-top:10px;overflow-x:auto}
 table.props{border-collapse:collapse;width:100%;font-size:13px}.props th,.props td{padding:7px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.props th{font-size:12px;color:var(--muted);font-weight:600}
-details.use{margin-top:10px}details.use summary{cursor:pointer;font-weight:600;font-size:13px}.usage{margin-top:8px}.usage-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+details.use-it{margin-top:10px}details.use-it summary{display:inline-flex;align-items:center;gap:6px;padding:4px 8px 4px 4px;border-radius:7px;cursor:pointer;font-weight:600;font-size:13px;list-style:none;user-select:none}details.use-it summary::-webkit-details-marker{display:none}details.use-it .chev{width:14px;height:14px;color:var(--muted);transition:transform 200ms var(--ease)}details.use-it[open] .chev{transform:rotate(90deg)}@media (hover:hover) and (pointer:fine){details.use-it summary:hover{background:var(--soft)}}.usage{margin-top:8px}.usage-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
 .usage pre{margin:0;overflow:auto;background:var(--soft);padding:10px 12px;border-radius:8px;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
-.copy{font:12px system-ui;padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);cursor:pointer}
+.copy{display:inline-flex;align-items:center;gap:5px;font:12px system-ui;padding:3px 9px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--text);cursor:pointer;transition:transform 160ms var(--ease),color 120ms ease,border-color 120ms ease}.copy .ico{width:13px;height:13px}.copy:active{transform:scale(.96)}.copy.done{color:#16a34a;border-color:color-mix(in srgb,#16a34a 40%,var(--line))}
+.dl{display:inline-flex;align-items:center;gap:6px;color:var(--text);text-decoration:none;font-size:13px}.dl .ico{width:14px;height:14px;color:var(--muted)}@media (hover:hover) and (pointer:fine){.dl:hover span{text-decoration:underline;text-underline-offset:2px}.copy:hover{background:var(--soft)}}
 .loader{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px 14px 14px;margin-bottom:18px}.loader p{margin:8px 0}
 .files{list-style:none;padding:0;margin:0;background:var(--panel);border:1px solid var(--line);border-radius:12px}.files li{padding:12px 16px;border-bottom:1px solid var(--line)}.files li:last-child{border-bottom:0}
 .ftable{border-collapse:collapse;width:100%}.ftable th,.ftable td{padding:10px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}.ftable th{font-size:12px;color:var(--muted);font-weight:600}.ftable .num{text-align:right;white-space:nowrap}
