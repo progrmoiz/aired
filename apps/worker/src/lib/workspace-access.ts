@@ -293,6 +293,7 @@ const TEAM_KEY_ROUTES: ReadonlyArray<[string, RegExp]> = [
   ['PUT', /^\/api\/pages\/[A-Za-z0-9_-]{1,64}\/general-access$/],
   ['GET', /^\/api\/me$/],
   ['GET', /^\/api\/me\/(pages|projects)$/],
+  ['PATCH|DELETE', /^\/api\/me\/projects\/[^/]{1,256}$/],
   ['GET|POST|PATCH|PUT|DELETE', /^\/api\/workspaces(\/.*)?$/],
   ['POST', /^\/api\/feedback$/],
 ];

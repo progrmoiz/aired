@@ -18,6 +18,8 @@ import { loadUserRecord } from "../lib/user-record.ts";
 import { getAccessEntries, listAccessEntries, replaceAccessList } from "../lib/access-store.ts";
 import { hashPin, isPinHash } from "../lib/pin-hash.js";
 import { kindsFor, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
+import { actingWorkspace } from "../lib/workspace-access.ts";
+import { can } from "../lib/workspace-roles.ts";
 
 /**
  * The dashboard's library features, beside the page routes in api.ts and
@@ -222,11 +224,27 @@ function projectParam(c: C): string | null {
   return normalizeProject(c.req.param("name") ?? "");
 }
 
+/**
+ * Whose projects a rename or delete changes: your own, or, working in a team
+ * (X-Aired-Workspace), the team's. A team project holds other people's pages,
+ * so only roles that manage every page (Owner, Admin) may rename or delete it.
+ */
+async function projectOwner(c: C): Promise<number | Response> {
+  const acting = await actingWorkspace(c);
+  if (acting instanceof Response) return acting;
+  if (acting.kind === "personal") return c.get("user")!.id;
+  if (!can(acting.role, "pages.manage_all")) {
+    return apiError(c, 403, "forbidden", "Only an Owner or Admin can rename or delete a team project. You can still move your own pages.");
+  }
+  return -acting.workspace.id;
+}
+
 // PATCH /api/me/projects/:name — rename a project: body { name }. Every one
 // of your pages in it moves to the new name; a name you already use merges
 // the two. Answers how many pages moved.
 library.patch("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIERS.library), async (c) => {
-  const user = c.get("user")!;
+  const owner = await projectOwner(c);
+  if (owner instanceof Response) return owner;
   const from = projectParam(c);
   if (from === null) return apiError(c, 404, "not_found", "Project not found");
   const json = await readJson(c);
@@ -242,7 +260,7 @@ library.patch("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIERS
   }
   let moved: string[];
   try {
-    moved = await moveProject(c.env.DB, user.id, from, parsed.project, Date.now());
+    moved = await moveProject(c.env.DB, owner, from, parsed.project, Date.now());
   } catch (err) {
     console.error("project rename failed", { err });
     return apiError(c, 503, "unavailable", "Could not rename this project. Please try again.");
@@ -254,12 +272,13 @@ library.patch("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIERS
 // DELETE /api/me/projects/:name — take every one of your pages out of the
 // project. The pages stay, with no project; nothing is deleted.
 library.delete("/me/projects/:name", requireCsrfHeader, signedIn, rateLimit(TIERS.library), async (c) => {
-  const user = c.get("user")!;
+  const owner = await projectOwner(c);
+  if (owner instanceof Response) return owner;
   const name = projectParam(c);
   if (name === null) return apiError(c, 404, "not_found", "Project not found");
   let moved: string[];
   try {
-    moved = await moveProject(c.env.DB, user.id, name, null, Date.now());
+    moved = await moveProject(c.env.DB, owner, name, null, Date.now());
   } catch (err) {
     console.error("project delete failed", { err });
     return apiError(c, 503, "unavailable", "Could not delete this project. Please try again.");
