@@ -175,19 +175,17 @@ export async function movePages(
   createdBy: number | null = null,
 ): Promise<Array<{ id: string; from: string | null }>> {
   if (ids.length === 0) return [];
-  const marks = ids.map(() => "?").join(", ");
+  // One JSON parameter through json_each: D1 allows 100 bound parameters a query.
   const byPerson = createdBy !== null ? " AND created_by = ?" : "";
-  const args: unknown[] = [ownerId, ...ids, now, ...(createdBy !== null ? [createdBy] : [])];
   const { results: before } = await db
-    .prepare(`SELECT id, project FROM pages WHERE owner_id = ? AND id IN (${marks}) AND ${LIVE}${byPerson}`)
-    .bind(...args)
+    .prepare(`SELECT id, project FROM pages WHERE owner_id = ? AND id IN (SELECT value FROM json_each(?)) AND ${LIVE}${byPerson}`)
+    .bind(ownerId, JSON.stringify(ids), now, ...(createdBy !== null ? [createdBy] : []))
     .all<{ id: string; project: string | null }>();
   const moving = (before ?? []).filter((r) => r.project !== to);
   if (moving.length === 0) return [];
-  const ids2 = moving.map((r) => r.id);
   await db
-    .prepare(`UPDATE pages SET project = ?, updated_at = ? WHERE owner_id = ? AND id IN (${ids2.map(() => "?").join(", ")})`)
-    .bind(to, now, ownerId, ...ids2)
+    .prepare("UPDATE pages SET project = ?, updated_at = ? WHERE owner_id = ? AND id IN (SELECT value FROM json_each(?))")
+    .bind(to, now, ownerId, JSON.stringify(moving.map((r) => r.id)))
     .run();
   return moving.map((r) => ({ id: r.id, from: r.project }));
 }

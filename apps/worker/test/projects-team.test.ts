@@ -235,3 +235,23 @@ test("team: members and admins make team projects, viewers can't; personal and t
   const id = await publish(s, inWs(MEMBER, ws), "events");
   assert.equal(projectOf(s, id), "Events");
 });
+
+test("bulk move: 200 pages in one call stays under D1's 100 bound parameters", async () => {
+  const s = setup();
+  const ids = Array.from({ length: 200 }, (_, i) => `bulk${String(i).padStart(3, "0")}`);
+  const insert = s.raw.prepare("INSERT INTO pages (id, owner_id, project, size, token_hash, permanent, created_at, updated_at) VALUES (?, ?, 'Old', 10, 'h', 1, 1, 1)");
+  for (const id of ids) insert.run(id, OWNER);
+  const res = await move(s, as(OWNER), { ids, project: "New" });
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.equal((await res.json()).moved.length, 200);
+  assert.equal((s.raw.prepare("SELECT COUNT(*) AS n FROM pages WHERE project = 'New'").get() as { n: number }).n, 200);
+  // A Member's move in a team adds one more parameter (created_by); still fine.
+  const ws = await team(s);
+  const wsId = Number((s.raw.prepare("SELECT id FROM workspaces LIMIT 1").get() as { id: number }).id);
+  const teamIds = ids.map((id) => `t${id}`);
+  const ins2 = s.raw.prepare("INSERT INTO pages (id, owner_id, workspace_id, created_by, project, size, token_hash, permanent, created_at, updated_at) VALUES (?, ?, ?, ?, 'A', 10, 'h', 1, 1, 1)");
+  for (const id of teamIds) ins2.run(id, -wsId, wsId, MEMBER);
+  const m = await move(s, inWs(MEMBER, ws), { ids: teamIds, project: "B" });
+  assert.equal(m.status, 200, await m.clone().text());
+  assert.equal((await m.json()).moved.length, 200);
+});
