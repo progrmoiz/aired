@@ -1,4 +1,5 @@
 import { pageBase } from "./pages-origin.ts";
+import { canonicalProject } from "./library-store.ts";
 import type { Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { parseRules, rulesOut, type Rules } from "./db-rules.ts";
@@ -458,7 +459,8 @@ export async function createFromPublish(
     expiresAt,
     ownerId: owner.ownerId,
     ...(owner.createdBy !== null ? { createdBy: owner.createdBy } : {}),
-    project: normalizeProject(project),
+    // A name the owner already has in another case is that project (lib/library-store.ts).
+    project: await canonicalProject(c.env.DB, owner.ownerId, normalizeProject(project)),
     ...(carry.access === "people" ? { access: "people" as const } : {}),
     // Installable as an app while it's public (lib/app-install.ts): on for
     // every page published from now on; pages from before stay off.

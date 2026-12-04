@@ -18,6 +18,7 @@ import {
   feedbackResult,
   listResult,
   pageResult,
+  projectsResult,
   publishResult,
   publishUpdateResult,
   setOptionsResult,
@@ -171,7 +172,7 @@ export function createAiredMcpServer(
     {
       title: "Publish HTML",
       description:
-        "Publish HTML or Markdown to a shareable URL. Returns a live URL that renders it in a browser. Send markdown instead of html for a clean, readable doc; for slides, send Markdown split on --- lines (or HTML with <section> slides) with deck: true, and get_template has ready-made starters. Pass update_token from a previous publish to update the same URL; the content it replaces is kept as a version (list_versions, restore_version). With an aired API key, pages belong to your account (permanent by default) and you can update your own pages by id without a token. Change the PIN, expiry, view limit or title later with set_options.",
+        "Publish HTML or Markdown to a shareable URL. Returns a live URL that renders it in a browser. Send markdown instead of html for a clean, readable doc; for slides, send Markdown split on --- lines (or HTML with <section> slides) with deck: true, and get_template has ready-made starters. Pass update_token from a previous publish to update the same URL; the content it replaces is kept as a version (list_versions, restore_version). With an aired API key, pages belong to your account (permanent by default) and you can update your own pages by id without a token. Change the PIN, expiry, view limit, title or project later with set_options. Signed in, pass project to file it on the dashboard (list_projects names the ones that exist).",
       inputSchema: {
       html: z.string().optional().describe("HTML content to publish (or send markdown instead)"),
       ...CONTENT_INPUT,
@@ -195,6 +196,11 @@ export function createAiredMcpServer(
         .string()
         .optional()
         .describe("Page ID — required when update_token is provided"),
+      project: z
+        .string()
+        .max(64)
+        .optional()
+        .describe("File the page in this project on the person's dashboard (signed in). Pass it when the person names a project, client or topic, or the page clearly belongs with pages already in one (list_projects gives the names; any case matches). A new name makes a new project. Leave it out otherwise, and the page goes under Not in a project. When updating a page by id, passing it moves the page; leaving it out keeps the page where it is"),
       ...MESSAGE_INPUT,
       ...WORKSPACE_INPUT,
       },
@@ -202,7 +208,7 @@ export function createAiredMcpServer(
       annotations: { title: "Publish HTML", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       _meta: cardToolMeta("publish_html"),
     },
-    carded(origin, async ({ html, markdown, deck, brand, title, pin, ttl_seconds, permanent, update_token, id: existingId, message, workspace }) => {
+    carded(origin, async ({ html, markdown, deck, brand, title, pin, ttl_seconds, permanent, update_token, id: existingId, project, message, workspace }) => {
       if (html === undefined && markdown === undefined) return errorText(MISSING_CONTENT);
       if (typeof update_token === "string" && typeof existingId !== "string") {
         return errorText("When providing update_token, you must also provide the page id.");
@@ -222,7 +228,13 @@ export function createAiredMcpServer(
       if (typeof existingId === "string" && typeof update_token !== "string") {
         if (signedIn === null) return errorText(`Pass the page's update_token with its id, or sign in. ${signInRequiredText(origin)}`);
         const res = await callApi("PUT", `/api/pages/${encodeURIComponent(existingId)}`, { ...body, title });
-        return res.status === 200 ? publishUpdateResult(res.body, signedIn.login) : apiErrorResult(res.status, res.body, origin);
+        if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
+        // An update keeps the page's project; passing one moves it there.
+        if (typeof project === "string") {
+          const moved = await callApi("PATCH", `/api/pages/${encodeURIComponent(existingId)}`, { project });
+          if (moved.status !== 200) return apiErrorResult(moved.status, moved.body, origin);
+        }
+        return publishUpdateResult(res.body, signedIn.login);
       }
       const isTokenUpdate = typeof update_token === "string";
       const res = await callApi("POST", "/api/publish", {
@@ -232,6 +244,7 @@ export function createAiredMcpServer(
         ...(typeof ttl_seconds === "number" ? { ttl: ttl_seconds } : {}),
         ...(typeof permanent === "boolean" ? { permanent } : {}),
         ...(isTokenUpdate ? { update_token, id: existingId } : {}),
+        ...(typeof project === "string" && !isTokenUpdate ? { project } : {}),
       }, workspaceHeaders(workspace));
       if (res.status !== 200) return apiErrorResult(res.status, res.body, origin);
       // A token update may be of a page the caller doesn't own: don't claim it's theirs.
@@ -513,6 +526,22 @@ export function createAiredMcpServer(
       if (project) q.set("project", project);
       const res = await callApi("GET", `/api/me/pages${q.size ? `?${q}` : ""}`, undefined, workspaceHeaders(workspace));
       return res.status === 200 ? listResult(res.body, signedIn.origin) : apiErrorResult(res.status, res.body, origin);
+    },
+  );
+
+  server.registerTool(
+    "list_projects",
+    {
+      title: "List your projects",
+      description: "The projects that group your pages on the aired dashboard (needs sign-in), with how many pages each holds. Pass one of the names as project to publish_html or set_options to file a page there.",
+      inputSchema: { ...WORKSPACE_INPUT },
+      outputSchema: outputShapes.list_projects,
+      annotations: { title: "List your projects", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ workspace }) => {
+      if (signedIn === null) return signInRequired(origin);
+      const res = await callApi("GET", "/api/me/projects", undefined, workspaceHeaders(workspace));
+      return res.status === 200 ? projectsResult(res.body) : apiErrorResult(res.status, res.body, origin);
     },
   );
 

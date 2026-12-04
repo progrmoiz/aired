@@ -70,7 +70,7 @@ import { apiError } from '../lib/errors.ts';
 import { siteOrigin } from '../lib/origin.ts';
 import { readShowBadge, saveShowBadge } from '../lib/badge-pref.ts';
 import { isOnboardingChoice, readOnboarding, saveOnboarding, type Onboarding } from '../lib/onboarding.ts';
-import { formsFor, kindsFor, pinsFor } from '../lib/library-store.ts';
+import { formsFor, kindsFor, madeProjects, pinsFor, withMadeProjects } from '../lib/library-store.ts';
 import { pendingAccountRevokes, sendRevokes, type PendingRevoke } from '../lib/source-revoke.ts';
 import { deleteRoomLockedPages } from '../lib/room-lock.ts';
 import { actingWorkspace } from '../lib/workspace-access.ts';
@@ -502,9 +502,13 @@ me.get('/projects', async (c) => {
         const level = effectiveLevel({ page: { ownerId: -acting.workspace.id, workspaceId: acting.workspace.id, createdBy: r.created_by }, userId: user.id, email: user.email, role: acting.role, groupIds, grants: grants.get(r.id) ?? [], now });
         if (level !== null) counts.set(r.project, (counts.get(r.project) ?? 0) + 1);
       }
-      return c.json({ projects: [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)) });
+      const counted = [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      // Empty projects someone made on purpose show too: they hold no pages, only a name to publish into.
+      return c.json({ projects: withMadeProjects(counted, await madeProjects(c.env.DB, -acting.workspace.id)) });
     }
-    return c.json({ projects: await listOwnerProjects(c.env.DB, acting.kind === 'team' ? -acting.workspace.id : user.id, Date.now()) });
+    const owner = acting.kind === 'team' ? -acting.workspace.id : user.id;
+    const [counted, made] = await Promise.all([listOwnerProjects(c.env.DB, owner, Date.now()), madeProjects(c.env.DB, owner)]);
+    return c.json({ projects: withMadeProjects(counted, made) });
   } catch (err) {
     console.error('projects list failed', { ownerId: user.id, err });
     return c.json({ error: 'Could not load your projects. Please try again.' }, 503);

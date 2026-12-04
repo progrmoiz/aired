@@ -101,3 +101,137 @@ test("an API key scoped to the team may rename the team's projects", async () =>
   assert.equal(res.status, 200, await res.clone().text());
   assert.equal(projectOf(s, t1), "Q1");
 });
+
+// --- Bulk move ---------------------------------------------------------------------
+
+const move = (s: S, headers: Record<string, string>, body: unknown) =>
+  s.call("/api/me/pages/move", { method: "POST", headers: { ...headers, "Content-Type": "application/json", "X-Aired-Request": "1" }, body: JSON.stringify(body) });
+
+test("bulk move: your pages move at once, with where each was; others' pages are skipped", async () => {
+  const s = setup();
+  const a = await publish(s, as(OWNER), "Old");
+  const b = await publish(s, as(OWNER), "");
+  const c = await publish(s, as(OWNER), "Client work");
+  const theirs = await publish(s, as(ADMIN), "Theirs");
+
+  const res = await move(s, as(OWNER), { ids: [a, b, c, theirs, "nope"], project: "Client work" });
+  assert.equal(res.status, 200, await res.clone().text());
+  const body = await res.json();
+  assert.deepEqual(body.moved.sort((x: any, y: any) => x.id.localeCompare(y.id)), [{ id: a, from: "Old" }, { id: b, from: null }].sort((x, y) => x.id.localeCompare(y.id)));
+  assert.deepEqual(body.skipped.sort(), [c, theirs, "nope"].sort(), "already there, not yours, and unknown are skipped");
+  assert.equal(projectOf(s, a), "Client work");
+  assert.equal(projectOf(s, b), "Client work");
+  assert.equal(projectOf(s, theirs), "Theirs");
+
+  // Undo: each back where it was.
+  assert.equal((await move(s, as(OWNER), { ids: [a], project: "Old" })).status, 200);
+  assert.equal((await move(s, as(OWNER), { ids: [b], project: null })).status, 200);
+  assert.equal(projectOf(s, a), "Old");
+  assert.equal(projectOf(s, b), null);
+});
+
+test("bulk move: bad input is refused", async () => {
+  const s = setup();
+  const a = await publish(s, as(OWNER), "X");
+  for (const body of [{}, { ids: [a] }, { ids: [], project: "Y" }, { ids: ["bad id!"], project: "Y" }, { ids: [a], project: "y".repeat(65) }, { ids: Array.from({ length: 201 }, (_, i) => `p${i}`), project: "Y" }]) {
+    assert.equal((await move(s, as(OWNER), body)).status, 400, JSON.stringify(body).slice(0, 80));
+  }
+  assert.equal((await move(s, {}, { ids: [a], project: "Y" })).status, 401);
+});
+
+test("bulk move in a team: Admins move any team page, Members only their own, personal pages never", async () => {
+  const s = setup();
+  const ws = await team(s);
+  const byOwner = await publish(s, inWs(OWNER, ws), "A");
+  const byMember = await publish(s, inWs(MEMBER, ws), "A");
+  const personal = await publish(s, as(MEMBER), "A");
+
+  const m = await (await move(s, inWs(MEMBER, ws), { ids: [byOwner, byMember, personal], project: "B" })).json();
+  assert.deepEqual(m.moved.map((x: any) => x.id), [byMember]);
+  assert.equal(projectOf(s, byOwner), "A");
+  assert.equal(projectOf(s, personal), "A", "a team move never touches personal pages");
+
+  const a = await (await move(s, inWs(ADMIN, ws), { ids: [byOwner, byMember], project: "C" })).json();
+  assert.equal(a.moved.length, 2);
+  assert.equal(projectOf(s, byOwner), "C");
+
+  const v = await (await move(s, inWs(VIEWER, ws), { ids: [byOwner], project: "D" })).json();
+  assert.deepEqual(v.moved, []);
+});
+
+// --- Projects made on purpose, and case ------------------------------------------
+
+const projects = async (s: S, headers: Record<string, string>) => (await (await s.call("/api/me/projects", { headers })).json()).projects as Array<{ name: string; count: number }>;
+const create = (s: S, headers: Record<string, string>, name: unknown) =>
+  s.call("/api/me/projects", { method: "POST", headers: { ...headers, "Content-Type": "application/json", "X-Aired-Request": "1" }, body: JSON.stringify({ name }) });
+const send = (s: S, headers: Record<string, string>, method: string, path: string, body?: unknown) =>
+  s.call(path, { method, headers: { ...headers, "Content-Type": "application/json", "X-Aired-Request": "1" }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+
+test("a project can exist before it has pages, and stays after they leave", async () => {
+  const s = setup();
+  const made = await create(s, as(OWNER), "  Client work ");
+  assert.equal(made.status, 201);
+  assert.deepEqual(await made.json(), { name: "Client work", created: true });
+  assert.deepEqual(await projects(s, as(OWNER)), [{ name: "Client work", count: 0 }]);
+
+  // Same name in another case is the same project.
+  const again = await create(s, as(OWNER), "client WORK");
+  assert.equal(again.status, 200);
+  assert.deepEqual(await again.json(), { name: "Client work", created: false });
+
+  // Publishing into it in another case files it under the stored spelling.
+  const id = await publish(s, as(OWNER), "CLIENT WORK");
+  assert.equal(projectOf(s, id), "Client work");
+  assert.deepEqual(await projects(s, as(OWNER)), [{ name: "Client work", count: 1 }]);
+
+  // Moving the page out leaves the empty project.
+  assert.equal((await send(s, as(OWNER), "PATCH", `/api/pages/${id}`, { project: null })).status, 200);
+  assert.deepEqual(await projects(s, as(OWNER)), [{ name: "Client work", count: 0 }]);
+
+  // Rename an empty project, then delete it.
+  const renamed = await send(s, as(OWNER), "PATCH", `/api/me/projects/${encodeURIComponent("Client work")}`, { name: "Acme" });
+  assert.equal(renamed.status, 200, await renamed.clone().text());
+  assert.deepEqual(await projects(s, as(OWNER)), [{ name: "Acme", count: 0 }]);
+  assert.equal((await send(s, as(OWNER), "DELETE", "/api/me/projects/Acme")).status, 200);
+  assert.deepEqual(await projects(s, as(OWNER)), []);
+  assert.equal((await send(s, as(OWNER), "DELETE", "/api/me/projects/Acme")).status, 404);
+
+  for (const bad of ["", "   ", "x".repeat(65), 5, null, "__unsorted__"]) assert.equal((await create(s, as(OWNER), bad)).status, 400, String(bad));
+  assert.equal((await create(s, {}, "X")).status, 401);
+});
+
+test("moving and renaming match existing projects whatever the case", async () => {
+  const s = setup();
+  const a = await publish(s, as(OWNER), "Reports");
+  const b = await publish(s, as(OWNER), "");
+  assert.equal((await send(s, as(OWNER), "PATCH", `/api/pages/${b}`, { project: "reports" })).status, 200);
+  assert.equal(projectOf(s, b), "Reports", "a single move lands in the existing spelling");
+
+  const c = await publish(s, as(OWNER), "Drafts");
+  const bulk = await (await move(s, as(OWNER), { ids: [c], project: "REPORTS" })).json();
+  assert.equal(bulk.project, "Reports");
+  assert.equal(projectOf(s, c), "Reports");
+
+  // Renaming onto another project in a different case merges into its spelling.
+  const d = await publish(s, as(OWNER), "Archive");
+  const merged = await (await send(s, as(OWNER), "PATCH", "/api/me/projects/Archive", { name: "reports" })).json();
+  assert.equal(merged.name, "Reports");
+  assert.equal(projectOf(s, d), "Reports");
+
+  // Changing only the case keeps one project, with the new spelling.
+  const recased = await (await send(s, as(OWNER), "PATCH", "/api/me/projects/Reports", { name: "REPORTS" })).json();
+  assert.equal(recased.name, "REPORTS");
+  assert.deepEqual(await projects(s, as(OWNER)), [{ name: "REPORTS", count: 4 }]);
+  assert.equal(projectOf(s, a), "REPORTS");
+});
+
+test("team: members and admins make team projects, viewers can't; personal and team names don't mix", async () => {
+  const s = setup();
+  const ws = await team(s);
+  assert.equal((await create(s, inWs(MEMBER, ws), "Events")).status, 201);
+  assert.equal((await create(s, inWs(VIEWER, ws), "Trips")).status, 403);
+  assert.deepEqual(await projects(s, inWs(VIEWER, ws)), [{ name: "Events", count: 0 }]);
+  assert.deepEqual(await projects(s, as(MEMBER)), [], "the team's project isn't in the member's personal list");
+  const id = await publish(s, inWs(MEMBER, ws), "events");
+  assert.equal(projectOf(s, id), "Events");
+});

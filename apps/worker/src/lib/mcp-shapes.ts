@@ -139,6 +139,9 @@ export const outputShapes = {
     pages: z.array(z.object(pageShape)),
     cursor: nullableString.describe("Pass to list_pages for the next page of results; null at the end"),
   },
+  list_projects: {
+    projects: z.array(z.object({ name: z.string(), pages: z.number().describe("Live pages in it; 0 for a project made before it has pages") })),
+  },
   get_page: {
     ...pageShape,
     kind: contentShape.kind,

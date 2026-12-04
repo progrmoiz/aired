@@ -94,6 +94,8 @@ export async function deleteAccountRows(
     ...accountRoomDeletes(db, uid),
     // The account's dashboard pins (migrations/0023_dashboard_basics.sql).
     db.prepare('DELETE FROM page_pins WHERE owner_id = ?').bind(uid),
+    // Projects they made on purpose, empty or not (migrations/0049_projects.sql).
+    db.prepare('DELETE FROM projects WHERE owner_id = ?').bind(uid),
     // Comments on the account's pages: viewers' names and emails go with it.
     db.prepare('DELETE FROM comment_replies WHERE owner_id = ?').bind(uid),
     db.prepare('DELETE FROM comment_threads WHERE owner_id = ?').bind(uid),
