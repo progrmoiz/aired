@@ -3,6 +3,7 @@
 // Sections are extra Markdown pages in the brand book, each its own entry in
 // the book's menu after Overview. Both save as soon as they change.
 
+import { workspaceHeader } from '@/lib/api'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { ArrowDownIcon, ArrowUpIcon, ImageUpIcon, PencilIcon, PlusIcon, Trash2Icon } from 'lucide-react'
@@ -133,7 +134,7 @@ function SectionEditor({ slug, file, taken, limit, onSaved }: { slug: string; fi
   const [error, setError] = useState('')
   useEffect(() => {
     let live = true
-    fetch(filePath(slug, file.path), { credentials: 'same-origin' })
+    fetch(filePath(slug, file.path), { credentials: 'same-origin', headers: workspaceHeader() })
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
       .then((text) => { if (!live) return; const s = splitTitle(text); setTitle(s.title); setBody(s.body); setBase(s) })
       .catch(() => { if (live) setError('Could not load this section. Close it and try again.') })

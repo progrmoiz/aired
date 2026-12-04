@@ -3,6 +3,7 @@
 // fonts (with the "I have the right" box), and tokens.css. Files are saved as
 // soon as they're dropped; nothing here waits for a Save button.
 
+import { workspaceHeader } from '@/lib/api'
 import { useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { ArrowDownIcon, ArrowUpIcon, FileIcon, FileTextIcon, FilmIcon, ImageUpIcon, PlusIcon, Trash2Icon, TypeIcon, UploadIcon } from 'lucide-react'
@@ -24,12 +25,13 @@ import {
 const FONT_RE = /\.(woff2|woff|ttf|otf)$/i
 const ASSET_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml,.svg,video/mp4,video/webm,application/pdf,.md,.json,.csv,.txt'
 
-export function AssetsTab({ system, onSystem, files, reload }: { system: FullSystem; onSystem: (s: FullSystem) => void; files: FilesResponse | null; reload: () => Promise<void> }) {
+/** `path`: the system's slug, or a shared one's ds_ reference (what the API takes). */
+export function AssetsTab({ system, path, onSystem, files, reload }: { system: FullSystem; path: string; onSystem: (s: FullSystem) => void; files: FilesResponse | null; reload: () => Promise<void> }) {
   return (
     <>
-      <LogosSection system={system} onSystem={onSystem} />
-      <GroupsSection slug={system.slug} files={files} reload={reload} />
-      <FontsSection slug={system.slug} files={files} reload={reload} />
+      <LogosSection system={system} path={path} onSystem={onSystem} />
+      <GroupsSection slug={path} files={files} reload={reload} />
+      <FontsSection slug={path} files={files} reload={reload} />
       <Section title="tokens.css" description="Every token as a CSS variable, with a block per theme, and @font-face for your uploaded fonts. HTML pages published with this system get these variables."
         action={<CopyButton text={system.tokens_css} label="Copy" />}>
         <pre className="max-h-72 overflow-auto rounded-lg bg-tint p-3 text-[12px] leading-relaxed whitespace-pre-wrap break-all">{system.tokens_css}</pre>
@@ -59,13 +61,13 @@ function LogoSlot({ variant, logo, onUpload, onRemove, busy }: { variant: 'light
   )
 }
 
-function LogosSection({ system, onSystem }: { system: FullSystem; onSystem: (s: FullSystem) => void }) {
+function LogosSection({ system, path, onSystem }: { system: FullSystem; path: string; onSystem: (s: FullSystem) => void }) {
   const [busy, setBusy] = useState(false)
   const upload = async (variant: 'light' | 'dark', file: File) => {
     if (file.size > 100 * 1024) { toast.error(`That file is ${Math.ceil(file.size / 1024)} KB; logos can be at most 100 KB.`); return }
     setBusy(true)
     try {
-      const res = await fetch(dsPath(system.slug, `/logo/${variant}`), { method: 'PUT', credentials: 'same-origin', headers: { 'X-Aired-Request': '1', 'Content-Type': file.type || 'application/octet-stream' }, body: file })
+      const res = await fetch(dsPath(path, `/logo/${variant}`), { method: 'PUT', credentials: 'same-origin', headers: { 'X-Aired-Request': '1', 'Content-Type': file.type || 'application/octet-stream', ...workspaceHeader() }, body: file })
       const r = await toResult<{ system: FullSystem }>(res)
       if (!r.ok) { toast.error(r.message); return }
       onSystem(r.data.system)
@@ -78,7 +80,7 @@ function LogosSection({ system, onSystem }: { system: FullSystem; onSystem: (s: 
   }
   const remove = async (variant: 'light' | 'dark') => {
     setBusy(true)
-    const r = await dsCall<{ system: FullSystem }>('DELETE', dsPath(system.slug, `/logo/${variant}`))
+    const r = await dsCall<{ system: FullSystem }>('DELETE', dsPath(path, `/logo/${variant}`))
     setBusy(false)
     if (!r.ok) { toast.error(r.message); return }
     onSystem(r.data.system)

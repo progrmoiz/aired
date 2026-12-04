@@ -193,8 +193,9 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
   }
 
   const setTokens = (fn: (t: Tokens) => Tokens) => setDraft((d) => (d ? { ...d, tokens: fn(d.tokens) } : d))
-  // Kept in code (routes/ds-versions.ts): read-only here, no save bars.
-  const readOnly = saved.editing === 'code'
+  // Read-only here: kept in code (routes/ds-versions.ts), or you can only view it (shared to view, or a team Viewer).
+  const viewOnly = access !== null && !access.can_edit
+  const readOnly = saved.editing === 'code' || viewOnly
   const bar = (f: Family) => readOnly ? null : (
     <SaveBar dirty={!!dirty[f]} saving={saving === f} onSave={() => save(f)} onReset={() => reset(f)} state={saveState[f] ?? null}
       extra={dirty[f] && !saving ? <Input aria-label="Describe this change" placeholder="Describe this change (optional)" maxLength={60} value={notes[f] ?? ''}
@@ -233,10 +234,12 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
         </div>
       )}
 
-      {readOnly ? (
+      {viewOnly ? (
+        <div className="rounded-xl bg-tint px-4 py-3 text-[13px]" role="status"><span className="font-medium">You can view this design system.</span> Ask its owner to make you an editor to change it.</div>
+      ) : readOnly ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-tint px-4 py-3 text-[13px]" role="status">
           <p><span className="font-medium">Kept in code.</span> This system syncs from its repository, so it’s read-only here.</p>
-          <Button variant="outline" size="sm" onClick={() => patchNow({ editing: 'page' }, 'You can edit it here now')}>Edit here instead</Button>
+          {(access?.can_admin ?? true) && <Button variant="outline" size="sm" onClick={() => patchNow({ editing: 'page' }, 'You can edit it here now')}>Edit here instead</Button>}
         </div>
       ) : saved.last_change?.pipeline ? (
         <div className="rounded-xl bg-warn-bg px-4 py-3 text-[13px] text-warn" role="status">A pipeline updates this system. Edits made here may be overwritten.</div>
@@ -265,12 +268,12 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
               <p className="text-xs text-subtle">{new TextEncoder().encode(draft.readme).length.toLocaleString()} of 65,536 bytes</p>
             </Section>
             {bar('overview')}
-            <SectionsCard slug={saved.slug} files={store.data} reload={store.reload} />
+            <SectionsCard slug={slug} files={store.data} reload={store.reload} />
           </fieldset>
           <div className="grid min-w-0 content-start gap-5">
             {(access?.can_admin ?? true) && <EditingCard system={saved} onEditing={(editing) => patchNow({ editing }, editing === 'code' ? 'Kept in code: read-only here' : 'You can edit it here now')} />}
             <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
-              <CoverCard slug={saved.slug} files={store.data} reload={store.reload} />
+              <CoverCard slug={slug} files={store.data} reload={store.reload} />
             </fieldset>
             {stats !== null && (
               <Section title="Brand book" description="Views from people who can’t edit it, like clients and link visitors.">
@@ -311,7 +314,7 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
 
         <TabsContent value="components" className="grid min-w-0 gap-5">
           <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
-          <ComponentsTab slug={saved.slug} items={draft.components} setItems={(fn) => setDraft((d) => (d ? { ...d, components: fn(d.components) } : d))}
+          <ComponentsTab slug={slug} readOnly={readOnly} items={draft.components} setItems={(fn) => setDraft((d) => (d ? { ...d, components: fn(d.components) } : d))}
             tokensCss={saved.tokens_css} fontsHref={saved.fonts_href} themes={saved.tokens.themes} />
           {bar('components')}
           </fieldset>
@@ -319,12 +322,12 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
 
         <TabsContent value="assets" className="grid min-w-0 gap-5">
           <fieldset disabled={readOnly} className="m-0 grid min-w-0 gap-5 border-0 p-0">
-            <AssetsTab system={saved} onSystem={adopt} files={store.data} reload={store.reload} />
+            <AssetsTab system={saved} path={slug} onSystem={adopt} files={store.data} reload={store.reload} />
           </fieldset>
         </TabsContent>
 
         <TabsContent value="history" className="grid min-w-0 gap-5">
-          {tab === 'history' && <HistoryTab system={saved} readOnly={readOnly} onRestored={(s) => { const fresh = adopt(s); setDraft(fresh) }} />}
+          {tab === 'history' && <HistoryTab system={saved} path={slug} readOnly={readOnly} onRestored={(s) => { const fresh = adopt(s); setDraft(fresh) }} />}
         </TabsContent>
 
         <TabsContent value="preview" className="grid min-w-0 gap-5">

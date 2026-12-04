@@ -38,12 +38,12 @@ const NEW_COMPONENT = {
   height: 80,
 }
 
-export function ComponentsTab({ slug, items, setItems, tokensCss, fontsHref, themes }: {
-  slug: string; items: CompDraft[]; setItems: (fn: (c: CompDraft[]) => CompDraft[]) => void; tokensCss: string; fontsHref: string | null; themes: Theme[]
+export function ComponentsTab({ slug, readOnly = false, items, setItems, tokensCss, fontsHref, themes }: {
+  slug: string; readOnly?: boolean; items: CompDraft[]; setItems: (fn: (c: CompDraft[]) => CompDraft[]) => void; tokensCss: string; fontsHref: string | null; themes: Theme[]
 }) {
   return (
     <div className="grid min-w-0 gap-8">
-      <LiveComponents slug={slug} themes={themes} />
+      <LiveComponents slug={slug} themes={themes} readOnly={readOnly} />
       <div className="grid min-w-0 gap-3">
         <div>
           <h2 className="text-[17px] font-medium">HTML snippets</h2>
@@ -83,7 +83,7 @@ const STARTER_PREVIEW = (ns: string, name: string) => `<div id="root"></div>
 </script>
 `
 
-function LiveComponents({ slug, themes }: { slug: string; themes: Theme[] }) {
+function LiveComponents({ slug, themes, readOnly }: { slug: string; themes: Theme[]; readOnly: boolean }) {
   const [live, setLive] = useState<LiveState | null>(null)
   const [error, setError] = useState('')
   const [sel, setSel] = useState<string | null>(null)
@@ -114,7 +114,7 @@ function LiveComponents({ slug, themes }: { slug: string; themes: Theme[] }) {
         <h2 className="text-[17px] font-medium">React components</h2>
         <p className="mt-0.5 text-[13px] text-subtle">Your real components, running live. Upload the built bundle once, then give each component a small preview page and a README. Pages published with this system can use them by name.</p>
       </div>
-      <BundleCard slug={slug} live={live} onSaved={setLive} />
+      {!readOnly && <BundleCard slug={slug} live={live} onSaved={setLive} />}
       <div className="grid min-w-0 gap-5 lg:grid-cols-[14rem_minmax(0,1fr)]">
         <Section title="Components" description={`${live.components.length} of 200`} className="content-start"
           action={<Button variant="outline" size="sm" onClick={() => setAdding(true)} disabled={live.components.length >= 200}><PlusIcon />Add</Button>}>
@@ -144,7 +144,10 @@ function LiveComponents({ slug, themes }: { slug: string; themes: Theme[] }) {
       {live.loader && (
         <Section title="Use them on a page" description="HTML pages published with this system get these two lines by themselves. Anywhere else, paste them into <head>.">
           <pre className="max-h-40 overflow-auto rounded-lg bg-tint p-3 font-mono text-[12px] whitespace-pre-wrap break-all">{live.loader.head_html}</pre>
-          <div className="flex flex-wrap gap-2"><CopyButton text={live.loader.head_html} label="Copy the two lines" /></div>
+          <div className="flex flex-wrap gap-2">
+            <CopyButton text={live.loader.head_html} label="Copy the two lines" />
+            {!readOnly && <NewLinkButton slug={slug} onDone={(loader) => setLive({ ...live, loader })} />}
+          </div>
           <p className="text-[13px] text-subtle">Then write <code>{'<aired-component name="Button">Go</aired-component>'}</code> in the page, or use <code>window.{live.namespace}.Button</code> with React.</p>
         </Section>
       )}
@@ -188,6 +191,21 @@ const BUNDLE_FILES: Array<[BundleField, string, string, string]> = [
   ['css', 'bundle.css', '.css,text/css', 'Optional. Loaded after the tokens.'],
   ['dts', 'index.d.ts', '.ts', 'Optional. Each component’s props are read from <Name>Props.'],
 ]
+
+/** "Make a new link": the components key changes, so links made with the old one stop loading at once. */
+function NewLinkButton({ slug, onDone }: { slug: string; onDone: (loader: LiveState['loader']) => void }) {
+  const [busy, setBusy] = useState(false)
+  const rotate = async () => {
+    if (!window.confirm('Make a new link? Pages and sites that load these components with the old link stop showing them until they use the new one. Pages you publish with this system again pick it up.')) return
+    setBusy(true)
+    const r = await dsCall<{ loader: LiveState['loader'] }>('POST', dsPath(slug, '/components/key'))
+    setBusy(false)
+    if (!r.ok) { toast.error(r.message); return }
+    onDone(r.data.loader)
+    toast.success('New link made. The old one no longer works.')
+  }
+  return <Button variant="ghost" size="sm" onClick={rotate} disabled={busy}>{busy ? 'Making…' : 'Make a new link'}</Button>
+}
 
 function BundleCard({ slug, live, onSaved }: { slug: string; live: LiveState; onSaved: (l: LiveState) => void }) {
   const [namespace, setNamespace] = useState(live.namespace ?? '')

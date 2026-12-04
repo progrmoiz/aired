@@ -76,7 +76,7 @@ function ChangeRow({ c }: { c: Change }) {
   )
 }
 
-export function HistoryTab({ system, readOnly, onRestored }: { system: FullSystem; readOnly: boolean; onRestored: (s: FullSystem) => void }) {
+export function HistoryTab({ system, path, readOnly, onRestored }: { system: FullSystem; path: string; readOnly: boolean; onRestored: (s: FullSystem) => void }) {
   const [history, setHistory] = useState<History | null>(null)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [picked, setPicked] = useState<number | null>(null)
@@ -88,12 +88,12 @@ export function HistoryTab({ system, readOnly, onRestored }: { system: FullSyste
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
-    const r = await dsCall<History>('GET', dsPath(system.slug, '/versions'))
+    const r = await dsCall<History>('GET', dsPath(path, '/versions'))
     if (!r.ok) { setStatus('error'); return }
     setHistory(r.data)
     setStatus('ready')
     setPicked((p) => (p !== null && r.data.versions.some((v) => v.n === p) ? p : r.data.versions[0]?.n ?? null))
-  }, [system.slug])
+  }, [path])
   // A save elsewhere in the editor moves updated_at: the list follows.
   useEffect(() => { void load() }, [load, system.updated_at])
 
@@ -103,18 +103,18 @@ export function HistoryTab({ system, readOnly, onRestored }: { system: FullSyste
     let alive = true
     setDetailError('')
     const from = against === 'current' && !pickedVersion?.current ? '?from=current' : ''
-    void dsCall<VersionRead>('GET', dsPath(system.slug, `/versions/${picked}${from}`)).then((r) => {
+    void dsCall<VersionRead>('GET', dsPath(path, `/versions/${picked}${from}`)).then((r) => {
       if (!alive) return
       if (!r.ok) { setDetail(null); setDetailError(r.message); return }
       setDetail(r.data)
     })
     return () => { alive = false }
-  }, [picked, against, system.slug, pickedVersion?.current])
+  }, [picked, against, path, pickedVersion?.current])
 
   const restore = async () => {
     if (!restoring) return
     setBusy(true)
-    const r = await dsCall<{ system: FullSystem; version: number | null; changed: boolean; notes: string[] }>('POST', dsPath(system.slug, `/versions/${restoring.n}/restore`), note.trim() === '' ? {} : { message: note.trim() })
+    const r = await dsCall<{ system: FullSystem; version: number | null; changed: boolean; notes: string[] }>('POST', dsPath(path, `/versions/${restoring.n}/restore`), note.trim() === '' ? {} : { message: note.trim() })
     setBusy(false)
     if (!r.ok) { toast.error(r.message); return }
     setRestoring(null)

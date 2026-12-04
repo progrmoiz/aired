@@ -2,6 +2,7 @@
 // in groups, uploaded fonts, the cover and extra brand-book sections. The
 // shapes the API sends, the calls, and one hook the editor shares between tabs.
 
+import { workspaceHeader } from '@/lib/api'
 import { useCallback, useEffect, useState } from 'react'
 import { dsCall, dsPath, toResult, type CallResult, type FontList } from '@/lib/design-systems'
 
@@ -50,7 +51,7 @@ export async function uploadFile(slug: string, path: string, file: Blob, query: 
     const res = await fetch(filePath(slug, path) + (q ? '?' + q : ''), {
       method: 'PUT',
       credentials: 'same-origin',
-      headers: { 'X-Aired-Request': '1', 'Content-Type': 'application/octet-stream' },
+      headers: { 'X-Aired-Request': '1', 'Content-Type': 'application/octet-stream', ...workspaceHeader() },
       body: file,
     })
     return await toResult<StoredFile>(res)

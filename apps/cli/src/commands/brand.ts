@@ -55,7 +55,7 @@ import { diffLines, historyLines, type VersionList, type VersionRead } from '../
  *   aired brand files <slug>                its stored files: assets, fonts, cover, sections
  *   aired brand upload <slug> <file...>     add files (--group G, --font --rights, --cover, --section)
  *   aired brand rm <slug> <path>            delete one file (with one argument, rm deletes the system)
- *   aired brand components [slug]           its live React components, by group, and how a page loads them
+ *   aired brand components [slug]           its live React components, by group, and how a page loads them (--new-link: a new link)
  *   aired brand bundle [slug] --js f [--css f] [--dts f] [--namespace N]   upload the components bundle
  *   aired brand component <slug> <Name> [--preview f] [--readme f] [--group G] [--height N] [--subtitle S] [--delete --yes]
  *   aired brand clear --yes                 delete the default (the brand kit's old command)
@@ -108,7 +108,7 @@ type Opts = BrandFlags & {
   yes?: boolean; slug?: string; default?: boolean; theme?: string; readme?: string; output?: string; kind?: string
   editing?: string; message?: string; via?: string; sync?: boolean
   group?: string; rights?: boolean; cover?: boolean; section?: boolean; family?: string; weight?: string; style?: string
-  js?: string; css?: string; dts?: string; namespace?: string; preview?: string; height?: string; subtitle?: string; delete?: boolean
+  js?: string; css?: string; dts?: string; namespace?: string; preview?: string; height?: string; subtitle?: string; delete?: boolean; newLink?: boolean
   status?: string
 }
 
@@ -156,6 +156,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
     .option('--height <px>', 'component: the preview\'s height, 40 to 4000 (it grows to fit)')
     .option('--subtitle <text>', 'component: a line under its name')
     .option('--delete', 'component: delete it (with --yes)')
+    .option('--new-link', 'components: make a new components link; the old one stops working')
     .option('-o, --output <file>', 'export: where to write the ZIP')
     .option('--kind <kind>', 'import: css, markdown or tokens (guessed from the file)')
     .option('--status <status>', 'comments: open (default), resolved or all')
@@ -520,6 +521,12 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
           }
           if (act === 'components') {
             const slug = await slugOr(x)
+            if (cmdOpts.newLink === true) {
+              const r = await withSpinner('Making a new link...', () => call<{ ok: boolean; loader: LiveComponents['loader'] }>('POST', path(slug, '/components/key'), undefined, 'Components'), opts)
+              if (shouldOutputJson(opts)) return json(r)
+              process.stdout.write(`${pc.green('✓')} New components link for ${slug}. The old one no longer works.\n${r.loader ? `  ${r.loader.js}\n  ${r.loader.css}\n` : ''}`)
+              return
+            }
             const r = await withSpinner('Fetching...', () => call<LiveComponents & { slug: string }>('GET', path(slug, '/components')), opts)
             if (shouldOutputJson(opts)) return json(r)
             process.stdout.write(liveLines(slug, r).join('\n') + '\n')

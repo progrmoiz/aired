@@ -273,7 +273,7 @@ dc.post("/api/design-systems/:slug/components/render", rateLimit(TIERS.design), 
   const checked = checkComponent({ preview_html: b.preview_html });
   if (!checked.ok) return apiError(c, 400, "invalid_input", checked.error, { field: checked.field });
   try {
-    const t = await system(c, "edit");
+    const t = await system(c, "view");
     if (t instanceof Response) return t;
     const { s } = t;
     const bundle = await loadBundle(c.env.DB, s.id);
