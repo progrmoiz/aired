@@ -5,9 +5,13 @@ import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.ts";
-import { loadUserRecord } from "../lib/user-record.ts";
 import { checkComponents, sanitizeComponentHtml, validSlug, type Component } from "../lib/design-system.ts";
-import { getSystem, systemForBook, updateSystem, type DesignSystem, type KitOwner } from "../lib/brand-store.ts";
+import { systemByIdUnscoped, updateSystem, type DesignSystem, type KitOwner } from "../lib/brand-store.ts";
+import { systemLevel } from "../lib/design-access.ts";
+import type { SystemLevel } from "../lib/design-people.ts";
+import { codeModeRefusal, recordSafely, type ChangeMeta } from "../lib/ds-versions.ts";
+import { accountExists, actor, book, signIn, target } from "./design-target.ts";
+import { changeOf, keptInCode } from "./design-systems.ts";
 import {
   ELEMENT_NAME,
   LIVE_LIMITS,
@@ -35,7 +39,9 @@ import {
   loadBundle,
   loadLive,
   readFile,
+  componentsExtras,
   removeBundle,
+  rotateServeKey,
   removeComponent,
   saveBundle,
   saveComponent,
@@ -80,12 +86,6 @@ type C = Context<AppBindings>;
 const UNAVAILABLE = "Could not reach the design system store. Please try again.";
 const newServeKey = () => generateId(24);
 
-const owner = (c: C): KitOwner | null => {
-  const u = c.get("user");
-  return u === null || u === undefined ? null : { kind: "user", id: u.id };
-};
-const signIn = (c: C) => apiError(c, 401, "unauthorized", "Sign in to use design systems: they belong to an aired account.");
-const accountExists = async (c: C, o: KitOwner): Promise<boolean> => (await loadUserRecord(c.env.PAGES_KV, o.id)) !== null;
 
 async function readJson(c: C): Promise<Record<string, unknown> | Response> {
   let body: unknown;
@@ -99,11 +99,30 @@ async function readJson(c: C): Promise<Record<string, unknown> | Response> {
   return body as Record<string, unknown>;
 }
 
-async function mine(c: C, o: KitOwner): Promise<DesignSystem | Response> {
-  const slug = c.req.param("slug") ?? "";
-  if (!validSlug(slug)) return apiError(c, 404, "not_found", "No design system by that name.");
-  const s = await getSystem(c.env.DB, o, slug);
-  return s ?? apiError(c, 404, "not_found", `You have no design system called "${slug}".`);
+/** The system the path names and the caller's level (routes/design-target.ts): read needs view, changes edit. */
+async function system(c: C, need: SystemLevel): Promise<{ s: DesignSystem; o: KitOwner } | Response> {
+  const a = await actor(c);
+  if (a instanceof Response) return a;
+  const t = await target(c, a, need);
+  return t instanceof Response ? t : { s: t.system, o: t.owner };
+}
+
+/** message, via and sync from a JSON body or the query. */
+function changeBody(c: C, b: Record<string, unknown> | null): Record<string, unknown> {
+  const q = (k: string) => c.req.query(k);
+  return { message: b?.message ?? q("message"), via: b?.via ?? q("via"), sync: b?.sync ?? q("sync") };
+}
+
+/** A change to a system's components: refused while it's kept in code (unless sync), with who made it and how. */
+async function componentChange(c: C, s: DesignSystem, body: Record<string, unknown>): Promise<ChangeMeta | Response> {
+  const why = codeModeRefusal(s.editing, body.sync);
+  if (why !== null) return keptInCode(c, why);
+  return changeOf(c, body);
+}
+
+/** Record the change as a version, with the bundle and components as they are now (their files are kept for history). */
+async function recordComponents(c: C, o: KitOwner, s: DesignSystem, change: ChangeMeta): Promise<void> {
+  await recordSafely(c.env, o, s.id, change, { extras: { components: await componentsExtras(c.env.DB, s.id) } });
 }
 
 // --- What callers see ------------------------------------------------------------------------
@@ -183,12 +202,11 @@ export async function bookLive(env: { DB: D1Database; PAGES_BUCKET: R2Bucket }, 
 // --- The API ---------------------------------------------------------------------------------
 
 dc.get("/api/design-systems/:slug/components", rateLimit(TIERS.design), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   c.header("Cache-Control", "private, no-store");
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    const t = await system(c, "view");
+    if (t instanceof Response) return t;
+    const { s } = t;
     const origin = siteOrigin(c.env);
     const live = await liveOf(c.env, origin, s.id, await loadLive(c.env.DB, s.id), LIVE_LIMITS.readmeBytes);
     return c.json({ slug: s.slug, ...live, snippets: s.components.map((x) => ({ ...x, kind: "snippet" as const })), limits: { components: LIVE_LIMITS.components, js_bytes: LIVE_LIMITS.jsBytes, css_bytes: LIVE_LIMITS.cssBytes, dts_bytes: LIVE_LIMITS.dtsBytes, preview_bytes: LIVE_LIMITS.previewBytes, readme_bytes: LIVE_LIMITS.readmeBytes } });
@@ -199,20 +217,22 @@ dc.get("/api/design-systems/:slug/components", rateLimit(TIERS.design), async (c
 });
 
 dc.put("/api/design-systems/:slug/components/bundle", rateLimit(TIERS.design), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const b = await readJson(c);
   if (b instanceof Response) return b;
   if (b.js === undefined && b.css === undefined && b.dts === undefined && b.namespace === undefined) return apiError(c, 400, "invalid_input", 'Send {"namespace": "Acme", "js": "<bundle.js>", "css": "<bundle.css>", "dts": "<index.d.ts>"}; any of them.', { field: "body" });
   try {
-    if (!(await accountExists(c, o))) return signIn(c);
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    if (!(await accountExists(c))) return signIn(c);
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
+    const change = await componentChange(c, s, changeBody(c, b));
+    if (change instanceof Response) return change;
     const cur = await loadBundle(c.env.DB, s.id);
     const checked = checkBundle(b, { namespace: cur?.namespace ?? null });
     if (!checked.ok) return apiError(c, checked.error.includes(" MB") || checked.error.includes(" KB") ? 413 : 400, checked.error.includes(" MB") || checked.error.includes(" KB") ? "payload_too_large" : "invalid_input", checked.error, { field: checked.field });
     const saved = await saveBundle(c.env, o, s.id, checked.change, newServeKey);
     if (!saved.ok) return apiError(c, 400, "invalid_input", "Send namespace: the name bundle.js assigns, as in window.Acme = {Button, …}.", { field: "namespace" });
+    await recordComponents(c, o, s, change);
     const warnings = [...checked.change.warnings];
     const live = await liveOf(c.env, siteOrigin(c.env), s.id, await loadLive(c.env.DB, s.id), 4096);
     const missing = checked.change.headerNames.filter((n) => !live.components.some((x) => x.name === n));
@@ -225,12 +245,15 @@ dc.put("/api/design-systems/:slug/components/bundle", rateLimit(TIERS.design), a
 });
 
 dc.delete("/api/design-systems/:slug/components/bundle", rateLimit(TIERS.design), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
-    return c.json({ ok: true, removed: await removeBundle(c.env, o, s.id) });
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
+    const change = await componentChange(c, s, changeBody(c, null));
+    if (change instanceof Response) return change;
+    const removed = await removeBundle(c.env, o, s.id);
+    if (removed) await recordComponents(c, o, s, change);
+    return c.json({ ok: true, removed });
   } catch (err) {
     console.error("design system bundle remove failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
@@ -239,16 +262,15 @@ dc.delete("/api/design-systems/:slug/components/bundle", rateLimit(TIERS.design)
 
 /** The preview document for a draft the dashboard hasn't saved: the frame draws it from srcdoc with sandbox="allow-scripts", under the policy written into it. */
 dc.post("/api/design-systems/:slug/components/render", rateLimit(TIERS.design), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const b = await readJson(c);
   if (b instanceof Response) return b;
   if (typeof b.preview_html !== "string" || b.preview_html.trim() === "") return apiError(c, 400, "invalid_input", "Send preview_html: the preview document to draw.", { field: "preview_html" });
   const checked = checkComponent({ preview_html: b.preview_html });
   if (!checked.ok) return apiError(c, 400, "invalid_input", checked.error, { field: checked.field });
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s } = t;
     const bundle = await loadBundle(c.env.DB, s.id);
     const html = wrapPreview({
       doc: checked.change.preview ?? "",
@@ -269,13 +291,12 @@ dc.post("/api/design-systems/:slug/components/render", rateLimit(TIERS.design), 
 
 /** One live component with its preview.html (the editor opens it), or a snippet by name. */
 dc.get("/api/design-systems/:slug/components/:name", rateLimit(TIERS.design), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   c.header("Cache-Control", "private, no-store");
   const raw = decodeURIComponent(c.req.param("name") ?? "");
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    const t = await system(c, "view");
+    if (t instanceof Response) return t;
+    const { s } = t;
     const name = componentName(raw);
     if (name !== null) {
       const live = await loadLive(c.env.DB, s.id);
@@ -296,7 +317,7 @@ dc.get("/api/design-systems/:slug/components/:name", rateLimit(TIERS.design), as
 });
 
 /** A snippet component (kind "snippet"), made or changed by name in the system's snippet list. */
-async function putSnippet(c: C, o: KitOwner, s: DesignSystem, name: string, b: Record<string, unknown>): Promise<Response> {
+async function putSnippet(c: C, o: KitOwner, s: DesignSystem, name: string, b: Record<string, unknown>, change: ChangeMeta): Promise<Response> {
   const list: Array<Record<string, unknown>> = s.components.map((x) => ({ name: x.name, group: x.group, html: x.html, css: x.css, usage: x.usage, height: x.height }));
   const at = s.components.findIndex((x) => x.name === name || x.slug === name.toLowerCase());
   const base = at === -1 ? { name, group: "", html: "", css: "", usage: "", height: 120 } : list[at]!;
@@ -307,25 +328,27 @@ async function putSnippet(c: C, o: KitOwner, s: DesignSystem, name: string, b: R
   const checked = checkComponents(list);
   if (!checked.ok) return apiError(c, 400, "invalid_input", checked.error, { field: checked.field });
   await updateSystem(c.env.DB, o, s.id, { components: checked.components });
+  await recordSafely(c.env, o, s.id, change);
   const after = checked.components.find((x) => x.name === next.name) as Component | undefined;
   return c.json({ component: after === undefined ? null : { ...after, kind: "snippet" as const, html: sanitizeComponentHtml(after.html) }, created: at === -1, warnings: [] }, at === -1 ? 201 : 200);
 }
 
 dc.put("/api/design-systems/:slug/components/:name", rateLimit(TIERS.design), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const b = await readJson(c);
   if (b instanceof Response) return b;
   const raw = c.req.param("name") ?? "";
   const kind = b.kind === "snippet" ? "snippet" : b.kind === undefined || b.kind === "live" ? (b.kind === undefined && b.html !== undefined && b.preview_html === undefined ? "snippet" : "live") : null;
   if (kind === null) return apiError(c, 400, "invalid_input", 'kind is "live" (a React component with a preview.html) or "snippet" (HTML + CSS).', { field: "kind" });
   try {
-    if (!(await accountExists(c, o))) return signIn(c);
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    if (!(await accountExists(c))) return signIn(c);
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
+    const change = await componentChange(c, s, changeBody(c, b));
+    if (change instanceof Response) return change;
     if (kind === "snippet") {
       if (raw.length === 0 || raw.length > 40) return apiError(c, 400, "invalid_input", "A snippet's name is 1 to 40 characters.", { field: "name" });
-      return await putSnippet(c, o, s, decodeURIComponent(raw), b);
+      return await putSnippet(c, o, s, decodeURIComponent(raw), b, change);
     }
     const name = componentName(raw);
     if (name === null) return apiError(c, 400, "invalid_input", "A live component's name is a JavaScript name like Button or StatTile (letters, digits and _, up to 64), as in window.<Namespace>.<Name>; not lib, src, bundle or render.", { field: "name" });
@@ -337,6 +360,7 @@ dc.put("/api/design-systems/:slug/components/:name", rateLimit(TIERS.design), as
         ? apiError(c, 409, "limit_reached", `A design system has at most ${LIVE_LIMITS.components} live components. Remove one first.`)
         : apiError(c, 409, "name_taken", `There's already a component whose name differs from ${name} only in case.`, { field: "name" });
     }
+    await recordComponents(c, o, s, change);
     const bundle = await loadBundle(c.env.DB, s.id);
     const dts = bundle !== null && bundle.dts !== null ? await readFile(c.env, s.id, "dts", bundle.dts).catch(() => null) : null;
     const warnings: string[] = [];
@@ -351,22 +375,47 @@ dc.put("/api/design-systems/:slug/components/:name", rateLimit(TIERS.design), as
 });
 
 dc.delete("/api/design-systems/:slug/components/:name", rateLimit(TIERS.design), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const raw = decodeURIComponent(c.req.param("name") ?? "");
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
+    const change = await componentChange(c, s, changeBody(c, null));
+    if (change instanceof Response) return change;
     const name = componentName(raw);
-    if (name !== null && (await removeComponent(c.env, o, s.id, name))) return c.json({ ok: true, removed: name, kind: "live" });
+    if (name !== null && (await removeComponent(c.env, o, s.id, name))) {
+      await recordComponents(c, o, s, change);
+      return c.json({ ok: true, removed: name, kind: "live" });
+    }
     const at = s.components.findIndex((x) => x.name === raw || x.slug === raw.toLowerCase());
     if (at !== -1) {
       await updateSystem(c.env.DB, o, s.id, { components: s.components.filter((_, i) => i !== at) });
+      await recordSafely(c.env, o, s.id, change);
       return c.json({ ok: true, removed: s.components[at]!.name, kind: "snippet" });
     }
     return apiError(c, 404, "not_found", `There's no component called "${raw.slice(0, 64)}" in ${s.slug}.`);
   } catch (err) {
     console.error("design system component remove failed", err);
+    return apiError(c, 503, "unavailable", UNAVAILABLE);
+  }
+});
+
+/**
+ * A new components key: components.js and components.css links made with
+ * the old one stop working at once (published pages get the new key when
+ * they're published again). Also done when the system's sharing turns
+ * private (routes/design-systems.ts). Needs edit.
+ */
+dc.post("/api/design-systems/:slug/components/key", rateLimit(TIERS.design), async (c) => {
+  try {
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
+    if (!(await rotateServeKey(c.env.DB, o, s.id, newServeKey))) return apiError(c, 404, "not_found", "This design system has no components bundle yet, so there's no link to change.");
+    const live = await liveOf(c.env, siteOrigin(c.env), s.id, await loadLive(c.env.DB, s.id), 4096);
+    return c.json({ ok: true, loader: live.loader });
+  } catch (err) {
+    console.error("design system components key rotate failed", err);
     return apiError(c, 503, "unavailable", UNAVAILABLE);
   }
 });
@@ -386,10 +435,10 @@ async function filesSystem(c: C, key: string): Promise<{ systemId: string; via: 
   if (shared !== null) return { systemId: shared.id, via: "share" };
   const serve = await systemForServeKey(c.env.DB, key);
   if (serve !== null) return { ...serve, via: "serve" };
-  const o = owner(c);
-  if (o === null) return null;
-  const own = await c.env.DB.prepare("SELECT id FROM brand_kits WHERE id = ? AND owner_id = ?").bind(key, o.id).first<{ id: string }>();
-  return own === null ? null : { systemId: own.id, via: "owner" };
+  // By the system's id: anyone signed in who may open it (the owner, their team, people it's shared with).
+  if (c.get("user") === null || c.get("user") === undefined) return null;
+  const own = await systemByIdUnscoped(c.env.DB, key);
+  return own === null || (await systemLevel(c, own)) === null ? null : { systemId: own.id, via: "owner" };
 }
 
 /** Headers for a component file: a fixed type, never sniffed, readable by sandboxed frames and pages on other origins. */
@@ -504,8 +553,8 @@ dc.get("/ds/:key/live/:name", rateLimit(TIERS.design_assets), async (c) => {
   const name = componentName(c.req.param("name"));
   if (!KEY.test(key) || name === null) return failedPreview(404);
   try {
-    const found = await systemForBook(c.env.DB, key, owner(c));
-    if (found === null) return failedPreview(404);
+    const found = await book(c, { versions: false });
+    if (found instanceof Response) return failedPreview(found.status === 503 ? 503 : 404);
     const s = found.system;
     const live = await loadLive(c.env.DB, s.id);
     const comp = live.components.find((x) => x.name === name);

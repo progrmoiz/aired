@@ -3,7 +3,7 @@ import { ALWAYS_KEEP, MOST_VERSIONS, PRUNE_BATCH, VERSION_LIMITS } from "./versi
 import { cleanMessage } from "./version-diff.ts";
 import { parseComponents, parseTokens, type Component, type SystemTokens } from "./design-system.ts";
 import { LOGO_EXT, type LogoRef, type LogoType } from "./brand-kit.ts";
-import type { KitOwner } from "./brand-store.ts";
+import { ownerCol, ownerVal, planIdOf, type KitOwner } from "./kit-owner.ts";
 
 /**
  * Design system history: D1 `design_system_versions` (migration 0051) and
@@ -90,7 +90,8 @@ export type SystemVersion = {
 
 type VersionRow = {
   system_id: string;
-  owner_id: number;
+  owner_id: number | null;
+  workspace_id: string | null;
   n: number;
   current: number;
   snapshot: string | null;
@@ -107,8 +108,8 @@ type VersionRow = {
   keep_until: number | null;
 };
 
-const LIST_COLS = "system_id, owner_id, n, current, NULL AS snapshot, object_key, size, hash, files, message, summary, by_name, via, restored_from, created_at, keep_until";
-const FULL_COLS = "system_id, owner_id, n, current, snapshot, object_key, size, hash, files, message, summary, by_name, via, restored_from, created_at, keep_until";
+const LIST_COLS = "system_id, owner_id, workspace_id, n, current, NULL AS snapshot, object_key, size, hash, files, message, summary, by_name, via, restored_from, created_at, keep_until";
+const FULL_COLS = "system_id, owner_id, workspace_id, n, current, snapshot, object_key, size, hash, files, message, summary, by_name, via, restored_from, created_at, keep_until";
 
 type Env = { DB: D1Database; PAGES_BUCKET: R2Bucket };
 type PlanEnv = Env & EntitlementsEnv;
@@ -329,7 +330,7 @@ async function rowSnapshot(env: Env, r: VersionRow): Promise<Snapshot | null> {
 /** Plan of the owner, for retention. */
 async function planOf(env: PlanEnv, owner: KitOwner): Promise<"free" | "pro"> {
   try {
-    return (await getEntitlements(env, owner.id)).paid ? "pro" : "free";
+    return (await getEntitlements(env, planIdOf(owner))).paid ? "pro" : "free";
   } catch {
     return "free";
   }
@@ -339,6 +340,31 @@ async function planOf(env: PlanEnv, owner: KitOwner): Promise<"free" | "pro"> {
 export type ExtrasRestorer = (env: PlanEnv, owner: KitOwner, systemId: string, value: unknown) => Promise<void>;
 /** Restorers by extras entry name; other features add theirs when their module loads. */
 export const extrasRestorers = new Map<string, ExtrasRestorer>();
+
+/**
+ * Providers by extras entry name: a feature's part of a snapshot as the
+ * system has it now (null: nothing). recordSystemVersion asks each one on
+ * every change, so a version always lists what the system held then, even
+ * when the change was to something else (tokens, a logo).
+ */
+export type ExtrasProvider = (db: D1Database, systemId: string) => Promise<unknown | null>;
+export const extrasProviders = new Map<string, ExtrasProvider>();
+
+/**
+ * Bytes another feature keeps in R2 for a system, which versions may list
+ * (extras `keys`). `live` says which of some keys a live row still points
+ * at. Version pruning deletes a dropped version's keys that no other
+ * version and no live row needs; the housekeeping sweep (sweepOrphanKeys)
+ * finds keys under `root` that nothing lists at all.
+ */
+export type KeyOwner = {
+  /** The R2 prefix every such key starts with, e.g. "ds/". */
+  root: string;
+  /** The system a key belongs to, or null when it isn't one of these. */
+  systemOf: (key: string) => string | null;
+  live: (db: D1Database, systemId: string, keys: readonly string[]) => Promise<Set<string>>;
+};
+export const keyOwners: KeyOwner[] = [];
 
 export type RecordOpts = {
   /** This feature's part of the snapshot, by name; merged over the previous version's (null removes one). */
@@ -363,15 +389,24 @@ export async function recordSystemVersion(
   opts: RecordOpts = {},
 ): Promise<{ n: number; created: boolean } | null> {
   const now = opts.now ?? Date.now();
+  const col = ownerCol(owner);
+  const val = ownerVal(owner);
   const row = await env.DB
-    .prepare("SELECT id, owner_id, slug, name, tokens, readme, components, logo_light, logo_dark, share, editing FROM brand_kits WHERE id = ? AND owner_id = ?")
-    .bind(systemId, owner.id)
+    .prepare(`SELECT id, owner_id, slug, name, tokens, readme, components, logo_light, logo_dark, share, editing FROM brand_kits WHERE id = ? AND ${col} = ?`)
+    .bind(systemId, val)
     .first<KitRow>();
   if (row === null) return null;
   const prevRow = await currentRow(env.DB, systemId);
   const prev = prevRow === null ? null : await rowSnapshot(env, prevRow);
   const extras: Record<string, unknown> = opts.replaceExtras === true ? {} : { ...(prev?.extras ?? {}) };
   for (const [k, v] of Object.entries(opts.extras ?? {})) {
+    if (v === null || v === undefined) delete extras[k];
+    else extras[k] = v;
+  }
+  // Each feature's part as the system holds it now (files, components …), unless the caller sent it.
+  for (const [k, provide] of extrasProviders) {
+    if (opts.extras !== undefined && k in opts.extras) continue;
+    const v = await provide(env.DB, systemId);
     if (v === null || v === undefined) delete extras[k];
     else extras[k] = v;
   }
@@ -405,16 +440,16 @@ export async function recordSystemVersion(
   for (let attempt = 0; attempt < 3 && n === null; attempt++) {
     try {
       const [, inserted] = await db.batch([
-        db.prepare("UPDATE design_system_versions SET current = 0, keep_until = ? WHERE system_id = ? AND owner_id = ? AND current = 1").bind(keepUntil, systemId, owner.id),
+        db.prepare(`UPDATE design_system_versions SET current = 0, keep_until = ? WHERE system_id = ? AND ${col} = ? AND current = 1`).bind(keepUntil, systemId, val),
         db
           .prepare(
-            `INSERT INTO design_system_versions (system_id, owner_id, n, current, snapshot, object_key, size, hash, files, message, summary, by_user_id, by_name, via, restored_from, created_at)
-             SELECT k.id, k.owner_id, (SELECT COALESCE(MAX(n), 0) + 1 FROM design_system_versions WHERE system_id = ?), 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-             FROM brand_kits k WHERE k.id = ? AND k.owner_id = ?
+            `INSERT INTO design_system_versions (system_id, owner_id, workspace_id, n, current, snapshot, object_key, size, hash, files, message, summary, by_user_id, by_name, via, restored_from, created_at)
+             SELECT k.id, k.owner_id, k.workspace_id, (SELECT COALESCE(MAX(n), 0) + 1 FROM design_system_versions WHERE system_id = ?), 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+             FROM brand_kits k WHERE k.id = ? AND k.${col} = ?
              RETURNING n`,
           )
-          .bind(systemId, big ? null : text, objectKey, text.length, hash, JSON.stringify(files), meta.message, summary, meta.byUserId, meta.byName, meta.via, meta.restoredFrom ?? null, now, systemId, owner.id),
-        db.prepare("UPDATE brand_kits SET last_change = ? WHERE id = ? AND owner_id = ?").bind(JSON.stringify(stamp), systemId, owner.id),
+          .bind(systemId, big ? null : text, objectKey, text.length, hash, JSON.stringify(files), meta.message, summary, meta.byUserId, meta.byName, meta.via, meta.restoredFrom ?? null, now, systemId, val),
+        db.prepare(`UPDATE brand_kits SET last_change = ? WHERE id = ? AND ${col} = ?`).bind(JSON.stringify(stamp), systemId, val),
       ]);
       const got = (inserted?.results?.[0] as { n?: number } | undefined)?.n;
       if (got === undefined) {
@@ -460,8 +495,8 @@ export async function recordSafely(env: PlanEnv, owner: KitOwner, systemId: stri
 /** A system's versions, newest first. */
 export async function listSystemVersions(db: D1Database, owner: KitOwner, systemId: string): Promise<SystemVersion[]> {
   const { results } = await db
-    .prepare(`SELECT ${LIST_COLS} FROM design_system_versions WHERE system_id = ? AND owner_id = ? ORDER BY n DESC LIMIT 200`)
-    .bind(systemId, owner.id)
+    .prepare(`SELECT ${LIST_COLS} FROM design_system_versions WHERE system_id = ? AND ${ownerCol(owner)} = ? ORDER BY n DESC LIMIT 200`)
+    .bind(systemId, ownerVal(owner))
     .all<VersionRow>();
   return results.map(fromRow);
 }
@@ -469,7 +504,7 @@ export async function listSystemVersions(db: D1Database, owner: KitOwner, system
 /** One version and its snapshot, or null (not the owner's, gone, or its snapshot can't be read). */
 export async function getSystemVersion(env: Env, owner: KitOwner, systemId: string, n: number): Promise<{ version: SystemVersion; snapshot: Snapshot } | null> {
   if (!Number.isSafeInteger(n) || n < 1) return null;
-  const r = await env.DB.prepare(`SELECT ${FULL_COLS} FROM design_system_versions WHERE system_id = ? AND owner_id = ? AND n = ?`).bind(systemId, owner.id, n).first<VersionRow>();
+  const r = await env.DB.prepare(`SELECT ${FULL_COLS} FROM design_system_versions WHERE system_id = ? AND ${ownerCol(owner)} = ? AND n = ?`).bind(systemId, ownerVal(owner), n).first<VersionRow>();
   if (r === null) return null;
   const snapshot = await rowSnapshot(env, r);
   return snapshot === null ? null : { version: fromRow(r), snapshot };
@@ -478,15 +513,15 @@ export async function getSystemVersion(env: Env, owner: KitOwner, systemId: stri
 /** The version kept just before n (the newest with a smaller number), or null. */
 export async function previousSystemVersion(env: Env, owner: KitOwner, systemId: string, n: number): Promise<{ version: SystemVersion; snapshot: Snapshot } | null> {
   const r = await env.DB
-    .prepare(`SELECT n FROM design_system_versions WHERE system_id = ? AND owner_id = ? AND n < ? ORDER BY n DESC LIMIT 1`)
-    .bind(systemId, owner.id, n)
+    .prepare(`SELECT n FROM design_system_versions WHERE system_id = ? AND ${ownerCol(owner)} = ? AND n < ? ORDER BY n DESC LIMIT 1`)
+    .bind(systemId, ownerVal(owner), n)
     .first<{ n: number }>();
   return r === null ? null : getSystemVersion(env, owner, systemId, Number(r.n));
 }
 
 /** The live version's number, or null before the first one. */
 export async function currentVersionNumber(db: D1Database, owner: KitOwner, systemId: string): Promise<number | null> {
-  const r = await db.prepare("SELECT n FROM design_system_versions WHERE system_id = ? AND owner_id = ? AND current = 1").bind(systemId, owner.id).first<{ n: number }>();
+  const r = await db.prepare(`SELECT n FROM design_system_versions WHERE system_id = ? AND ${ownerCol(owner)} = ? AND current = 1`).bind(systemId, ownerVal(owner)).first<{ n: number }>();
   return r === null ? null : Number(r.n);
 }
 
@@ -499,7 +534,7 @@ export async function snapshotLogoBytes(env: Env, systemId: string, ref: LogoRef
 
 /** Every R2 key the owner's versions of a system hold (logo copies and extras keys). */
 export async function keysHeldByVersions(db: D1Database, owner: KitOwner, systemId: string): Promise<Set<string>> {
-  const { results } = await db.prepare("SELECT files FROM design_system_versions WHERE system_id = ? AND owner_id = ?").bind(systemId, owner.id).all<{ files: string | null }>();
+  const { results } = await db.prepare(`SELECT files FROM design_system_versions WHERE system_id = ? AND ${ownerCol(owner)} = ?`).bind(systemId, ownerVal(owner)).all<{ files: string | null }>();
   const out = new Set<string>();
   for (const r of results) for (const k of parseFiles(r.files)) out.add(k);
   return out;
@@ -517,13 +552,14 @@ function parseFiles(json: string | null): string[] {
 
 // --- Removing -----------------------------------------------------------------------------
 
-type DropRow = { system_id: string; owner_id: number; n: number; object_key: string | null; files: string | null };
-const DROP_COLS = "system_id, owner_id, n, object_key, files";
+type DropRow = { system_id: string; n: number; object_key: string | null; files: string | null };
+const DROP_COLS = "system_id, n, object_key, files";
 
 /**
  * Delete these versions: first the R2 objects only they held (under the
- * system's history prefix; extras keys belong to their feature), then the
- * rows. Rows whose files couldn't go stay, for the next try.
+ * system's history prefix, and other features' keys that no remaining
+ * version or live row needs: keyOwners), then the rows. Rows whose files
+ * couldn't go stay, for the next try.
  */
 async function dropRows(env: Env, rows: DropRow[]): Promise<number> {
   if (rows.length === 0) return 0;
@@ -540,6 +576,15 @@ async function dropRows(env: Env, rows: DropRow[]): Promise<number> {
       if (r.object_key !== null && r.object_key.startsWith(prefix)) keys.add(r.object_key);
       for (const k of parseFiles(r.files)) if (k.startsWith(prefix) && !held.has(k)) keys.add(k);
     }
+    // Other features' keys only these versions listed: gone too, unless a live row still points at them.
+    const extra = new Set<string>();
+    for (const r of list) for (const k of parseFiles(r.files)) if (!k.startsWith(prefix) && !held.has(k)) extra.add(k);
+    for (const owner of keyOwners) {
+      const mine = [...extra].filter((k) => k.startsWith(owner.root) && owner.systemOf(k) === systemId);
+      if (mine.length === 0) continue;
+      const live = await owner.live(env.DB, systemId, mine);
+      for (const k of mine) if (!live.has(k)) keys.add(k);
+    }
     const all = [...keys];
     for (let i = 0; i < all.length; i += 1000) await env.PAGES_BUCKET.delete(all.slice(i, i + 1000));
     for (let i = 0; i < list.length; i += 50) {
@@ -552,8 +597,8 @@ async function dropRows(env: Env, rows: DropRow[]): Promise<number> {
 /** Keep only the newest `keep` earlier versions of a system (its plan's count, after every change). */
 export async function trimSystemVersions(env: Env, owner: KitOwner, systemId: string, keep: number): Promise<number> {
   const { results } = await env.DB
-    .prepare(`SELECT ${DROP_COLS} FROM design_system_versions WHERE system_id = ? AND owner_id = ? AND current = 0 ORDER BY n DESC LIMIT -1 OFFSET ?`)
-    .bind(systemId, owner.id, keep)
+    .prepare(`SELECT ${DROP_COLS} FROM design_system_versions WHERE system_id = ? AND ${ownerCol(owner)} = ? AND current = 0 ORDER BY n DESC LIMIT -1 OFFSET ?`)
+    .bind(systemId, ownerVal(owner), keep)
     .all<DropRow>();
   return dropRows(env, results);
 }
@@ -571,17 +616,17 @@ async function sweepPrefix(bucket: R2Bucket, prefix: string): Promise<void> {
 
 /** A deleted system's history: its R2 objects, then its rows. */
 export async function deleteSystemVersions(env: Env, owner: KitOwner, systemId: string): Promise<void> {
-  const { results } = await env.DB.prepare(`SELECT ${DROP_COLS} FROM design_system_versions WHERE system_id = ? AND owner_id = ?`).bind(systemId, owner.id).all<DropRow>();
+  const { results } = await env.DB.prepare(`SELECT ${DROP_COLS} FROM design_system_versions WHERE system_id = ? AND ${ownerCol(owner)} = ?`).bind(systemId, ownerVal(owner)).all<DropRow>();
   const prefix = dsVersionsPrefix(systemId);
   const keys = [...new Set(results.flatMap((r) => [r.object_key, ...parseFiles(r.files)]).filter((k): k is string => typeof k === "string" && k.startsWith(prefix)))];
   for (let i = 0; i < keys.length; i += 1000) await env.PAGES_BUCKET.delete(keys.slice(i, i + 1000));
   await sweepPrefix(env.PAGES_BUCKET, prefix);
-  await env.DB.prepare("DELETE FROM design_system_versions WHERE system_id = ? AND owner_id = ?").bind(systemId, owner.id).run();
+  await env.DB.prepare(`DELETE FROM design_system_versions WHERE system_id = ? AND ${ownerCol(owner)} = ?`).bind(systemId, ownerVal(owner)).run();
 }
 
 /** A deleted account's history, every system. */
 export async function deleteOwnerVersions(env: Env, owner: KitOwner): Promise<void> {
-  const { results } = await env.DB.prepare("SELECT DISTINCT system_id FROM design_system_versions WHERE owner_id = ?").bind(owner.id).all<{ system_id: string }>();
+  const { results } = await env.DB.prepare(`SELECT DISTINCT system_id FROM design_system_versions WHERE ${ownerCol(owner)} = ?`).bind(ownerVal(owner)).all<{ system_id: string }>();
   for (const r of results) await deleteSystemVersions(env, owner, r.system_id);
 }
 
@@ -596,8 +641,8 @@ export async function pruneSystemVersions(env: Env, now: number): Promise<{ gone
   const goneRows = (
     await db
       .prepare(
-        `SELECT v.system_id, v.owner_id, v.n, v.object_key, v.files FROM design_system_versions v
-         LEFT JOIN brand_kits k ON k.id = v.system_id AND k.owner_id = v.owner_id
+        `SELECT v.system_id, v.n, v.object_key, v.files FROM design_system_versions v
+         LEFT JOIN brand_kits k ON k.id = v.system_id AND k.owner_id IS v.owner_id AND k.workspace_id IS v.workspace_id
          WHERE k.id IS NULL LIMIT ?`,
       )
       .bind(PRUNE_BATCH)
@@ -631,6 +676,48 @@ export async function pruneSystemVersions(env: Env, now: number): Promise<{ gone
     ).results,
   );
   return { gone, old, over };
+}
+
+/** How many R2 objects one sweep looks at, per feature. */
+export const SWEEP_BATCH = 500;
+/** Objects younger than this are never swept: an upload may still be writing its row. */
+export const SWEEP_MIN_AGE_MS = 6 * 3_600_000;
+
+/**
+ * Hourly housekeeping (index.ts): delete R2 objects under each feature's
+ * root (keyOwners) that no live row and no version lists, older than
+ * SWEEP_MIN_AGE_MS. Bounded: SWEEP_BATCH objects per feature per run, going
+ * on from where the last run stopped (the cursor kept in `kv`).
+ */
+export async function sweepOrphanKeys(env: Env & { PAGES_KV?: KVNamespace }, now: number): Promise<number> {
+  let deleted = 0;
+  for (const owner of keyOwners) {
+    const cursorKey = `dssweep:${owner.root}`;
+    const cursor = (await env.PAGES_KV?.get(cursorKey).catch(() => null)) ?? undefined;
+    const list = await env.PAGES_BUCKET.list({ prefix: owner.root, limit: SWEEP_BATCH, ...(cursor ? { cursor } : {}) });
+    const bySystem = new Map<string, string[]>();
+    for (const o of list.objects) {
+      if (now - o.uploaded.getTime() < SWEEP_MIN_AGE_MS) continue;
+      const id = owner.systemOf(o.key);
+      if (id !== null) bySystem.set(id, [...(bySystem.get(id) ?? []), o.key]);
+    }
+    const gone: string[] = [];
+    for (const [systemId, keys] of bySystem) {
+      const held = new Set<string>();
+      const { results } = await env.DB.prepare("SELECT files FROM design_system_versions WHERE system_id = ?").bind(systemId).all<{ files: string | null }>();
+      for (const r of results) for (const k of parseFiles(r.files)) held.add(k);
+      const live = await owner.live(env.DB, systemId, keys.filter((k) => !held.has(k)));
+      for (const k of keys) if (!held.has(k) && !live.has(k)) gone.push(k);
+    }
+    for (let i = 0; i < gone.length; i += 1000) await env.PAGES_BUCKET.delete(gone.slice(i, i + 1000));
+    deleted += gone.length;
+    const next = list.truncated ? (list as { cursor?: string }).cursor : undefined;
+    if (env.PAGES_KV !== undefined) {
+      if (next !== undefined) await env.PAGES_KV.put(cursorKey, next, { expirationTtl: 7 * 86_400 }).catch(() => {});
+      else await env.PAGES_KV.delete(cursorKey).catch(() => {});
+    }
+  }
+  return deleted;
 }
 
 // --- What changed -------------------------------------------------------------------------

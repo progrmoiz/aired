@@ -429,12 +429,12 @@ test("recordSystemVersion: extras merge over the previous version's, their keys 
   const owner = { kind: "user" as const, id: OWNER };
   const sysId = (await s.req(OWNER, "GET", "/api/design-systems/acme")).body.system.id as string;
   const meta = { byUserId: OWNER, byName: "u7", via: "API", message: null };
-  const a = await V.recordSystemVersion(s.env as never, owner, sysId, meta, { extras: { files: { manifest: ["a.png"], keys: ["ds-files/x/a"] } } });
+  const a = await V.recordSystemVersion(s.env as never, owner, sysId, meta, { extras: { alpha: { manifest: ["a.png"], keys: ["ds-files/x/a"] } } });
   assert.deepEqual(a, { n: 2, created: true });
-  const b = await V.recordSystemVersion(s.env as never, owner, sysId, meta, { extras: { bundle: { keys: ["ds-bundle/x/1"] } } });
+  const b = await V.recordSystemVersion(s.env as never, owner, sysId, meta, { extras: { beta: { keys: ["ds-bundle/x/1"] } } });
   assert.deepEqual(b, { n: 3, created: true });
   const v3 = await V.getSystemVersion(s.env as never, owner, sysId, 3);
-  assert.deepEqual(Object.keys(v3!.snapshot.extras).sort(), ["bundle", "files"]);
+  assert.deepEqual(Object.keys(v3!.snapshot.extras).sort(), ["alpha", "beta"]);
   assert.deepEqual([...(await V.keysHeldByVersions(s.env.DB as never, owner, sysId))].sort(), ["ds-bundle/x/1", "ds-files/x/a"]);
   assert.equal(await V.recordSystemVersion(s.env as never, { kind: "user", id: OTHER }, sysId, meta), null);
   assert.equal(await V.recordSystemVersion(s.env as never, owner, "nope", meta), null);

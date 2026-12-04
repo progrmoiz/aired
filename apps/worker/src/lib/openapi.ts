@@ -991,6 +991,14 @@ const DS_COMPONENT_OPERATIONS: Record<string, Op> = {
     ok: { description: "The components after the change.", schema: { ...DS_LIVE, properties: { ...(DS_LIVE.properties as Record<string, Schema>), warnings: arr(str()) } } },
     errors: [400, 401, 404, 413, 429, 503],
   },
+  "POST /api/design-systems/:slug/components/key": {
+    summary: "Make a new components link",
+    description: "Gives the system's components a new key: components.js and components.css links made with the old one stop working at once. Pages published with brand get the new link when published again. Also happens when the system's sharing turns private. Needs edit.",
+    tags: ["Design systems"],
+    auth: BRAND_AUTH,
+    ok: { description: "The new loader links.", schema: obj({ ok: bool(), loader: nullable(looseObject("js, css, element, head_html, note")) }, ["ok"]) },
+    errors: [401, 403, 404, 429, 503],
+  },
   "DELETE /api/design-systems/:slug/components/bundle": {
     summary: "Remove the components bundle",
     description: "Deletes bundle.js, bundle.css and index.d.ts. Components stay, but have nothing to draw until a new bundle comes.",

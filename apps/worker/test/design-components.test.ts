@@ -8,6 +8,7 @@ import { assertLinear, fastEnough, repeatTo } from "./helpers/growth.ts";
 const L = await import("../src/lib/design-components.ts");
 const Z = await import("../src/lib/design-zip.ts");
 const S = await import("../src/lib/brand-store.ts");
+const V = await import("../src/lib/ds-versions.ts");
 const D = await import("../src/lib/design-system.ts");
 const { createAiredMcpServer } = await import("../src/routes/mcp.ts");
 const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -293,10 +294,10 @@ test("bundle and components: saved by the owner only, files in R2 by content has
   assert.equal(keys.length, 4, keys.join(" "));
   assert.ok(keys.every((k) => /\/[0-9a-f]{64}\.(js|css|d\.ts|html)$/.test(k)));
 
-  // Replacing a file drops the old one; leaving a field out keeps it.
+  // Replacing a file keeps the old one while a version lists it; leaving a field out keeps it.
   await s.req(OWNER, "PUT", "/api/design-systems/acme/components/bundle", { css: ".x{}" });
   const after = [...s.r2.m.keys()].filter((k) => k.startsWith(`design/${system.id}/components/`));
-  assert.equal(after.length, 4);
+  assert.equal(after.length, 5, "the old bundle.css is kept for history");
   assert.ok(after.some((k) => k.endsWith(".js")), "bundle.js stayed");
 
   // The other account can't see or change any of it.
@@ -337,9 +338,12 @@ test("bundle and components: saved by the owner only, files in R2 by content has
   assert.equal((await s.req(OTHER, "GET", "/api/design-systems/acme/components/Button")).status, 404);
   assert.equal((await s.req(OWNER, "GET", "/api/design-systems/acme/components/Nope")).status, 404);
 
-  // Removing a component removes its preview file.
+  // Removing a component keeps its preview file while a version lists it; pruning those versions removes it.
   assert.equal((await s.req(OWNER, "DELETE", "/api/design-systems/acme/components/Button")).body.kind, "live");
+  assert.equal([...s.r2.m.keys()].filter((k) => k.endsWith(".html")).length, 1);
+  await V.trimSystemVersions(s.env as never, { kind: "user", id: OWNER }, system.id, 0);
   assert.equal([...s.r2.m.keys()].filter((k) => k.endsWith(".html")).length, 0);
+  assert.equal([...s.r2.m.keys()].filter((k) => k.startsWith(`design/${system.id}/components/`)).length, 3, "the live bundle's three files stay");
 });
 
 test("a preview runs only sandboxed: allow-scripts without same-origin, a nonce, files by a key that needs no cookie", async () => {

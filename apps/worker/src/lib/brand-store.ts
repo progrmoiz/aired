@@ -23,6 +23,7 @@ import {
 import { deleteOwnerVersions, deleteSystemVersions, parseEditing, parseLastChange, type Editing, type LastChange } from "./ds-versions.ts";
 import { deleteOwnerFiles, deleteSystemFiles } from "./ds-files.ts";
 import { deleteLive, deleteOwnerLive } from "./design-components-store.ts";
+import { ownerCol, ownerOfRow, ownerTag, ownerVal, sameOwner, type KitOwner } from "./kit-owner.ts";
 
 /**
  * Design systems in storage: rows in D1 `brand_kits` (migrations 0032 and
@@ -45,22 +46,13 @@ import { deleteLive, deleteOwnerLive } from "./design-components-store.ts";
  * a publish names a system.
  */
 
-export type KitOwner = { kind: "user"; id: number } | { kind: "workspace"; id: number };
+export type { KitOwner } from "./kit-owner.ts";
+export { ownerCol, ownerVal, sameOwner } from "./kit-owner.ts";
 /**
  * private: the owner (a team's members); people: also those invited by
  * email (lib/design-people.ts); link: also anyone with the share link.
  */
 export type Share = "private" | "people" | "link";
-
-/** The column that holds this owner, and the value it holds (workspace ids are stored as text). */
-export const ownerCol = (o: KitOwner): "owner_id" | "workspace_id" => (o.kind === "user" ? "owner_id" : "workspace_id");
-export const ownerVal = (o: KitOwner): number | string => (o.kind === "user" ? o.id : String(o.id));
-/** The owner a stored row belongs to. */
-function ownerOfRow(r: { owner_id: number | null; workspace_id: string | null }): KitOwner {
-  if (r.owner_id !== null) return { kind: "user", id: r.owner_id };
-  return { kind: "workspace", id: Number(r.workspace_id) };
-}
-export const sameOwner = (a: KitOwner, b: KitOwner): boolean => a.kind === b.kind && a.id === b.id;
 
 /** A design system as the routes see it. */
 export type DesignSystem = {
@@ -389,7 +381,7 @@ export async function deleteSystem(env: Env, owner: KitOwner, id: string): Promi
   // Its history goes too; housekeeping retries a failure (lib/ds-versions.ts).
   await deleteSystemVersions(env, owner, id).catch((err) => console.error({ event: "ds_versions_delete_failed", system: id, error: String(err) }));
   // The system's file store (lib/ds-files.ts): assets, fonts, cover, sections.
-  await deleteSystemFiles(env, owner.id, id);
+  await deleteSystemFiles(env, owner, id);
   // Its live components, bundle and their files (lib/design-components-store.ts).
   await deleteLive(env, owner, id).catch((err) => console.error({ event: "design_components_delete_failed", system: id, error: String(err) }));
   if (s.isDefault && !(await noDefaultChosen(env.DB, owner))) {
@@ -442,7 +434,7 @@ export async function saveLogo(
     const old = s.logo[variant];
     const ref: LogoRef = { key: `brand/${s.id}/${variant}-${hash}.${LOGO_EXT[logo.type]}`, type: logo.type, bytes: logo.bytes.length, hash, width: logo.width, height: logo.height };
     if (old !== null && old.key === ref.key) return s;
-    await env.PAGES_BUCKET.put(ref.key, logo.bytes, { httpMetadata: { contentType: logo.type }, customMetadata: { owner: owner.kind === "user" ? String(owner.id) : `ws_${owner.id}` } });
+    await env.PAGES_BUCKET.put(ref.key, logo.bytes, { httpMetadata: { contentType: logo.type }, customMetadata: { owner: ownerTag(owner) } });
     let changed: number;
     try {
       const r = await env.DB.prepare(`UPDATE brand_kits SET ${column} = ?, updated_at = ? WHERE id = ? AND ${ownerCol(owner)} = ? AND coalesce(json_extract(${column}, '$.key'), '') = ?`)
@@ -495,7 +487,7 @@ export async function deleteOwnerKits(env: Env, owner: KitOwner): Promise<void> 
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys);
   // Their history, rows and files (lib/ds-versions.ts).
   await deleteOwnerVersions(env, owner);
-  await deleteOwnerFiles(env, owner.id);
+  await deleteOwnerFiles(env, owner);
   // Live components, bundles and their files (lib/design-components-store.ts).
   await deleteOwnerLive(env, owner);
 }

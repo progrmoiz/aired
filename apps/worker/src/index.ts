@@ -2,7 +2,7 @@ import { Hono, type Context, type Next } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppBindings } from "./types.js";
 import { pruneVersions } from "./lib/page-versions.ts";
-import { pruneSystemVersions } from "./lib/ds-versions.ts";
+import { pruneSystemVersions, sweepOrphanKeys } from "./lib/ds-versions.ts";
 import { collect } from "./routes/collect.ts";
 import { dataPanel } from "./routes/data-panel.ts";
 import { sourceConnect } from "./routes/source-connect.ts";
@@ -480,7 +480,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
     log("error", "book_views_prune_failed", { err: String(err) });
     return 0;
   });
-  log("info", "housekeeping", { dsVersions, bookViewRows, alerts, closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
+  // Design system files and component files nothing lists any more, a bounded batch a run (lib/ds-versions.ts).
+  const dsOrphans = await sweepOrphanKeys(env, now).catch((err) => {
+    log("error", "ds_orphans_sweep_failed", { err: String(err) });
+    return null;
+  });
+  log("info", "housekeeping", { dsVersions, dsOrphans, bookViewRows, alerts, closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
 }
 
 /**

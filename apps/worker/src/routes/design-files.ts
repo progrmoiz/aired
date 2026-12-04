@@ -4,10 +4,14 @@ import { apiError } from "../lib/errors.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { rateLimit } from "../middleware/rate-limit.js";
 import { TIERS } from "../lib/rate-limit-tiers.ts";
-import { loadUserRecord } from "../lib/user-record.ts";
 import { getEntitlements, planLimitError, billingEnabled } from "../lib/entitlements.js";
 import { DESIGN_SYSTEM_LIMITS, type DesignFileLimits } from "../lib/design-limits.ts";
-import { deleteOwnerKits, getSystem, systemForBook, type DesignSystem, type KitOwner } from "../lib/brand-store.ts";
+import { type DesignSystem, type KitOwner } from "../lib/brand-store.ts";
+import { planIdOf } from "../lib/kit-owner.ts";
+import { levelAtLeast, type SystemLevel } from "../lib/design-people.ts";
+import { codeModeRefusal, getSystemVersion, recordSafely, type ChangeMeta } from "../lib/ds-versions.ts";
+import { accountExists, actor, book, gone, signIn, target } from "./design-target.ts";
+import { changeOf, keptInCode } from "./design-systems.ts";
 import { tokensCss } from "../lib/design-system.ts";
 import {
   FILE_KINDS,
@@ -23,6 +27,8 @@ import {
   decodeUrlPath,
   deleteFile,
   dropOtherCovers,
+  filesExtras,
+  versionFiles,
   fileOut,
   fontFaceCss,
   getFile,
@@ -79,26 +85,37 @@ type C = Context<AppBindings>;
 const UNAVAILABLE = "Could not reach the design system store. Please try again.";
 const BOOK_KEY = /^[A-Za-z0-9]{8,32}$/;
 
-const owner = (c: C): KitOwner | null => {
-  const u = c.get("user");
-  return u === null || u === undefined ? null : { kind: "user", id: u.id };
-};
-const signIn = (c: C) => apiError(c, 401, "unauthorized", "Sign in to use design systems: they belong to an aired account.");
-const accountExists = async (c: C, o: KitOwner): Promise<boolean> => (await loadUserRecord(c.env.PAGES_KV, o.id)) !== null;
-const gone = async (c: C, o: KitOwner): Promise<Response> => {
-  await deleteOwnerKits(c.env, o).catch((err) => console.error("design system cleanup after account deletion failed", err));
-  return signIn(c);
-};
-
 async function limitsFor(c: C, o: KitOwner): Promise<DesignFileLimits> {
-  return (await getEntitlements(c.env, o.id)).designSystems.files ?? DESIGN_SYSTEM_LIMITS.free.files;
+  return (await getEntitlements(c.env, planIdOf(o))).designSystems.files ?? DESIGN_SYSTEM_LIMITS.free.files;
 }
 
-async function mine(c: C, o: KitOwner): Promise<DesignSystem | Response> {
-  const slug = c.req.param("slug") ?? "";
-  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(slug)) return apiError(c, 404, "not_found", "No design system by that name.");
-  const s = await getSystem(c.env.DB, o, slug);
-  return s ?? apiError(c, 404, "not_found", `You have no design system called "${slug}".`);
+/** The system the path names and the caller's level (routes/design-target.ts): read needs view, changes edit. */
+async function system(c: C, need: SystemLevel): Promise<{ s: DesignSystem; o: KitOwner } | Response> {
+  const a = await actor(c);
+  if (a instanceof Response) return a;
+  const t = await target(c, a, need);
+  return t instanceof Response ? t : { s: t.system, o: t.owner };
+}
+
+/** message, via and sync for a file change: the JSON body's, else the query's (?message=&via=&sync=1). */
+function changeBody(c: C, b: Record<string, unknown> | null): Record<string, unknown> {
+  const q = (k: string) => c.req.query(k);
+  return { message: b?.message ?? q("message"), via: b?.via ?? q("via"), sync: b?.sync ?? q("sync") };
+}
+
+/**
+ * A change to a system's files: refused while it's kept in code (unless
+ * sync), with who made it and how (routes/design-systems.ts changeOf).
+ */
+async function fileChange(c: C, s: DesignSystem, body: Record<string, unknown>): Promise<ChangeMeta | Response> {
+  const why = codeModeRefusal(s.editing, body.sync);
+  if (why !== null) return keptInCode(c, why);
+  return changeOf(c, body);
+}
+
+/** Record the change as a version, with the files as they are now (their keys are kept for history). */
+async function recordFiles(c: C, o: KitOwner, s: DesignSystem, change: ChangeMeta): Promise<void> {
+  await recordSafely(c.env, o, s.id, change, { extras: { files: await filesExtras(c.env.DB, s.id) } });
 }
 
 /** The stored path a URL names: everything after `/files/`, each segment decoded on its own. */
@@ -253,12 +270,11 @@ const notFound = () =>
 // --- The owner's API ---------------------------------------------------------------------------
 
 files.get("/api/design-systems/:slug/files", rateLimit(TIERS.design), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   c.header("Cache-Control", "private, no-store");
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    const t = await system(c, "view");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
     const origin = siteOrigin(c.env);
     const [v, usage, limits] = await Promise.all([loadStore(c.env, s, origin, false), usageOf(c.env.DB, s.id), limitsFor(c, o)]);
     return c.json({
@@ -274,13 +290,12 @@ files.get("/api/design-systems/:slug/files", rateLimit(TIERS.design), async (c) 
 });
 
 files.get("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_file_view), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const path = apiPath(c);
   if (path === null || !checkPath(path).ok) return apiError(c, 404, "not_found", "No file at that path.");
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    const t = await system(c, "view");
+    if (t instanceof Response) return t;
+    const { s } = t;
     const f = await getFile(c.env.DB, s.id, path);
     if (f === null) return apiError(c, 404, "not_found", `There's no file at ${path}.`);
     return await serveFile(c, f, { cache: "private, no-store" });
@@ -291,17 +306,21 @@ files.get("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_file_view)
 });
 
 files.put("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const tail = apiPath(c);
   if (tail === null || tail === "") return apiError(c, 400, "invalid_input", "Name the file in the URL: /api/design-systems/<slug>/files/assets/<Group>/<file>.", { field: "path" });
+  // Who may change it is checked first (an invited editor uploads to the owner's system, under the owner's plan).
+  const found = await system(c, "edit").catch((err) => { console.error("design system file target failed", err); return apiError(c, 503, "unavailable", UNAVAILABLE); });
+  if (found instanceof Response) return found;
+  const { s, o } = found;
   const limits = await limitsFor(c, o);
   const q = (k: string) => c.req.query(k);
   const fields: Record<string, unknown> = { group: q("group"), kind: q("kind"), family: q("family"), weight: q("weight"), style: q("style"), rights: q("rights") };
+  let jsonBody: Record<string, unknown> | null = null;
   let bytes: Uint8Array;
   if ((c.req.header("Content-Type") ?? "").toLowerCase().startsWith("application/json")) {
     const b = await readJson(c);
     if (b instanceof Response) return b;
+    jsonBody = b;
     for (const k of Object.keys(fields)) if (b[k] !== undefined) fields[k] = b[k];
     const decoded = typeof b.data === "string" ? bytesFromBase64(b.data, limits.fileBytes) : null;
     if (decoded === "too_big") return apiError(c, 413, "payload_too_large", `The file is over ${Math.round(limits.fileBytes / 1024 / 1024)} MB.`);
@@ -321,6 +340,8 @@ files.put("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), as
     return apiError(c, 400, "rights_required", "Confirm you have the right to use this font on the web: send rights=yes. Most font licences that allow web use say so; Google Fonts and other open fonts (OFL) do.", { field: "rights" });
   }
 
+  const change = await fileChange(c, s, changeBody(c, jsonBody));
+  if (change instanceof Response) return change;
   try {
     if (info.groupReadme) {
       // assets/<Group>/README.md is the group's usage notes, kept with the group.
@@ -328,10 +349,9 @@ files.put("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), as
       if (text === null) return apiError(c, 415, "unsupported_media_type", "A group's README is a UTF-8 Markdown file.");
       const readme = readmeText(text, limits.groupReadmeBytes);
       if (readme === "too_big") return apiError(c, 413, "payload_too_large", `A group's README can be at most ${limits.groupReadmeBytes / 1024} KB.`);
-      if (!(await accountExists(c, o))) return signIn(c);
-      const s = await mine(c, o);
-      if (s instanceof Response) return s;
-      await setGroupReadme(c.env, o.id, s.id, info.group!, readme);
+      if (!(await accountExists(c))) return signIn(c);
+      await setGroupReadme(c.env, o, s.id, info.group!, readme);
+      await recordFiles(c, o, s, change);
       return c.json({ path: info.path, size: bytes.length, type: "text/markdown", url: null, kind: "asset", group: info.group, group_readme: true });
     }
     const checked = await checkUpload(info, bytes, limits, { family: fields.family, weight: fields.weight, style: fields.style });
@@ -339,10 +359,8 @@ files.put("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), as
       const code = checked.status === 413 ? "payload_too_large" : checked.status === 415 ? "unsupported_media_type" : "invalid_input";
       return apiError(c, checked.status, code, checked.error);
     }
-    if (!(await accountExists(c, o))) return signIn(c);
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
-    const saved = await saveFile(c.env, o.id, s.id, { info, bytes: checked.bytes, type: checked.type, meta: checked.meta }, limits);
+    if (!(await accountExists(c))) return signIn(c);
+    const saved = await saveFile(c.env, o, s.id, { info, bytes: checked.bytes, type: checked.type, meta: checked.meta }, limits, Date.now(), c.get("user")?.id ?? null);
     if (!saved.ok) {
       if (saved.reason === "not_found") return apiError(c, 404, "not_found", "That design system is gone.");
       if (saved.reason === "case_taken") return apiError(c, 409, "path_taken", "A file with the same name in different capitals is already there. Rename one.", { field: "path" });
@@ -350,8 +368,9 @@ files.put("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), as
       if (saved.reason === "sections") return apiError(c, 409, "limit_reached", `A brand book can have ${limits.sections} extra sections.`);
       return planLimit(c, `That would take this design system over ${Math.round(limits.totalBytes / 1024 / 1024)} MB of files. Delete some first.`);
     }
-    if (info.kind === "cover") await dropOtherCovers(c.env, o.id, s.id, info.path);
-    if (!(await accountExists(c, o))) return gone(c, o);
+    if (info.kind === "cover") await dropOtherCovers(c.env, o, s.id, info.path);
+    await recordFiles(c, o, s, change);
+    if (!(await accountExists(c))) return gone(c, o);
     const share = s.share === "link" ? s.shareToken : null;
     return c.json(fileOut(siteOrigin(c.env), s.id, saved.file, share), saved.created ? 201 : 200);
   } catch (err) {
@@ -361,15 +380,16 @@ files.put("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), as
 });
 
 files.patch("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const path = apiPath(c);
   if (path === null || !checkPath(path).ok) return apiError(c, 404, "not_found", "No file at that path.");
   const b = await readJson(c);
   if (b instanceof Response) return b;
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
+    const change = await fileChange(c, s, changeBody(c, b));
+    if (change instanceof Response) return change;
     const f = await getFile(c.env.DB, s.id, path);
     if (f === null) return apiError(c, 404, "not_found", `There's no file at ${path}.`);
     let to: ReturnType<typeof checkPath> | undefined;
@@ -392,12 +412,13 @@ files.patch("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), 
       if (b.style !== undefined) { const v = cleanStyle(b.style); if (v === null) return apiError(c, 400, "invalid_input", "The style is normal or italic.", { field: "style" }); meta.style = v; }
     }
     if (to === undefined && meta === undefined) return apiError(c, 400, "invalid_input", "Nothing to change: send path, group, or a font's family, weight or style.");
-    const r = await changeFile(c.env, o.id, s.id, path, { ...(to !== undefined && to.ok ? { to } : {}), ...(meta !== undefined ? { meta } : {}) });
+    const r = await changeFile(c.env, o, s.id, path, { ...(to !== undefined && to.ok ? { to } : {}), ...(meta !== undefined ? { meta } : {}) });
     if (!r.ok) {
       if (r.reason === "taken") return apiError(c, 409, "path_taken", "There's already a file with that name there.", { field: "path" });
       if (r.reason === "bad_move") return apiError(c, 400, "invalid_input", r.error ?? "That move isn't possible.", { field: "path" });
       return apiError(c, 404, "not_found", `There's no file at ${path}.`);
     }
+    await recordFiles(c, o, s, change);
     return c.json(fileOut(siteOrigin(c.env), s.id, r.file, s.share === "link" ? s.shareToken : null));
   } catch (err) {
     console.error("design system file change failed", err);
@@ -406,20 +427,23 @@ files.patch("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), 
 });
 
 files.delete("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const path = apiPath(c);
   const info = path === null ? null : checkPath(path);
   if (path === null || info === null || !info.ok) return apiError(c, 404, "not_found", "No file at that path.");
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
+    const change = await fileChange(c, s, changeBody(c, null));
+    if (change instanceof Response) return change;
     if (info.groupReadme) {
-      await setGroupReadme(c.env, o.id, s.id, info.group!, null);
+      await setGroupReadme(c.env, o, s.id, info.group!, null);
+      await recordFiles(c, o, s, change);
       return c.json({ ok: true, deleted: path });
     }
-    const removed = await deleteFile(c.env, o.id, s.id, path);
+    const removed = await deleteFile(c.env, o, s.id, path);
     if (removed === null) return apiError(c, 404, "not_found", `There's no file at ${path}.`);
+    await recordFiles(c, o, s, change);
     return c.json({ ok: true, deleted: path });
   } catch (err) {
     console.error("design system file delete failed", err);
@@ -428,11 +452,12 @@ files.delete("/api/design-systems/:slug/files/*", rateLimit(TIERS.design_files),
 });
 
 files.patch("/api/design-systems/:slug/asset-groups", rateLimit(TIERS.design_files), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const b = await readJson(c);
   if (b instanceof Response) return b;
   if (!Array.isArray(b.groups)) return apiError(c, 400, "invalid_input", 'Send {"groups": [{"name": "Logos", "tile": "m", "readme": "…"}, …]}: the whole list, in order.', { field: "groups" });
+  const found = await system(c, "edit").catch((err) => { console.error("design system groups target failed", err); return apiError(c, 503, "unavailable", UNAVAILABLE); });
+  if (found instanceof Response) return found;
+  const { s, o } = found;
   const limits = await limitsFor(c, o);
   if (b.groups.length > limits.groups) return apiError(c, 400, "invalid_input", `A system can have ${limits.groups} asset groups.`, { field: "groups" });
   const out: GroupInput[] = [];
@@ -452,17 +477,18 @@ files.patch("/api/design-systems/:slug/asset-groups", rateLimit(TIERS.design_fil
     if (from === null) return apiError(c, 400, "invalid_input", `groups[${i}].from isn't a group's name.`, { field: "groups" });
     out.push({ name, tile, readme, ...(from !== undefined ? { from } : {}) });
   }
+  const change = await fileChange(c, s, changeBody(c, b));
+  if (change instanceof Response) return change;
   try {
-    if (!(await accountExists(c, o))) return signIn(c);
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
-    const r = await setGroups(c.env, o.id, s.id, out);
+    if (!(await accountExists(c))) return signIn(c);
+    const r = await setGroups(c.env, o, s.id, out);
     if (!r.ok) {
       if (r.reason === "taken") return apiError(c, 409, "path_taken", "Renaming that group would give two files the same name.", { field: "groups" });
       if (r.reason === "too_long") return apiError(c, 400, "invalid_input", "That name would make a file's path longer than 200 characters.", { field: "groups" });
       return apiError(c, 404, "not_found", "That design system is gone.");
     }
-    if (!(await accountExists(c, o))) return gone(c, o);
+    await recordFiles(c, o, s, change);
+    if (!(await accountExists(c))) return gone(c, o);
     const [list, groups] = await Promise.all([listFiles(c.env.DB, s.id), listGroups(c.env.DB, s.id)]);
     return c.json({ asset_groups: groupsInOrder(groups, list).map((g) => groupOut(g, list)) });
   } catch (err) {
@@ -472,17 +498,19 @@ files.patch("/api/design-systems/:slug/asset-groups", rateLimit(TIERS.design_fil
 });
 
 files.patch("/api/design-systems/:slug/sections", rateLimit(TIERS.design_files), async (c) => {
-  const o = owner(c);
-  if (o === null) return signIn(c);
   const b = await readJson(c);
   if (b instanceof Response) return b;
   if (!Array.isArray(b.order) || b.order.length > 100 || !b.order.every((p) => typeof p === "string")) {
     return apiError(c, 400, "invalid_input", 'Send {"order": ["sections/voice.md", "sections/logo-use.md", …]}.', { field: "order" });
   }
   try {
-    const s = await mine(c, o);
-    if (s instanceof Response) return s;
-    await orderSections(c.env, o.id, s.id, b.order as string[]);
+    const t = await system(c, "edit");
+    if (t instanceof Response) return t;
+    const { s, o } = t;
+    const change = await fileChange(c, s, changeBody(c, b));
+    if (change instanceof Response) return change;
+    await orderSections(c.env, o, s.id, b.order as string[]);
+    await recordFiles(c, o, s, change);
     const list = await listFiles(c.env.DB, s.id);
     const origin = siteOrigin(c.env);
     return c.json({ sections: list.filter((f) => f.kind === "section").sort((x, y) => x.position - y.position).map((f) => fileOut(origin, s.id, f)) });
@@ -494,15 +522,27 @@ files.patch("/api/design-systems/:slug/sections", rateLimit(TIERS.design_files),
 
 // --- Public reads ----------------------------------------------------------------------------
 
-/** A file under the brand book's key: the owner's own (by id, signed in) or anyone's while shared by link. */
+/**
+ * A file under the brand book's key, for anyone who may open the book
+ * (routes/design-target.ts book): by id for the owner, their team and the
+ * people it's shared with (signed in), by share token for anyone while
+ * shared by link. ?version=<n> serves that version's copy, for people who
+ * can edit the system (the book's version view).
+ */
 files.get("/ds/:key/files/*", rateLimit(TIERS.design_file_view), async (c) => {
   const key = c.req.param("key") ?? "";
   const path = bookPath(c);
   if (!BOOK_KEY.test(key) || path === null || !checkPath(path).ok) return notFound();
   try {
-    const found = await systemForBook(c.env.DB, key, owner(c));
-    if (found === null) return notFound();
-    const f = await getFile(c.env.DB, found.system.id, path);
+    const b = await book(c, { versions: false });
+    if (b instanceof Response) return b;
+    const vq = c.req.query("version");
+    let f: DsFile | null;
+    if (vq !== undefined) {
+      if (!levelAtLeast(b.level, "edit") || !/^[1-9][0-9]{0,8}$/.test(vq)) return notFound();
+      const got = await getSystemVersion(c.env, b.system.owner, b.system.id, Number(vq));
+      f = got === null ? null : (versionFiles(b.system.id, got.snapshot.extras).files.find((x) => x.path === path) ?? null);
+    } else f = await getFile(c.env.DB, b.system.id, path);
     if (f === null) return notFound();
     const fresh = c.req.query("v") === f.sha256.slice(0, 16);
     return await serveFile(c, f, { cache: fresh ? "private, max-age=3600" : "private, no-store" });

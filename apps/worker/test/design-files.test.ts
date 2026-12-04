@@ -6,6 +6,7 @@ import { fastEnough } from "./helpers/growth.ts";
 
 const F = await import("../src/lib/ds-files.ts");
 const Z = await import("../src/lib/design-zip.ts");
+const V = await import("../src/lib/ds-versions.ts");
 const { DESIGN_SYSTEM_LIMITS } = await import("../src/lib/design-limits.ts");
 const { bookHtml } = await import("../src/lib/design-book.ts");
 const { defaultTokens } = await import("../src/lib/design-system.ts");
@@ -231,7 +232,10 @@ test("upload, list, serve and delete: types fixed, nosniff, sandboxed, attachmen
   assert.equal(up.body.size, 33);
   assert.match(up.body.url, new RegExp(`^https://aired\\.test/ds/${sys.id}/files/assets/Brand%20marks/mark\\.png\\?v=[0-9a-f]{16}$`));
   assert.equal((await s.put(OWNER, "acme", "assets/Brand%20marks/mark.png", png(10, 10))).status, 200, "the same path again replaces it");
-  assert.equal([...s.r2.m.keys()].filter((k) => k.startsWith(`ds/${sys.id}/`)).length, 1, "the replaced bytes are gone from R2");
+  // The replaced bytes stay while a version lists them (history can show and restore them).
+  assert.equal([...s.r2.m.keys()].filter((k) => k.startsWith(`ds/${sys.id}/`)).length, 2, "the replaced bytes are kept for history");
+  const versions = (await s.req(OWNER, "GET", "/api/design-systems/acme/versions")).body.versions;
+  assert.match(versions[0].summary, /Files changed/);
   // A bare name with ?group=; the Content-Type sent is ignored.
   const doc = await s.req(OWNER, "PUT", "/api/design-systems/acme/files/guide.pdf?group=Docs", PDF, { "Content-Type": "image/png" });
   assert.equal(doc.status, 201);
@@ -289,7 +293,11 @@ test("upload, list, serve and delete: types fixed, nosniff, sandboxed, attachmen
   const del = await s.req(OWNER, "DELETE", "/api/design-systems/acme/files/assets/Docs/guide.pdf");
   assert.equal(del.status, 200);
   assert.equal((await s.req(OWNER, "GET", `/ds/${sys.id}/files/assets/Docs/guide.pdf`)).status, 404);
-  assert.equal([...s.r2.m.keys()].filter((k) => k.startsWith(`ds/${sys.id}/`)).length, 2);
+  // Its bytes stay while earlier versions list them; once those are pruned, only the live files' bytes are left.
+  const liveRows = () => (s.raw.prepare("SELECT count(*) AS n FROM design_system_files WHERE system_id = ?").get(sys.id) as { n: number }).n;
+  assert.ok([...s.r2.m.keys()].filter((k) => k.startsWith(`ds/${sys.id}/`)).length > liveRows());
+  await V.trimSystemVersions(s.env as never, { kind: "user", id: OWNER }, sys.id, 0);
+  assert.equal([...s.r2.m.keys()].filter((k) => k.startsWith(`ds/${sys.id}/`)).length, liveRows());
 });
 
 test("fonts: the rights box is required; the public font link has CORS; tokens.css and published pages get @font-face", async () => {
@@ -387,7 +395,7 @@ test("caps: files, bytes and sections per system are held in one statement", asy
   const sys = await system(s);
   const limits = { ...PRO, files: 2, totalBytes: 100, sections: 1 };
   const info = (p: string) => F.checkPath(p) as Extract<ReturnType<typeof F.checkPath>, { ok: true }>;
-  const save = (p: string, bytes: Uint8Array) => F.saveFile(s.env as never, OWNER, sys.id, { info: info(p), bytes, type: "image/png", meta: {} }, limits);
+  const save = (p: string, bytes: Uint8Array) => F.saveFile(s.env as never, { kind: "user", id: OWNER }, sys.id, { info: info(p), bytes, type: "image/png", meta: {} }, limits);
   assert.equal((await save("assets/A/1.png", new Uint8Array(40))).ok, true);
   assert.equal((await save("assets/A/1.png", new Uint8Array(90))).ok, true, "a replacement counts once");
   const bytes = await save("assets/A/2.png", new Uint8Array(20));
@@ -396,9 +404,9 @@ test("caps: files, bytes and sections per system are held in one statement", asy
   const files = await save("assets/A/3.png", new Uint8Array(1));
   assert.ok(!files.ok && files.reason === "files");
   const lim2 = { ...limits, files: 10, totalBytes: 1000 };
-  const sec = await F.saveFile(s.env as never, OWNER, sys.id, { info: info("sections/b.md"), bytes: new Uint8Array(5), type: "text/markdown", meta: {} }, lim2);
+  const sec = await F.saveFile(s.env as never, { kind: "user", id: OWNER }, sys.id, { info: info("sections/b.md"), bytes: new Uint8Array(5), type: "text/markdown", meta: {} }, lim2);
   assert.ok(!sec.ok && sec.reason === "sections");
-  const notMine = await F.saveFile(s.env as never, OTHER, sys.id, { info: info("assets/A/9.png"), bytes: new Uint8Array(1), type: "image/png", meta: {} }, lim2);
+  const notMine = await F.saveFile(s.env as never, { kind: "user", id: OTHER }, sys.id, { info: info("assets/A/9.png"), bytes: new Uint8Array(1), type: "image/png", meta: {} }, lim2);
   assert.ok(!notMine.ok && notMine.reason === "not_found");
   // Nothing refused left bytes behind: one key per row.
   const rows = (s.raw.prepare("SELECT count(*) AS n FROM design_system_files").get() as { n: number }).n;

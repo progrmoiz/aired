@@ -2,6 +2,9 @@
 -- change to a design system is a numbered version the owner can list, diff,
 -- view and restore. A restore makes a new version, so history only grows.
 --
+-- owner_id / workspace_id: the system's owner, an account or a team
+-- workspace (lib/kit-owner.ts); exactly one is set.
+--
 -- One row per version, holding a whole snapshot of the system after that
 -- change: name, slug, tokens, README, components, logo refs, share, editing
 -- and `extras` (other features' manifests of R2 keys). The live state is the
@@ -29,7 +32,8 @@
 -- (deleteOwnerKits), and housekeeping removes any left behind.
 CREATE TABLE design_system_versions (
   system_id TEXT NOT NULL,
-  owner_id INTEGER NOT NULL,
+  owner_id INTEGER,
+  workspace_id TEXT,
   n INTEGER NOT NULL,
   current INTEGER NOT NULL DEFAULT 0,
   snapshot TEXT,
@@ -45,12 +49,14 @@ CREATE TABLE design_system_versions (
   restored_from INTEGER,
   created_at INTEGER NOT NULL,
   keep_until INTEGER,
-  PRIMARY KEY (system_id, n)
+  PRIMARY KEY (system_id, n),
+  CHECK ((owner_id IS NULL) <> (workspace_id IS NULL))
 );
 
 -- At most one live version per system, even with two writes at once.
 CREATE UNIQUE INDEX design_system_versions_current ON design_system_versions (system_id) WHERE current = 1;
-CREATE INDEX design_system_versions_owner ON design_system_versions (owner_id);
+CREATE INDEX design_system_versions_owner ON design_system_versions (owner_id) WHERE owner_id IS NOT NULL;
+CREATE INDEX design_system_versions_workspace ON design_system_versions (workspace_id) WHERE workspace_id IS NOT NULL;
 CREATE INDEX design_system_versions_keep ON design_system_versions (keep_until) WHERE keep_until IS NOT NULL;
 
 -- Who changed the system last, how and why: JSON {by, at, via, note}, set on

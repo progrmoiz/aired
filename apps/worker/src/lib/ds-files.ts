@@ -34,6 +34,8 @@
  * (all pure), so tests load it directly.
  */
 
+import { ownerCol, ownerPair, ownerTag, ownerVal, type KitOwner } from "./kit-owner.ts";
+import { extrasProviders, extrasRestorers, keyOwners, keysHeldByVersions } from "./ds-versions.ts";
 import { imageSize, opensAsSvg, plainText, sanitizeLogoSvg, type LogoType } from "./brand-kit.ts";
 import { tokensCss, type SystemTokens } from "./design-system.ts";
 import { crc32 } from "./design-zip.ts";
@@ -640,12 +642,12 @@ const fileFromRow = (r: Row): DsFile => ({
 /**
  * A system's files: sections in their order, then the rest by path. Callers
  * pass a system they already know the reader may see (the owner's, or one
- * shared by link); `ownerId` narrows it to that owner's rows too.
+ * shared by link); `owner` narrows it to that owner's rows too.
  */
-export async function listFiles(db: D1Database, systemId: string, ownerId?: number): Promise<DsFile[]> {
-  const q = ownerId === undefined
+export async function listFiles(db: D1Database, systemId: string, owner?: KitOwner): Promise<DsFile[]> {
+  const q = owner === undefined
     ? db.prepare(`SELECT ${COLS} FROM design_system_files WHERE system_id = ? ORDER BY kind, position, path LIMIT 5000`).bind(systemId)
-    : db.prepare(`SELECT ${COLS} FROM design_system_files WHERE system_id = ? AND owner_id = ? ORDER BY kind, position, path LIMIT 5000`).bind(systemId, ownerId);
+    : db.prepare(`SELECT ${COLS} FROM design_system_files WHERE system_id = ? AND ${ownerCol(owner)} = ? ORDER BY kind, position, path LIMIT 5000`).bind(systemId, ownerVal(owner));
   const { results } = await q.all<Row>();
   return results.map(fileFromRow);
 }
@@ -662,8 +664,8 @@ export async function getFile(db: D1Database, systemId: string, path: string): P
 }
 
 /** One of the owner's systems still exists and is theirs. */
-async function ownsSystem(db: D1Database, ownerId: number, systemId: string): Promise<boolean> {
-  return (await db.prepare("SELECT 1 AS ok FROM brand_kits WHERE id = ? AND owner_id = ?").bind(systemId, ownerId).first<{ ok: number }>()) !== null;
+async function ownsSystem(db: D1Database, owner: KitOwner, systemId: string): Promise<boolean> {
+  return (await db.prepare(`SELECT 1 AS ok FROM brand_kits WHERE id = ? AND ${ownerCol(owner)} = ?`).bind(systemId, ownerVal(owner)).first<{ ok: number }>()) !== null;
 }
 
 function randomTag(): string {
@@ -687,7 +689,7 @@ export type SaveResult =
  * to one path at once: the one that loses deletes its own bytes and tries
  * again, so no key is left in R2 that no row points at.
  */
-export async function saveFile(env: Env, ownerId: number, systemId: string, input: SaveInput, limits: DesignFileLimits, now = Date.now()): Promise<SaveResult> {
+export async function saveFile(env: Env, owner: KitOwner, systemId: string, input: SaveInput, limits: DesignFileLimits, now = Date.now(), byUser: number | null = null): Promise<SaveResult> {
   const sha = await sha256Hex(input.bytes);
   const crc = crc32(input.bytes);
   const { info } = input;
@@ -695,15 +697,15 @@ export async function saveFile(env: Env, ownerId: number, systemId: string, inpu
   for (let attempt = 0; attempt < 3; attempt++) {
     const old = await env.DB.prepare("SELECT r2_key FROM design_system_files WHERE system_id = ? AND path = ?").bind(systemId, info.path).first<{ r2_key: string }>();
     const key = `ds/${systemId}/${info.kind}/${sha.slice(0, 32)}-${randomTag()}.${EXT_OF_TYPE[input.type] ?? "bin"}`;
-    await env.PAGES_BUCKET.put(key, input.bytes, { httpMetadata: { contentType: input.type }, customMetadata: { owner: String(ownerId), system: systemId } });
+    await env.PAGES_BUCKET.put(key, input.bytes, { httpMetadata: { contentType: input.type }, customMetadata: { owner: ownerTag(owner), system: systemId } });
     let changed = 0;
     try {
       const r = await env.DB.prepare(
-        `INSERT INTO design_system_files (system_id, owner_id, path, kind, group_name, size, type, r2_key, sha256, crc32, meta, position, created_at, updated_at, created_by)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        `INSERT INTO design_system_files (system_id, owner_id, workspace_id, path, kind, group_name, size, type, r2_key, sha256, crc32, meta, position, created_at, updated_at, created_by)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
            (SELECT coalesce(max(position), 0) + 1 FROM design_system_files WHERE system_id = ? AND kind = ?),
            ?, ?, ?
-         WHERE EXISTS (SELECT 1 FROM brand_kits WHERE id = ? AND owner_id = ?)
+         WHERE EXISTS (SELECT 1 FROM brand_kits WHERE id = ? AND ${ownerCol(owner)} = ?)
            AND (SELECT count(*) FROM design_system_files WHERE system_id = ? AND path <> ?) < ?
            AND (SELECT coalesce(sum(size), 0) FROM design_system_files WHERE system_id = ? AND path <> ?) + ? <= ?
            AND (? <> 'section' OR (SELECT count(*) FROM design_system_files WHERE system_id = ? AND kind = 'section' AND path <> ?) < ?)
@@ -713,10 +715,10 @@ export async function saveFile(env: Env, ownerId: number, systemId: string, inpu
          WHERE design_system_files.r2_key = ?`,
       )
         .bind(
-          systemId, ownerId, info.path, info.kind, info.group, input.bytes.length, input.type, key, sha, crc, meta,
+          systemId, ...ownerPair(owner), info.path, info.kind, info.group, input.bytes.length, input.type, key, sha, crc, meta,
           systemId, info.kind,
-          now, now, ownerId,
-          systemId, ownerId,
+          now, now, byUser,
+          systemId, ownerVal(owner),
           systemId, info.path, limits.files,
           systemId, info.path, input.bytes.length, limits.totalBytes,
           info.kind, systemId, info.path, limits.sections,
@@ -731,7 +733,7 @@ export async function saveFile(env: Env, ownerId: number, systemId: string, inpu
     }
     if (changed === 0) {
       await env.PAGES_BUCKET.delete(key).catch(() => {});
-      if (!(await ownsSystem(env.DB, ownerId, systemId))) return { ok: false, reason: "not_found" };
+      if (!(await ownsSystem(env.DB, owner, systemId))) return { ok: false, reason: "not_found" };
       const now2 = await env.DB.prepare("SELECT r2_key FROM design_system_files WHERE system_id = ? AND path = ?").bind(systemId, info.path).first<{ r2_key: string }>();
       if ((now2?.r2_key ?? "") !== (old?.r2_key ?? "")) continue;
       const usage = await env.DB.prepare(
@@ -743,7 +745,8 @@ export async function saveFile(env: Env, ownerId: number, systemId: string, inpu
       if (info.kind === "section" && (usage?.sections ?? 0) >= limits.sections) return { ok: false, reason: "sections" };
       return { ok: false, reason: "bytes" };
     }
-    if (old !== null) await env.PAGES_BUCKET.delete(old.r2_key).catch(() => {});
+    // The replaced bytes go unless a version still holds them (lib/ds-versions.ts).
+    if (old !== null) await releaseKeys(env, owner, systemId, [old.r2_key]);
     const file = await getFile(env.DB, systemId, info.path);
     if (file === null) throw new Error("design system file vanished after save");
     return { ok: true, file, created: old === null };
@@ -752,19 +755,19 @@ export async function saveFile(env: Env, ownerId: number, systemId: string, inpu
 }
 
 /** Remove one of the owner's files and its bytes. The removed file, or null when there was none. */
-export async function deleteFile(env: Env, ownerId: number, systemId: string, path: string): Promise<DsFile | null> {
+export async function deleteFile(env: Env, owner: KitOwner, systemId: string, path: string): Promise<DsFile | null> {
   const file = await getFile(env.DB, systemId, path);
   if (file === null) return null;
-  const r = await env.DB.prepare("DELETE FROM design_system_files WHERE system_id = ? AND owner_id = ? AND path = ? AND r2_key = ?").bind(systemId, ownerId, path, file.r2Key).run();
+  const r = await env.DB.prepare(`DELETE FROM design_system_files WHERE system_id = ? AND ${ownerCol(owner)} = ? AND path = ? AND r2_key = ?`).bind(systemId, ownerVal(owner), path, file.r2Key).run();
   if ((r.meta?.changes ?? 0) === 0) return null;
-  await env.PAGES_BUCKET.delete(file.r2Key).catch(() => {});
+  await releaseKeys(env, owner, systemId, [file.r2Key]);
   return file;
 }
 
 /** Every other cover of a system goes (a new cover with another extension replaces the old one). */
-export async function dropOtherCovers(env: Env, ownerId: number, systemId: string, keep: string): Promise<void> {
-  const { results } = await env.DB.prepare("SELECT path FROM design_system_files WHERE system_id = ? AND owner_id = ? AND kind = 'cover' AND path <> ?").bind(systemId, ownerId, keep).all<{ path: string }>();
-  for (const r of results) await deleteFile(env, ownerId, systemId, r.path);
+export async function dropOtherCovers(env: Env, owner: KitOwner, systemId: string, keep: string): Promise<void> {
+  const { results } = await env.DB.prepare(`SELECT path FROM design_system_files WHERE system_id = ? AND ${ownerCol(owner)} = ? AND kind = 'cover' AND path <> ?`).bind(systemId, ownerVal(owner), keep).all<{ path: string }>();
+  for (const r of results) await deleteFile(env, owner, systemId, r.path);
 }
 
 export type ChangeResult = { ok: true; file: DsFile } | { ok: false; reason: "not_found" | "taken" | "bad_move"; error?: string };
@@ -776,14 +779,14 @@ export type ChangeResult = { ok: true; file: DsFile } | { ok: false; reason: "no
  */
 export async function changeFile(
   env: Env,
-  ownerId: number,
+  owner: KitOwner,
   systemId: string,
   path: string,
   change: { to?: PathInfo; meta?: FileMeta },
   now = Date.now(),
 ): Promise<ChangeResult> {
   const file = await getFile(env.DB, systemId, path);
-  if (file === null || !(await ownsSystem(env.DB, ownerId, systemId))) return { ok: false, reason: "not_found" };
+  if (file === null || !(await ownsSystem(env.DB, owner, systemId))) return { ok: false, reason: "not_found" };
   const to = change.to;
   if (to !== undefined && (to.kind !== file.kind || to.groupReadme || (to.ext !== extOf(file.path)))) {
     return { ok: false, reason: "bad_move", error: "A file can move to another group or name of the same kind, keeping its extension." };
@@ -791,9 +794,9 @@ export async function changeFile(
   const meta = change.meta !== undefined ? JSON.stringify({ ...file.meta, ...change.meta }) : null;
   try {
     const r = await env.DB.prepare(
-      `UPDATE design_system_files SET path = ?, group_name = ?, meta = coalesce(?, meta), updated_at = ? WHERE system_id = ? AND owner_id = ? AND path = ?`,
+      `UPDATE design_system_files SET path = ?, group_name = ?, meta = coalesce(?, meta), updated_at = ? WHERE system_id = ? AND ${ownerCol(owner)} = ? AND path = ?`,
     )
-      .bind(to?.path ?? file.path, to !== undefined ? to.group : file.group, meta, now, systemId, ownerId, path)
+      .bind(to?.path ?? file.path, to !== undefined ? to.group : file.group, meta, now, systemId, ownerVal(owner), path)
       .run();
     if ((r.meta?.changes ?? 0) === 0) return { ok: false, reason: "not_found" };
   } catch (err) {
@@ -825,13 +828,13 @@ export async function sectionTexts(env: Env, files: readonly DsFile[]): Promise<
 }
 
 /** Put the owner's sections in this order; sections not named keep their order, after these. */
-export async function orderSections(env: Env, ownerId: number, systemId: string, paths: string[], now = Date.now()): Promise<boolean> {
-  if (!(await ownsSystem(env.DB, ownerId, systemId))) return false;
-  const { results } = await env.DB.prepare("SELECT path FROM design_system_files WHERE system_id = ? AND owner_id = ? AND kind = 'section' ORDER BY position, path").bind(systemId, ownerId).all<{ path: string }>();
+export async function orderSections(env: Env, owner: KitOwner, systemId: string, paths: string[], now = Date.now()): Promise<boolean> {
+  if (!(await ownsSystem(env.DB, owner, systemId))) return false;
+  const { results } = await env.DB.prepare(`SELECT path FROM design_system_files WHERE system_id = ? AND ${ownerCol(owner)} = ? AND kind = 'section' ORDER BY position, path`).bind(systemId, ownerVal(owner)).all<{ path: string }>();
   const all = results.map((r) => r.path);
   const order = [...paths.filter((p, i) => all.includes(p) && paths.indexOf(p) === i), ...all.filter((p) => !paths.includes(p))];
   if (order.length === 0) return true;
-  await env.DB.batch(order.map((p, i) => env.DB.prepare("UPDATE design_system_files SET position = ?, updated_at = ? WHERE system_id = ? AND owner_id = ? AND kind = 'section' AND path = ?").bind(i + 1, now, systemId, ownerId, p)));
+  await env.DB.batch(order.map((p, i) => env.DB.prepare(`UPDATE design_system_files SET position = ?, updated_at = ? WHERE system_id = ? AND ${ownerCol(owner)} = ? AND kind = 'section' AND path = ?`).bind(i + 1, now, systemId, ownerVal(owner), p)));
   return true;
 }
 
@@ -865,8 +868,8 @@ export type GroupsResult = { ok: true } | { ok: false; reason: "not_found" | "ta
  * its files move with it (their bytes stay put). Groups left out lose their
  * settings, not their files.
  */
-export async function setGroups(env: Env, ownerId: number, systemId: string, groups: GroupInput[], now = Date.now()): Promise<GroupsResult> {
-  if (!(await ownsSystem(env.DB, ownerId, systemId))) return { ok: false, reason: "not_found" };
+export async function setGroups(env: Env, owner: KitOwner, systemId: string, groups: GroupInput[], now = Date.now()): Promise<GroupsResult> {
+  if (!(await ownsSystem(env.DB, owner, systemId))) return { ok: false, reason: "not_found" };
   const stmts: D1PreparedStatement[] = [];
   for (const g of groups) {
     if (g.from === undefined || g.from === g.name) continue;
@@ -875,13 +878,13 @@ export async function setGroups(env: Env, ownerId: number, systemId: string, gro
     const prefix = `assets/${g.from}/`;
     stmts.push(
       env.DB.prepare(
-        "UPDATE design_system_files SET path = ? || substr(path, ?), group_name = ?, updated_at = ? WHERE system_id = ? AND owner_id = ? AND kind = 'asset' AND group_name = ? AND substr(path, 1, ?) = ?",
-      ).bind(`assets/${g.name}/`, prefix.length + 1, g.name, now, systemId, ownerId, g.from, prefix.length, prefix),
+        `UPDATE design_system_files SET path = ? || substr(path, ?), group_name = ?, updated_at = ? WHERE system_id = ? AND ${ownerCol(owner)} = ? AND kind = 'asset' AND group_name = ? AND substr(path, 1, ?) = ?`,
+      ).bind(`assets/${g.name}/`, prefix.length + 1, g.name, now, systemId, ownerVal(owner), g.from, prefix.length, prefix),
     );
   }
-  stmts.push(env.DB.prepare("DELETE FROM design_system_asset_groups WHERE system_id = ? AND owner_id = ?").bind(systemId, ownerId));
+  stmts.push(env.DB.prepare(`DELETE FROM design_system_asset_groups WHERE system_id = ? AND ${ownerCol(owner)} = ?`).bind(systemId, ownerVal(owner)));
   groups.forEach((g, i) => {
-    stmts.push(env.DB.prepare("INSERT INTO design_system_asset_groups (system_id, owner_id, name, position, tile, readme) VALUES (?, ?, ?, ?, ?, ?)").bind(systemId, ownerId, g.name, i + 1, g.tile, g.readme));
+    stmts.push(env.DB.prepare("INSERT INTO design_system_asset_groups (system_id, owner_id, workspace_id, name, position, tile, readme) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(systemId, ...ownerPair(owner), g.name, i + 1, g.tile, g.readme));
   });
   try {
     await env.DB.batch(stmts);
@@ -893,16 +896,61 @@ export async function setGroups(env: Env, ownerId: number, systemId: string, gro
 }
 
 /** Set one group's README (an upload of assets/<Group>/README.md), keeping its place and tile; a new group goes last. */
-export async function setGroupReadme(env: Env, ownerId: number, systemId: string, group: string, readme: string | null): Promise<boolean> {
-  if (!(await ownsSystem(env.DB, ownerId, systemId))) return false;
+export async function setGroupReadme(env: Env, owner: KitOwner, systemId: string, group: string, readme: string | null): Promise<boolean> {
+  if (!(await ownsSystem(env.DB, owner, systemId))) return false;
   await env.DB.prepare(
-    `INSERT INTO design_system_asset_groups (system_id, owner_id, name, position, tile, readme)
-     VALUES (?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM design_system_asset_groups WHERE system_id = ?), 'm', ?)
+    `INSERT INTO design_system_asset_groups (system_id, owner_id, workspace_id, name, position, tile, readme)
+     VALUES (?, ?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM design_system_asset_groups WHERE system_id = ?), 'm', ?)
      ON CONFLICT (system_id, name) DO UPDATE SET readme = excluded.readme`,
   )
-    .bind(systemId, ownerId, group, systemId, readme)
+    .bind(systemId, ...ownerPair(owner), group, systemId, readme)
     .run();
   return true;
+}
+
+// --- Bytes a version may still hold ---------------------------------------------------------
+
+/**
+ * Delete R2 objects a write let go of, except those still listed by a live
+ * row (another path may point at the same key after a move) or by any of
+ * the system's versions (lib/ds-versions.ts keysHeldByVersions): history
+ * keeps them, and version pruning or the housekeeping sweep removes them
+ * once nothing needs them.
+ */
+export async function releaseKeys(env: Env, owner: KitOwner, systemId: string, keys: readonly string[]): Promise<void> {
+  const mine = keys.filter((k) => k.startsWith(`ds/${systemId}/`));
+  if (mine.length === 0) return;
+  let held: Set<string>;
+  try {
+    held = await keysHeldByVersions(env.DB, owner, systemId);
+  } catch {
+    return; // Can't tell: keep them; the sweep looks again later.
+  }
+  const live = await liveFileKeys(env.DB, systemId, mine);
+  const gone = mine.filter((k) => !held.has(k) && !live.has(k));
+  if (gone.length > 0) await deleteKeys(env.PAGES_BUCKET, gone);
+}
+
+/** Which of these keys a live file row of the system still points at. */
+export async function liveFileKeys(db: D1Database, systemId: string, keys: readonly string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < keys.length; i += 90) {
+    const chunk = keys.slice(i, i + 90);
+    const { results } = await db.prepare(`SELECT r2_key FROM design_system_files WHERE system_id = ? AND r2_key IN (${chunk.map(() => "?").join(", ")})`).bind(systemId, ...chunk).all<{ r2_key: string }>();
+    for (const r of results) out.add(r.r2_key);
+  }
+  return out;
+}
+
+/** Everything left under a deleted system's file prefix (at most 100 listings). */
+async function sweepFilePrefix(bucket: R2Bucket, prefix: string): Promise<void> {
+  let cursor: string | undefined;
+  for (let guard = 0; guard < 100; guard++) {
+    const list = await bucket.list({ prefix, ...(cursor ? { cursor } : {}) });
+    if (list.objects.length > 0) await bucket.delete(list.objects.map((o) => o.key)).catch(() => {});
+    cursor = list.truncated ? list.cursor : undefined;
+    if (cursor === undefined) break;
+  }
 }
 
 // --- Whole systems ---------------------------------------------------------------------------
@@ -912,23 +960,26 @@ async function deleteKeys(bucket: R2Bucket, keys: string[]): Promise<void> {
 }
 
 /** A deleted system's files: rows and bytes. Called by lib/brand-store.ts deleteSystem. */
-export async function deleteSystemFiles(env: Env, ownerId: number, systemId: string): Promise<void> {
-  const { results } = await env.DB.prepare("SELECT r2_key FROM design_system_files WHERE system_id = ? AND owner_id = ?").bind(systemId, ownerId).all<{ r2_key: string }>();
+export async function deleteSystemFiles(env: Env, owner: KitOwner, systemId: string): Promise<void> {
+  const { results } = await env.DB.prepare(`SELECT r2_key FROM design_system_files WHERE system_id = ? AND ${ownerCol(owner)} = ?`).bind(systemId, ownerVal(owner)).all<{ r2_key: string }>();
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM design_system_files WHERE system_id = ? AND owner_id = ?").bind(systemId, ownerId),
-    env.DB.prepare("DELETE FROM design_system_asset_groups WHERE system_id = ? AND owner_id = ?").bind(systemId, ownerId),
+    env.DB.prepare(`DELETE FROM design_system_files WHERE system_id = ? AND ${ownerCol(owner)} = ?`).bind(systemId, ownerVal(owner)),
+    env.DB.prepare(`DELETE FROM design_system_asset_groups WHERE system_id = ? AND ${ownerCol(owner)} = ?`).bind(systemId, ownerVal(owner)),
   ]);
   await deleteKeys(env.PAGES_BUCKET, results.map((r) => r.r2_key));
+  // Bytes only old versions held: the system is gone, so they go too.
+  await sweepFilePrefix(env.PAGES_BUCKET, `ds/${systemId}/`);
 }
 
 /** Every file of every system an owner has: account deletion (lib/brand-store.ts deleteOwnerKits). */
-export async function deleteOwnerFiles(env: Env, ownerId: number): Promise<void> {
-  const { results } = await env.DB.prepare("SELECT r2_key FROM design_system_files WHERE owner_id = ?").bind(ownerId).all<{ r2_key: string }>();
+export async function deleteOwnerFiles(env: Env, owner: KitOwner): Promise<void> {
+  const { results } = await env.DB.prepare(`SELECT system_id, r2_key FROM design_system_files WHERE ${ownerCol(owner)} = ?`).bind(ownerVal(owner)).all<{ system_id: string; r2_key: string }>();
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM design_system_files WHERE owner_id = ?").bind(ownerId),
-    env.DB.prepare("DELETE FROM design_system_asset_groups WHERE owner_id = ?").bind(ownerId),
+    env.DB.prepare(`DELETE FROM design_system_files WHERE ${ownerCol(owner)} = ?`).bind(ownerVal(owner)),
+    env.DB.prepare(`DELETE FROM design_system_asset_groups WHERE ${ownerCol(owner)} = ?`).bind(ownerVal(owner)),
   ]);
   await deleteKeys(env.PAGES_BUCKET, results.map((r) => r.r2_key));
+  for (const id of new Set(results.map((r) => r.system_id))) await sweepFilePrefix(env.PAGES_BUCKET, `ds/${id}/`);
 }
 
 /**
@@ -936,20 +987,20 @@ export async function deleteOwnerFiles(env: Env, ownerId: number): Promise<void>
  * owner (Duplicate). Each copy gets its own key under the new system, so
  * deleting one never removes the other's bytes.
  */
-export async function copyFiles(env: Env, ownerId: number, fromId: string, toId: string, now = Date.now()): Promise<void> {
-  if (!(await ownsSystem(env.DB, ownerId, fromId)) || !(await ownsSystem(env.DB, ownerId, toId))) return;
-  for (const f of await listFiles(env.DB, fromId, ownerId)) {
+export async function copyFiles(env: Env, owner: KitOwner, fromId: string, toId: string, now = Date.now(), from: KitOwner = owner): Promise<void> {
+  if (!(await ownsSystem(env.DB, from, fromId)) || !(await ownsSystem(env.DB, owner, toId))) return;
+  for (const f of await listFiles(env.DB, fromId, from)) {
     const obj = await env.PAGES_BUCKET.get(f.r2Key);
     if (obj === null) continue;
     const bytes = new Uint8Array(await obj.arrayBuffer());
     const key = `ds/${toId}/${f.kind}/${f.sha256.slice(0, 32)}-${randomTag()}.${EXT_OF_TYPE[f.type] ?? "bin"}`;
-    await env.PAGES_BUCKET.put(key, bytes, { httpMetadata: { contentType: f.type }, customMetadata: { owner: String(ownerId), system: toId } });
+    await env.PAGES_BUCKET.put(key, bytes, { httpMetadata: { contentType: f.type }, customMetadata: { owner: ownerTag(owner), system: toId } });
     try {
       await env.DB.prepare(
-        `INSERT INTO design_system_files (system_id, owner_id, path, kind, group_name, size, type, r2_key, sha256, crc32, meta, position, created_at, updated_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO design_system_files (system_id, owner_id, workspace_id, path, kind, group_name, size, type, r2_key, sha256, crc32, meta, position, created_at, updated_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-        .bind(toId, ownerId, f.path, f.kind, f.group, f.size, f.type, key, f.sha256, f.crc32, Object.keys(f.meta).length > 0 ? JSON.stringify(f.meta) : null, f.position, now, now, ownerId)
+        .bind(toId, ...ownerPair(owner), f.path, f.kind, f.group, f.size, f.type, key, f.sha256, f.crc32, Object.keys(f.meta).length > 0 ? JSON.stringify(f.meta) : null, f.position, now, now, f.createdBy)
         .run();
     } catch (err) {
       await env.PAGES_BUCKET.delete(key).catch(() => {});
@@ -957,9 +1008,9 @@ export async function copyFiles(env: Env, ownerId: number, fromId: string, toId:
     }
   }
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO design_system_asset_groups (system_id, owner_id, name, position, tile, readme) SELECT ?, owner_id, name, position, tile, readme FROM design_system_asset_groups WHERE system_id = ? AND owner_id = ?",
+    `INSERT OR IGNORE INTO design_system_asset_groups (system_id, owner_id, workspace_id, name, position, tile, readme) SELECT ?, ?, ?, name, position, tile, readme FROM design_system_asset_groups WHERE system_id = ? AND ${ownerCol(from)} = ?`,
   )
-    .bind(toId, fromId, ownerId)
+    .bind(toId, ...ownerPair(owner), fromId, ownerVal(from))
     .run();
 }
 
@@ -999,3 +1050,112 @@ export const groupOut = (g: AssetGroup, files: readonly DsFile[]) => ({
   readme: g.readme,
   count: files.filter((f) => f.kind === "asset" && f.group === g.name).length,
 });
+
+// --- History (lib/ds-versions.ts) ------------------------------------------------------------
+//
+// Every version lists the system's files as they were: a manifest of rows
+// pointing at R2 keys, which are never written again, so a version can
+// always show and restore its own bytes. Keys a version lists are kept
+// (releaseKeys) until pruning or the sweep finds nothing needs them.
+
+/** A file as a version keeps it. */
+type ManifestEntry = { path: string; kind: FileKind; group: string | null; size: number; type: string; key: string; sha256: string; crc32: number; meta: FileMeta; position: number };
+export type FilesExtras = { manifest: ManifestEntry[]; groups: Array<{ name: string; position: number; tile: Tile; readme: string | null }>; keys: string[] };
+
+/** The system's files and groups as a version's `files` part; null when it has none. */
+export async function filesExtras(db: D1Database, systemId: string): Promise<FilesExtras | null> {
+  const [list, groups] = await Promise.all([listFiles(db, systemId), listGroups(db, systemId)]);
+  if (list.length === 0 && groups.length === 0) return null;
+  return {
+    manifest: list.map((f) => ({ path: f.path, kind: f.kind, group: f.group, size: f.size, type: f.type, key: f.r2Key, sha256: f.sha256, crc32: f.crc32, meta: f.meta, position: f.position })),
+    groups: groups.map((g) => ({ name: g.name, position: g.position, tile: g.tile, readme: g.readme })),
+    keys: list.map((f) => f.r2Key),
+  };
+}
+
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A version's files and groups, read defensively from its extras (a stored
+ * snapshot): only checked paths, known kinds and keys under this system's
+ * own prefix.
+ */
+export function versionFiles(systemId: string, extras: Record<string, unknown>): { files: DsFile[]; groups: AssetGroup[] } {
+  const v = extras.files;
+  if (!isRec(v)) return { files: [], groups: [] };
+  const files: DsFile[] = [];
+  for (const m of Array.isArray(v.manifest) ? v.manifest.slice(0, 5000) : []) {
+    if (!isRec(m) || typeof m.path !== "string" || typeof m.key !== "string" || !m.key.startsWith(`ds/${systemId}/`)) continue;
+    const info = checkPath(m.path);
+    if (!info.ok || info.groupReadme) continue;
+    files.push({
+      systemId,
+      path: info.path,
+      kind: info.kind,
+      group: info.group,
+      size: Number(m.size) || 0,
+      type: typeof m.type === "string" ? m.type : "application/octet-stream",
+      r2Key: m.key,
+      sha256: typeof m.sha256 === "string" ? m.sha256 : "",
+      crc32: Number(m.crc32) >>> 0,
+      meta: parseMeta(isRec(m.meta) ? JSON.stringify(m.meta) : null),
+      position: Number(m.position) || 0,
+      createdAt: 0,
+      updatedAt: 0,
+      createdBy: null,
+    });
+  }
+  const groups: AssetGroup[] = [];
+  for (const g of Array.isArray(v.groups) ? v.groups.slice(0, 200) : []) {
+    if (!isRec(g)) continue;
+    const name = groupName(g.name);
+    if (name === null) continue;
+    groups.push({ name, position: Number(g.position) || groups.length + 1, tile: (TILES as readonly unknown[]).includes(g.tile) ? (g.tile as Tile) : "m", readme: typeof g.readme === "string" ? g.readme : null });
+  }
+  return { files, groups };
+}
+
+/**
+ * Put a version's files back (a restore): its rows replace the system's,
+ * for every file whose bytes are still stored, and its group settings
+ * replace the groups. Keys the live rows let go of are released.
+ */
+export async function restoreFiles(env: Env, owner: KitOwner, systemId: string, value: unknown, now = Date.now()): Promise<void> {
+  if (!(await ownsSystem(env.DB, owner, systemId))) return;
+  const want = versionFiles(systemId, { files: value });
+  const kept: DsFile[] = [];
+  for (let i = 0; i < want.files.length; i += 50) {
+    const chunk = want.files.slice(i, i + 50);
+    const heads = await Promise.all(chunk.map((f) => env.PAGES_BUCKET.head(f.r2Key).catch(() => null)));
+    chunk.forEach((f, j) => { if (heads[j] !== null) kept.push(f); });
+  }
+  const before = await listFiles(env.DB, systemId, owner);
+  const col = ownerCol(owner);
+  const val = ownerVal(owner);
+  const stmts: D1PreparedStatement[] = [
+    env.DB.prepare(`DELETE FROM design_system_files WHERE system_id = ? AND ${col} = ?`).bind(systemId, val),
+    env.DB.prepare(`DELETE FROM design_system_asset_groups WHERE system_id = ? AND ${col} = ?`).bind(systemId, val),
+    ...kept.map((f) =>
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO design_system_files (system_id, owner_id, workspace_id, path, kind, group_name, size, type, r2_key, sha256, crc32, meta, position, created_at, updated_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      ).bind(systemId, ...ownerPair(owner), f.path, f.kind, f.group, f.size, f.type, f.r2Key, f.sha256, f.crc32, Object.keys(f.meta).length > 0 ? JSON.stringify(f.meta) : null, f.position, now, now),
+    ),
+    ...want.groups.map((g, i) =>
+      env.DB.prepare("INSERT OR IGNORE INTO design_system_asset_groups (system_id, owner_id, workspace_id, name, position, tile, readme) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(systemId, ...ownerPair(owner), g.name, i + 1, g.tile, g.readme),
+    ),
+  ];
+  // D1 runs a batch as one transaction; a very large store goes in a few.
+  for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
+  const now_ = new Set(kept.map((f) => f.r2Key));
+  await releaseKeys(env, owner, systemId, before.map((f) => f.r2Key).filter((k) => !now_.has(k)));
+}
+
+extrasProviders.set("files", filesExtras);
+extrasRestorers.set("files", (env, owner, systemId, value) => restoreFiles(env, owner, systemId, value));
+keyOwners.push({
+  root: "ds/",
+  systemOf: (key) => /^ds\/([A-Za-z0-9]{8,32})\//.exec(key)?.[1] ?? null,
+  live: liveFileKeys,
+});
+
