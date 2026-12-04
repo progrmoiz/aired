@@ -77,6 +77,7 @@ import { runDueShots } from "./lib/og-due.ts";
 import { parseMetadata } from "@aired/core";
 import { preserveSweptFiles, runBackup } from "./lib/backup-bindings.ts";
 import { keptPageIds, ownedPagesExpiringBetween } from "./lib/pages-store.ts";
+import { pruneDesignSystemViews } from "./lib/design-people.ts";
 import { RESTORE_WINDOW_MS } from "./lib/free-limits.ts";
 import { WARNED_SECONDS, sendExpiryWarnings, warningRunDue } from "./lib/expiry-warnings.ts";
 import { emailSenderFor } from "./lib/email-sender.ts";
@@ -468,7 +469,12 @@ async function runHousekeeping(env: Env, now = Date.now()): Promise<void> {
       log("error", "closing_prune_failed", { err: String(err) });
       return 0;
     });
-  log("info", "housekeeping", { alerts, closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
+  // Brand book view counts past 90 days (lib/design-people.ts).
+  const bookViewRows = await pruneDesignSystemViews(env.DB, now).catch((err) => {
+    log("error", "book_views_prune_failed", { err: String(err) });
+    return 0;
+  });
+  log("info", "housekeeping", { bookViewRows, alerts, closingRows, rooms, docFiles, transfers, feedbackKeys, rateLimits, billingEvents, idempotencyKeys, responses, access, versions, comments, library, pageDbRows, sources, connections, opens, prompts, waitlist, founding, viewerSourceRows, gallery });
 }
 
 /**

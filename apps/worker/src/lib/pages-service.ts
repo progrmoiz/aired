@@ -37,6 +37,7 @@ import { embedUrlFor, type EmbedPage } from "./embed.ts";
 import { versionAuthor, type VersionAuthor } from "./page-versions.ts";
 import { publishOrigin, publishPoint, type PublishOrigin } from "./publish-source.ts";
 import { brandForPublish } from "./brand-store.ts";
+import { publishKitOwner } from "./design-access.ts";
 import { logoUrl } from "./brand-kit.ts";
 import { brandAsk, type BrandAsk, type ContentBrand } from "./page-content.ts";
 import { tokenVarsFor } from "./design-system.ts";
@@ -249,7 +250,8 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
     return { brand: null, outcome: { applied: false, reason: "sign_in_required", message: "Published without a design system: design systems belong to an aired account. Sign in (aired login, or connect aired with an API key) and make one." } };
   }
   try {
-    const found = await brandForPublish(c.env, { kind: "user", id: user.id }, wantsLogo, ask.slug, ask.theme);
+    // A team page uses the team's systems and default (Claude's organization default); a personal one, the person's.
+    const found = await brandForPublish(c.env, await publishKitOwner(c, user.id), wantsLogo, ask.slug, ask.theme);
     if (found.kind === "none_saved") {
       return { brand: null, outcome: { applied: false, reason: "no_brand_kit", message: `Published without a design system: this account has none yet. Make one with set_design_system, aired brand create, or at ${origin}/dashboard#brand.` } };
     }

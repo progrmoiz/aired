@@ -28,8 +28,11 @@ import {
  * the only unscoped reads are the public ones by an unguessable id or share
  * token (a logo, a shared brand book).
  *
- * The owner is an account id today. `KitOwner` is a tagged value so a
- * workspace can own systems later (workspace_id) without callers changing.
+ * The owner is an account (owner_id) or a team workspace (workspace_id,
+ * migration 0032's column, holding the workspace's numeric id as text).
+ * `KitOwner` says which; every scoped query goes through ownerCol/ownerVal,
+ * so a team's systems and a person's never mix. Who in a team may read or
+ * change them is lib/design-people.ts (systemLevel).
  *
  * Defaults: at most one system per owner is the default (a partial unique
  * index). An owner is in one of three states: a default is set; none is set
@@ -38,12 +41,28 @@ import {
  * a publish names a system.
  */
 
-export type KitOwner = { kind: "user"; id: number };
-export type Share = "private" | "link";
+export type KitOwner = { kind: "user"; id: number } | { kind: "workspace"; id: number };
+/**
+ * private: the owner (a team's members); people: also those invited by
+ * email (lib/design-people.ts); link: also anyone with the share link.
+ */
+export type Share = "private" | "people" | "link";
+
+/** The column that holds this owner, and the value it holds (workspace ids are stored as text). */
+export const ownerCol = (o: KitOwner): "owner_id" | "workspace_id" => (o.kind === "user" ? "owner_id" : "workspace_id");
+export const ownerVal = (o: KitOwner): number | string => (o.kind === "user" ? o.id : String(o.id));
+/** The owner a stored row belongs to. */
+function ownerOfRow(r: { owner_id: number | null; workspace_id: string | null }): KitOwner {
+  if (r.owner_id !== null) return { kind: "user", id: r.owner_id };
+  return { kind: "workspace", id: Number(r.workspace_id) };
+}
+export const sameOwner = (a: KitOwner, b: KitOwner): boolean => a.kind === b.kind && a.id === b.id;
 
 /** A design system as the routes see it. */
 export type DesignSystem = {
   id: string;
+  /** Who it belongs to: a person or a team workspace. */
+  owner: KitOwner;
   slug: string;
   isDefault: boolean;
   tokens: SystemTokens;
@@ -52,6 +71,8 @@ export type DesignSystem = {
   logo: { light: LogoRef | null; dark: LogoRef | null };
   share: Share;
   shareToken: string | null;
+  /** Anyone with the share link may comment on the book (lib/design-comments.ts). */
+  linkComments: boolean;
   source: Record<string, unknown> | null;
   createdAt: number;
   updatedAt: number;
@@ -60,6 +81,8 @@ export type DesignSystem = {
 type Row = {
   id: string;
   owner_id: number | null;
+  workspace_id: string | null;
+  link_comments: number | null;
   slug: string | null;
   name: string;
   is_default: number;
@@ -77,7 +100,7 @@ type Row = {
 
 type Env = { DB: D1Database; PAGES_BUCKET: R2Bucket };
 
-const COLS = "id, owner_id, slug, name, is_default, tokens, readme, components, logo_light, logo_dark, share, share_token, source, created_at, updated_at";
+const COLS = "id, owner_id, workspace_id, link_comments, slug, name, is_default, tokens, readme, components, logo_light, logo_dark, share, share_token, source, created_at, updated_at";
 
 function parseLogo(json: string | null): LogoRef | null {
   if (json === null) return null;
@@ -104,14 +127,16 @@ function systemFromRow(r: Row): DesignSystem {
   const tokens = parseTokens(r.tokens, r.name || undefined);
   return {
     id: r.id,
+    owner: ownerOfRow(r),
     slug: r.slug ?? "brand",
     isDefault: r.is_default === 1,
     tokens,
     readme: r.readme,
     components: parseComponents(r.components),
     logo: { light: parseLogo(r.logo_light), dark: parseLogo(r.logo_dark) },
-    share: r.share === "link" && r.share_token !== null ? "link" : "private",
+    share: r.share === "link" && r.share_token !== null ? "link" : r.share === "people" ? "people" : "private",
     shareToken: r.share === "link" ? r.share_token : null,
+    linkComments: r.link_comments === 1,
     source: parseSource(r.source),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -129,23 +154,23 @@ export const tokensJsonText = (t: SystemTokens): string => JSON.stringify(t);
 
 /** The owner's systems, the default first, then oldest first. */
 export async function listSystems(db: D1Database, owner: KitOwner): Promise<DesignSystem[]> {
-  const { results } = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE owner_id = ? ORDER BY is_default DESC, created_at, id LIMIT 100`).bind(owner.id).all<Row>();
+  const { results } = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE ${ownerCol(owner)} = ? ORDER BY is_default DESC, created_at, id LIMIT 100`).bind(ownerVal(owner)).all<Row>();
   return results.map(systemFromRow);
 }
 
 export async function getSystem(db: D1Database, owner: KitOwner, slug: string): Promise<DesignSystem | null> {
-  const r = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE owner_id = ? AND slug = ?`).bind(owner.id, slug).first<Row>();
+  const r = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE ${ownerCol(owner)} = ? AND slug = ?`).bind(ownerVal(owner), slug).first<Row>();
   return r === null ? null : systemFromRow(r);
 }
 
 export async function getSystemById(db: D1Database, owner: KitOwner, id: string): Promise<DesignSystem | null> {
-  const r = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE owner_id = ? AND id = ?`).bind(owner.id, id).first<Row>();
+  const r = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE ${ownerCol(owner)} = ? AND id = ?`).bind(ownerVal(owner), id).first<Row>();
   return r === null ? null : systemFromRow(r);
 }
 
 /** The owner's default system, or null. */
 export async function getDefaultSystem(db: D1Database, owner: KitOwner): Promise<DesignSystem | null> {
-  const r = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE owner_id = ? AND is_default = 1`).bind(owner.id).first<Row>();
+  const r = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE ${ownerCol(owner)} = ? AND is_default = 1`).bind(ownerVal(owner)).first<Row>();
   return r === null ? null : systemFromRow(r);
 }
 
@@ -157,7 +182,7 @@ export async function getDefaultKit(db: D1Database, owner: KitOwner): Promise<Br
 
 /** Whether the owner chose "no default". */
 export async function noDefaultChosen(db: D1Database, owner: KitOwner): Promise<boolean> {
-  const r = await db.prepare("SELECT no_default FROM design_system_prefs WHERE owner_id = ?").bind(owner.id).first<{ no_default: number }>();
+  const r = await db.prepare(`SELECT no_default FROM design_system_prefs WHERE ${ownerCol(owner)} = ?`).bind(ownerVal(owner)).first<{ no_default: number }>();
   return r?.no_default === 1;
 }
 
@@ -165,19 +190,49 @@ export async function noDefaultChosen(db: D1Database, owner: KitOwner): Promise<
  * A system by its book key, for the brand book page and its files: the
  * owner's own by id, or anyone's by share token while it's shared. The
  * token is checked as a whole value against an indexed column; ids and
- * tokens are random, so neither can be guessed.
+ * tokens are random, so neither can be guessed. Who else may open a
+ * system by its id (a team's members, people invited by email) is decided
+ * by the caller (routes/design-systems.ts, lib/design-people.ts).
  */
 export async function systemForBook(db: D1Database, key: string, viewer: KitOwner | null): Promise<{ system: DesignSystem; owner: boolean } | null> {
-  const shared = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE share_token = ? AND share = 'link'`).bind(key).first<Row>();
-  if (shared !== null) return { system: systemFromRow(shared), owner: viewer !== null && shared.owner_id === viewer.id };
+  const shared = await systemByShareToken(db, key);
+  if (shared !== null) return { system: shared, owner: viewer !== null && sameOwner(shared.owner, viewer) };
   if (viewer === null) return null;
-  const own = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE id = ? AND owner_id = ?`).bind(key, viewer.id).first<Row>();
-  return own === null ? null : { system: systemFromRow(own), owner: true };
+  const own = await getSystemById(db, viewer, key);
+  return own === null ? null : { system: own, owner: true };
+}
+
+/** A system shared by link, by its share token. Public: the token is the link. */
+export async function systemByShareToken(db: D1Database, token: string): Promise<DesignSystem | null> {
+  const r = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE share_token = ? AND share = 'link'`).bind(token).first<Row>();
+  return r === null ? null : systemFromRow(r);
+}
+
+/**
+ * A system by id, whoever owns it. Only for callers that check access
+ * themselves before showing or changing anything (lib/design-people.ts
+ * systemLevel): a `ds_<id>` reference, the brand book by id.
+ */
+export async function systemByIdUnscoped(db: D1Database, id: string): Promise<DesignSystem | null> {
+  const r = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE id = ?`).bind(id).first<Row>();
+  return r === null ? null : systemFromRow(r);
+}
+
+/** Systems by id, whoever owns them (the "Shared with you" list, after its own access check). */
+export async function systemsByIds(db: D1Database, ids: readonly string[]): Promise<DesignSystem[]> {
+  const out: DesignSystem[] = [];
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90);
+    if (chunk.length === 0) continue;
+    const { results } = await db.prepare(`SELECT ${COLS} FROM brand_kits WHERE id IN (${chunk.map(() => "?").join(", ")}) ORDER BY created_at, id`).bind(...chunk).all<Row>();
+    out.push(...results.map(systemFromRow));
+  }
+  return out;
 }
 
 /** Every logo key the owner's systems hold, for cleaning up R2. */
 export async function ownerLogoKeys(db: D1Database, owner: KitOwner): Promise<string[]> {
-  const { results } = await db.prepare("SELECT logo_light, logo_dark FROM brand_kits WHERE owner_id = ?").bind(owner.id).all<{ logo_light: string | null; logo_dark: string | null }>();
+  const { results } = await db.prepare(`SELECT logo_light, logo_dark FROM brand_kits WHERE ${ownerCol(owner)} = ?`).bind(ownerVal(owner)).all<{ logo_light: string | null; logo_dark: string | null }>();
   return results.flatMap((r) => [parseLogo(r.logo_light), parseLogo(r.logo_dark)]).filter((l): l is LogoRef => l !== null).map((l) => l.key);
 }
 
@@ -202,20 +257,22 @@ export type CreateResult = { ok: true; system: DesignSystem } | { ok: false; rea
  */
 export async function createSystem(db: D1Database, owner: KitOwner, input: CreateInput, newId: () => string, limit: number, now = Date.now()): Promise<CreateResult> {
   const id = newId();
+  const col = ownerCol(owner);
+  const v = ownerVal(owner);
   try {
     const r = await db
       .prepare(
         `INSERT INTO brand_kits (id, owner_id, workspace_id, slug, name, is_default, tokens, readme, components, logo_light, logo_dark, share, share_token, source, created_at, updated_at)
-         SELECT ?, ?, NULL, ?, ?,
-           CASE WHEN NOT EXISTS (SELECT 1 FROM brand_kits WHERE owner_id = ?) AND NOT EXISTS (SELECT 1 FROM design_system_prefs WHERE owner_id = ? AND no_default = 1) THEN 1 ELSE 0 END,
+         SELECT ?, ?, ?, ?, ?,
+           CASE WHEN NOT EXISTS (SELECT 1 FROM brand_kits WHERE ${col} = ?) AND NOT EXISTS (SELECT 1 FROM design_system_prefs WHERE ${col} = ? AND no_default = 1) THEN 1 ELSE 0 END,
            ?, ?, ?, NULL, NULL, 'private', NULL, ?, ?, ?
-         WHERE (SELECT count(*) FROM brand_kits WHERE owner_id = ?) < ?`,
+         WHERE (SELECT count(*) FROM brand_kits WHERE ${col} = ?) < ?`,
       )
       .bind(
-        id, owner.id, input.slug, input.tokens.name,
-        owner.id, owner.id,
+        id, owner.kind === "user" ? owner.id : null, owner.kind === "workspace" ? String(owner.id) : null, input.slug, input.tokens.name,
+        v, v,
         tokensJsonText(input.tokens), input.readme, JSON.stringify(input.components), input.source ? JSON.stringify(input.source) : null, now, now,
-        owner.id, limit,
+        v, limit,
       )
       .run();
     if ((r.meta?.changes ?? 0) === 0) return { ok: false, reason: "limit" };
@@ -230,7 +287,7 @@ export async function createSystem(db: D1Database, owner: KitOwner, input: Creat
 
 /** A slug the owner doesn't use yet: the one asked for, else with -2, -3 … */
 export async function freeSlug(db: D1Database, owner: KitOwner, want: string, exceptId?: string): Promise<string> {
-  const { results } = await db.prepare("SELECT id, slug FROM brand_kits WHERE owner_id = ?").bind(owner.id).all<{ id: string; slug: string | null }>();
+  const { results } = await db.prepare(`SELECT id, slug FROM brand_kits WHERE ${ownerCol(owner)} = ?`).bind(ownerVal(owner)).all<{ id: string; slug: string | null }>();
   const taken = new Set(results.filter((r) => r.id !== exceptId).map((r) => r.slug));
   if (!taken.has(want)) return want;
   for (let n = 2; n < 200; n++) {
@@ -247,6 +304,7 @@ export type SystemPatch = {
   slug?: string;
   share?: Share;
   shareToken?: string | null;
+  linkComments?: boolean;
 };
 
 /** Change a system the owner has. False when it isn't theirs (or is gone). A taken slug throws "slug_taken". */
@@ -258,10 +316,11 @@ export async function updateSystem(db: D1Database, owner: KitOwner, id: string, 
   if (patch.components !== undefined) { sets.push("components = ?"); args.push(JSON.stringify(patch.components)); }
   if (patch.slug !== undefined) { sets.push("slug = ?"); args.push(patch.slug); }
   if (patch.share !== undefined) { sets.push("share = ?", "share_token = ?"); args.push(patch.share, patch.share === "link" ? (patch.shareToken ?? null) : null); }
+  if (patch.linkComments !== undefined) { sets.push("link_comments = ?"); args.push(patch.linkComments ? 1 : 0); }
   sets.push("updated_at = ?");
-  args.push(now, id, owner.id);
+  args.push(now, id, ownerVal(owner));
   try {
-    const r = await db.prepare(`UPDATE brand_kits SET ${sets.join(", ")} WHERE id = ? AND owner_id = ?`).bind(...args).run();
+    const r = await db.prepare(`UPDATE brand_kits SET ${sets.join(", ")} WHERE id = ? AND ${ownerCol(owner)} = ?`).bind(...args).run();
     return (r.meta?.changes ?? 0) > 0;
   } catch (err) {
     if (/UNIQUE/i.test(String(err))) throw new Error("slug_taken");
@@ -276,19 +335,21 @@ export async function updateSystem(db: D1Database, owner: KitOwner, id: string, 
  * system isn't the owner's.
  */
 export async function setDefault(db: D1Database, owner: KitOwner, id: string | null, now = Date.now()): Promise<boolean> {
+  const col = ownerCol(owner);
+  const v = ownerVal(owner);
   if (id !== null) {
-    const own = await db.prepare("SELECT 1 AS ok FROM brand_kits WHERE id = ? AND owner_id = ?").bind(id, owner.id).first<{ ok: number }>();
+    const own = await db.prepare(`SELECT 1 AS ok FROM brand_kits WHERE id = ? AND ${col} = ?`).bind(id, v).first<{ ok: number }>();
     if (own === null) return false;
   }
   await db.batch([
-    db.prepare("UPDATE brand_kits SET is_default = 0 WHERE owner_id = ? AND is_default = 1").bind(owner.id),
-    ...(id !== null ? [db.prepare("UPDATE brand_kits SET is_default = 1, updated_at = ? WHERE id = ? AND owner_id = ?").bind(now, id, owner.id)] : []),
+    db.prepare(`UPDATE brand_kits SET is_default = 0 WHERE ${col} = ? AND is_default = 1`).bind(v),
+    ...(id !== null ? [db.prepare(`UPDATE brand_kits SET is_default = 1, updated_at = ? WHERE id = ? AND ${col} = ?`).bind(now, id, v)] : []),
     db
       .prepare(
-        "INSERT INTO design_system_prefs (owner_id, workspace_id, no_default, updated_at) VALUES (?, NULL, ?, ?) " +
-          "ON CONFLICT (owner_id) WHERE owner_id IS NOT NULL DO UPDATE SET no_default = excluded.no_default, updated_at = excluded.updated_at",
+        "INSERT INTO design_system_prefs (owner_id, workspace_id, no_default, updated_at) VALUES (?, ?, ?, ?) " +
+          `ON CONFLICT (${col}) WHERE ${col} IS NOT NULL DO UPDATE SET no_default = excluded.no_default, updated_at = excluded.updated_at`,
       )
-      .bind(owner.id, id === null ? 1 : 0, now),
+      .bind(owner.kind === "user" ? owner.id : null, owner.kind === "workspace" ? String(owner.id) : null, id === null ? 1 : 0, now),
   ]);
   return true;
 }
@@ -302,14 +363,19 @@ export async function setDefault(db: D1Database, owner: KitOwner, id: string | n
 export async function deleteSystem(env: Env, owner: KitOwner, id: string): Promise<boolean> {
   const s = await getSystemById(env.DB, owner, id);
   if (s === null) return false;
-  await env.DB.prepare("DELETE FROM brand_kits WHERE id = ? AND owner_id = ?").bind(id, owner.id).run();
+  const col = ownerCol(owner);
+  const v = ownerVal(owner);
+  await env.DB.batch([
+    env.DB.prepare(`DELETE FROM brand_kits WHERE id = ? AND ${col} = ?`).bind(id, v),
+    ...systemPeopleDeletes(env.DB, [id]),
+  ]);
   const keys = [s.logo.light?.key, s.logo.dark?.key].filter((k): k is string => typeof k === "string");
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys).catch(() => {});
   if (s.isDefault && !(await noDefaultChosen(env.DB, owner))) {
     await env.DB.prepare(
-      "UPDATE brand_kits SET is_default = 1 WHERE owner_id = ? AND (SELECT count(*) FROM brand_kits WHERE owner_id = ?) = 1 AND NOT EXISTS (SELECT 1 FROM brand_kits WHERE owner_id = ? AND is_default = 1)",
+      `UPDATE brand_kits SET is_default = 1 WHERE ${col} = ? AND (SELECT count(*) FROM brand_kits WHERE ${col} = ?) = 1 AND NOT EXISTS (SELECT 1 FROM brand_kits WHERE ${col} = ? AND is_default = 1)`,
     )
-      .bind(owner.id, owner.id, owner.id)
+      .bind(v, v, v)
       .run();
   }
   return true;
@@ -355,11 +421,11 @@ export async function saveLogo(
     const old = s.logo[variant];
     const ref: LogoRef = { key: `brand/${s.id}/${variant}-${hash}.${LOGO_EXT[logo.type]}`, type: logo.type, bytes: logo.bytes.length, hash, width: logo.width, height: logo.height };
     if (old !== null && old.key === ref.key) return s;
-    await env.PAGES_BUCKET.put(ref.key, logo.bytes, { httpMetadata: { contentType: logo.type }, customMetadata: { owner: String(owner.id) } });
+    await env.PAGES_BUCKET.put(ref.key, logo.bytes, { httpMetadata: { contentType: logo.type }, customMetadata: { owner: owner.kind === "user" ? String(owner.id) : `ws_${owner.id}` } });
     let changed: number;
     try {
-      const r = await env.DB.prepare(`UPDATE brand_kits SET ${column} = ?, updated_at = ? WHERE id = ? AND owner_id = ? AND coalesce(json_extract(${column}, '$.key'), '') = ?`)
-        .bind(JSON.stringify(ref), now, s.id, owner.id, old?.key ?? "")
+      const r = await env.DB.prepare(`UPDATE brand_kits SET ${column} = ?, updated_at = ? WHERE id = ? AND ${ownerCol(owner)} = ? AND coalesce(json_extract(${column}, '$.key'), '') = ?`)
+        .bind(JSON.stringify(ref), now, s.id, ownerVal(owner), old?.key ?? "")
         .run();
       changed = r.meta?.changes ?? 0;
     } catch (err) {
@@ -382,7 +448,7 @@ export async function removeLogo(env: Env, owner: KitOwner, systemId: string, va
   const old = s?.logo[variant] ?? null;
   if (s === null || old === null) return false;
   const column = variant === "light" ? "logo_light" : "logo_dark";
-  await env.DB.prepare(`UPDATE brand_kits SET ${column} = NULL, updated_at = ? WHERE id = ? AND owner_id = ?`).bind(now, s.id, owner.id).run();
+  await env.DB.prepare(`UPDATE brand_kits SET ${column} = NULL, updated_at = ? WHERE id = ? AND ${ownerCol(owner)} = ?`).bind(now, s.id, ownerVal(owner)).run();
   await env.PAGES_BUCKET.delete(old.key).catch(() => {});
   return true;
 }
@@ -395,9 +461,15 @@ export async function removeLogo(env: Env, owner: KitOwner, systemId: string, va
  */
 export async function deleteOwnerKits(env: Env, owner: KitOwner): Promise<void> {
   const keys = await ownerLogoKeys(env.DB, owner);
+  const col = ownerCol(owner);
+  const v = ownerVal(owner);
+  const ids = `SELECT id FROM brand_kits WHERE ${col} = ?`;
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM brand_kits WHERE owner_id = ?").bind(owner.id),
-    env.DB.prepare("DELETE FROM design_system_prefs WHERE owner_id = ?").bind(owner.id),
+    env.DB.prepare(`DELETE FROM design_system_people WHERE system_id IN (${ids})`).bind(v),
+    env.DB.prepare(`DELETE FROM design_system_comments WHERE system_id IN (${ids})`).bind(v),
+    env.DB.prepare(`DELETE FROM design_system_views WHERE system_id IN (${ids})`).bind(v),
+    env.DB.prepare(`DELETE FROM brand_kits WHERE ${col} = ?`).bind(v),
+    env.DB.prepare(`DELETE FROM design_system_prefs WHERE ${col} = ?`).bind(v),
   ]);
   if (keys.length > 0) await env.PAGES_BUCKET.delete(keys);
 }
@@ -461,4 +533,13 @@ export async function brandForPublish(env: Env, owner: KitOwner, withLogo: boole
     themeId: th.id,
     render: { settings, logo, fonts: systemFonts(system.tokens), typeCss: { doc: typeCss(system.tokens, "doc"), deck: typeCss(system.tokens, "deck") } },
   };
+}
+
+/** What goes with a deleted system: its invited people, comments and view counts (migration 0052). */
+export function systemPeopleDeletes(db: D1Database, ids: readonly string[]): D1PreparedStatement[] {
+  return ids.flatMap((id) => [
+    db.prepare("DELETE FROM design_system_people WHERE system_id = ?").bind(id),
+    db.prepare("DELETE FROM design_system_comments WHERE system_id = ?").bind(id),
+    db.prepare("DELETE FROM design_system_views WHERE system_id = ?").bind(id),
+  ]);
 }
