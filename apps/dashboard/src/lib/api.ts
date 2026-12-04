@@ -68,7 +68,7 @@ export const SIGN_IN = '/auth/login?return=/dashboard'
 
 /** POSTs and DELETEs carry the CSRF header the Worker requires. */
 /** The team you're working in (lib/workspaces.ts), as the header every call carries. Personal sends nothing. */
-function workspaceHeader(): Record<string, string> {
+export function workspaceHeader(): Record<string, string> {
   try {
     const ws = localStorage.getItem('aired.workspace')
     return ws && ws !== 'personal' ? { 'X-Aired-Workspace': ws } : {}
