@@ -107,10 +107,21 @@ test("colours must be hex; #rgb grows to #rrggbb; anything that could break out 
   assert.deepEqual(r, { ok: false, error: "primary must be a hex colour like #4f46e5 or #fff.", field: "primary" });
 });
 
-test("fonts come only from the allow-list (case forgiven), and the CSS and URL are built from the list", () => {
+test("fonts: aired's list (case forgiven) or any Google family name of letters, digits and spaces; the CSS and URLs are built from checked names", () => {
   assert.equal(B.fontName("playfair display"), "Playfair Display");
   assert.equal(B.fontName("system-SERIF"), "system-serif");
-  for (const bad of ["Comic Sans", "Inter;}body{x", 'Inter", evil', "Inter</style>", "", 4]) assert.equal(B.fontName(bad), null, String(bad));
+  assert.equal(B.fontName("Noto Sans JP"), "Noto Sans JP");
+  assert.equal(B.fontName("42dot Sans"), "42dot Sans");
+  assert.equal(B.fontName("Brand Sans", ["brand sans"]), "brand sans", "an uploaded family, as listed");
+  for (const bad of ["Comic Sans!", "Inter;}body{x", 'Inter", evil', "Inter</style>", "x".repeat(41), "serif", "Inter\\66", "", 4]) assert.equal(B.fontName(bad), null, String(bad));
+  assert.equal(B.fontStack("Noto Sans JP"), `"Noto Sans JP", ${B.SYSTEM_FONTS["system-sans"]}`);
+  // A family that isn't on aired's list gets its own link, so a misspelt one can't stop the rest loading.
+  assert.deepEqual(B.fontsHrefs(["Inter", "Noto Sans JP", "Lora", "system-sans", "Noto Sans JP"]), [
+    "https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Lora:wght@400;700&display=swap",
+    "https://fonts.googleapis.com/css2?family=Noto+Sans+JP&display=swap",
+  ]);
+  assert.deepEqual(B.fontsHrefs(["Inter", "Brand Sans"], ["brand sans"]), ["https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap"]);
+  assert.equal(B.fontsHrefs(Array.from({ length: 20 }, (_, i) => `Family ${i}`)).length, 12, "at most 12 families");
   const r = B.mergeSettings(B.DEFAULT_SETTINGS, { fonts: { heading: "Inter;}*{x" } });
   assert.equal(r.ok, false);
   assert.equal(!r.ok && r.field, "heading_font");
@@ -294,7 +305,7 @@ test("kit CRUD: none, create, change part, read back, delete; signed out is a 40
   assert.equal(bad.status, 400);
   assert.equal(bad.body.error.code, "invalid_input");
   assert.equal(bad.body.error.field, "primary");
-  assert.equal((await s.put(OWNER, { fonts: { body: "Wingdings" } })).body.error.field, "body_font");
+  assert.equal((await s.put(OWNER, { fonts: { body: "Wing;dings" } })).body.error.field, "body_font");
   assert.equal((await s.put(OWNER, [1])).status, 400);
 
   const del = await s.call("/api/brand", { method: "DELETE", headers: s.as(OWNER) });
@@ -454,7 +465,7 @@ test("MCP: get_brand_kit and set_brand_kit, signed in only; text quotes the owne
   assert.match(got.structuredContent!.head_html, /^<link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com\/css2\?family=Lora[^"]*">\n<style>:root\{--brand-primary:#e11d48;/);
   assert.match(got.content[0]!.text, /brand: true/);
 
-  const bad = await call("set_brand_kit", { heading_font: "Papyrus" });
+  const bad = await call("set_brand_kit", { heading_font: "Papyrus</style>" });
   assert.equal(bad.isError, true);
   assert.match(bad.content[0]!.text, /field: heading_font/);
   assert.equal((await call("set_brand_kit", {})).isError, true);
