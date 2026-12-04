@@ -18,7 +18,7 @@ import { SaveBar, Section, type SaveState } from '@/components/design-system/fie
 import { ColorsTab, SpacingTab, TypeTab } from '@/components/design-system/token-tabs'
 import { ComponentsTab, compKey, type CompDraft } from '@/components/design-system/components-tab'
 import {
-  dsCall, dsPath, googleFontsHref, importNotes, remember, toResult,
+  dsCall, dsPath, googleFontsHrefs, importNotes, remember, toResult,
   type FontList, type FullSystem, type LogoOut, type Tokens,
 } from '@/lib/design-systems'
 
@@ -44,9 +44,9 @@ function payload(d: Draft, f: Family): Record<string, unknown> {
   const t = d.tokens
   switch (f) {
     case 'overview': return { name: d.name.trim() || 'My brand', footer: d.footer.trim() === '' ? null : d.footer, readme: d.readme.trim() === '' ? null : d.readme }
-    case 'colors': return { themes: t.themes, colors: t.colors.map((c) => ({ ...c, name: c.name.replace(/-+$/, '') })), roles: t.roles }
-    case 'type': return { type: t.type.map((s) => ({ ...s, name: s.name.replace(/-+$/, '') })), fonts: t.fonts }
-    case 'spacing': return { spacing: t.spacing, radii: t.radii, shadows: t.shadows }
+    case 'colors': return { themes: t.themes, colors: t.colors.map((c) => ({ ...c, name: c.name.replace(/[-_.]+$/, '') })), roles: t.roles }
+    case 'type': return { families: t.families, type: t.type.map((s) => ({ ...s, name: s.name.replace(/[-_.]+$/, '') })), fonts: t.fonts }
+    case 'spacing': return { spacing: t.spacing, radii: t.radii, shadows: t.shadows, extras: t.extras }
     case 'components': return { components: d.components.map(({ key: _k, ...c }) => c) }
   }
 }
@@ -55,9 +55,13 @@ function payload(d: Draft, f: Family): Record<string, unknown> {
 function merge(into: Draft, from: Draft, f: Family): Draft {
   switch (f) {
     case 'overview': return { ...into, name: from.name, footer: from.footer, readme: from.readme }
-    case 'colors': return { ...into, tokens: { ...into.tokens, themes: from.tokens.themes, colors: from.tokens.colors, roles: from.tokens.roles } }
-    case 'type': return { ...into, tokens: { ...into.tokens, type: from.tokens.type, fonts: from.tokens.fonts } }
-    case 'spacing': return { ...into, tokens: { ...into.tokens, spacing: from.tokens.spacing, radii: from.tokens.radii, shadows: from.tokens.shadows } }
+    case 'colors': {
+      // Renaming, adding or removing a theme moves per-theme spacing, radius and shadow values too.
+      const themesMoved = JSON.stringify(into.tokens.themes.map((t) => t.id)) !== JSON.stringify(from.tokens.themes.map((t) => t.id))
+      return { ...into, tokens: { ...into.tokens, themes: from.tokens.themes, colors: from.tokens.colors, roles: from.tokens.roles, ...(themesMoved ? { spacing: from.tokens.spacing, radii: from.tokens.radii, shadows: from.tokens.shadows } : {}) } }
+    }
+    case 'type': return { ...into, tokens: { ...into.tokens, families: from.tokens.families, font_files: from.tokens.font_files, type: from.tokens.type, fonts: from.tokens.fonts } }
+    case 'spacing': return { ...into, tokens: { ...into.tokens, spacing: from.tokens.spacing, radii: from.tokens.radii, shadows: from.tokens.shadows, extras: from.tokens.extras } }
     case 'components': return { ...into, components: from.components }
   }
 }
@@ -94,17 +98,24 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
   useEffect(() => { void load() }, [load])
   useEffect(() => { fetch('/api/brand/fonts').then((r) => r.json()).then((f: FontList) => setFonts(f)).catch(() => {}) }, [])
 
-  // Type samples draw in the fonts they name.
-  const fontsHref = useMemo(() => draft ? googleFontsHref([draft.tokens.fonts.heading, draft.tokens.fonts.body, draft.tokens.fonts.mono, ...draft.tokens.type.map((s) => s.family)], fonts) : null, [draft, fonts])
+  // Type samples draw in the fonts they name: aired's list in one link, any other Google family in its own.
+  const fontsHrefs = useMemo(() => {
+    if (!draft) return ''
+    const t = draft.tokens
+    return googleFontsHrefs([t.fonts.heading, t.fonts.body, t.fonts.mono, ...t.type.map((s) => s.family), ...t.families.map((f) => f.key)], fonts, t.families, t.font_files.map((f) => f.family)).join('\n')
+  }, [draft, fonts])
   useEffect(() => {
-    if (!fontsHref) return
-    const link = document.createElement('link')
-    link.rel = 'stylesheet'
-    link.href = fontsHref
-    link.referrerPolicy = 'no-referrer'
-    document.head.appendChild(link)
-    return () => link.remove()
-  }, [fontsHref])
+    if (!fontsHrefs) return
+    const links = fontsHrefs.split('\n').map((href) => {
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = href
+      link.referrerPolicy = 'no-referrer'
+      document.head.appendChild(link)
+      return link
+    })
+    return () => links.forEach((l) => l.remove())
+  }, [fontsHrefs])
 
   const dirty = useMemo(() => {
     const out: Partial<Record<Family, boolean>> = {}
@@ -123,7 +134,10 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
     if (!draft) return
     setSaving(f)
     setSaveState((s) => ({ ...s, [f]: null }))
-    const r = await dsCall<{ system: FullSystem; warnings?: string[] }>('PATCH', dsPath(slug), payload(draft, f))
+    const body = payload(draft, f)
+    // Themes renamed, added or removed: the per-theme spacing, radius and shadow values moved with them, so they go too.
+    if (f === 'colors' && base && JSON.stringify(base.tokens.themes.map((t) => t.id)) !== JSON.stringify(draft.tokens.themes.map((t) => t.id))) Object.assign(body, { spacing: draft.tokens.spacing, radii: draft.tokens.radii, shadows: draft.tokens.shadows })
+    const r = await dsCall<{ system: FullSystem; warnings?: string[] }>('PATCH', dsPath(slug), body)
     setSaving(null)
     if (!r.ok) { setSaveState((s) => ({ ...s, [f]: { error: r.message, field: r.field, warnings: [] } })); return }
     const fresh = adopt(r.data.system)
@@ -154,7 +168,7 @@ export function DesignSystemEditor({ slug }: { slug: string }) {
 
   const setTokens = (fn: (t: Tokens) => Tokens) => setDraft((d) => (d ? { ...d, tokens: fn(d.tokens) } : d))
   const bar = (f: Family) => <SaveBar dirty={!!dirty[f]} saving={saving === f} onSave={() => save(f)} onReset={() => reset(f)} state={saveState[f] ?? null} />
-  const tabs: Array<[Tab, string]> = [['overview', 'Overview'], ['colors', 'Colors'], ['type', 'Typography'], ['spacing', 'Spacing'], ['components', 'Components'], ['assets', 'Assets'], ['preview', 'Preview']]
+  const tabs: Array<[Tab, string]> = [['overview', 'Overview'], ['colors', 'Colors'], ['type', 'Typography'], ['spacing', 'Spacing & more'], ['components', 'Components'], ['assets', 'Assets'], ['preview', 'Preview']]
 
   return (
     <div className="grid min-w-0 gap-5">
@@ -358,8 +372,8 @@ function PreviewTab({ slug, draft, logoKey }: { slug: string; draft: Draft; logo
       kind,
       theme,
       change: {
-        themes: t.themes, colors: t.colors.map((c) => ({ ...c, name: c.name.replace(/-+$/, '') })), roles: t.roles,
-        type: t.type.map((s) => ({ ...s, name: s.name.replace(/-+$/, '') })), spacing: t.spacing, radii: t.radii, shadows: t.shadows,
+        themes: t.themes, colors: t.colors.map((c) => ({ ...c, name: c.name.replace(/[-_.]+$/, '') })), roles: t.roles,
+        type: t.type.map((s) => ({ ...s, name: s.name.replace(/[-_.]+$/, '') })), families: t.families, spacing: t.spacing, radii: t.radii, shadows: t.shadows, extras: t.extras,
         fonts: t.fonts, name: draft.name.trim() || 'My brand', footer: draft.footer.trim() === '' ? null : draft.footer,
       },
     })

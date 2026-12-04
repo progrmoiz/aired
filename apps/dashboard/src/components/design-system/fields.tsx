@@ -1,13 +1,13 @@
 // Small inputs the design system editor is built from: a number field that
-// lets you clear it while typing, a colour cell (swatch, picker, hex and a
-// contrast badge), a font picker, and each tab's save bar.
+// lets you clear it while typing, a colour cell (swatch, picker, any colour
+// value or alias, and a contrast badge), a font field that takes any Google
+// Fonts family, a length field, and each tab's save bar.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { NativeSelect } from '@/components/sources/fields'
 import { cn } from '@/lib/utils'
-import { HEX_RE, contrastRatio, normHex, type FontList } from '@/lib/design-systems'
+import { colorValue, contrastRatio, fontOk, parseLength, type FontFamily, type FontList, type Length } from '@/lib/design-systems'
 
 export function NumInput({ value, onChange, min, max, step = 1, className, ...rest }: {
   value: number; onChange: (n: number) => void; min: number; max: number; step?: number; className?: string; 'aria-label'?: string; id?: string
@@ -32,50 +32,103 @@ export function ContrastBadge({ ratio }: { ratio: number }) {
   return <span className="shrink-0 text-[11px] font-medium whitespace-nowrap text-destructive tabular-nums" title="Under 3:1 on this theme’s background: hard to read as text">✗ {label}</span>
 }
 
-/** One colour in one theme: a swatch that opens the picker, the hex, and its contrast on the theme's background. */
-export function ColorCell({ value, background, onChange, label, isBackground, showContrast = true }: {
-  value: string; background: string; onChange: (v: string) => void; label: string; isBackground: boolean
-  /** Whether this colour is for text (or is the primary), so its contrast on the background matters. */
-  showContrast?: boolean
+
+/**
+ * One colour in one theme: a swatch that opens the picker, the value as
+ * typed (hex, rgb(), hsl(), oklch(), oklab(), lab(), lch(), color(), or
+ * another colour's name in braces like {brand-500}), and its contrast where
+ * that matters. `resolved` is the sRGB hex the value comes to.
+ */
+export function ColorCell({ value, resolved, onChange, label, isBackground, contrastOn, aliasList }: {
+  value: string; resolved: string | null; onChange: (v: string) => void; label: string; isBackground: boolean
+  /** The hex this colour's contrast is measured on (the background, or <x> for an on-<x> colour); null shows no badge. */
+  contrastOn: string | null
+  /** The id of a datalist with the other colours as "{name}" aliases. */
+  aliasList?: string
 }) {
   const [text, setText] = useState(value)
-  // While you type, the hex stays as typed ("#000" isn't rewritten to "#000000" under the cursor).
+  // While you type, the value stays as typed ("#000" isn't rewritten to "#000000" under the cursor).
   const typing = useRef(false)
   useEffect(() => { if (!typing.current) setText(value) }, [value])
-  const opaque = (normHex(value) ?? '#000000').slice(0, 7)
-  const alpha = value.length === 9 ? value.slice(7) : ''
+  const opaque = (resolved ?? '#000000').slice(0, 7)
+  const alpha = resolved !== null && resolved.length === 9 ? resolved.slice(7) : ''
+  const valid = colorValue(text) !== null
+  const notHex = !value.startsWith('#')
   return (
     <div className="flex items-center gap-1.5">
       <label className="relative size-7 shrink-0 cursor-pointer overflow-hidden rounded-md border border-black/15 bg-[repeating-conic-gradient(#ccc_0_25%,#fff_0_50%)] bg-[length:10px_10px]" title={`Pick ${label}`}>
-        <span className="absolute inset-0" style={{ background: value }} />
+        <span className="absolute inset-0" style={{ background: resolved ?? 'transparent' }} />
         <input type="color" aria-label={`${label} colour picker`} value={opaque} onChange={(e) => onChange(e.target.value + alpha)} className="absolute inset-0 size-full cursor-pointer opacity-0" />
       </label>
-      <Input aria-label={`${label} hex`} value={text} spellCheck={false} maxLength={9} aria-invalid={!HEX_RE.test(text.trim())}
-        className="h-7 w-[6.5rem] px-2 font-mono text-[12px] md:text-[12px]"
-        onChange={(e) => { setText(e.target.value); const n = normHex(e.target.value); if (n) onChange(n) }}
-        onFocus={() => { typing.current = true }}
-        onBlur={() => { typing.current = false; setText(value) }} />
-      {isBackground ? <span className="text-[11px] text-subtle">bg</span> : showContrast ? <ContrastBadge ratio={contrastRatio(value, background)} /> : null}
+      <div className="grid min-w-0">
+        <Input aria-label={`${label} value`} value={text} spellCheck={false} maxLength={120} aria-invalid={!valid} list={aliasList}
+          title="Hex, rgb(), hsl(), oklch(), oklab(), lab(), lch(), color(), or {another-colour}"
+          className="h-7 w-[11.5rem] px-2 font-mono text-[12px] md:text-[12px]"
+          onChange={(e) => { setText(e.target.value); const n = colorValue(e.target.value); if (n) onChange(n) }}
+          onFocus={() => { typing.current = true }}
+          onBlur={() => { typing.current = false; setText(value) }} />
+        {notHex && resolved !== null && <span className="truncate pl-2 font-mono text-[10.5px] text-subtle">{value.startsWith('{') ? '→ ' : '≈ '}{resolved}</span>}
+        {notHex && resolved === null && <span className="pl-2 text-[10.5px] text-destructive">Points at no colour</span>}
+      </div>
+      {isBackground ? <span className="text-[11px] text-subtle">bg</span> : contrastOn !== null && resolved !== null ? <ContrastBadge ratio={contrastRatio(resolved, contrastOn)} /> : null}
     </div>
   )
 }
 
-export function FontSelect({ id, value, onChange, fonts, className, label }: { id?: string; value: string; onChange: (v: string) => void; fonts: FontList | null; className?: string; label?: string }) {
-  const groups = useMemo(() => {
-    const by = new Map<string, string[]>()
-    for (const f of fonts?.fonts ?? []) by.set(f.category, [...(by.get(f.category) ?? []), f.name])
-    return [...by.entries()]
-  }, [fonts])
-  const known = fonts === null || fonts.fonts.some((f) => f.name === value) || fonts.system.some((f) => f.name === value)
+/**
+ * A font: any Google Fonts family name (letters, digits and spaces, like
+ * Inter or Noto Sans JP), a system stack, an uploaded family, or a key of
+ * the system's font families. aired's own list and the families are
+ * offered as suggestions.
+ */
+export function FontInput({ id, value, onChange, fonts, families, uploaded = [], className, label }: {
+  id?: string; value: string; onChange: (v: string) => void; fonts: FontList | null; families: FontFamily[]; uploaded?: string[]; className?: string; label?: string
+}) {
+  const [text, setText] = useState(value)
+  useEffect(() => { setText(value) }, [value])
+  const listId = useId()
+  const ok = fontOk(text, families, uploaded)
   return (
-    <NativeSelect id={id} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={cn('w-full', className)}>
-      {!known && <option value={value}>{value}</option>}
-      {fonts === null && <option value={value}>{value}</option>}
-      {groups.map(([cat, names]) => (
-        <optgroup key={cat} label={cat[0]!.toUpperCase() + cat.slice(1)}>{names.map((n) => <option key={n} value={n}>{n}</option>)}</optgroup>
-      ))}
-      {fonts && <optgroup label="System (loads nothing)">{fonts.system.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}</optgroup>}
-    </NativeSelect>
+    <>
+      <Input id={id} aria-label={label} value={text} list={listId} spellCheck={false} maxLength={60} aria-invalid={!ok}
+        title="Any Google Fonts family name, system-sans / system-serif / system-mono, or one of this system's font families"
+        className={cn('h-8', className)}
+        onChange={(e) => { setText(e.target.value); if (fontOk(e.target.value, families, uploaded)) onChange(e.target.value.trim()) }}
+        onBlur={() => { if (!ok) setText(value) }} />
+      <datalist id={listId}>
+        {families.map((f) => <option key={`k-${f.key}`} value={f.key}>Family: {f.stack}</option>)}
+        {uploaded.map((u) => <option key={`u-${u}`} value={u}>Uploaded font</option>)}
+        {fonts?.fonts.map((f) => <option key={f.name} value={f.name}>{f.category}</option>)}
+        {fonts?.system.map((f) => <option key={f.name} value={f.name}>System (loads nothing)</option>)}
+      </datalist>
+    </>
+  )
+}
+
+/** A length: a plain number (px) or "16px", "1rem", "1em", "50%", "0". Keeps what you type until it's a length. */
+export function LengthInput({ value, onChange, className, ...rest }: { value: Length; onChange: (v: Length) => void; className?: string; 'aria-label'?: string }) {
+  const [text, setText] = useState(String(value))
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only an outside change resets the text
+  useEffect(() => { if (parseLength(text) !== value) setText(String(value)) }, [value])
+  const ok = parseLength(text) !== null
+  return (
+    <Input {...rest} value={text} spellCheck={false} maxLength={24} aria-invalid={!ok} placeholder="16 or 1rem"
+      className={cn('h-8 font-mono text-[12px] tabular-nums md:text-[12px]', className)}
+      onChange={(e) => { setText(e.target.value); const v = parseLength(e.target.value); if (v !== null) onChange(v) }}
+      onBlur={() => { if (!ok) setText(String(value)) }} />
+  )
+}
+
+/** Text that's only taken once `valid` says so; shown as invalid until then. */
+export function CheckedInput({ value, onChange, valid, className, ...rest }: {
+  value: string; onChange: (v: string) => void; valid: (v: string) => boolean; className?: string; 'aria-label'?: string; placeholder?: string; maxLength?: number; list?: string
+}) {
+  const [text, setText] = useState(value)
+  useEffect(() => { setText(value) }, [value])
+  return (
+    <Input {...rest} value={text} spellCheck={false} aria-invalid={!valid(text)} className={cn('h-8 font-mono text-[12px] md:text-[12px]', className)}
+      onChange={(e) => { setText(e.target.value); if (valid(e.target.value)) onChange(e.target.value.trim()) }}
+      onBlur={() => { if (!valid(text)) setText(value) }} />
   )
 }
 
