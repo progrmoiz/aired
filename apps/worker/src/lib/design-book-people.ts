@@ -212,7 +212,7 @@ export function commentsSection(p: BookPeople): string {
       ? `Anyone with the link can read comments. Only people the owner invited can add them.`
       : `Sign in to comment.`;
   return `<section id="comments" class="ds-comments"><h2>Comments</h2>
-<p class="lede">${open} open · ${resolved} resolved. ${e(who)}</p>
+<p class="lede"><span id="ds-cm-lede">${open} open · ${resolved} resolved.</span> ${e(who)}</p>
 <div class="cm-bar" id="ds-cm-bar" hidden><div class="seg" role="group" aria-label="Show"><button type="button" data-filter="open" class="on">Open</button><button type="button" data-filter="resolved">Resolved</button><button type="button" data-filter="all">All</button></div>${canComment(p) ? `<button type="button" class="btn" id="ds-cm-new">New comment</button>` : ""}</div>
 <ol class="threads" id="ds-threads">${p.threads.map(threadHtml).join("") || `<li class="empty">No comments yet.</li>`}</ol>
 ${canComment(p) ? `<noscript><p class="lede">Turn on JavaScript to add a comment.</p></noscript>` : ""}</section>`;
@@ -243,7 +243,7 @@ export const PEOPLE_CSS = `
 .brand-ico{width:16px;height:16px;flex:none}.brand-ico.claude{color:#d97757}.ask-label{font-size:12px;color:var(--muted)}.ask-note{font-size:12px;color:var(--muted);margin:2px 4px}
 .ask textarea{width:100%;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--soft);color:inherit;resize:vertical}
 .ds-search{position:relative;margin-bottom:12px}.ds-search input{width:100%;padding:7px 28px 7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:inherit;font:inherit}
-.ds-search kbd{position:absolute;right:8px;top:7px;font:11px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.ds-search input:not(:placeholder-shown)+kbd{display:none}.ds-search kbd{position:absolute;right:8px;top:7px;font:11px ui-monospace,monospace;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px}
 .ds-results{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:4;list-style:none;margin:0;padding:4px;max-height:60vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.14)}
 .ds-results li{padding:6px 8px;border-radius:6px;cursor:pointer;display:grid;gap:1px}.ds-results li[aria-selected=true],.ds-results li:hover{background:var(--soft)}.ds-results .k{font-size:11px;color:var(--muted)}.ds-results .v{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ds-hit{outline:2px solid var(--mark);outline-offset:4px;border-radius:6px}

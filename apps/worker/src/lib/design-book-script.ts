@@ -66,9 +66,10 @@ export const BOOK_JS = String.raw`(function () {
   for (var i = 0; i < sections.length; i++) {
     var sec = sections[i];
     if (sec.id === "comments") continue;
-    var h2 = sec.querySelector("h2");
+    // The section's own heading (not one inside the README), or the overview's line under the cover.
+    var h2 = sec.querySelector(":scope > h2") || (sec.id === "overview" ? sec.querySelector(":scope > .meta") : null);
     if (h2) anchors.push({ section: sec.id, name: null, node: h2 });
-    var named = sec.querySelectorAll("[data-anchor], .tok");
+    var named = sec.querySelectorAll("[data-anchor], .tok:not(.readme .tok)");
     var seen = {};
     for (var j = 0; j < named.length; j++) {
       var node = named[j];
@@ -170,8 +171,20 @@ export const BOOK_JS = String.raw`(function () {
   function refresh() {
     return fetch(cfg.base + "/list", { credentials: "same-origin" })
       .then(function (res) { return res.ok ? res.json() : null; })
-      .then(function (data) { if (data && Array.isArray(data.threads)) { threads = data.threads; drawThreads(); drawPins(); } })
+      .then(function (data) { if (data && Array.isArray(data.threads)) { threads = data.threads; drawThreads(); drawPins(); drawCounts(); } })
       .catch(function () {});
+  }
+  // The open count in the header, the left menu and the panel's first line.
+  function drawCounts() {
+    var open = threads.filter(function (t) { return t.status === "open"; }).length;
+    var btn = document.getElementById("ds-comments-btn");
+    if (btn) {
+      var c = btn.querySelector(".count");
+      if (open > 0 && !c) { c = el("span", "count"); btn.appendChild(c); }
+      if (c) { if (open > 0) c.textContent = String(open); else c.remove(); }
+    }
+    var lede = document.getElementById("ds-cm-lede");
+    if (lede) lede.textContent = open + " open · " + (threads.length - open) + " resolved.";
   }
   var composer = null;
   function compose(anchor, threadId, after) {
