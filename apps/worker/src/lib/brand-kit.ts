@@ -224,15 +224,26 @@ export function fontsHref(fonts: readonly string[], exclude: readonly string[] =
  * answers 400 for the whole request) can't stop the rest loading.
  * `exclude`: families that load from elsewhere (uploaded font files).
  */
-export function fontsHrefs(fonts: readonly string[], exclude: readonly string[] = []): string[] {
+export function fontsHrefs(fonts: readonly string[], exclude: readonly string[] = [], weights: Readonly<Record<string, readonly number[]>> = {}): string[] {
   const google = googleFamilies(fonts, exclude);
   const known = google.filter((f) => FONTS[f] !== undefined);
   const other = google.filter((f) => FONTS[f] === undefined);
   const out: string[] = [];
   if (known.length > 0) out.push(`https://fonts.googleapis.com/css2?${known.map(familyParam).join("&")}&display=swap`);
   for (const f of other) out.push(`https://fonts.googleapis.com/css2?${familyParam(f)}&display=swap`);
+  // The weights the type styles use beyond what those links load (600 for headings …), one more link per
+  // family: if Google lacks one, only that link fails and the base weights still load.
+  for (const f of google) {
+    if (out.length >= MAX_FONT_LINKS) break;
+    const base = FONTS[f] !== undefined ? [400, 700] : [400];
+    const more = [...new Set(weights[f] ?? [])].filter((w) => Number.isInteger(w) && w >= 100 && w <= 900 && w % 100 === 0 && !base.includes(w)).sort((a, b) => a - b);
+    if (more.length > 0) out.push(`https://fonts.googleapis.com/css2?family=${f.replace(/ /g, "+")}:wght@${more.join(";")}&display=swap`);
+  }
   return out;
 }
+
+/** At most this many font links in a page's brand block (withoutOldBlock removes up to 14 on republish). */
+const MAX_FONT_LINKS = 14;
 
 // --- The kit ------------------------------------------------------------------------
 
@@ -574,13 +585,13 @@ export function injectBrandHtml(
   html: string,
   s: BrandSettings,
   logo?: { light: string | null; dark: string | null },
-  extra: { vars?: string; fonts?: string[]; system?: string; /** Families that load from uploaded files, not Google. */ uploadedFonts?: string[]; components?: { js: string; css: string } } = {},
+  extra: { vars?: string; fonts?: string[]; system?: string; /** Families that load from uploaded files, not Google. */ uploadedFonts?: string[]; /** The weights each family's type styles use (lib/design-system.ts fontWeightsOf). */ fontWeights?: Record<string, number[]>; components?: { js: string; css: string } } = {},
 ): string {
   const clean = withoutOldBlock(html);
   const fonts = asksForBrandFonts(clean)
     ? `:where(body){font-family:var(--brand-font-body)}:where(h1,h2,h3,h4,h5,h6){font-family:var(--brand-font-heading)}`
     : "";
-  const hrefs = fontsHrefs(extra.fonts ?? [s.fonts.heading, s.fonts.body], extra.uploadedFonts);
+  const hrefs = fontsHrefs(extra.fonts ?? [s.fonts.heading, s.fonts.body], extra.uploadedFonts, extra.fontWeights);
   // extra.vars is a design system's token variables (lib/design-system.ts tokenVarsFor), built from
   // checked values only. The system's slug isn't written into the page: a client's name shouldn't be public.
   // A design system's variables already hold --brand-*; only the logo's are added.
@@ -615,6 +626,8 @@ export type RenderBrand = {
   fonts?: string[];
   /** Families that load from uploaded font files, not Google (never asked of Google Fonts). */
   uploadedFonts?: string[];
+  /** The weights each family's type styles use (lib/design-system.ts fontWeightsOf), loaded beside the base weights. */
+  fontWeights?: Record<string, number[]>;
   /** A design system's type styles as CSS for a doc and for a deck (lib/design-system.ts typeCss), built from checked values. */
   typeCss?: { doc: string; deck: string };
 };

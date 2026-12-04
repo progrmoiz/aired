@@ -215,7 +215,7 @@ const brandTheme = (brand: RenderBrand): "light" | "dark" => (isDark(brand.setti
 /** The font stylesheet link for a branded page (nothing for system fonts). */
 function brandHead(brand: RenderBrand | null): string {
   if (brand === null) return "";
-  const hrefs = fontsHrefs(brand.fonts ?? [brand.settings.fonts.heading, brand.settings.fonts.body], brand.uploadedFonts);
+  const hrefs = fontsHrefs(brand.fonts ?? [brand.settings.fonts.heading, brand.settings.fonts.body], brand.uploadedFonts, brand.fontWeights);
   return hrefs.length === 0 ? "" : `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n${hrefs.map((h) => `<link rel="stylesheet" href="${h}">\n`).join("")}`;
 }
 

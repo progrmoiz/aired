@@ -944,3 +944,27 @@ test("PATCH takes tokens_json like the agent tool does, instead of ignoring it",
   assert.ok(!t.extras.some((e: { key: string }) => e.key === "tokens_json" || e.key === "message"), "no family named after a request field");
   assert.equal(r.body.system.name, "Halden");
 });
+
+test("branded HTML pages get the type styles as zero-weight classes and load the weights those styles use", async () => {
+  const D = await import("../src/lib/design-system.ts");
+  const B = await import("../src/lib/brand-kit.ts");
+  const r = D.applyTokens(D.defaultTokens("H"), {
+    type: { families: { sans: "Inter, sans-serif" }, groups: [{ name: "Display", family: "sans", styles: [
+      { name: "display-xl", fontSize: "56px", fontWeight: 600, lineHeight: 1.07, letterSpacing: "-0.015em" },
+      { name: "body", fontSize: "17px", fontWeight: 400, lineHeight: 1.47, letterSpacing: "-0.022em" },
+    ] }] },
+  });
+  assert.ok(r.ok, JSON.stringify(r));
+  if (!r.ok) return;
+  const css = D.typeClassesCss(r.tokens);
+  assert.match(css, /:where\(\.display-xl,\.ds-text-display-xl\)\{font-family:var\(--text-display-xl-family\);font-size:var\(--text-display-xl-size\);font-weight:var\(--text-display-xl-weight\)/);
+  assert.match(css, /:where\(\.body,\.ds-text-body\)\{/);
+  assert.deepEqual(D.fontWeightsOf(r.tokens).Inter?.sort(), [400, 600]);
+  const hrefs = B.fontsHrefs(["Inter"], [], { Inter: [400, 600, 650, 1000] });
+  assert.ok(hrefs.some((h) => h.endsWith("family=Inter:wght@600&display=swap")), JSON.stringify(hrefs));
+  assert.ok(!hrefs.some((h) => /650|1000/.test(h)), "only whole hundreds from 100 to 900");
+  // On the page: the classes sit in the brand block, before the page's own CSS.
+  const page = B.injectBrandHtml("<html><head><style>.display-xl{color:red}</style></head><body></body></html>", B.DEFAULT_SETTINGS, undefined, { vars: D.tokenVarsFor(r.tokens) + css, fonts: ["Inter"], fontWeights: D.fontWeightsOf(r.tokens) });
+  assert.ok(page.indexOf(":where(.display-xl") < page.indexOf(".display-xl{color:red}"));
+  assert.match(page, /family=Inter:wght@600/);
+});

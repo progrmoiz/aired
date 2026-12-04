@@ -1496,7 +1496,29 @@ export function systemFonts(t: SystemTokens): string[] {
 
 /** The Google Fonts stylesheets for a system: aired's list in one link, each other family in its own. `uploaded`: families that load from the system's own files. */
 export function systemFontsHrefs(t: SystemTokens, opts: { uploaded?: readonly string[] } = {}): string[] {
-  return fontsHrefs(systemFonts(t), [...(opts.uploaded ?? []), ...t.fontFiles.map((f) => f.family)]);
+  return fontsHrefs(systemFonts(t), [...(opts.uploaded ?? []), ...t.fontFiles.map((f) => f.family)], fontWeightsOf(t));
+}
+
+/** The weights each font's type styles use, by font name ({"Inter": [400, 600]}), so its stylesheet loads them. */
+export function fontWeightsOf(t: SystemTokens): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const s of t.type) {
+    const f = fontNameOf(t, s.family);
+    const w = Number(s.weight);
+    if (!Number.isFinite(w)) continue;
+    const list = (out[f] ??= []);
+    if (!list.includes(w)) list.push(w);
+  }
+  return out;
+}
+
+/**
+ * The type styles as classes for a branded HTML page: `.display-xl` (Claude's
+ * name) and `.ds-text-display-xl` (aired's), each wrapped in :where() so it
+ * weighs nothing and any rule the page writes wins.
+ */
+export function typeClassesCss(t: SystemTokens): string {
+  return t.type.map((s) => `:where(.${cssIdent(s.name)},.ds-text-${cssIdent(s.name)}){${typeRule(s)}}`).join("");
 }
 
 /** The first of systemFontsHrefs, or null. */

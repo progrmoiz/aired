@@ -40,7 +40,7 @@ import { brandForPublish, publishWith, systemByIdUnscoped } from "./brand-store.
 import { publishKitOwner, systemLevel } from "./design-access.ts";
 import { logoUrl } from "./brand-kit.ts";
 import { brandAsk, type BrandAsk, type ContentBrand } from "./page-content.ts";
-import { tokenVarsFor } from "./design-system.ts";
+import { fontWeightsOf, tokenVarsFor, typeClassesCss } from "./design-system.ts";
 import { fontFaceCss, listFonts, uploadedFamilies } from "./ds-files.ts";
 import { componentTags } from "./design-components.ts";
 import { loadBundle } from "./design-components-store.ts";
@@ -288,7 +288,8 @@ async function brandFor(c: C, ask: BrandAsk, wantsLogo: boolean): Promise<{ bran
         ...(uploadedFonts.length > 0 ? { uploadedFonts } : {}),
         ...(faces !== "" ? { typeCss: { doc: faces + (render.typeCss?.doc ?? ""), deck: faces + (render.typeCss?.deck ?? "") } } : {}),
         logoUrls: { light: logoUrl(origin, system.id, "light", system.logo.light), dark: logoUrl(origin, system.id, "dark", system.logo.dark) },
-        vars: faces + tokenVarsFor(system.tokens, themeId),
+        vars: faces + tokenVarsFor(system.tokens, themeId) + typeClassesCss(system.tokens),
+        fontWeights: fontWeightsOf(system.tokens),
         system: system.slug,
         ...(bundle !== null && bundle.js !== null ? { components: componentTags(origin, bundle.serveKey) } : {}),
       },

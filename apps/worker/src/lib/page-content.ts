@@ -128,7 +128,7 @@ export function buildContent(input: ContentInput, brand: ContentBrand | null = n
       sidecar: { v: 1, kind: r.kind, format: "markdown", source: input.markdown, slides: r.kind === "deck" ? r.notes.length : 0, notes: r.notes, titles: r.titles },
     };
   }
-  const html = brand === null ? (input.html ?? "") : injectBrandHtml(input.html ?? "", brand.settings, brand.logoUrls, { vars: brand.vars, fonts: brand.fonts, system: brand.system, ...(brand.uploadedFonts !== undefined ? { uploadedFonts: brand.uploadedFonts } : {}), ...(brand.components !== undefined ? { components: brand.components } : {}) });
+  const html = brand === null ? (input.html ?? "") : injectBrandHtml(input.html ?? "", brand.settings, brand.logoUrls, { vars: brand.vars, fonts: brand.fonts, system: brand.system, ...(brand.uploadedFonts !== undefined ? { uploadedFonts: brand.uploadedFonts } : {}), ...(brand.fontWeights !== undefined ? { fontWeights: brand.fontWeights } : {}), ...(brand.components !== undefined ? { components: brand.components } : {}) });
   if (input.deck === true || htmlIsDeck(html)) {
     const deck = parseHtmlDeck(html);
     if (deck.notes.length > 0) {
