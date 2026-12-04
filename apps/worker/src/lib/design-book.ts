@@ -47,7 +47,7 @@ export type BookInput = {
   /** "code": kept in a repository; the book says "Synced from code". */
   editing?: Editing;
   /** An earlier version shown read-only (?v=<n>, the owner only). */
-  version?: { n: number; at: number; by: string | null; via: string | null } | null;
+  version?: { n: number; at: number; by: string | null; via: string | null; note?: string | null } | null;
 };
 
 /** "?v=<n>" for the links of a book that shows an earlier version, else "". */
@@ -65,7 +65,9 @@ function when(ms: number): string {
  * email), and "Synced from code" when the system is kept in code.
  */
 function changeLine(input: BookInput): string {
-  const l = input.lastChange ?? null;
+  // An earlier version: its own stamp, not the live system's.
+  const v = input.version ?? null;
+  const l = v !== null ? { by: v.by, at: v.at, via: v.via ?? "unknown", note: v.note ?? null } : (input.lastChange ?? null);
   if (l === null) return `updated ${e(new Date(input.updatedAt).toISOString().slice(0, 10))}`;
   const by = input.owner && l.by !== null ? ` by ${e(l.by)}` : "";
   return `Updated ${e(when(l.at))}${by} via ${e(l.via)}${l.note !== null ? ` · “${e(l.note)}”` : ""}`;
