@@ -155,8 +155,12 @@ test("bulk move in a team: Admins move any team page, Members only their own, pe
   assert.equal(a.moved.length, 2);
   assert.equal(projectOf(s, byOwner), "C");
 
-  const v = await (await move(s, inWs(VIEWER, ws), { ids: [byOwner], project: "D" })).json();
-  assert.deepEqual(v.moved, []);
+  assert.equal((await move(s, inWs(VIEWER, ws), { ids: [byOwner], project: "D" })).status, 403, "Viewers can't move pages");
+
+  // A team move never reaches the caller's personal pages, even by id.
+  const own = await (await move(s, inWs(ADMIN, ws), { ids: [personal], project: "E" })).json();
+  assert.deepEqual(own.moved, []);
+  assert.equal(projectOf(s, personal), "A");
 });
 
 // --- Projects made on purpose, and case ------------------------------------------
@@ -254,4 +258,27 @@ test("bulk move: 200 pages in one call stays under D1's 100 bound parameters", a
   const m = await move(s, inWs(MEMBER, ws), { ids: teamIds, project: "B" });
   assert.equal(m.status, 200, await m.clone().text());
   assert.equal((await m.json()).moved.length, 200);
+});
+
+test("team: a made project holding pages a Member can't open stays hidden from them", async () => {
+  const s = setup();
+  const ws = await team(s);
+  assert.equal((await create(s, inWs(ADMIN, ws), "Acme acquisition")).status, 201);
+  assert.equal((await create(s, inWs(ADMIN, ws), "Empty one")).status, 201);
+  const secret = await publish(s, inWs(ADMIN, ws), "acme acquisition");
+  // Only the Admin's own: take it out of workspace-wide view.
+  s.raw.prepare("UPDATE pages SET access = 'people' WHERE id = ?").run(secret);
+  const seen = (await projects(s, inWs(VIEWER, ws))).map((p) => p.name);
+  assert.ok(!seen.includes("Acme acquisition"), JSON.stringify(seen));
+  assert.ok(seen.includes("Empty one"), "a truly empty project still shows, to publish into");
+  assert.ok((await projects(s, inWs(ADMIN, ws))).some((p) => p.name === "Acme acquisition" && p.count === 1));
+});
+
+test("an owner can make up to 500 projects on purpose", async () => {
+  const s = setup();
+  const insert = s.raw.prepare("INSERT INTO projects (owner_id, name, created_at) VALUES (?, ?, 1)");
+  for (let i = 0; i < 500; i++) insert.run(OWNER, `p${i}`);
+  const r = await create(s, as(OWNER), "One more");
+  assert.equal(r.status, 400);
+  assert.equal((await create(s, as(OWNER), "P7")).status, 200, "an existing name still answers");
 });

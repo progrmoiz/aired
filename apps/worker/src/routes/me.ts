@@ -504,7 +504,10 @@ me.get('/projects', async (c) => {
       }
       const counted = [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
       // Empty projects someone made on purpose show too: they hold no pages, only a name to publish into.
-      return c.json({ projects: withMadeProjects(counted, await madeProjects(c.env.DB, -acting.workspace.id)) });
+      // One with live pages this person can't open stays hidden, like those pages.
+      const used = new Set(results.map((r) => r.project.toLowerCase()));
+      const made = (await madeProjects(c.env.DB, -acting.workspace.id)).filter((n) => !used.has(n.toLowerCase()));
+      return c.json({ projects: withMadeProjects(counted, made) });
     }
     const owner = acting.kind === 'team' ? -acting.workspace.id : user.id;
     const [counted, made] = await Promise.all([listOwnerProjects(c.env.DB, owner, Date.now()), madeProjects(c.env.DB, owner)]);

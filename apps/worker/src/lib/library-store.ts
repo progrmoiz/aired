@@ -105,13 +105,21 @@ async function findProject(db: D1Database, ownerId: number, name: string, now: n
   return row?.name ?? null;
 }
 
+/** Most projects one owner may make on purpose (projects with pages don't count). */
+export const PROJECTS_MAX = 500;
+
 /**
  * Make a project, with no pages yet. A name the owner already uses (any
  * case) is that project: answers its stored name and created false.
+ * Null when the owner already has PROJECTS_MAX projects made on purpose.
  */
-export async function createProject(db: D1Database, ownerId: number, name: string, now: number): Promise<{ name: string; created: boolean }> {
+export async function createProject(db: D1Database, ownerId: number, name: string, now: number): Promise<{ name: string; created: boolean } | null> {
   const known = await findProject(db, ownerId, name, now);
   const stored = known ?? name;
+  if (known === null) {
+    const row = await db.prepare("SELECT COUNT(*) AS n FROM projects WHERE owner_id = ?").bind(ownerId).first<{ n: number }>();
+    if (Number(row?.n ?? 0) >= PROJECTS_MAX) return null;
+  }
   // Kept even when it has pages, so it stays after they move out.
   await db.prepare("INSERT OR IGNORE INTO projects (owner_id, name, created_at) VALUES (?, ?, ?)").bind(ownerId, stored, now).run();
   return { name: stored, created: known === null };

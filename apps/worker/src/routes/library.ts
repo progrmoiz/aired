@@ -17,7 +17,7 @@ import { TITLE_MAX, parseProject } from "../lib/page-options.ts";
 import { loadUserRecord } from "../lib/user-record.ts";
 import { getAccessEntries, listAccessEntries, replaceAccessList } from "../lib/access-store.ts";
 import { hashPin, isPinHash } from "../lib/pin-hash.js";
-import { MOVE_MAX, canonicalProject, createProject, kindsFor, movePages, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
+import { MOVE_MAX, PROJECTS_MAX, canonicalProject, createProject, kindsFor, movePages, moveProject, pinPage, sharedWith, unpinPage, verifiedEmails } from "../lib/library-store.ts";
 import { actingWorkspace } from "../lib/workspace-access.ts";
 import { can } from "../lib/workspace-roles.ts";
 
@@ -262,6 +262,7 @@ library.post("/me/projects", requireCsrfHeader, signedIn, rateLimit(TIERS.librar
   const owner = acting.kind === "personal" ? c.get("user")!.id : -acting.workspace.id;
   try {
     const made = await createProject(c.env.DB, owner, parsed.project, Date.now());
+    if (made === null) return apiError(c, 400, "invalid_input", `You can have up to ${PROJECTS_MAX} projects you made yourself. Delete some you don't use first.`, { field: "name" });
     return c.json(made, made.created ? 201 : 200);
   } catch (err) {
     console.error("project create failed", { err });
@@ -341,6 +342,9 @@ library.post("/me/pages/move", requireCsrfHeader, signedIn, rateLimit(TIERS.libr
   if (!parsed.ok) return apiError(c, 400, "invalid_input", parsed.error, { field: "project" });
   const acting = await actingWorkspace(c);
   if (acting instanceof Response) return acting;
+  if (acting.kind === "team" && !can(acting.role, "pages.create")) {
+    return apiError(c, 403, "forbidden", "Viewers can't move pages in this team.");
+  }
   const owner = acting.kind === "personal" ? user.id : -acting.workspace.id;
   const onlyMine = acting.kind === "team" && !can(acting.role, "pages.manage_all") ? user.id : null;
   let moved: Array<{ id: string; from: string | null }>;
