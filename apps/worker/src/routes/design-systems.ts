@@ -11,7 +11,6 @@ import {
   DEFAULT_COMPONENTS,
   DEFAULT_README,
   applyTokens,
-  changeFromTokensJson,
   checkComponents,
   checkReadme,
   componentPreviewHtml,
@@ -21,7 +20,7 @@ import {
   settingsFor,
   slugify,
   systemFonts,
-  systemFontsHref,
+  systemFontsHrefs,
   typeCss,
   tokensCss,
   tokensJson,
@@ -47,7 +46,7 @@ import {
   type DesignSystem,
   type KitOwner,
 } from "../lib/brand-store.ts";
-import { importCss, importMarkdown, importUrl, SourceFetchError, type ImportDraft } from "../lib/design-import.ts";
+import { importCss, importMarkdown, importUrl, SourceFetchError, tokensJsonChange, type ImportDraft } from "../lib/design-import.ts";
 import { buildZip, exportEntries } from "../lib/design-zip.ts";
 import { bookHtml, PREVIEW_CSP, BOOK_CSP } from "../lib/design-book.ts";
 import { getEntitlements, planLimitError, billingEnabled } from "../lib/entitlements.js";
@@ -148,9 +147,13 @@ export function systemFull(origin: string, s: DesignSystem) {
       colors: t.colors,
       roles: t.roles,
       type: t.type,
+      families: t.families,
+      font_files: t.fontFiles,
       spacing: t.spacing,
       radii: t.radii,
       shadows: t.shadows,
+      extras: t.extras,
+      notes: t.notes,
       fonts: t.fonts,
       footer: t.footer,
       radius: t.radius,
@@ -160,7 +163,9 @@ export function systemFull(origin: string, s: DesignSystem) {
     components: s.components.map((c) => ({ name: c.name, slug: c.slug, group: c.group, html: c.html, css: c.css, usage: c.usage, height: c.height })),
     tokens_css: tokensCss(t),
     css: brandCss(settings, { light: light?.url ?? null, dark: dark?.url ?? null }),
-    fonts_href: systemFontsHref(t) ?? fontsHref([settings.fonts.heading, settings.fonts.body]),
+    // One link for older readers; fonts_hrefs has one per family not on aired's list, so a misspelt name can't stop the rest.
+    fonts_href: fontsHref(systemFonts(t), t.fontFiles.map((f) => f.family)),
+    fonts_hrefs: systemFontsHrefs(t),
     contrast: contrastReport(t),
     settings,
     source: s.source,
@@ -365,8 +370,8 @@ ds.post("/api/design-systems/import", rateLimit(TIERS.design), rateLimit(TIERS.d
         } catch {
           return apiError(c, 400, "invalid_input", "That isn't valid JSON.", { field: "text" });
         }
-        const change = changeFromTokensJson(parsed);
-        if (change === null) return apiError(c, 400, "invalid_input", 'That JSON has no tokens: expected lists like "colors": [{"name", "value", "usage"}].', { field: "text" });
+        const change = tokensJsonChange(parsed);
+        if (change === null) return apiError(c, 400, "invalid_input", 'That JSON has no tokens: expected Claude\'s tokens.json ("color": {"themes", "tokens"}, "type": {"families", "groups"} …), lists like "colors": [{"name", "value", "usage"}], or W3C design tokens ("$value").', { field: "text" });
         draft = { change, readme: null, logo: null, notes: [], source: { kind: "tokens.json" } };
       } else if (kind === "markdown") {
         const m = importMarkdown(b.text);
@@ -395,17 +400,13 @@ ds.post("/api/design-systems/import", rateLimit(TIERS.design), rateLimit(TIERS.d
   // A name given wins over one the import found.
   if (typeof b.name === "string" && b.name.trim() !== "") draft.change.name = b.name;
   const nameFound = typeof draft.change.name === "string" && draft.change.name.trim() !== "" ? draft.change.name : "Imported brand";
-  // Each family is checked on its own: one bad token family is left out (and said) rather than failing it all.
+  // Checked leniently, as Claude's page reads a tokens.json: a bad value is left out alone (and said), never the whole import.
   let tokens = defaultTokens(nameFound);
-  const order = ["themes", "colors", "roles", "type", "spacing", "radii", "shadows", "fonts", "name", "footer", "radius", "density"];
-  for (const key of order) {
-    if (draft.change[key] === undefined) continue;
-    const step: Record<string, unknown> = { [key]: draft.change[key] };
-    if (key === "colors" && draft.change.themes !== undefined) step.themes = draft.change.themes;
-    const r = applyTokens(tokens, step);
-    if (r.ok) tokens = r.tokens;
-    else draft.notes.push(`Left out ${key}: ${r.error}`);
-  }
+  const read = applyTokens(tokens, draft.change, { lenient: true });
+  if (read.ok) {
+    tokens = read.tokens;
+    draft.notes.push(...read.warnings.filter((w) => w.startsWith("Left out") || w.startsWith("Renamed")));
+  } else draft.notes.push(`Left out the tokens: ${read.error}`);
   const comps = checkComponents(DEFAULT_COMPONENTS);
   try {
     if (!(await accountExists(c, o))) return signIn(c);

@@ -91,7 +91,7 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
     .option('--background <hex>', 'set: page background')
     .option('--text <hex>', 'set: body text colour')
     .option('--chart <hexes>', 'set: up to 8 chart colours, comma-separated ("" removes them)')
-    .option('--font <name>', 'set: one font for headings and body (aired brand fonts lists them)')
+    .option('--font <name>', 'set: one font for headings and body: any Google Fonts family, like Inter or "Noto Sans JP"')
     .option('--heading-font <name>', 'set: font for headings')
     .option('--body-font <name>', 'set: font for body text')
     .option('--footer <text>', 'set: a short line under docs and on every slide')
@@ -219,11 +219,16 @@ export function makeBrandCommand(globalOpts: () => GlobalOpts): Command {
             // A design system file's token families pass through (the server checks them).
             if (fileBody !== null) {
               const tokens = typeof fileBody.tokens === 'object' && fileBody.tokens !== null ? (fileBody.tokens as Record<string, unknown>) : fileBody
-              for (const k of ['themes', 'roles', 'type', 'spacing', 'radii', 'shadows', 'components', 'readme']) {
+              for (const k of ['themes', 'roles', 'type', 'typography', 'families', 'font_files', 'fontFiles', 'spacing', 'radii', 'shadows', 'color', 'shadow', 'extras', 'notes', 'meta', 'components', 'readme']) {
                 const v = k === 'components' || k === 'readme' ? fileBody[k] : tokens[k]
                 if (v !== undefined) body[k] = v
               }
               if (Array.isArray(tokens.colors)) body.colors = tokens.colors
+              // Claude's tokens.json: radius and any other family (opacity, motion …) are {tokens: [...]}.
+              for (const [k, v] of Object.entries(tokens)) {
+                if (typeof v === 'object' && v !== null && !Array.isArray(v) && Array.isArray((v as { tokens?: unknown }).tokens) && body[k] === undefined) body[k] = v
+              }
+              if (typeof tokens.radius === 'object' && tokens.radius !== null) body.radius = tokens.radius
             }
             if (cmdOpts.readme !== undefined) {
               try {
