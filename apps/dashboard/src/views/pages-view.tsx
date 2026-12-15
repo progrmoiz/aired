@@ -37,6 +37,7 @@ import {
   type DateFilter, type TypeFilter,
 } from '@/components/library'
 import { ViewsSummary } from '@/components/views-summary'
+import { WatchHow } from '@/components/watch-how'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useClaim } from '@/hooks/use-claim'
 import type { PagesState } from '@/App'
@@ -757,6 +758,7 @@ function EmptyPages({ onPublished }: { onPublished: () => void }) {
             <p className="text-sm text-muted-foreground">Add aired to Claude or ChatGPT once, by pasting this link into its settings as a connector. Then just ask: “Publish this as a link.”</p>
             <CopyRow text={CONNECTOR} label="Copy the link for your chat app" />
             <a href="#connect" className="inline-flex items-center gap-2 text-[13px] text-subtle hover:text-foreground"><ClaudeMark className="size-3.5" /><ChatGPTMark className="size-3.5" />Step by step for each app →</a>
+            <WatchHow ep={0} className="self-start text-[13px] text-subtle hover:text-foreground hover:no-underline" />
           </Way>
           <Way n={3} title="Ask your coding agent">
             <p className="text-sm text-muted-foreground">Using Claude Code, Cursor or Codex? Run this once in your terminal to teach it to publish, then sign it in with <code className="font-mono text-[13px] text-foreground">npx aired login</code>.</p>

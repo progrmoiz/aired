@@ -4,6 +4,8 @@
 
 Source: https://aired.sh/client-reports
 
+**Video (1:03):** [Share a Claude dashboard with anyone, no login](https://www.youtube.com/watch?v=NCm-QwsElHo). Try it in Claude: "Share it with Sarah as a link. Use aired, so she can open it on her phone."
+
 ## How to do it
 
 1. **Publish the report** A file, a deck, or a page from Claude or ChatGPT.

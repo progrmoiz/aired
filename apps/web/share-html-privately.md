@@ -4,6 +4,8 @@
 
 Source: https://aired.sh/share-html-privately
 
+**Video (0:58):** [Keep a page private: a PIN, or only the people you choose](https://www.youtube.com/watch?v=CfLy0YLHW8U). Try it in Claude: "Share this with aired with the PIN 4821."
+
 ## How to do it
 
 1. **Add a PIN** Checked on the server, before the page loads.

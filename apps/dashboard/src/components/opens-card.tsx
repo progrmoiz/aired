@@ -14,6 +14,7 @@ import { CopyButton } from '@/components/common'
 import { getJson, mutate, readJson } from '@/lib/api'
 import { UpgradePrompt, usePromptVisible } from '@/components/upgrade-prompt'
 import { ReadingMap } from '@/components/reading-map'
+import { WatchHow } from '@/components/watch-how'
 import { goPro, useUpgradePrompts } from '@/hooks/use-upgrade-prompts'
 import { plural, relativeAge } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -244,6 +245,7 @@ function AlertRow({ pageId, alert, digest, email, everyAllowed, upgrade, onChang
           {email ? <>To {email}. After the visit ends, with how long and which slides.</> : 'Your account has no email address to send alerts to.'}
           {!everyAllowed && upgrade && <> <a href="#billing" className="text-foreground underline-offset-4 hover:underline">Every visit with Pro</a></>}
           {' · '}<a href="#settings/alerts" className="text-foreground underline-offset-4 hover:underline">Slack, webhooks and a digest</a>
+          <WatchHow ep={6} prefix={' · '} />
         </span>
         {mode !== 'off' && (
           <label className="inline-flex cursor-pointer items-center gap-1.5">

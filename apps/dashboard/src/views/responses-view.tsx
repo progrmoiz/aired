@@ -12,6 +12,7 @@ import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { CopyRow, LoadError, ViewHeader } from '@/components/common'
+import { WatchHow } from '@/components/watch-how'
 import type { PagesState } from '@/App'
 import { getJson, mutate, readJson } from '@/lib/api'
 import { plural, relativeAge, sizeWords } from '@/lib/format'
@@ -92,6 +93,7 @@ export function ResponsesView({ pageId, pages }: { pageId: string; pages: PagesS
     <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <a href="#pages" className="inline-flex items-center gap-1.5 hover:text-foreground"><ArrowLeftIcon className="size-3.5" />All your pages</a>
       {pageId && <a href={`#data/${pageId}`} className="inline-flex items-center gap-1.5 hover:text-foreground">Page data</a>}
+      <WatchHow ep={7} className="text-muted-foreground hover:text-foreground hover:no-underline" />
       {pageId && (
         <a href={`/p/${pageId}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 font-mono text-[13px] hover:text-foreground">
           {window.location.host}/p/{pageId}<ExternalLinkIcon className="size-3.5" />
@@ -114,7 +116,7 @@ export function ResponsesView({ pageId, pages }: { pageId: string; pages: PagesS
   if (!pageId) {
     return (
       <div className="grid gap-5">
-        <ViewHeader title="Responses" description="Open a page’s menu and pick See responses." />
+        <ViewHeader title="Responses" description={<>Open a page’s menu and pick See responses. <WatchHow ep={7} /></>} />
         <HowTo />
       </div>
     )

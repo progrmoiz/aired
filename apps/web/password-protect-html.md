@@ -4,6 +4,8 @@
 
 Source: https://aired.sh/password-protect-html
 
+**Video (0:58):** [Keep a page private: a PIN, or only the people you choose](https://www.youtube.com/watch?v=CfLy0YLHW8U). Try it in Claude: "Share this with aired with the PIN 4821."
+
 ## How to do it
 
 1. **Drop your page** The file, or the code from Claude, ChatGPT or your editor.

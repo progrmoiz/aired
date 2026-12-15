@@ -7,12 +7,15 @@
  *
  *   node --experimental-strip-types apps/worker/scripts/guide-md.ts
  *
- * The copy holds the title, the lede and the article: steps, lists, tables,
- * code and the FAQ. The publish box, side picture and guide cards stay out.
+ * The copy holds the title, the lede, a line for the guide's demo video (from
+ * apps/web/videos.json, see scripts/video-help.ts) and the article: steps,
+ * lists, tables, code and the FAQ. The publish box, side picture and guide
+ * cards stay out.
  */
 import { Window } from "happy-dom";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { clock, loadEpisodes, watchUrl } from "./video-help.ts";
 
 export const GUIDES = [
   "html-to-link",
@@ -156,6 +159,16 @@ export function guideMarkdown(html: string, slug: string): string {
   const out: string[] = [`# ${line(h1 as unknown as Node)}`];
   if (lede) out.push(line(lede as unknown as Node));
   out.push(`Source: ${ORIGIN}/${slug}`);
+  // The demo video under the intro (<!-- video:block N -->), as a link and its Try-it sentence.
+  const video = /<!-- video:block((?: \d+)+) -->/.exec(html);
+  if (video) {
+    const episodes = loadEpisodes();
+    for (const n of video[1].trim().split(" ")) {
+      const e = episodes.find((x) => x.ep === Number(n));
+      if (!e) throw new Error(`${slug}: no episode ${n} in videos.json`);
+      out.push(`**Video (${clock(e.seconds)}${e.pro ? ", Pro" : ""}):** [${e.title}](${watchUrl(e)}). ${e.tryIn ? `Try it in ${e.tryIn}` : "Try it"}: "${e.try}"`);
+    }
+  }
   // v2 guides put the steps above the article as pictured cards (.g2-steps).
   const list = doc.querySelector(".g2-steps");
   const steps = Array.from(doc.querySelectorAll(".g2-steps > li"));

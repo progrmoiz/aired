@@ -11,6 +11,7 @@ import { LoadError } from '@/components/common'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { WatchHow } from '@/components/watch-how'
 import { getJson, mutate, readJson } from '@/lib/api'
 import { relativeAge } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -214,7 +215,7 @@ export function AccessCard({ pageId, isPro, onSaved }: { pageId: string; isPro: 
               <div className="grid gap-2 px-5 py-4">
                 <label htmlFor="share-pin" className="text-sm font-medium">{access.mode === 'pin' ? 'New PIN' : 'PIN'}</label>
                 <Input id="share-pin" type="password" value={pin} onChange={(e) => setPin(e.target.value)} className="max-w-60" placeholder={access.mode === 'pin' ? 'Leave empty to keep it' : '4 or more characters'} autoComplete="new-password" />
-                <p className="text-xs text-subtle">Anyone with the link and the PIN can open it. Send the PIN apart from the link.</p>
+                <p className="text-xs text-subtle">Anyone with the link and the PIN can open it. Send the PIN apart from the link. <WatchHow ep={5} /></p>
               </div>
             )}
 
