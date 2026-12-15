@@ -20,6 +20,7 @@ import { LoadError, ViewHeader } from '@/components/common'
 import { NeutralPlaceholder, forgetPreview } from '@/components/live-preview'
 import { forgetTile } from '@/components/page-thumb'
 import { PagePreview } from '@/components/page-preview'
+import { WatchHow } from '@/components/watch-how'
 import type { PagesState } from '@/App'
 import { getJson, mutate, readJson } from '@/lib/api'
 import { plural, relativeAge, sizeWords } from '@/lib/format'
@@ -183,6 +184,7 @@ export function HistoryView({ pageId, pages, onRestored }: { pageId: string; pag
               </h2>
               <p className="text-sm text-subtle">
                 {live ? `Version ${live.version} is live` : ''}{earlier.length > 0 ? ` · ${plural(earlier.length, 'earlier version')} kept` : ' · no earlier versions yet'}
+                <WatchHow ep={8} prefix={' · '} />
               </p>
             </div>
             <div className="grid grid-cols-1 gap-x-6 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
