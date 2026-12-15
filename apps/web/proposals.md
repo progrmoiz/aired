@@ -4,6 +4,10 @@
 
 Source: https://aired.sh/proposals
 
+**Video (1:06, Pro):** [See which parts of your proposal they read](https://www.youtube.com/watch?v=GJw3Vy6y0cw). Try it in Claude: "What did the Harrisons read on the aired proposal?"
+
+**Video (1:03, Pro):** [Get a client to accept a proposal online](https://www.youtube.com/watch?v=PDeSV4abxTw). Try it in Claude: "Add an Accept button to the quote on the same aired link."
+
 ## How to do it
 
 1. **Publish the proposal** A page or a deck, from a file or your AI tool.

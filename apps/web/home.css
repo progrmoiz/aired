@@ -606,3 +606,24 @@ svg.ic{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-
 .sft.in-sky{padding-top:150px}
 @media(max-width:760px){.sft.in-sky{padding-top:120px}}
 .cmp0{color:#6b6459}.f5{color:#495057}
+
+/* Video help: links to the demo episodes (videos.json). The cards and the pop-up are in video-help.css, which loads after first paint. */
+.head .vh-hero{margin:12px auto 0;font-size:15px;line-height:1.5}
+.js-motion .head .vh-hero{animation-delay:.3s}
+.vh-hero a,.vh-line a{color:var(--primary);font-weight:500;text-decoration:none}
+.vh-hero a{display:inline-flex;align-items:center;min-height:32px}
+.vh-hero a:hover,.vh-line a:hover{text-decoration:underline;text-underline-offset:3px}
+.x a.vh-tl{color:#1864ab}.x a.vh-tl:hover{text-decoration:underline;text-underline-offset:3px}
+.vh-hero svg,.vh-tl svg{flex:none;width:11px;height:11px;margin-right:7px;fill:currentColor}
+.x .vh-line{margin:32px auto 0;max-width:none;text-align:center;font-size:15.5px;color:var(--muted);text-wrap:balance}
+.ptx .acts:empty{display:none}
+.vh-tl .vh-pro{display:inline-block;margin-left:7px;padding:0 7px;border:1px solid #ced4da;border-radius:999px;font-size:11px;font-weight:500;line-height:17px;color:var(--muted)}
+.x #watch{padding:96px 0 0;scroll-margin-top:30px}
+.n-watch{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:20px 24px}
+.x #watch h2{font-size:44px}
+.x .n-watch .lede{margin:12px 0 0}
+.n-watch .vh-row{--vh-bleed:20px;grid-column:1/-1;margin-top:10px;grid-template-columns:repeat(5,minmax(0,1fr))}
+.n-watch .vh-row li:nth-child(n+6){display:none}
+.n-watch .vh-card b{font-size:15px}
+@media(pointer:coarse){.vh-hero a{min-height:44px}}
+@media(max-width:760px){.x #watch{padding-top:68px}.x #watch h2{font-size:36px}.n-watch{grid-template-columns:minmax(0,1fr)}.n-watch .sbtn{justify-self:start;grid-row:3}.x .vh-line{font-size:15px}}

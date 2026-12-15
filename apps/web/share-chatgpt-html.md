@@ -4,6 +4,8 @@
 
 Source: https://aired.sh/share-chatgpt-html
 
+**Video (0:50):** [Share a page you made in ChatGPT](https://www.youtube.com/watch?v=nOTwrZrj8zY). Try it in ChatGPT: "Give me the whole page in one HTML code block, so I can paste it on aired.sh."
+
 ## How to do it
 
 1. **Ask for one file** With the CSS and JavaScript inside.

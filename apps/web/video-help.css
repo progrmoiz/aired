@@ -1,0 +1,97 @@
+/* Video help: the "Now send it" demo episodes as click-to-play players,
+   thumbnail cards and a pop-up. Markup is written by
+   apps/worker/scripts/video-help.ts from videos.json; behaviour is in
+   video-help.js. Colours come from the shared tokens on pages that load
+   them (site.css), and fall back to the home page's own blues and greys. */
+.vh-block, .vh-row, .vhd {
+  --vh-ink: var(--aired-text-1, #212529);
+  --vh-soft: var(--aired-text-2, #495057);
+  --vh-mute: var(--aired-text-3, #6b6b73);
+  --vh-line: var(--aired-hairline, rgba(10, 10, 20, .08));
+  --vh-line-2: var(--aired-hairline-strong, rgba(10, 10, 20, .18));
+  --vh-surface: var(--aired-surface, #fff);
+  --vh-tint: var(--aired-surface-2, #f1f3f5);
+  --vh-accent: var(--aired-mark, #1971c2);
+  --vh-ok: var(--aired-ok, #15803d);
+  --vh-ease: cubic-bezier(.16, 1, .3, 1);
+}
+.vh-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* The player under a guide's intro: one, or two side by side */
+.vh-block { max-width: 720px; margin: 32px auto 0; }
+.vh-block:not(:has(.vh)) { display: none; }
+.ptop ~ .vh-block { margin-left: 0; }
+.vh-two:has(.vh + .vh) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+@media (max-width: 760px) { .vh-two:has(.vh + .vh) { grid-template-columns: minmax(0, 1fr); gap: 28px; } }
+.vh { margin: 0; min-width: 0; }
+
+.vh-media { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: var(--vh-tint); box-shadow: 0 0 0 1px var(--vh-line); }
+.vh-media img, .vh-media iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; }
+.vh-media img { object-fit: cover; }
+.vh-play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.vh-play:focus-visible { outline: 2px solid var(--vh-accent); outline-offset: -3px; border-radius: 12px; }
+.vh-go { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 999px; background: rgba(255, 255, 255, .94); color: var(--vh-accent); box-shadow: 0 10px 28px -12px rgba(10, 10, 20, .5); transition: transform .2s var(--vh-ease), background .2s; }
+.vh-go svg { width: 26px; height: 26px; margin-left: 3px; fill: currentColor; }
+.vh-play:hover .vh-go { transform: scale(1.06); background: #fff; }
+.vh-len { position: absolute; right: 10px; bottom: 10px; padding: 2px 7px; border-radius: 6px; background: rgba(17, 17, 19, .78); color: #fff; font-size: 12px; font-weight: 500; line-height: 1.5; font-variant-numeric: tabular-nums; }
+
+/* Under the video: the Try-it sentence and its Copy button, then the title and YouTube */
+.vh-cap { display: grid; gap: 8px; margin-top: 12px; }
+.vh-try { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 10px 10px 10px 14px; border-radius: 10px; background: var(--vh-surface); box-shadow: 0 0 0 1px var(--vh-line); }
+.vh-k { flex-basis: 100%; font-size: 12px; font-weight: 500; line-height: 1.5; color: var(--vh-mute); }
+.vh-q { flex: 1 1 14em; min-width: 0; font-size: 15px; line-height: 1.45; color: var(--vh-ink); quotes: "“" "”"; }
+.vh-copy { flex: none; margin-left: auto; height: 30px; padding: 0 12px; border-radius: 7px; border: 1px solid var(--vh-line-2); background: var(--vh-surface); color: var(--vh-soft); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; transition: color .12s, border-color .12s; }
+.vh-copy:hover { color: var(--vh-ink); border-color: var(--vh-mute); }
+.vh-copy.copied { color: var(--vh-ok); }
+.vh-copy:focus-visible, .vh-yt:focus-visible { outline: 2px solid var(--vh-accent); outline-offset: 2px; }
+.vh-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; font-size: 13px; line-height: 1.5; color: var(--vh-mute); }
+.vh-t { min-width: 0; }
+.vh-yt { display: inline-flex; align-items: center; gap: 5px; color: var(--vh-soft); text-decoration: none; white-space: nowrap; }
+.vh-yt:hover { color: var(--vh-ink); text-decoration: underline; text-underline-offset: 3px; }
+.vh-yt svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.vh-pro { display: inline-block; margin-left: 4px; padding: 0 7px; border: 1px solid var(--vh-line-2); border-radius: 999px; font-size: 11px; font-style: normal; font-weight: 500; line-height: 17px; color: var(--vh-soft); vertical-align: 1px; }
+
+/* Thumbnail cards: the row on /guides and the strip on the home page */
+.vh-row { --vh-bleed: 24px; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 22px 14px; margin: 20px 0 0; padding: 0; list-style: none; }
+.vh-row li { min-width: 0; }
+.vh-card { display: flex; flex-direction: column; gap: 2px; color: var(--vh-ink); text-decoration: none; }
+.vh-thumb { position: relative; display: block; margin-bottom: 8px; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: var(--vh-tint); box-shadow: 0 0 0 1px var(--vh-line); }
+.vh-thumb img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .35s var(--vh-ease); }
+.vh-card:hover .vh-thumb img { transform: scale(1.03); }
+.vh-go.sm { position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; opacity: 0; transition: opacity .2s; }
+.vh-go.sm svg { width: 17px; height: 17px; margin-left: 2px; }
+.vh-card:hover .vh-go.sm, .vh-card:focus-visible .vh-go.sm { opacity: 1; }
+.vh-thumb .vh-len { right: 6px; bottom: 6px; padding: 1px 6px; font-size: 11px; }
+/* Two lines kept for every title, so the row doesn't change height when the web font arrives. */
+.vh-card b { display: -webkit-box; min-height: 2.7em; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 14px; font-weight: 500; line-height: 1.35; }
+.vh-sub { font-size: 13px; line-height: 1.5; color: var(--vh-mute); }
+.vh-card:hover .vh-sub { color: var(--vh-ink); }
+.vh-card:focus-visible { outline: none; }
+.vh-card:focus-visible .vh-thumb { outline: 2px solid var(--vh-accent); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .vh-row { display: flex; gap: 12px; margin-left: calc(var(--vh-bleed) * -1); margin-right: calc(var(--vh-bleed) * -1); padding: 2px var(--vh-bleed) 10px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 0 var(--vh-bleed); scrollbar-width: none; }
+  .vh-row::-webkit-scrollbar { display: none; }
+  .vh-row li { flex: 0 0 64%; scroll-snap-align: start; }
+}
+
+/* The pop-up player */
+.vhd { width: min(880px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; border: 0; border-radius: 16px; background: var(--vh-surface); color: var(--vh-ink); box-shadow: 0 30px 80px -30px rgba(10, 10, 20, .55); }
+.vhd::backdrop { background: rgba(10, 12, 20, .62); }
+.vhd[open] { animation: vh-in .22s var(--vh-ease); }
+@keyframes vh-in { from { opacity: 0; transform: translateY(8px) scale(.985); } }
+html:has(.vhd[open]) { overflow: hidden; }
+.vhd-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 10px 10px 18px; }
+.vhd-t { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; letter-spacing: -.005em; color: var(--vh-ink); }
+.vhd-x { flex: none; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--vh-soft); cursor: pointer; }
+.vhd-x:hover { background: var(--vh-tint); color: var(--vh-ink); }
+.vhd-x:focus-visible { outline: 2px solid var(--vh-accent); outline-offset: -2px; }
+.vhd-x svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.vhd .vh-media { border-radius: 0; box-shadow: none; background: #111113; }
+.vhd .vh-cap { margin: 0; padding: 14px 18px 18px; }
+.vhd .vh-guide { color: var(--vh-soft); text-decoration: none; white-space: nowrap; }
+.vhd .vh-guide:hover { color: var(--vh-ink); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .vhd[open] { animation: none; }
+  .vh-go, .vh-thumb img { transition: none; }
+}

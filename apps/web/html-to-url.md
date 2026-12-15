@@ -4,6 +4,8 @@
 
 Source: https://aired.sh/html-to-url
 
+**Video (0:41):** [No AI? Drop a file on aired.sh](https://www.youtube.com/watch?v=OTfcJQnr12A). Try it: "Drop the file on aired.sh."
+
 ## How to do it
 
 1. **Paste the code** Or drop the .html file. Up to 2 MB.

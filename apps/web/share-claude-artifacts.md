@@ -4,6 +4,8 @@
 
 Source: https://aired.sh/share-claude-artifacts
 
+**Video (0:44):** [Share a Claude artifact with anyone, no login](https://www.youtube.com/watch?v=V7EXvt1zx48). Try it in Claude: "Give me this quiz as a single HTML file, then share it with aired."
+
 ## How to do it
 
 1. **Ask Claude for one file** Interactive artifacts often need this to open on their own.

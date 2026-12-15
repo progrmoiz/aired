@@ -4,6 +4,8 @@
 
 Source: https://aired.sh/share-html-with-client
 
+**Video (0:42):** [Know when your client opens it](https://www.youtube.com/watch?v=-IySYGZrqH8). Try it in Claude: "Make an aired link just for Hannah."
+
 ## How to do it
 
 1. **Publish the page** Give it a clear title; that's what they see in the preview.
