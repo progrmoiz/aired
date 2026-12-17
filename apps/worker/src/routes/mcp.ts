@@ -5,6 +5,7 @@ import type { Context } from "hono";
 import type { AppBindings } from "../types.js";
 import { PAGE_INPUT_LIMITS } from "@aired/core";
 import { billingEnabled, upgradeUrl } from "../lib/entitlements.js";
+import { agentName } from "../lib/agent-name.ts";
 import { siteOrigin } from "../lib/origin.ts";
 import { TIERS } from "../lib/rate-limit-tiers.js";
 import {
@@ -904,6 +905,9 @@ export async function handleMcp(c: Context<AppBindings>, appFetch: AppFetch, rou
   const signedIn: SignedIn | null = user !== null && (asKey || asOAuth) ? { login: user.login, origin: new URL(c.req.url).origin } : null;
   const callApi: CallApi = async (method, path, body, extra = {}) => {
     const headers = new Headers({ "User-Agent": "aired-mcp", ...extra });
+    // Which app is calling, as a name only (lib/agent-name.ts): "claude", "chatgpt".
+    const agent = agentName({ header: c.req.header("X-Aired-Agent"), userAgent: c.req.header("User-Agent") });
+    if (agent !== null) headers.set("X-Aired-Agent", agent);
     if (signedIn !== null && asKey) headers.set("Authorization", authorization!);
     const ip = c.req.header("CF-Connecting-IP");
     if (ip) headers.set("CF-Connecting-IP", ip);

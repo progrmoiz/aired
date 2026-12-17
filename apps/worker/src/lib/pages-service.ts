@@ -37,6 +37,9 @@ import { buildContent, contentFields, type PageContent } from "./page-content.ts
 import { embedUrlFor, type EmbedPage } from "./embed.ts";
 import { versionAuthor, type VersionAuthor } from "./page-versions.ts";
 import { publishOrigin, publishPoint, type PublishOrigin } from "./publish-source.ts";
+import { agentName, claimedAgent } from "./agent-name.ts";
+import { countSite, visitSource } from "./site-counts.ts";
+import { visitPage } from "./site-visit.ts";
 import { brandForPublish, publishWith, systemByIdUnscoped } from "./brand-store.ts";
 import { publishKitOwner, systemLevel } from "./design-access.ts";
 import { logoUrl } from "./brand-kit.ts";
@@ -163,9 +166,37 @@ export function originOf(c: C): PublishOrigin {
 }
 
 /**
+ * The AI tool or script behind a publish (lib/agent-name.ts). A person at
+ * one of aired's own forms has none, and aired's own clients have one only
+ * when they pass it on.
+ */
+function agentOf(c: C, o: PublishOrigin): string | null {
+  if (o.source === "home" || o.source === "viewer" || o.source === "guide" || o.source === "web") return null;
+  const header = c.req.header("X-Aired-Agent");
+  return o.source === "http" ? agentName({ header, userAgent: c.req.header("User-Agent") }) : claimedAgent(header);
+}
+
+/** The site page whose form made this publish, or null when it wasn't one. */
+function formPage(o: PublishOrigin): string | null {
+  if (o.source === "home") return "home";
+  if (o.source === "viewer") return "html-viewer";
+  return o.source === "guide" ? visitPage(`/${o.guide}`) : null;
+}
+
+/** One more publish today from that page, under the visit that led to it (X-Aired-From, apps/web/app.js). */
+async function countFormPublish(c: C, page: string): Promise<void> {
+  const raw = c.req.header("X-Aired-From");
+  const from = new URLSearchParams((raw ?? "").slice(0, 500));
+  const source = raw === undefined
+    ? "unknown"
+    : await visitSource(c.env.DB, { from: from.get("from"), utm: from.get("utm"), ref: from.get("ref") }, new URL(siteOrigin(c.env)).hostname);
+  await countSite(c.env.DB, { step: "publish", page, source }, Date.now());
+}
+
+/**
  * Counts a publish or update by source and OS, after the response: one
- * Analytics Engine point, and on create the page row's source and os.
- * Never fails the publish.
+ * Analytics Engine point, and on create the page row's source, os and agent,
+ * and the site's own form totals. Never fails the publish.
  */
 function recordPublish(c: C, id: string, kind: "create" | "update", bytes: number): void {
   try {
@@ -173,10 +204,16 @@ function recordPublish(c: C, id: string, kind: "create" | "update", bytes: numbe
     c.env.PUBLISHES?.writeDataPoint(publishPoint(o, kind, bytes, c.get("user") != null, Date.now()));
     if (kind === "create") {
       c.executionCtx.waitUntil(
-        c.env.DB.prepare("UPDATE pages SET source = ?, os = ? WHERE id = ?").bind(o.source, o.os, id).run()
+        c.env.DB.prepare("UPDATE pages SET source = ?, os = ?, agent = ? WHERE id = ?").bind(o.source, o.os, agentOf(c, o), id).run()
           .then(() => undefined)
           .catch((err: unknown) => console.error("publish source write failed", { id, err: String(err) })),
       );
+      const page = formPage(o);
+      if (page !== null) {
+        c.executionCtx.waitUntil(
+          countFormPublish(c, page).catch((err: unknown) => console.error("site publish count failed", { err: String(err) })),
+        );
+      }
     }
   } catch (err) {
     console.error("publish source failed", { id, err: String(err) });

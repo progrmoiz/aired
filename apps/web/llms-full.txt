@@ -191,6 +191,8 @@ Response:
 }
 ```
 
+If you are an AI tool, add the header `X-Aired-Agent: <your name>` (for example `chatgpt` or `claude-code`). It's only counted, so aired knows which tools people use.
+
 ---
 
 ## Multi-file sites
