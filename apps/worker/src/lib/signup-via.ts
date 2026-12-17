@@ -10,7 +10,7 @@ export function signupVia(intent: { port?: number; return?: string }): SignupVia
   if (typeof intent.port === 'number' || path === '/device') return 'terminal';
   if (path === '/claim' || to === '/dashboard?keep=1') return 'keep_page';
   if (path === '/authorize') return 'connector';
-  if (path === '/upgrade') return 'pro';
+  if (path === '/upgrade' || path === '/pricing') return 'pro';
   if (path.startsWith('/p/') || path.startsWith('/ds/')) return 'shared_page';
   if (to.startsWith('/dashboard?template=')) return 'template';
   return 'site';

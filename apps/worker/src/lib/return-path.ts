@@ -9,6 +9,7 @@ const ALLOWED_RETURN_PATHS = [
   '/dashboard',
   '/dashboard?keep=1', // the publish form's "sign in free to keep it" (lib/signup-via.ts)
   '/',
+  '/pricing', // the Founding Pro button (apps/web/app.js)
   '/upgrade',
   '/upgrade?interval=year',
   '/upgrade?interval=month',

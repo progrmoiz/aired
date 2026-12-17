@@ -16,6 +16,8 @@ test("what a sign-in was for says which way in a new account used", () => {
   assert.equal(signupVia({ return: kept }), "keep_page");
   assert.equal(signupVia({ return: "/authorize?client_id=x" }), "connector");
   assert.equal(signupVia({ return: "/upgrade?interval=year" }), "pro");
+  assert.equal(isAllowedReturn("/pricing"), true, "the Founding Pro button comes back to pricing");
+  assert.equal(signupVia({ return: "/pricing" }), "pro");
   assert.equal(signupVia({ return: "/p/abc" }), "shared_page");
   assert.equal(signupVia({ return: "/ds/abcdefgh" }), "shared_page");
   assert.equal(signupVia({ return: "/dashboard?template=report" }), "template");
