@@ -51,8 +51,10 @@ jobs:
       - name: Worker tests
         run: pnpm test
 
-      - name: CLI build
-        run: pnpm --filter aired build
+      # Builds dist/cli.cjs and dist/mcp.cjs, then runs the CLI tests on them,
+      # as release.yml does before it publishes.
+      - name: CLI build and tests
+        run: pnpm --filter aired test
 
       # Runs the [build] step (dashboard) and bundles the Worker exactly as
       # `wrangler deploy` would, without uploading anything or needing a token.

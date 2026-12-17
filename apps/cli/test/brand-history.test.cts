@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import type { AddressInfo } from 'node:net'
 import { diffLines, historyLines, lastChangeLine, type VersionList, type VersionRead } from '../src/lib/brand-history.ts'
 
@@ -35,21 +36,24 @@ const READ: VersionRead = {
 }
 
 test('aired brand history and diff read as plain lines, with the owner\'s text cleaned', () => {
-  process.env['NO_COLOR'] = '1'
-  const h = historyLines(LIST).join('\n')
+  // Colour is on when CI is set, so the text is checked with the styling taken
+  // off. The control-code check below needs the raw output.
+  const plain = (lines: string[]) => stripVTControlCharacters(lines.join('\n'))
+  const raw = historyLines(LIST).join('\n')
+  const h = plain(historyLines(LIST))
   assert.match(h, /v3 +2026-12-04 10:05 +Ana via CI · GitHub Actions/)
   assert.match(h, /“Spring colours” · 2 colours changed/)
-  assert.ok(!h.includes('\u001b[31m'), 'control codes are taken out')
+  assert.ok(!raw.includes('\u001b[31m'), 'control codes are taken out')
   assert.match(h, /keeps the last 5 earlier versions/)
-  const d = diffLines(READ, 'acme').join('\n')
+  const d = plain(diffLines(READ, 'acme'))
   assert.match(d, /acme: v2 → v3/)
   assert.match(d, /2 colours changed, 1 added/)
   assert.match(d, /~ colors primary +light #111111 → light #4f46e5/)
   assert.match(d, /\+ colors accent +light #ff0000/)
   assert.deepEqual(historyLines({ ...LIST, versions: [] }), ['No versions of acme yet. Every change from now on makes one.'])
-  const lc = lastChangeLine({ by: 'Ana', at: '2026-12-04T10:05:00.000Z', via: 'CI', note: null, pipeline: true }, 'page').join('\n')
+  const lc = plain(lastChangeLine({ by: 'Ana', at: '2026-12-04T10:05:00.000Z', via: 'CI', note: null, pipeline: true }, 'page'))
   assert.match(lc, /A pipeline updates this system/)
-  assert.match(lastChangeLine(null, 'code').join('\n'), /kept in code/)
+  assert.match(plain(lastChangeLine(null, 'code')), /kept in code/)
 })
 
 function read(req: IncomingMessage): Promise<string> {
