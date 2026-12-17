@@ -21,6 +21,10 @@ export const SITE_PAGES: readonly string[] = [
   'tiiny-host-alternative',
 ];
 
+/** Sources with a fixed name; anything else is a host somebody sent. */
+export const isNamedSource = (source: string): boolean =>
+  source === 'direct' || source === 'inside' || source === 'unknown' || source.startsWith('tag:') || NAMED.some(([, name]) => name === source);
+
 /** A path on the site as its page's name, or 'other'. */
 export function visitPage(path: unknown): string {
   if (path === '/') return 'home';
@@ -60,12 +64,13 @@ const nameOf = (host: string | null): string | null => (host === null ? null : (
 
 /**
  * The name a visit is counted under. `from` is the referrer's host, or
- * `aired-page` (a published page) or `inside` (another page of the site).
+ * `inside` (another page of the site). Published pages send no referrer, so
+ * only their tagged links (the badge) are told apart from `direct`.
  * `utm` (utm_source) counts only when it's a site named above: ChatGPT adds
  * utm_source=chatgpt.com, and anything else is somebody's own label.
  */
 export function sourceName(v: { from?: unknown; utm?: unknown }, siteHost: string): string {
-  if (v.from === 'inside' || v.from === 'aired-page') return v.from;
+  if (v.from === 'inside') return 'inside';
   const labelled = nameOf(hostOf(v.utm));
   if (labelled !== null) return labelled;
   const host = hostOf(v.from)?.replace(/^www\./, '') ?? null;

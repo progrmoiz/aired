@@ -42,7 +42,6 @@ test("where a visit came from: a name for the big ones, a bare host for the rest
   assert.equal(s({ from: "old.reddit.com" }), "reddit");
   assert.equal(s({ from: "News.YCombinator.com" }), "hackernews");
   assert.equal(s({ from: "blog.example.org" }), "blog.example.org");
-  assert.equal(s({ from: "aired-page" }), "aired-page");
   assert.equal(s({ from: "inside" }), "inside");
   assert.equal(s({}), "direct");
   // ChatGPT adds utm_source=chatgpt.com to links; its app often sends no referrer.
@@ -81,6 +80,10 @@ test("made-up hosts can't fill the table: past the daily cap they're counted as 
   assert.equal(n("other"), 2);
   assert.equal(n("new.example"), undefined);
   assert.equal(n("s5.com"), 2, "a source already there keeps counting");
+  await countSite(db, { step: "visit", page: "docs", source: "google" }, NOW);
+  await countSite(db, { step: "visit", page: "docs", source: "tag:badge" }, NOW);
+  assert.equal(n("google"), 1, "junk can't push our own names out");
+  assert.equal(n("tag:badge"), 1);
 });
 
 test("POST /api/site-visit counts a visit, and only tags we made are kept", async () => {
@@ -109,8 +112,11 @@ test("a publish from the site's form counts with where that visit came from; oth
   assert.equal((await s.post("/api/publish", { html }, { ...site, "X-Aired-Source": "guide:html-to-link", "X-Aired-From": "from=inside" })).status, 200);
   assert.equal((await s.post("/api/publish", { html }, { ...site, "X-Aired-Source": "viewer" })).status, 200);
   assert.equal((await s.post("/api/publish", { html }, { "X-Aired-Source": "home", "X-Aired-From": "from=google.com" })).status, 200);
+  // /aired-vs-docsend has the home form, which says "home".
+  assert.equal((await s.post("/api/publish", { html }, { ...site, "X-Aired-Source": "home", "X-Aired-From": "from=&page=%2Faired-vs-docsend" })).status, 200);
   await settle();
   assert.deepEqual(rows(s.raw).map(({ step, page, source, n }: any) => [step, page, source, n]), [
+    ["publish", "aired-vs-docsend", "direct", 1],
     ["publish", "home", "chatgpt", 1],
     ["publish", "html-to-link", "inside", 1],
     ["publish", "html-viewer", "unknown", 1],
@@ -141,9 +147,9 @@ function arrive(o: { url?: string; referrer?: string; nav?: string; webdriver?: 
 test("the browser sends one visit per arrival from outside, with the referrer's host only", () => {
   assert.deepEqual(arrive({ referrer: "https://www.google.com/search?q=secret" }).sent, [{ from: "www.google.com", page: "/" }]);
   assert.deepEqual(arrive({ url: "https://aired.sh/docs?utm_source=chatgpt.com&ref=x-launch" }).sent, [{ from: "", utm: "chatgpt.com", ref: "x-launch", page: "/docs" }]);
-  assert.deepEqual(arrive({ referrer: "https://aired.sh/p/abc123" }).sent, [{ from: "aired-page", page: "/" }]);
+  assert.deepEqual(arrive({ url: "https://aired.sh/claim", referrer: "https://github.com/login" }).sent, [], "back from signing in");
   const inside = arrive({ referrer: "https://aired.sh/docs" });
-  assert.deepEqual([inside.sent, inside.from], [[], "from=inside"]);
+  assert.deepEqual([inside.sent, inside.from], [[], "from=inside&page=%2F"]);
   assert.deepEqual(arrive({ nav: "reload" }).sent, []);
   assert.deepEqual(arrive({ nav: "back_forward" }).sent, []);
   assert.deepEqual(arrive({ webdriver: true }).sent, []);
@@ -155,4 +161,22 @@ test("a background tab counts once, when it's first seen", () => {
   tab.show();
   tab.show();
   assert.equal(tab.sent.length, 1);
+});
+
+test("a publish still works when none of this can be saved", async () => {
+  const s = setupApi();
+  s.raw.exec("DROP TABLE site_counts; ALTER TABLE pages DROP COLUMN agent");
+  const res = await s.post("/api/publish", { html: "<title>Hi</title><p>Hello there, a page.</p>" }, { Origin: "https://aired.sh", "X-Aired-Request": "1", "X-Aired-Source": "home", "X-Aired-From": "from=" });
+  assert.equal(res.status, 200);
+  const tool = await s.post("/api/publish", { html: "<title>Hi</title><p>Hello there, a page.</p>" }, { "X-Aired-Agent": "chatgpt" });
+  const { id } = (await tool.json()) as { id: string };
+  await settle();
+  assert.equal((s.raw.prepare("SELECT source FROM pages WHERE id = ?").get(id) as { source: string }).source, "http");
+  assert.equal((await s.post("/api/site-visit", { page: "/" }, { "X-Aired-Request": "1", Origin: "https://aired.sh" })).status, 204);
+});
+
+test("counting can't stop the publish form: it's guarded, and runs before it", () => {
+  const js = readFileSync(new URL("app.js", web), "utf8");
+  assert.match(js, /try \{ initSiteVisit\(\); \} catch \(e\) \{[^}]*\}\n\s*if \(form\) initForm\(\);/);
+  assert.doesNotMatch(js, /Object\.fromEntries/);
 });

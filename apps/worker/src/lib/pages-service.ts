@@ -187,10 +187,12 @@ function formPage(o: PublishOrigin): string | null {
 async function countFormPublish(c: C, page: string): Promise<void> {
   const raw = c.req.header("X-Aired-From");
   const from = new URLSearchParams((raw ?? "").slice(0, 500));
+  // The comparison pages have the form too, and publish as "home": the page itself says which it was.
+  const named = visitPage(from.get("page"));
   const source = raw === undefined
     ? "unknown"
     : await visitSource(c.env.DB, { from: from.get("from"), utm: from.get("utm"), ref: from.get("ref") }, new URL(siteOrigin(c.env)).hostname);
-  await countSite(c.env.DB, { step: "publish", page, source }, Date.now());
+  await countSite(c.env.DB, { step: "publish", page: named === "other" ? page : named, source }, Date.now());
 }
 
 /**
@@ -204,10 +206,18 @@ function recordPublish(c: C, id: string, kind: "create" | "update", bytes: numbe
     c.env.PUBLISHES?.writeDataPoint(publishPoint(o, kind, bytes, c.get("user") != null, Date.now()));
     if (kind === "create") {
       c.executionCtx.waitUntil(
-        c.env.DB.prepare("UPDATE pages SET source = ?, os = ?, agent = ? WHERE id = ?").bind(o.source, o.os, agentOf(c, o), id).run()
+        c.env.DB.prepare("UPDATE pages SET source = ?, os = ? WHERE id = ?").bind(o.source, o.os, id).run()
           .then(() => undefined)
           .catch((err: unknown) => console.error("publish source write failed", { id, err: String(err) })),
       );
+      const agent = agentOf(c, o);
+      if (agent !== null) {
+        c.executionCtx.waitUntil(
+          c.env.DB.prepare("UPDATE pages SET agent = ? WHERE id = ?").bind(agent, id).run()
+            .then(() => undefined)
+            .catch((err: unknown) => console.error("publish agent write failed", { id, err: String(err) })),
+        );
+      }
       const page = formPage(o);
       if (page !== null) {
         c.executionCtx.waitUntil(

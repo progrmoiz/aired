@@ -5,7 +5,7 @@
 
   // ── Elements ──
   const form = document.getElementById("air-form");
-  initSiteVisit();
+  try { initSiteVisit(); } catch (e) { /* counting never stops the form */ }
   if (form) initForm();
   initRefTag();
   initShared();
@@ -31,27 +31,31 @@
     var from = "";
     try {
       var r = new URL(document.referrer);
-      if (r.host !== location.host) from = r.hostname;
-      else from = /^\/(p|r|embed)\//.test(r.pathname) ? "aired-page" : "inside";
+      from = r.host === location.host ? "inside" : r.hostname;
     } catch (e) {}
     var visit = new URLSearchParams({ from: from });
     if (query.get("utm_source")) visit.set("utm", query.get("utm_source").slice(0, 100));
     if (currentRef()) visit.set("ref", currentRef());
+    var arrived = { from: from, page: location.pathname };
+    visit.forEach(function (v, k) { arrived[k] = v; });
+    visit.set("page", location.pathname);
     window.airedCameFrom = visit.toString();
 
     var nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
-    // Not an arrival: a click within the site, a reload, Back or Forward, or a scripted browser.
+    // Not an arrival: a click within the site, a reload, Back or Forward, a
+    // scripted browser, or coming back from signing in (/claim, /device).
+    if (/^\/(claim|device)\b/.test(location.pathname)) return;
     if (from === "inside" || navigator.webdriver || (nav && nav.type !== "navigate")) return;
     var send = function () {
-      var body = Object.fromEntries(visit);
-      body.page = location.pathname;
-      fetch("/api/site-visit", {
-        method: "POST",
-        keepalive: true,
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
-        body: JSON.stringify(body)
-      }).catch(function () {});
+      try {
+        fetch("/api/site-visit", {
+          method: "POST",
+          keepalive: true,
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+          body: JSON.stringify(arrived)
+        }).catch(function () {});
+      } catch (e) {}
     };
     // A page opened ahead of time or in a background tab counts once it's seen.
     if (document.visibilityState === "visible") return send();
@@ -353,6 +357,9 @@
           createdAt: new Date().toISOString(),
         });
         localStorage.setItem(PAGES_KEY, JSON.stringify(list.slice(0, PAGES_CAP)));
+        // Says this sign-in is to keep the page (apps/worker/src/lib/signup-via.ts).
+        const keep = savedRow.querySelector('a[href^="/auth/login"]');
+        if (keep) keep.href = "/auth/login?return=" + encodeURIComponent("/dashboard?keep=1");
         savedRow.classList.remove("hidden");
       } catch (e) { /* private mode or quota: publishing already succeeded */ }
     });

@@ -9,7 +9,7 @@ test("a tool that names itself is believed, without its version", () => {
   assert.equal(n("curl/8.4.0", "Claude Code"), "claude-code");
   assert.equal(n(undefined, "chatgpt/5.2"), "chatgpt");
   assert.equal(n(undefined, " Grok-Bot "), "grok-bot");
-  for (const bad of ["", "jane@example.com", "<script>", "a".repeat(41), "日本"]) assert.equal(n("curl/8.4.0", bad), "curl", bad);
+  for (const bad of ["", "jane@example.com", "<script>", "a".repeat(41), "日本", "15551234567", "sk-live-abcdef0123456789", "jane.doe"]) assert.equal(n("curl/8.4.0", bad), "curl", bad);
 });
 
 test("otherwise the user agent says, as a name only", () => {

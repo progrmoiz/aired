@@ -8,7 +8,7 @@ export function signupVia(intent: { port?: number; return?: string }): SignupVia
   const to = intent.return ?? '';
   const path = to.split('?')[0]!;
   if (typeof intent.port === 'number' || path === '/device') return 'terminal';
-  if (path === '/claim') return 'keep_page';
+  if (path === '/claim' || to === '/dashboard?keep=1') return 'keep_page';
   if (path === '/authorize') return 'connector';
   if (path === '/upgrade') return 'pro';
   if (path.startsWith('/p/') || path.startsWith('/ds/')) return 'shared_page';

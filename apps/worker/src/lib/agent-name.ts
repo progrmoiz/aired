@@ -7,7 +7,8 @@
  * No imports, so tests load it directly.
  */
 
-const NAME = /^[a-z0-9][a-z0-9.-]{0,39}$/;
+/** Letters and dashes only, so a phone number or a key sent by mistake is never kept. */
+const NAME = /^[a-z][a-z-]{1,29}$/;
 
 /** First match wins, so tools come before the libraries they're built on. */
 const BY_USER_AGENT: readonly [RegExp, string][] = [
@@ -35,7 +36,7 @@ const BY_USER_AGENT: readonly [RegExp, string][] = [
 /** The tool's own word for itself, tidied, or null. */
 export function claimedAgent(raw: string | undefined): string | null {
   if (raw === undefined || raw.length > 100) return null;
-  const name = raw.trim().toLowerCase().replace(/[/(].*$/, '').trim().replace(/[\s_]+/g, '-');
+  const name = raw.trim().toLowerCase().replace(/[/(].*$/, '').trim().replace(/[\s_]+/g, '-').replace(/-[\d.]+$/, '');
   return NAME.test(name) ? name : null;
 }
 

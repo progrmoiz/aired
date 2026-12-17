@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fakeD1 } from "./helpers/d1.ts";
+import { readFileSync } from "node:fs";
+import { isAllowedReturn } from "../src/lib/return-path.ts";
 import { saveSignupVia, signupVia } from "../src/lib/signup-via.ts";
 
 test("what a sign-in was for says which way in a new account used", () => {
@@ -8,6 +10,10 @@ test("what a sign-in was for says which way in a new account used", () => {
   assert.equal(signupVia({ return: "/device?code=ABCD-EFGH" }), "terminal");
   assert.equal(signupVia({ return: "/device" }), "terminal");
   assert.equal(signupVia({ return: "/claim" }), "keep_page");
+  // What app.js puts on "sign in free to keep it" must survive the sign-in's own check.
+  const kept = decodeURIComponent(/return=" \+ encodeURIComponent\("([^"]+)"\)/.exec(readFileSync(new URL("../../web/app.js", import.meta.url), "utf8"))![1]!);
+  assert.equal(isAllowedReturn(kept), true);
+  assert.equal(signupVia({ return: kept }), "keep_page");
   assert.equal(signupVia({ return: "/authorize?client_id=x" }), "connector");
   assert.equal(signupVia({ return: "/upgrade?interval=year" }), "pro");
   assert.equal(signupVia({ return: "/p/abc" }), "shared_page");

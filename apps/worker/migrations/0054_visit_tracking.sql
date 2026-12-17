@@ -14,7 +14,7 @@ CREATE TABLE site_counts (
   step TEXT NOT NULL,
   -- home, html-to-link, pricing... or other.
   page TEXT NOT NULL,
-  -- google, chatgpt, a site's host, tag:x-launch, aired-page, direct, inside, unknown or other.
+  -- google, chatgpt, a site's host, tag:x-launch, direct, inside, unknown or other.
   source TEXT NOT NULL,
   n INTEGER NOT NULL,
   PRIMARY KEY (day, step, page, source)
