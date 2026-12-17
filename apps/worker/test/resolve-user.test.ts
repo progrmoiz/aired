@@ -236,3 +236,12 @@ test("a GitHub sign-in with no readable GitHub id reaches an existing account bu
   assert.equal(e.PAGES_KV.m.has("email:new@example.com"), false);
   assert.equal(await findIdentityUser(e.DB, "workos", "user_new"), null);
 });
+
+test("a new account keeps which way in it used; signing in again another way doesn't change it", async () => {
+  const { fakeD1 } = await import("./helpers/d1.ts");
+  const { db, raw } = fakeD1();
+  const e = { DB: db, PAGES_KV: kv() } as unknown as ReturnType<typeof env>;
+  const user = await resolveWorkosUser(e as never, profile({ signupVia: "keep_page" }));
+  await resolveWorkosUser(e as never, profile({ signupVia: "site" }));
+  assert.equal((raw.prepare("SELECT signup_via AS v FROM users WHERE id = ?").get(user.id) as { v: string }).v, "keep_page");
+});

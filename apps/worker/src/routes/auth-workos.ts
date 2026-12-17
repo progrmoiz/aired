@@ -17,6 +17,7 @@ import { loadUserRecord } from '../lib/user-record.js';
 import { retiredBy, sessionsValidSince } from '../lib/revocation.js';
 import { siteOrigin } from '../lib/origin.ts';
 import { refTag } from '../lib/ref-tag.ts';
+import { signupVia, type SignupVia } from '../lib/signup-via.ts';
 
 /**
  * Sign-in through WorkOS AuthKit's hosted page, when WORKOS_CLIENT_ID and
@@ -131,7 +132,7 @@ export async function startWorkosSignIn(c: Context<AppBindings>, authState: Auth
 }
 
 /** The aired account behind a WorkOS sign-in. Throws NoExistingAccountError (GitHub id unreadable, no account) or on failure. */
-async function accountFor(c: Context<AppBindings>, result: WorkosAuthResult, signupRef: string | null) {
+async function accountFor(c: Context<AppBindings>, result: WorkosAuthResult, signupRef: string | null, via: SignupVia) {
   // A GitHub sign-in tells us the GitHub id (through the provider token),
   // which is how GitHub-era accounts are keyed. Without it a GitHub-era
   // account could be missed and a new one made in its place, so when the id
@@ -164,6 +165,7 @@ async function accountFor(c: Context<AppBindings>, result: WorkosAuthResult, sig
     githubId,
     requireExisting: githubUnreadable,
     signupRef,
+    signupVia: via,
   });
 }
 
@@ -198,7 +200,7 @@ authWorkos.get('/workos/callback', rateLimit(TIERS.oauth_init), async (c) => {
 
   let user;
   try {
-    user = await accountFor(c, auth.result, refTag(authState.ref));
+    user = await accountFor(c, auth.result, refTag(authState.ref), signupVia(authState));
   } catch (err) {
     if (err instanceof NoExistingAccountError) return failed(c, 'github_unavailable');
     console.error('Failed to resolve WorkOS user:', err instanceof Error ? err.message : String(err));
