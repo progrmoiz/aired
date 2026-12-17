@@ -339,7 +339,7 @@
     submit.textContent = updating ? "Updating…" : "Publishing…";
     fetch("/api/publish", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Aired-Request": "1", "X-Aired-Source": "viewer" },
+      headers: { "Content-Type": "application/json", "X-Aired-Request": "1", "X-Aired-Source": "viewer", "X-Aired-From": window.airedCameFrom || "" },
       body: JSON.stringify(body)
     }).then(function (res) {
       return res.json().catch(function () { return null; }).then(function (data) {

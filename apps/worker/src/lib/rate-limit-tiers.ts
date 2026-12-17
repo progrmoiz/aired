@@ -90,6 +90,8 @@ export const TIERS = {
   // Agent menu clicks on the guides (POST /api/site-event), per IP. Each is
   // one Analytics Engine write; the cap keeps one visitor from padding counts.
   site_event:    { bucketPrefix: 'rl:site',   limit: 60, windowSeconds: 3600 },
+  // Arrivals on the site's pages (POST /api/site-visit), per IP: one D1 write each.
+  site_visit:    { bucketPrefix: 'rl:visit',  limit: 60, windowSeconds: 3600 },
   // Upgrade prompts (routes/upgrade-prompts.ts): which may show, their events,
   // and /go/pro clicks. Per caller; the cap keeps one browser from padding counts.
   prompts:       { bucketPrefix: 'rl:prompt', limit: 120, windowSeconds: 3600 },

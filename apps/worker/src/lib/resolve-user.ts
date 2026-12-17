@@ -10,6 +10,7 @@ import {
   userHasIdentities,
 } from './users.js';
 import { saveSignupSource } from './ref-store.ts';
+import { saveSignupVia, type SignupVia } from './signup-via.ts';
 
 /**
  * Turn a sign-in into an aired account (blueprint Task 3.1). The decision is
@@ -69,6 +70,8 @@ export type WorkosProfile = {
   requireExisting?: boolean;
   /** The link tag this sign-in came with (lib/ref-tag.ts), saved only on a new account. */
   signupRef?: string | null;
+  /** Which way in this sign-in used (lib/signup-via.ts), saved only on a new account. */
+  signupVia?: SignupVia;
 };
 
 /** resolveWorkosUser found no existing account and wasn't allowed to make one. */
@@ -145,6 +148,7 @@ export async function resolveWorkosUser(env: Env, profile: WorkosProfile): Promi
     const login = loginFor(verifiedEmail, name);
     user = { id: await createUser(env.DB, { login, email: verifiedEmail, name }, now), login, email: verifiedEmail, name };
     if (profile.signupRef) await saveSignupSource(env.DB, user.id, profile.signupRef);
+    if (profile.signupVia) await saveSignupVia(env.DB, user.id, profile.signupVia);
   }
 
   // The GitHub id signs in as this account the legacy GitHub way too. It goes

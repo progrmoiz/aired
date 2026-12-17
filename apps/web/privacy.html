@@ -37,7 +37,7 @@
     <p class="eyebrow">Legal</p>
     <h1>Privacy policy</h1>
     <p class="lede">Your pages are yours, and so is your data. We collect as little as we can to run aired, we say exactly what it is below, and <strong>we never sell it.</strong></p>
-    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy" aria-current="page">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: December 3, 2026</span></div>
+    <div class="legal-meta"><nav class="legal-tabs" aria-label="Policies"><a href="/terms">Terms</a><a href="/privacy" aria-current="page">Privacy</a><a href="/refunds">Refunds</a></nav><span>Last updated: December 17, 2026</span></div>
   </section>
 
   <div class="doc-grid tight">
@@ -75,13 +75,16 @@
 
     <h2 id="collect">What we collect and why</h2>
 
+    <h3 id="site-visits">When you visit aired.sh</h3>
+    <p>When you arrive on one of our own pages (the home page, the docs, a guide) from somewhere else, we add one to that day's count for the page and for the site that sent you, as its name only (for example "google" or "slack.com", never the full link), or for one of our own link tags if the link had one. If you then publish with the form on that page, we add one to that day's count of publishes the same way. That's all: totals per day, with no IP address, cookie, country or browser, and no way to tell which visits were yours.</p>
+
     <h3>When you publish a page</h3>
     <ul>
       <li><strong>The page itself</strong>: the HTML you send and its title. We need it to show the page to people with the link.</li>
       <li><strong>Page settings</strong>: expiry, PIN, view limit, project, size and when you published. We store your PIN as a salted hash, not as you typed it, and check what people enter against that. A PIN set before we started hashing is converted the first time someone enters it correctly. A PIN keeps casual visitors out. It isn't a password, so don't reuse one you use anywhere else.</li>
       <li><strong>A scrambled copy of your update token</strong>, so we can check it when you edit or delete the page. We never keep the token itself.</li>
       <li><strong>Your account id</strong>, if you were signed in, so the page shows up in your dashboard.</li>
-      <li><strong>Where the publish came from</strong>: the tool (the aired.sh home page, the HTML viewer, a guide, the CLI, the Raycast extension, an MCP server or a direct API call) and your operating system's family (Mac, Windows, Linux, iPhone or iPad, Android, or other), read from your browser's or the CLI's user agent. We keep only those two words, never the user agent itself, so we can see which ways of publishing people use.</li>
+      <li><strong>Where the publish came from</strong>: the tool (the aired.sh home page, the HTML viewer, a guide, the CLI, the Raycast extension, an MCP server or a direct API call) and your operating system's family (Mac, Windows, Linux, iPhone or iPad, Android, or other), read from your browser's or the CLI's user agent. If an AI tool or script sent the page, also its name (such as "chatgpt", "claude-code" or "curl"), when it gives one or its user agent says so. We keep only those words, never the user agent itself, so we can see which ways of publishing people use.</li>
       <li><strong>A one-way hash of your IP address</strong>, to enforce publishing limits when you aren't signed in. It's stored in our database (Cloudflare D1) with a count of your publishes, and deleted within an hour after the limit window ends, which is an hour after your first publish. We never store your IP address itself.</li>
     </ul>
     <p>The web form keeps your page links and update tokens in your browser's local storage, so you can manage those pages later. The CLI keeps them in a file on your computer. They stay on your device until you use them.</p>
@@ -103,6 +106,7 @@
       <li>Your primary email, only if it's verified and not a GitHub "noreply" address. Otherwise we store nothing. We use it to recognize your account. <strong>We don't send marketing email.</strong> If we ever send product news, you'll have to opt in. Link sends your receipts and billing emails.</li>
       <li>Your projects and the list of pages you own.</li>
       <li>If you reached aired through a tagged link before making your account: the tag, such as "x-launch" for a post on X or "badge" for the aired badge. Only tags we made count, and they name a post or the badge, never a person. The tag travels in links: we don't store it in your browser. While you sign in, our server keeps it for up to 15 minutes with what the sign-in is for.</li>
+      <li>What you were doing when you made your account: keeping a page you had published, signing in from the terminal, connecting an app, getting Pro, opening a shared page, using a template, signing in with your company's account, or just signing in.</li>
       <li>Which sign-in you used (email code, Google or GitHub), with its verified email if it gave one (same rule as above), so a later sign-in reaches the same account.</li>
       <li>If you create API keys: a one-way hash of each key (never the key itself), its first few characters so you can tell keys apart, its name, when it was created and last used, and when you revoked it.</li>
       <li>If you connect an app to aired over MCP (for example a chat assistant): which app, where it receives access, and when you approved it. Its access is stored as hashes.</li>
@@ -246,7 +250,7 @@
       <li><strong>Backups</strong>: we keep a nightly backup of page and account records for 30 days, and a copy of each expired page's file for 14 days after we delete it, only to recover from an outage or mistake. So something you delete can stay in a backup for up to 30 days before it's gone for good.</li>
       <li><strong>IP hashes for publishing limits</strong>: deleted within an hour after the limit window ends, so about two hours at most. Network hashes for limiting saves on a page: an hour.</li>
       <li><strong>View counts</strong>: as long as the page exists. The site-wide country tally holds no personal data.</li>
-      <li><strong>The tag your account came with</strong>: until you delete your account. The daily counts per tag hold no personal data and stay.</li>
+      <li><strong>The tag your account came with, and what you were doing when you made it</strong>: until you delete your account. The daily counts per tag, and of visits to our own pages, hold no personal data and stay.</li>
       <li><strong>View analytics</strong> (page, day, country, referring website): three months, then deleted automatically.</li>
       <li><strong>Open records</strong> (page, recipient link or confirmed email, when, time on screen, slides, country, device type): 90 days, then deleted automatically, or sooner with the page or the publisher's account.</li>
       <li><strong>Leads and acceptance records</strong> (name, email, page, when; for an acceptance also the typed signature, page version and a keyed network hash): until the publisher deletes them, the page is deleted or moves to another account, or the publisher's account is deleted. Receipt PDFs go with their record.</li>

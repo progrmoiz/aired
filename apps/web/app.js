@@ -5,6 +5,7 @@
 
   // ── Elements ──
   const form = document.getElementById("air-form");
+  try { initSiteVisit(); } catch (e) { /* counting never stops the form */ }
   if (form) initForm();
   initRefTag();
   initShared();
@@ -18,6 +19,51 @@
   function currentRef() {
     var ref = new URLSearchParams(location.search).get("ref") || "";
     return /^(?:x|reddit|hn|linkedin|youtube|tiktok|instagram|producthunt|discord|github|email|badge|embed|remix)(?:-[A-Za-z0-9_-]{1,40})?$/.test(ref) ? ref : "";
+  }
+
+  // ── Where this visit came from ──
+  // Counted once per arrival from outside (POST /api/site-visit): the page
+  // and the name of the site that sent you, as daily totals with nothing about
+  // you (apps/worker/src/lib/site-visit.ts). A publish from a form here sends
+  // the same words (X-Aired-From). No cookie or storage.
+  function initSiteVisit() {
+    var query = new URLSearchParams(location.search);
+    var from = "";
+    try {
+      var r = new URL(document.referrer);
+      from = r.host === location.host ? "inside" : r.hostname;
+    } catch (e) {}
+    var visit = new URLSearchParams({ from: from });
+    if (query.get("utm_source")) visit.set("utm", query.get("utm_source").slice(0, 100));
+    if (currentRef()) visit.set("ref", currentRef());
+    var arrived = { from: from, page: location.pathname };
+    visit.forEach(function (v, k) { arrived[k] = v; });
+    visit.set("page", location.pathname);
+    window.airedCameFrom = visit.toString();
+
+    var nav = performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+    // Not an arrival: a click within the site, a reload, Back or Forward, a
+    // scripted browser, or coming back from signing in (/claim, /device).
+    if (/^\/(claim|device)\b/.test(location.pathname)) return;
+    if (from === "inside" || navigator.webdriver || (nav && nav.type !== "navigate")) return;
+    var send = function () {
+      try {
+        fetch("/api/site-visit", {
+          method: "POST",
+          keepalive: true,
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "X-Aired-Request": "1" },
+          body: JSON.stringify(arrived)
+        }).catch(function () {});
+      } catch (e) {}
+    };
+    // A page opened ahead of time or in a background tab counts once it's seen.
+    if (document.visibilityState === "visible") return send();
+    document.addEventListener("visibilitychange", function seen() {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", seen);
+      send();
+    });
   }
 
   function initRefTag() {
@@ -210,8 +256,8 @@
       const res = await fetch("/api/publish", {
         method: "POST",
         // X-Aired-Request: signed-in browsers must send it (the API's CSRF check).
-        // X-Aired-Source: which page published (home, or guide:<slug>).
-        headers: { "Content-Type": "application/json", "X-Aired-Request": "1", "X-Aired-Source": publishSource() },
+        // X-Aired-Source: which page published (home, or guide:<slug>). X-Aired-From: initSiteVisit.
+        headers: { "Content-Type": "application/json", "X-Aired-Request": "1", "X-Aired-Source": publishSource(), "X-Aired-From": window.airedCameFrom || "" },
         body: JSON.stringify(body),
       });
 
@@ -311,6 +357,9 @@
           createdAt: new Date().toISOString(),
         });
         localStorage.setItem(PAGES_KEY, JSON.stringify(list.slice(0, PAGES_CAP)));
+        // Says this sign-in is to keep the page (apps/worker/src/lib/signup-via.ts).
+        const keep = savedRow.querySelector('a[href^="/auth/login"]');
+        if (keep) keep.href = "/auth/login?return=" + encodeURIComponent("/dashboard?keep=1");
         savedRow.classList.remove("hidden");
       } catch (e) { /* private mode or quota: publishing already succeeded */ }
     });

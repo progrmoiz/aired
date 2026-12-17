@@ -140,6 +140,8 @@ echo "<h1>Hi</h1>" | aired --json
 
 `AIRED_NO_TIPS=1`: on the Free plan, `aired publish` in a terminal may print one line about what Pro adds (at most once a day, never with `--json` or when the output isn't a terminal). This turns it off.
 
+`AIRED_AGENT=<name>`: a publish run by a known AI coding tool (Claude Code, Cursor, Codex, Gemini CLI, opencode) sends the tool's name, so aired can count which tools people use. Another tool can set its own name here. Nothing else about your computer is sent beyond the OS family and Node version.
+
 Token store: `~/.config/aired/tokens.json` (mode `0600`).
 
 ---

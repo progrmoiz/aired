@@ -15,6 +15,7 @@ import { hasVerifyRecord } from '../lib/dns-verify.ts';
 import { activeRole } from '../lib/workspace-store.ts';
 import { auditStatement } from '../lib/workspace-store.ts';
 import { ssoAuthorizeUrl, ssoEnabled, ssoProfile, type SsoProfile } from '../lib/workos-sso.ts';
+import { saveSignupVia } from '../lib/signup-via.ts';
 import { createUser, ensureUserRow, findIdentityUser, findVerifiedEmailOwner, linkIdentity } from '../lib/users.ts';
 import { upsertUserRecord } from '../lib/resolve-user.ts';
 import { loadUserRecord } from '../lib/user-record.ts';
@@ -285,6 +286,7 @@ async function linkAccount(c: C, pending: Pending): Promise<{ id: number; login:
   } else {
     const login = loginFor(profile.email, name);
     user = { id: await createUser(c.env.DB, { login, email: profile.email, name }, nowIso), login, email: profile.email, name };
+    await saveSignupVia(c.env.DB, user.id, 'company');
   }
   const linked = await linkIdentity(c.env.DB, { provider: 'sso', subject, userId: user.id, email: profile.email, emailVerified: true, freshEmail: true }, nowIso);
   if (linked !== user.id) throw new Error('SSO identity is linked to another account');

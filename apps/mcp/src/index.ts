@@ -216,6 +216,12 @@ function errorText(status: number, body: unknown): string {
 const RETRY_DELAYS_MS = [1000, 3000];
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** The AI tool using this server, as it named itself when it connected ("claude-code"), so aired can count which tools publish. The name only. */
+function agentHeader(): Record<string, string> {
+  const name = server.server.getClientVersion()?.name ?? "";
+  return /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(name) ? { "X-Aired-Agent": name } : {};
+}
+
 /**
  * One aired API call. Throws with the API's error message on a non-2xx answer.
  * With `retry` (publishes, which send an Idempotency-Key), a dropped
@@ -225,6 +231,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 async function api<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}, retry = false): Promise<T> {
   const headers: Record<string, string> = {
     "User-Agent": USER_AGENT,
+    ...agentHeader(),
     ...authHeaders(),
     ...extra,
   };
