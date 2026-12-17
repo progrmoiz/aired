@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { USER_AGENT } from '../lib/constants.js'
+import { agentHeaders } from '../lib/agent.js'
 import { AUTH_HEADER, CSRF_HEADER } from '@aired/core'
 import type { User } from '@aired/core'
 import type { PublishResult, PageInfo, PageDetails, FeedbackResult, CheckReport, PdfExport, PageExport, OwnPage, PageSource, OEmbed, CommentList, CommentThread } from './types.js'
@@ -186,7 +187,7 @@ async function retryablePublish(resp: Response): Promise<boolean> {
  * publish's page instead of making a second one.
  */
 async function postPublish(url: string, headers: Record<string, string>, body: string): Promise<Response> {
-  const withKey = { ...headers, 'Idempotency-Key': randomUUID() }
+  const withKey = { ...headers, ...agentHeaders(), 'Idempotency-Key': randomUUID() }
   for (let attempt = 0; ; attempt++) {
     const last = attempt >= PUBLISH_RETRY_DELAYS_MS.length
     let resp: Response
@@ -1063,6 +1064,7 @@ export async function publishSite(baseUrl: string, zip: Uint8Array, options: Pub
   const headers: Record<string, string> = {
     'Content-Type': 'application/zip',
     'User-Agent': USER_AGENT,
+    ...agentHeaders(),
     'X-Aired-Options': siteOptionsHeader(opts),
   }
   if (options.askForTip === true) headers['X-Aired-Prompt'] = 'cli'
@@ -1146,7 +1148,7 @@ export async function uploadDocument(
   form.append('file', new Blob([bytes as unknown as BlobPart], { type: 'application/pdf' }), fileName)
   form.append('name', fileName)
   for (const [k, v] of Object.entries(fields)) form.append(k, v)
-  const headers = callerHeaders(jwt)
+  const headers = { ...callerHeaders(jwt), ...agentHeaders() }
   if (replace?.token) headers['X-Update-Token'] = replace.token
   const path = replace === null ? '/api/documents' : `/api/documents/${encodeURIComponent(replace.id)}`
   const resp = await fetch(`${baseUrl}${path}`, { method: replace === null ? 'POST' : 'PUT', headers, body: form })
